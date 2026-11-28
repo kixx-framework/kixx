@@ -100,6 +100,10 @@ every page supplies one. Move `teaser` to `templates/partials/`.
 
 ## Reading a failed check
 
+Run the checks on your working tree with
+[`kixx-dev check`](../kixx-dev/check.md). It prints every problem, grouped
+by file, and exits `10` when there is one.
+
 Each problem has a code, a message, and the file at fault. A problem in a
 page's own files also names the page. Some codes add fields, such as the line.
 

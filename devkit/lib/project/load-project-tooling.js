@@ -54,6 +54,7 @@ const BUILD_APPLICATION_MODULE = 'kixx/adapters/node/server/lib/build-node-appli
 export const REQUIRED_TOOLING_EXPORTS = Object.freeze([
     'writeProjectFiles',
     'parseSecretsManifest',
+    'compileProjectContent',
 ]);
 
 

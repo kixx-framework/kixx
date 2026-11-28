@@ -25,7 +25,7 @@ A subclass that needs its own exit code declares `static code` equal to a name i
 | `ProjectNotFoundError` | `lib/project/find-project.js` | `ProjectNotFound` | 3 |
 | `UnsupportedProjectVersionError` | `lib/project/project-version.js` | `UnsupportedProjectVersion` | 3 |
 | `CommandNotAvailableError` | `lib/placeholder-command.js` | `CommandNotAvailable` | 4 |
-| `ContentCheckFailedError` | beside the content check, with the `check` command | `ContentCheckFailed` | 10 |
+| `ContentCheckFailedError` | `lib/content/check-content.js` | `ContentCheckFailed` | 10 |
 
 `UnsupportedProjectVersionError` covers every case where this `kixx-dev` can't work with the project's copy of Kixx: an unsupported version, a `kixx/plugin.json` that can't be read, and a tooling module or export that is missing.
 

@@ -22,6 +22,7 @@ and both words of a two-word name go together, before the command's options:
 | `local start` | Runs a local instance. |
 | `local list` | Lists local instances. |
 | `local destroy` | Deletes a stopped local instance. |
+| `check` | Checks your content and lists every problem and every page. See [check.md](check.md). |
 
 ## Commands that are not available in this version
 
@@ -38,7 +39,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `agents sync` | Regenerate harness files |
 | `local seed` | Create the root admin of a local instance |
 | `local publish` | Publish content to a local instance |
-| `check` | Validate content |
 | `routes` | List routes |
 | `render` | Render a page |
 | `publish` | Content-only publish, or pre-stage a build |
@@ -95,7 +95,7 @@ wrote /home/you/my-site/example.env.secrets
 
 ## Where a command runs
 
-`generate`, `dev`, and the `local` commands need a Kixx project. Run them
+`generate`, `dev`, `check`, and the `local` commands need a Kixx project. Run them
 anywhere inside your project, or pass a directory in the project as the last
 argument:
 
@@ -172,7 +172,7 @@ may carry more fields beside the three above:
   `error.pathname` is that page.
 
 A failure may also carry `data` beside `error`, when the command has a result
-to return anyway. A failed content check does.
+to return anyway. A failed content check does: see [check.md](check.md#--json).
 
 New fields may be added to these objects. Fields are not removed or renamed.
 

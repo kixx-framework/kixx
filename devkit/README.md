@@ -3,8 +3,8 @@ Kixx Devkit
 
 The `kixx-dev` command: local development, build, and deployment tools for Kixx
 applications. In this version it regenerates a project's generated files, runs
-the app locally with restarts after code changes, and manages throwaway local
-instances.
+the app locally with restarts after code changes, manages throwaway local
+instances, and checks a project's content.
 
 Install
 -------
@@ -42,8 +42,8 @@ No FFI access is needed.
 
 `kixx-dev` runs your project's code in two ways, and no other:
 
-- **In its own process:** `kixx-dev generate` and `kixx-dev local create`
-  load the Kixx tooling from your project's `kixx/` directory. Your `app/`
+- **In its own process:** `kixx-dev generate`, `kixx-dev check`, and
+  `kixx-dev local create` load the Kixx tooling from your project's `kixx/` directory. Your `app/`
   code, your plugins, and your entry points are never loaded this way.
 - **As a child process:** `kixx-dev dev` and `kixx-dev local start` run your
   app's `node-server.js`.
@@ -67,8 +67,9 @@ and everything written for a person goes to stderr.
 
 Exit codes mean the same thing for every command: `0` success, `1` an
 unexpected error, `2` a mistake you can fix (bad arguments or settings), `3`
-not inside a Kixx project or an unsupported project version, and `4` a command
-that is not available in this version. `kixx-dev --help --json` returns the
+not inside a Kixx project or an unsupported project version, `4` a command
+that is not available in this version, and `10` a content check that found
+problems. `kixx-dev --help --json` returns the
 table, and [commands.md][commands-doc] documents it.
 
 Run a command anywhere inside your project. A Kixx project is the nearest
@@ -93,6 +94,8 @@ Commands
 - `kixx-dev local start` — run an instance under the devserver.
 - `kixx-dev local list` — list instances.
 - `kixx-dev local destroy` — delete a stopped instance.
+- `kixx-dev check` — check the project's content, and list every problem and
+  every page. It exits `10` when there is a problem.
 
 `kixx-dev --help` also lists the commands that are not available in this
 version, under their own heading. Each has `--help`, and running one exits
@@ -101,7 +104,7 @@ version, under their own heading. Each has `--help`, and running one exits
 - `new`, `add`, `remove`, `upgrade`
 - `agents sync`
 - `local seed`, `local publish`
-- `check`, `routes`, `render`
+- `routes`, `render`
 - `publish`, `deploy`
 - `release list`, `release assign`
 - `media upload`
@@ -123,12 +126,14 @@ Documentation:
   project versions, the `.kixx` settings, and the project files the CLI reads.
 - [dev.md][dev-doc]: the local devserver.
 - [local.md][local-doc]: throwaway local instances.
+- [check.md][check-doc]: the content check.
 
 <!-- Absolute links so they resolve on npmjs.com and jsr.io. -->
 [commands-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/commands.md
 [configuration-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/configuration.md
 [dev-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/dev.md
 [local-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/local.md
+[check-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/check.md
 
 Development
 -----------

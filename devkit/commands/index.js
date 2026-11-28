@@ -1,3 +1,4 @@
+import CheckCommand from './check.js';
 import DevCommand from './dev.js';
 import GenerateCommand from './generate.js';
 import LocalCreateCommand from './local/create.js';
@@ -47,7 +48,7 @@ export default Object.freeze({
     'local seed': createPlaceholderCommand('Create the root admin of a local instance'),
     'local publish': createPlaceholderCommand('Publish content to a local instance'),
 
-    'check': createPlaceholderCommand('Validate content'),
+    'check': CheckCommand,
     'routes': createPlaceholderCommand('List routes'),
     'render': createPlaceholderCommand('Render a page'),
 

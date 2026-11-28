@@ -24,6 +24,7 @@ const TIMEOUT = { timeout: 20000 };
 const TOOLING_EXPORTS_CALLED = [
     'writeProjectFiles', // commands/generate.js
     'parseSecretsManifest', // commands/local/create.js
+    'compileProjectContent', // lib/content/check-content.js
 ];
 
 

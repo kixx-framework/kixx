@@ -42,3 +42,5 @@ Every command has `--help` and `--json`. See the
   restarts.
 - [`kixx-dev local`](kixx-dev/local.md) — throwaway local instances with
   their own port, secrets, and data.
+- [`kixx-dev check`](kixx-dev/check.md) — check your content and list every
+  problem and every page.
