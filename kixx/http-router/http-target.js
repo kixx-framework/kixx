@@ -9,7 +9,32 @@ import {
 } from '../assertions/mod.js';
 
 
-const HTTP_METHODS = 'GET HEAD POST PUT PATCH DELETE'.split(' ');
+/**
+ * Every HTTP method a target can handle: what `methods: '*'` expands to.
+ * @type {ReadonlyArray<string>}
+ */
+export const HTTP_METHODS = Object.freeze('GET HEAD POST PUT PATCH DELETE'.split(' '));
+
+/**
+ * Lists the HTTP methods a target specification handles, expanding `'*'`.
+ * @param {Array<string>|string} methods - HTTP methods, or '*' for all of them
+ * @returns {ReadonlyArray<string>}
+ */
+export function expandTargetMethods(methods) {
+    return methods === '*' ? HTTP_METHODS : methods;
+}
+
+/**
+ * Names a target as logs and errors show it: `routeName/targetName`.
+ * @param {string} routeName
+ * @param {string} targetName
+ * @returns {string}
+ */
+export function qualifyTargetName(routeName, targetName) {
+
+    // Collapse any double-slashes that arise when route or target names contain leading/trailing slashes.
+    return `${ routeName }/${ targetName }`.replace(/[/]+/g, '/');
+}
 
 
 /**
@@ -343,10 +368,8 @@ export default class HttpTarget {
 
         assertArray(errorHandlers, 'targetSpec.errorHandlers must be an Array');
 
-        // Collapse any double-slashes that arise when route or target names contain leading/trailing slashes.
-        const name = `${ routeSpec.name }/${ targetSpec.name }`.replace(/[/]+/g, '/');
-
-        const methods = targetSpec.methods === '*' ? HTTP_METHODS : targetSpec.methods;
+        const name = qualifyTargetName(routeSpec.name, targetSpec.name);
+        const methods = expandTargetMethods(targetSpec.methods);
 
         // Execution order: inbound → target handlers → outbound. Inbound
         // middleware and request handlers form the skippable request phase;

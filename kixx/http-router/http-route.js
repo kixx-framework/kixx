@@ -32,6 +32,16 @@ import {
 
 
 /**
+ * Names a route specification: its name, or its pattern when it has none.
+ * Uniqueness is the responsibility of the route collection.
+ * @param {Object} spec - Route specification
+ * @returns {string}
+ */
+export function resolveRouteName(spec) {
+    return isNonEmptyString(spec.name) ? spec.name : spec.pattern;
+}
+
+/**
  * Pattern-based pathname routing with middleware targets and error handling.
  *
  * Routes sit between VirtualHost and HttpTarget in the routing hierarchy
@@ -216,9 +226,7 @@ export default class HttpRoute {
             throw new ValidationError('A route pattern is required and must be a non-empty string');
         }
 
-        // Use pattern as name if no explicit name provided.
-        // Uniqueness is the responsibility of the route collection.
-        const name = isNonEmptyString(spec.name) ? spec.name : spec.pattern;
+        const name = resolveRouteName(spec);
 
         const inboundMiddleware = spec.inboundMiddleware ?? [];
         const outboundMiddleware = spec.outboundMiddleware ?? [];
@@ -310,9 +318,7 @@ export default class HttpRoute {
         assertNonEmptyString(spec.pattern, 'A route specification is expected to have a pattern string');
         assertArray(spec.targets, 'A route specification is expected to have a targets Array');
 
-        // Use pattern as name if no explicit name provided.
-        // Uniqueness is the responsibility of the route collection.
-        const name = isNonEmptyString(spec.name) ? spec.name : spec.pattern;
+        const name = resolveRouteName(spec);
 
         const routeSpec = {
             name,

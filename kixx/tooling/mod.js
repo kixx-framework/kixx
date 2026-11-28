@@ -26,6 +26,11 @@
  * So do the content contract version and the addressing format the compiler
  * writes, which a publishing tool checks against the server before any write.
  *
+ * `describeVirtualHosts()` turns the virtual host specifications a project
+ * exports from `virtual-hosts.js` into a plain description of every route and
+ * target, by the router's own rules, without building a router. A tool that
+ * lists a project's routes imports that file and passes its default export.
+ *
  * A running app needs no manifest read. It passes the `contentRoots` and
  * `templateHelpers` exports of its generated registry to `compileContent()`.
  * @module tooling
@@ -48,6 +53,7 @@ export { parseSecretsManifest } from '../config/secrets-manifest.js';
 export { compileContent, serializeContentObject } from '../content-compiler/mod.js';
 export { CONTENT_CONTRACT_VERSION } from '../content-addressable-store/content-addressable-store.js';
 export { FORMAT as ADDRESSING_FORMAT } from '../content-addressable-store/addressing.js';
+export { describeVirtualHosts } from '../http-router/describe-virtual-hosts.js';
 export {
     PATH_CLASSES,
     classifyPath,
