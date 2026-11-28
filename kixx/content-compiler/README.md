@@ -10,7 +10,7 @@ Module paths here are from core's directory, which is `kixx/` in a project.
 
 ## Compiling a Project
 
-A tool on Node.js or Deno loads three modules from the project's own `kixx/`. The `kixx-dev` CLI loads exactly these, at run time, and a project regenerates its generated files with `kixx-dev generate`, which calls `writeProjectFiles()` from the same `tooling/mod.js`:
+A tool on Node.js or Deno loads three modules from the project's own `kixx/` to compile content. The `kixx-dev` CLI loads exactly these for every command that uses the project's Kixx, at run time. Two of its commands also load the project's app: the one that lists routes imports `virtual-hosts.js`, and the one that renders a page imports the registry, `app/app.js`, and `adapters/node/server/lib/build-node-application.js`. A project regenerates its generated files with `kixx-dev generate`, which calls `writeProjectFiles()` from the same `tooling/mod.js`:
 
 | Module | What it gives |
 |---|---|

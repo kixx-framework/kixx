@@ -12,16 +12,31 @@ const TOOLING = 'kixx/tooling/mod.js';
 const PROJECT_FILE_SYSTEM = 'kixx/adapters/node/tooling/lib/project-file-system.js';
 const CONTENT_SOURCE = 'kixx/adapters/node/content-compiler/lib/file-system-content-source.js';
 
+const VIRTUAL_HOSTS = 'virtual-hosts.js';
+const NODE_REGISTRY = 'node-registry.generated.js';
+const APP = 'app/app.js';
+const BUILD_APPLICATION = 'kixx/adapters/node/server/lib/build-node-application.js';
+
+// What loadProjectTooling() imports for every command.
 const MODULE_PATHS = [ TOOLING, PROJECT_FILE_SYSTEM, CONTENT_SOURCE ];
+
+// What loadApplication() imports, in order.
+const APPLICATION_MODULE_PATHS = [ NODE_REGISTRY, APP, BUILD_APPLICATION ];
+
+const ALL_MODULE_PATHS = [ ...MODULE_PATHS, VIRTUAL_HOSTS, ...APPLICATION_MODULE_PATHS ];
 
 function noop() {}
 
-// The three modules as a project's core exports them.
+// The seven modules as a project exports them.
 function makeModules() {
     return {
         [TOOLING]: Object.fromEntries(REQUIRED_TOOLING_EXPORTS.map((name) => [ name, noop ])),
         [PROJECT_FILE_SYSTEM]: { createProjectFileSystem: noop },
         [CONTENT_SOURCE]: { createFileSystemContentSource: noop },
+        [VIRTUAL_HOSTS]: { default: [ { hostname: '*', routes: [] } ] },
+        [NODE_REGISTRY]: { plugins: new Map() },
+        [APP]: { register: noop },
+        [BUILD_APPLICATION]: { buildNodeApplication: noop },
     };
 }
 
@@ -42,7 +57,7 @@ function makeImporter(directory, modules) {
     const importModule = async (url) => {
         urls.push(url);
 
-        for (const modulePath of MODULE_PATHS) {
+        for (const modulePath of ALL_MODULE_PATHS) {
             if (url === pathToFileURL(path.join(directory, ...modulePath.split('/'))).href) {
                 return modules[modulePath];
             }
@@ -91,7 +106,10 @@ describe('loadProjectTooling()', ({ it }) => {
             const { importModule } = makeImporter(directory, modules);
             const loaded = await loadProjectTooling(directory, { importModule });
 
-            assertEqual('tooling,createProjectFileSystem,createFileSystemContentSource', Object.keys(loaded).join(','));
+            assertEqual(
+                'tooling,createProjectFileSystem,createFileSystemContentSource,loadVirtualHosts,loadApplication',
+                Object.keys(loaded).join(','),
+            );
             assertEqual(modules[TOOLING], loaded.tooling);
             assertEqual(modules[PROJECT_FILE_SYSTEM].createProjectFileSystem, loaded.createProjectFileSystem);
             assertEqual(modules[CONTENT_SOURCE].createFileSystemContentSource, loaded.createFileSystemContentSource);
@@ -163,6 +181,205 @@ describe('loadProjectTooling()', ({ it }) => {
 
             assertEqual(failure, error);
             assertEqual(1, getExitCodeForError(error));
+        });
+    });
+
+    it('imports no app module until a lazy loader is called', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+            const { importModule, urls } = makeImporter(directory, makeModules());
+            const loaded = await loadProjectTooling(directory, { importModule });
+
+            assertEqual(3, urls.length);
+            assertEqual('function', typeof loaded.loadVirtualHosts);
+            assertEqual('function', typeof loaded.loadApplication);
+            assertEqual(3, urls.length);
+        });
+    });
+
+    it('needs no app file to load the tooling', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, MODULE_PATHS);
+
+            const { importModule } = makeImporter(directory, makeModules());
+            const loaded = await loadProjectTooling(directory, { importModule });
+
+            assert(Object.isFrozen(loaded), 'loaded');
+        });
+    });
+
+    it('loadVirtualHosts() imports only virtual-hosts.js, by file URL, and resolves its default export', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+            const modules = makeModules();
+            const { importModule, urls } = makeImporter(directory, modules);
+            const loaded = await loadProjectTooling(directory, { importModule });
+
+            const virtualHosts = await loaded.loadVirtualHosts();
+
+            assertEqual(modules[VIRTUAL_HOSTS].default, virtualHosts);
+            assertEqual(4, urls.length);
+            assertMatches(/^file:\/\//, urls[3]);
+            assert(urls[3].endsWith(`/${ VIRTUAL_HOSTS }`), 'imports virtual-hosts.js');
+        });
+    });
+
+    it('loadApplication() imports only the registry, the app, and core\'s build step, by file URL', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+            const modules = makeModules();
+            const { importModule, urls } = makeImporter(directory, modules);
+            const loaded = await loadProjectTooling(directory, { importModule });
+
+            const application = await loaded.loadApplication();
+
+            assertEqual('registry,app,buildNodeApplication', Object.keys(application).join(','));
+            assert(Object.isFrozen(application), 'frozen');
+            assertEqual(modules[NODE_REGISTRY], application.registry);
+            assertEqual(modules[APP], application.app);
+            assertEqual(modules[BUILD_APPLICATION].buildNodeApplication, application.buildNodeApplication);
+
+            assertEqual(6, urls.length);
+
+            for (const [ index, modulePath ] of APPLICATION_MODULE_PATHS.entries()) {
+                assertMatches(/^file:\/\//, urls[3 + index]);
+                assert(urls[3 + index].endsWith(`/${ modulePath }`), `imports ${ modulePath }`);
+            }
+        });
+    });
+
+    it('rejects with a UsageError naming the file when virtual-hosts.js or app/app.js is missing', async () => {
+        const cases = [
+            { missing: VIRTUAL_HOSTS, call: (loaded) => loaded.loadVirtualHosts() },
+            { missing: APP, call: (loaded) => loaded.loadApplication() },
+        ];
+
+        for (const { missing, call } of cases) {
+            // eslint-disable-next-line no-await-in-loop
+            await withTemporaryDirectory(async (directory) => {
+                await writeModuleFiles(directory, ALL_MODULE_PATHS.filter((modulePath) => modulePath !== missing));
+
+                const { importModule } = makeImporter(directory, makeModules());
+                const loaded = await loadProjectTooling(directory, { importModule });
+                const error = await catchRejection(call(loaded));
+
+                assert(error, `expected a rejection without ${ missing }`);
+                assertEqual('UsageError', error.code);
+                assertEqual(2, getExitCodeForError(error));
+                assertMatches(missing, error.message);
+                assertMatches(path.join(directory, ...missing.split('/')), error.message);
+            });
+        }
+    });
+
+    it('rejects with a UsageError that says to run generate when the registry is missing', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS.filter((modulePath) => modulePath !== NODE_REGISTRY));
+
+            const { importModule, urls } = makeImporter(directory, makeModules());
+            const loaded = await loadProjectTooling(directory, { importModule });
+            const error = await catchRejection(loaded.loadApplication());
+
+            assert(error, 'expected a rejection');
+            assertEqual('UsageError', error.code);
+            assertEqual(2, getExitCodeForError(error));
+            assertMatches(NODE_REGISTRY, error.message);
+            assertMatches('kixx-dev generate', error.message);
+
+            // Nothing of the app was imported.
+            assertEqual(3, urls.length);
+        });
+    });
+
+    it('rejects with UnsupportedProjectVersion when core has no build step', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS.filter((modulePath) => modulePath !== BUILD_APPLICATION));
+
+            const { importModule } = makeImporter(directory, makeModules());
+            const loaded = await loadProjectTooling(directory, { importModule });
+            const error = await catchRejection(loaded.loadApplication());
+
+            assert(error, 'expected a rejection');
+            assertEqual('UnsupportedProjectVersion', error.code);
+            assertEqual(3, getExitCodeForError(error));
+            assertMatches(BUILD_APPLICATION, error.message);
+        });
+    });
+
+    it('rejects with UnsupportedProjectVersion when the build step lacks buildNodeApplication()', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+            const modules = makeModules();
+            modules[BUILD_APPLICATION] = {};
+
+            const { importModule } = makeImporter(directory, modules);
+            const loaded = await loadProjectTooling(directory, { importModule });
+            const error = await catchRejection(loaded.loadApplication());
+
+            assert(error, 'expected a rejection');
+            assertEqual('UnsupportedProjectVersion', error.code);
+            assertMatches('buildNodeApplication()', error.message);
+        });
+    });
+
+    it('lets an app module that fails to load reject as it is', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+            const failure = new SyntaxError('Unexpected token');
+            const modules = makeModules();
+            const { importModule: importKnown } = makeImporter(directory, modules);
+
+            const importModule = async (url) => {
+                if (url.endsWith(`/${ VIRTUAL_HOSTS }`) || url.endsWith(`/${ APP }`)) {
+                    throw failure;
+                }
+                return await importKnown(url);
+            };
+
+            const loaded = await loadProjectTooling(directory, { importModule });
+
+            for (const call of [ () => loaded.loadVirtualHosts(), () => loaded.loadApplication() ]) {
+                // eslint-disable-next-line no-await-in-loop
+                const error = await catchRejection(call());
+
+                assertEqual(failure, error);
+                assertEqual(1, getExitCodeForError(error));
+            }
+        });
+    });
+
+    it('imports real app modules with the default importer', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            const sources = {
+                [TOOLING]: REQUIRED_TOOLING_EXPORTS.map((name) => `export function ${ name }() {}\n`).join(''),
+                [PROJECT_FILE_SYSTEM]: 'export function createProjectFileSystem() {}\n',
+                [CONTENT_SOURCE]: 'export function createFileSystemContentSource() {}\n',
+                [VIRTUAL_HOSTS]: 'export default [ { hostname: \'*\' } ];\n',
+                [NODE_REGISTRY]: 'export const plugins = new Map();\n',
+                [APP]: 'export function register() {}\n',
+                [BUILD_APPLICATION]: 'export function buildNodeApplication() { return \'built\'; }\n',
+            };
+
+            for (const [ modulePath, source ] of Object.entries(sources)) {
+                const filepath = path.join(directory, ...modulePath.split('/'));
+
+                await fsp.mkdir(path.dirname(filepath), { recursive: true });
+                await fsp.writeFile(filepath, source);
+            }
+
+            const loaded = await loadProjectTooling(directory);
+            const virtualHosts = await loaded.loadVirtualHosts();
+            const application = await loaded.loadApplication();
+
+            assertEqual('*', virtualHosts[0].hostname);
+            assertEqual(0, application.registry.plugins.size);
+            assertEqual('function', typeof application.app.register);
+            assertEqual('built', application.buildNodeApplication());
         });
     });
 

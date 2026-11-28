@@ -129,6 +129,21 @@ describe('project tooling conformance with core', ({ before, after, it }) => {
         assert(!error.message.includes(pasted), 'the message holds the line');
     });
 
+    // Before generate has written the registry, below.
+    it('says to run generate when the project has no generated registry', async () => {
+        let error = null;
+
+        try {
+            await loaded.loadApplication();
+        } catch (cause) {
+            error = cause;
+        }
+
+        assertEqual('UsageError', error?.name);
+        assertMatches('node-registry.generated.js', error.message);
+        assertMatches('kixx-dev generate', error.message);
+    });
+
     it('names the five files the generator writes', async () => {
         const rendered = await loaded.tooling.renderProjectFiles({
             fileSystem: loaded.createProjectFileSystem(projectDirectory),
@@ -247,6 +262,32 @@ describe('project tooling conformance with core', ({ before, after, it }) => {
         }
 
         await fsp.rm(target, { recursive: true, force: true });
+    }, TIMEOUT);
+
+    // After generate has written routes.generated.js, which the skeleton's
+    // virtual-hosts.js imports.
+    it('loads the project\'s virtual hosts, which the project\'s tooling describes', async () => {
+        const virtualHosts = await loaded.loadVirtualHosts();
+
+        assert(Array.isArray(virtualHosts), 'an Array');
+        assert(virtualHosts.length > 0, 'at least one virtual host');
+
+        const description = loaded.tooling.describeVirtualHosts(virtualHosts);
+
+        assertEqual(virtualHosts.length, description.length);
+        assert(description[0].routes.length > 0, 'the first host has routes');
+        assertEqual(JSON.stringify(description), JSON.stringify(JSON.parse(JSON.stringify(description))));
+    }, TIMEOUT);
+
+    it('loads the project\'s registry, its app, and core\'s build step', async () => {
+        const application = await loaded.loadApplication();
+
+        assertEqual('registry,app,buildNodeApplication', Object.keys(application).join(','));
+        assert(Object.isFrozen(application), 'frozen');
+        assert(isFunction(application.registry.LoggerWriter), 'the registry exports LoggerWriter');
+        assert(application.registry.plugins instanceof Map, 'the registry exports plugins');
+        assertEqual('[object Module]', Object.prototype.toString.call(application.app));
+        assert(isFunction(application.buildNodeApplication), 'buildNodeApplication()');
     }, TIMEOUT);
 
     it('replaces a generated file that was edited or deleted', async () => {

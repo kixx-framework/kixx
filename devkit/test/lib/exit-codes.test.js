@@ -29,7 +29,8 @@ describe('exit-codes', ({ describe }) => {
     describe('EXIT_CODES', ({ it }) => {
         it('holds the documented rows in order', () => {
             assertEqual(
-                '0 Success,1 UnexpectedError,2 UsageError,3 ProjectNotFound,3 UnsupportedProjectVersion,4 CommandNotAvailable',
+                '0 Success,1 UnexpectedError,2 UsageError,3 ProjectNotFound,3 UnsupportedProjectVersion,4 CommandNotAvailable,'
+                + '10 ContentCheckFailed',
                 EXIT_CODES.map(({ code, name }) => `${ code } ${ name }`).join(','),
             );
         });
@@ -73,7 +74,7 @@ describe('exit-codes', ({ describe }) => {
     describe('EXIT_CODE_BY_ERROR_CODE', ({ it }) => {
         it('maps every row an error can carry', () => {
             assertEqual(
-                'UnexpectedError=1,UsageError=2,ProjectNotFound=3,UnsupportedProjectVersion=3,CommandNotAvailable=4',
+                'UnexpectedError=1,UsageError=2,ProjectNotFound=3,UnsupportedProjectVersion=3,CommandNotAvailable=4,ContentCheckFailed=10',
                 Object.entries(EXIT_CODE_BY_ERROR_CODE).map(([ name, code ]) => `${ name }=${ code }`).join(','),
             );
         });
@@ -144,6 +145,96 @@ describe('exit-codes', ({ describe }) => {
             assertEqual('OperationalError', report.code);
             assertEqual(2, report.exitCode);
             assert(!Object.hasOwn(report, 'problems'), 'no problems key');
+        });
+
+        it('exits 10 for a ContentCheckFailed error and carries its problems', () => {
+            class ContentCheckFailedError extends UsageError {
+                static code = 'ContentCheckFailed';
+            }
+
+            const problem = { code: 'empty-template', message: 'The template is empty', filepath: 'templates/a.html' };
+            const error = new ContentCheckFailedError('Content check failed: 1 problem.');
+            error.problems = [ problem ];
+
+            const report = describeError(error);
+
+            assertEqual('ContentCheckFailed', report.code);
+            assertEqual(10, report.exitCode);
+            assertEqual('Content check failed: 1 problem.', report.message);
+            assertEqual(JSON.stringify([ problem ]), JSON.stringify(report.problems));
+            assert(report.problems[0] !== problem, 'a copy');
+            assert(!Object.hasOwn(report, 'pathname'), 'no pathname key');
+        });
+
+        it('gives a ContentCheckFailed error with no problems an empty list', () => {
+            const error = new Error('Content check failed.');
+            error.code = 'ContentCheckFailed';
+
+            assertEqual(0, describeError(error).problems.length);
+        });
+
+        it('adds no problems to another row of the table', () => {
+            const error = new Error('Not here.');
+            error.code = 'ProjectNotFound';
+            error.problems = [ { code: 'a' } ];
+
+            assert(!Object.hasOwn(describeError(error), 'problems'), 'no problems key');
+        });
+
+        it('exits 2 for a project ContentProblems error and carries its problems and pathname', () => {
+            // Shaped like core's OperationalError, which the devkit never imports.
+            const error = makeNamedError('OperationalError', 'The page /blog has content problems.');
+            error.code = 'ContentProblems';
+            error.pathname = '/blog';
+            error.problems = [
+                {
+                    code: 'template-syntax-error',
+                    message: 'Unclosed block',
+                    filepath: 'pages/blog/page.html',
+                    page: '/blog',
+                    line: 4,
+                },
+                null,
+            ];
+
+            const report = describeError(error);
+
+            assertEqual('ContentProblems', report.code);
+            assertEqual(2, report.exitCode);
+            assertEqual('The page /blog has content problems.', report.message);
+            assertEqual('/blog', report.pathname);
+            assertEqual(JSON.stringify([ error.problems[0] ]), JSON.stringify(report.problems));
+        });
+
+        it('gives a ContentProblems error with no pathname a null one', () => {
+            const error = makeNamedError('OperationalError', 'A base template has content problems.');
+            error.code = 'ContentProblems';
+
+            const report = describeError(error);
+
+            assertEqual(null, report.pathname);
+            assertEqual(0, report.problems.length);
+        });
+
+        it('maps an OperationalError with another code as before', () => {
+            const error = makeNamedError('OperationalError', 'Missing file.');
+            error.code = 'SomethingElse';
+            error.problems = [ { code: 'a' } ];
+            error.pathname = '/blog';
+
+            const report = describeError(error);
+
+            assertEqual('OperationalError', report.code);
+            assertEqual(2, report.exitCode);
+            assert(!Object.hasOwn(report, 'problems'), 'no problems key');
+            assert(!Object.hasOwn(report, 'pathname'), 'no pathname key');
+        });
+
+        it('does not take the ContentProblems code from an error of another name', () => {
+            const error = new Error('It broke.');
+            error.code = 'ContentProblems';
+
+            assertEqual(1, describeError(error).exitCode);
         });
 
         it('exits 1 for everything else', () => {

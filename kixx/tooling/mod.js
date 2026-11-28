@@ -4,7 +4,8 @@
  * command line tool can load a project's own copy of it and it can run in any
  * runtime.
  *
- * A tool on Node.js or Deno loads three modules from the project's `kixx/`:
+ * A tool on Node.js or Deno loads three modules from the project's `kixx/`
+ * to read manifests and compile content:
  *
  * - `tooling/mod.js`, this file;
  * - `adapters/node/tooling/lib/project-file-system.js`, which reads the
@@ -30,6 +31,10 @@
  * exports from `virtual-hosts.js` into a plain description of every route and
  * target, by the router's own rules, without building a router. A tool that
  * lists a project's routes imports that file and passes its default export.
+ *
+ * A tool that needs the booted application also imports the project's
+ * registry and `app/app.js`, and calls `buildNodeApplication()` from
+ * `adapters/node/server/lib/build-node-application.js`.
  *
  * A running app needs no manifest read. It passes the `contentRoots` and
  * `templateHelpers` exports of its generated registry to `compileContent()`.

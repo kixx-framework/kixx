@@ -74,21 +74,34 @@ A command that sets `static requiresProject = true` runs inside a Kixx project. 
 2. **Discovery** (`lib/project/find-project.js`). The project is the nearest directory, at or above the start directory, that holds `kixx/plugin.json`. So a command works from any subdirectory of a project. With none found, `ProjectNotFoundError` exits 3. The `.kixx/` settings directory does not mark a project: a fresh clone has none.
 3. **The version gate** (`lib/project/project-version.js`). The runner reads `version` from `kixx/plugin.json` as data, before any project code is loaded. A project is supported when its major version equals that of `OLDEST_SUPPORTED_PROJECT_VERSION` (`7.0.0`) and its version is at least that, with a prerelease tag ignored: `7.0.0-alpha.0` passes. Anything else, a manifest that is not JSON, or one with no valid `version`, is `UnsupportedProjectVersionError`, exit 3, with a message that names both versions and what to do. A supported project that is newer than this `kixx-dev` runs, after one line on stderr saying so.
 4. **Settings** (`lib/config-loader.js`). `~/.kixx/` merged under `<project>/.kixx/`. A project needs no `.kixx/` directory. When the project is the home directory, the one `.kixx/` is loaded once. Then `requiredConfig` and `requiredSecrets` are checked.
-5. **Tooling**, only for `static requiresTooling = true` (`lib/project/load-project-tooling.js`). The runner imports three modules from the project's own `kixx/` and passes them to the command as `tooling`:
+5. **Tooling**, only for `static requiresTooling = true` (`lib/project/load-project-tooling.js`). The runner imports three modules from the project's own `kixx/` and passes the command a frozen bag as `tooling`:
 
    ```js
-   const { tooling, createProjectFileSystem, createFileSystemContentSource } = this.#tooling;
+   const {
+       tooling,
+       createProjectFileSystem,
+       createFileSystemContentSource,
+       loadVirtualHosts,
+       loadApplication,
+   } = this.#tooling;
    ```
 
-   - `tooling` is the project's `kixx/tooling/mod.js`: the generator, the manifest readers, and the content compiler.
+   - `tooling` is the project's `kixx/tooling/mod.js`: the generator, the manifest readers, the content compiler, and `describeVirtualHosts()`.
    - `createProjectFileSystem(projectDirectory)` is from `kixx/adapters/node/tooling/lib/project-file-system.js`.
    - `createFileSystemContentSource(projectDirectory)` is from `kixx/adapters/node/content-compiler/lib/file-system-content-source.js`.
 
    A missing module, or a tooling module without an export the devkit calls (`REQUIRED_TOOLING_EXPORTS`), exits 3 and names it. When you call a tooling export for the first time, add its name to that list and to `test/conformance/project-tooling.test.js`.
 
+   The last two are async functions that load the project's app. Neither imports anything until a command calls it, so a command that only reads content never loads app code and can't fail on it:
+
+   - `loadVirtualHosts()` imports the project's `virtual-hosts.js`, which imports its routes modules, and resolves the default export: the Array of virtual host specifications. Nothing is booted. It is for `routes`.
+   - `loadApplication()` imports `node-registry.generated.js`, `app/app.js`, and core's `kixx/adapters/node/server/lib/build-node-application.js`, and resolves a frozen `{ registry, app, buildNodeApplication }`. `registry` and `app` are the module namespaces, as the project's `node-server.js` passes them. It is for `render`.
+
+   A missing `virtual-hosts.js` or `app/app.js` is a `UsageError` (exit 2) that names the file. A missing `node-registry.generated.js` is a `UsageError` that says to run `kixx-dev generate`. A missing `build-node-application.js`, or one without `buildNodeApplication()`, exits 3 like the other core modules. An error a project module throws while it loads is not wrapped: it exits 1 with its stack, which names the file and line.
+
 This is how one `kixx-dev` works across project versions: framework logic comes from the project, never from a copy in the devkit. Three rules follow.
 
-- **The loader is the only module with a dynamic `import()`**, and it imports only those three modules: never the project's `app/`, `plugins/`, or an entry point. `test/import-hygiene.test.js` enforces both, and that nothing else in the devkit imports from outside it.
+- **The loader is the only module with a dynamic `import()`**, and it imports only those seven modules: the three above for every `requiresTooling` command, and the four the two lazy functions name. Never an entry point, and never a plugin by name. `test/import-hygiene.test.js` pins the list, and checks that nothing else in the devkit imports from outside it.
 - **Never use `instanceof` on something project code made or threw.** Its classes come from the project's copy of Kixx, so they are never a devkit class. Match an error by `error.name`, and check a value by its shape.
 - **A command takes `tooling` as a constructor argument and never imports core.** Its unit test passes a fake.
 
@@ -188,7 +201,7 @@ constructor(args) {
 - `projectDirectory`: the project root, an absolute path. Only with `requiresProject`.
 - `config`: the deeply frozen merge of `~/.kixx/config.json` and `<project>/.kixx/config.json`, project layer last. Only with `requiresProject`.
 - `secrets`: the same merge for `secrets.json`. Only with `requiresProject`.
-- `tooling`: the frozen `{ tooling, createProjectFileSystem, createFileSystemContentSource }` loaded from the project. Only with `requiresTooling`.
+- `tooling`: the frozen `{ tooling, createProjectFileSystem, createFileSystemContentSource, loadVirtualHosts, loadApplication }` loaded from the project. Only with `requiresTooling`.
 - `cwd`: the working directory the runner was given. Resolve every relative path from the command line (`--dotenv`, `--target`) against it, never against `process.cwd()`.
 - `output`: the stream for the command's human-readable text.
 - `stdout` and `stderr`: streams for a child process's output, used by the commands that run the app.
@@ -243,11 +256,14 @@ Failure:
 |---|---|
 | `ok` | `true` or `false`. |
 | `command` | The registered command name, or `null` when none resolved: top-level help, a group's help, `--version`, or an unknown command. |
-| `data` | Present when `ok` is `true`. What the command returned, or `{}`. |
-| `error.code` | Present when `ok` is `false`. A stable name: an exit-code table name, the `code` of a `UsageError` subclass (such as `UnsupportedServerError`), or `ValidationError` or `OperationalError` from the project's own Kixx code. |
+| `data` | Always present when `ok` is `true`: what the command returned, or `{}`. Present when `ok` is `false` only when the command threw a `UsageError` whose `data` is a plain object: a failed content check carries the same report a passing one returns. No other error's `data` is copied. |
+| `error.code` | Present when `ok` is `false`. A stable name: an exit-code table name, the `code` of a `UsageError` subclass (such as `UnsupportedServerError`), or `ValidationError`, `OperationalError`, or `ContentProblems` from the project's own Kixx code. |
 | `error.exitCode` | The process exit code. |
 | `error.message` | The message a person would read. |
-| `error.problems` | Only for `ValidationError`: `[ { "message", "source" } ]`, one entry per problem. An error code may add fields of its own like this one. |
+| `error.problems` | For `ValidationError`: `[ { "message", "source" } ]`, one entry per problem. For `ContentCheckFailed` and `ContentProblems`: the content compiler's problems, each as the compiler made it, `{ "code", "message", "filepath" }` with an optional `page` and the fields of its code. The two shapes differ; read `error.code` first. |
+| `error.pathname` | Only for `ContentProblems`: the page that was asked for, or `null`. An error code may add fields of its own like these. |
+
+To return data beside a failure, throw a `UsageError` subclass with a `data` property holding a plain, JSON-serializable object. Never put a secret in it.
 
 Under `--json`, everything a command writes for a person goes to stderr. A usage error prints nothing to stderr, because its message is in the envelope. An unexpected error (exit 1) also prints its stack to stderr.
 
@@ -300,6 +316,7 @@ Each number means one thing for every command. The table lives in `lib/exit-code
 | 3 | `ProjectNotFound` | The command needs a Kixx project and was not run inside one. |
 | 3 | `UnsupportedProjectVersion` | This kixx-dev does not support the project's Kixx version. |
 | 4 | `CommandNotAvailable` | The command is not available in this version of kixx-dev. |
+| 10 | `ContentCheckFailed` | The content check found problems. |
 
 Codes 10 and up are for named refusals, which later commands add as rows of this table. Every code stays below 126, where shells' own codes start.
 
@@ -307,10 +324,11 @@ An unknown command, a group with no command name, a bad flag, a missing position
 
 The runner maps a thrown error to a row in this order (`describeError()` in `lib/exit-codes.js`):
 
-1. An error whose `code` is a name in the table gets that row. `CommandNotAvailableError`, `ProjectNotFoundError`, and `UnsupportedProjectVersionError` are `UsageError` subclasses that each declare a `static code` equal to their row's name.
+1. An error whose `code` is a name in the table gets that row. `CommandNotAvailableError`, `ProjectNotFoundError`, and `UnsupportedProjectVersionError` are `UsageError` subclasses that each declare a `static code` equal to their row's name. An error whose `code` is `ContentCheckFailed` also gets `error.problems`, copied from its `problems`. Text mode prints only its message: the command has printed its report.
 2. Any other `UsageError`, subclasses included, exits 2. `error.code` is the error's own `code`, which is its class name.
-3. An error named `ValidationError` or `OperationalError` exits 2 with its message alone. These come from the project's own Kixx code and describe a problem the developer can fix: `kixx-dev generate` with an invalid manifest ends here. They are matched by `name`, never with `instanceof`, because the class comes from the project's copy of Kixx. The message of a manifest `ValidationError` already lists every problem, so text mode prints nothing more; `--json` also carries them as `error.problems`.
-4. Everything else exits 1 as `UnexpectedError`.
+3. An error named `OperationalError` whose `code` is `ContentProblems` exits 2 as `ContentProblems`, with `error.problems` copied from its `problems` and `error.pathname` from its `pathname`. The project's Kixx throws it when a page or base template it was asked to render has content problems. Text mode prints the message, then the problems grouped by file (`lib/content/format-problems.js`).
+4. An error named `ValidationError` or `OperationalError` exits 2 with its message alone. These come from the project's own Kixx code and describe a problem the developer can fix: `kixx-dev generate` with an invalid manifest ends here. They are matched by `name`, never with `instanceof`, because the class comes from the project's copy of Kixx. The message of a manifest `ValidationError` already lists every problem, so text mode prints nothing more; `--json` also carries them as `error.problems`.
+5. Everything else exits 1 as `UnexpectedError`.
 
 To add a code: add a row to `EXIT_CODES` and to the table above, and give the error class a `static code` equal to the row's name.
 

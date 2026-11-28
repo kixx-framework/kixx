@@ -160,8 +160,19 @@ exit code, and `error.message` is the text a person would have read.
 
 `command` is the command's name, or `null` when no command was found (for
 example `kixx-dev --version --json`, or a name that does not exist). An error
-may carry more fields beside the three above. When a manifest is invalid,
-`error.problems` lists each problem as `{ "message", "source" }`.
+may carry more fields beside the three above:
+
+- When a manifest is invalid (`error.code` is `ValidationError`),
+  `error.problems` lists each problem as `{ "message", "source" }`.
+- When content has problems (`error.code` is `ContentCheckFailed` or
+  `ContentProblems`), `error.problems` lists each problem as
+  `{ "code", "message", "filepath" }`. A problem in a page's own files also has
+  `page`, and some codes add fields of their own.
+- When one page could not be rendered (`error.code` is `ContentProblems`),
+  `error.pathname` is that page.
+
+A failure may also carry `data` beside `error`, when the command has a result
+to return anyway. A failed content check does.
 
 New fields may be added to these objects. Fields are not removed or renamed.
 
@@ -249,11 +260,12 @@ Each number means the same thing for every command.
 | `3` | `ProjectNotFound` | The command needs a Kixx project and was not run inside one. |
 | `3` | `UnsupportedProjectVersion` | This kixx-dev does not support the project's Kixx version. |
 | `4` | `CommandNotAvailable` | The command is not available in this version of kixx-dev. |
+| `10` | `ContentCheckFailed` | The content check found problems. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an
 invalid manifest. Check `error.exitCode` to tell the kind of failure, and
 `error.code` to tell which one.
 
-Later versions add codes from `10` up, each for one named refusal. No code is
+Codes from `10` up each name one refusal, and later versions add more. No code is
 `126` or higher, because shells use those.

@@ -25,12 +25,19 @@ A subclass that needs its own exit code declares `static code` equal to a name i
 | `ProjectNotFoundError` | `lib/project/find-project.js` | `ProjectNotFound` | 3 |
 | `UnsupportedProjectVersionError` | `lib/project/project-version.js` | `UnsupportedProjectVersion` | 3 |
 | `CommandNotAvailableError` | `lib/placeholder-command.js` | `CommandNotAvailable` | 4 |
+| `ContentCheckFailedError` | beside the content check, with the `check` command | `ContentCheckFailed` | 10 |
 
 `UnsupportedProjectVersionError` covers every case where this `kixx-dev` can't work with the project's copy of Kixx: an unsupported version, a `kixx/plugin.json` that can't be read, and a tooling module or export that is missing.
 
 ### Errors from the project's own Kixx code
 
 An error named `ValidationError` or `OperationalError` also exits `2` with its message alone. These are thrown by the Kixx code a project vendors, which a `requiresTooling` command runs (see `docs/architecture.md`), and describe a problem the developer can fix: an invalid manifest under `kixx-dev generate`, for example. A manifest `ValidationError` lists every problem in its message, so the message alone is enough in text mode. The runner matches them by `name`: the class comes from the project's copy of Kixx, so `instanceof` against a devkit class is always false. A `ValidationError`'s `errors` array is reported under `--json` as `error.problems`.
+
+An `OperationalError` whose `code` is `ContentProblems` has its own row in the mapping. The project's Kixx throws it when a page or a base template it was asked to render has content problems. It exits `2` as `ContentProblems`. Under `--json`, `error.problems` holds the compiler's problems as it made them (`code`, `message`, `filepath`, and more), and `error.pathname` the page. In text mode the runner prints the message, then the problems grouped by file with `formatProblems()` from `lib/content/format-problems.js`. It is matched by `name` and `code`, never with `instanceof`. Don't catch it in a command.
+
+A `UsageError` may carry a plain object as `data`, which the runner adds to the failure envelope. Use it when a failure still has a result worth returning: a failed content check returns its whole report. The runner copies no other error's `data`.
+
+An error thrown while the loader imports a project's app code (`loadVirtualHosts()`, `loadApplication()`), or while that code runs, is not wrapped. It exits `1` with its stack, which names the project file and line. Only a file that is missing becomes a `UsageError`.
 
 ### Defects: everything else
 

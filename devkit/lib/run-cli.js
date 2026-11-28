@@ -17,6 +17,7 @@ import { findMissingKeys, loadConfiguration } from './config-loader.js';
 import { EXIT_CODES, EXIT_CODE_BY_ERROR_CODE, describeError } from './exit-codes.js';
 import { requireProject } from './project/find-project.js';
 import { checkProjectVersion, readProjectVersion } from './project/project-version.js';
+import { formatProblems } from './content/format-problems.js';
 import { describeCommand, renderCommandHelp, renderCommandList } from './render-help.js';
 import { wrapText } from './text-wrap.js';
 import { isNonEmptyString, isPlainObject, isUndefined } from './vendor/kixx-assert/mod.js';
@@ -24,6 +25,9 @@ import manifest from '../deno.json' with { type: 'json' };
 
 
 const PROGRAM_NAME = 'kixx-dev';
+
+// The `error.code` of a page or base template with content problems.
+const CONTENT_PROBLEMS = 'ContentProblems';
 
 // The flags that work with or without a command, anywhere on the command
 // line. No command may declare one (a registry test enforces it).
@@ -112,9 +116,23 @@ export default async function runCli(args) {
         const isDefect = report.exitCode === EXIT_CODE_BY_ERROR_CODE.UnexpectedError;
 
         if (flags.json) {
-            writeEnvelope(stdout, { ok: false, command: state.commandName, error: report });
+            const envelope = { ok: false, command: state.commandName, error: report };
+
+            // Only a UsageError carries data: it is a devkit class, so the
+            // data is what a command chose to return beside its failure.
+            if (error instanceof UsageError && isPlainObject(error.data)) {
+                envelope.data = error.data;
+            }
+
+            writeEnvelope(stdout, envelope);
         } else if (!isDefect) {
             stderr.write(`${ wrapText(report.message) }\n`);
+
+            // The problems of a page that could not be rendered. A failed
+            // content check has printed its own report already.
+            if (report.code === CONTENT_PROBLEMS && report.problems.length > 0) {
+                stderr.write(`\n${ formatProblems(report.problems).join('\n') }\n`);
+            }
 
             if (error instanceof UnknownCommandError) {
                 stderr.write(`\n${ error.helpText }`);
