@@ -221,6 +221,14 @@ $ kixx-dev publish --json
 {"ok":false,"command":"publish","error":{"code":"CommandNotAvailable","exitCode":4,"message":"The \"publish\" command is not available in this version of kixx-dev."}}
 ```
 
+A content check that found a problem (exit `10`). The failure carries
+`data` beside `error`: the same full report a passing check returns.
+
+```
+$ kixx-dev check --json 2>/dev/null
+{"ok":false,"command":"check","error":{"code":"ContentCheckFailed","exitCode":10,"message":"Content check failed: 1 problem. Fix it and run \"kixx-dev check\" again.","problems":[{"code":"template-syntax-error","filepath":"pages/about/page.html","message":"Failed to close block opened in pages/about/page.html on line 1","line":1,"page":"/about"}]},"data":{"problemCount":1,"problems":[{"code":"template-syntax-error","filepath":"pages/about/page.html","message":"Failed to close block opened in pages/about/page.html on line 1","line":1,"page":"/about"}],"pages":[{"pathname":"/","problems":[]},{"pathname":"/about","problems":[{"code":"template-syntax-error","filepath":"pages/about/page.html","message":"Failed to close block opened in pages/about/page.html on line 1","line":1,"page":"/about"}]}],"unmatchedFiles":["templates/README.md"]}}
+```
+
 The version:
 
 ```

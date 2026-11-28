@@ -28,7 +28,8 @@ The Deno permissions:
 
 - `-R` read and `-W` write: your project's files and the `.kixx` settings and
   instance directories. Reading also covers loading your project's own Kixx
-  tooling from its `kixx/` directory.
+  tooling from its `kixx/` directory and, for `kixx-dev routes` and
+  `kixx-dev render`, your app's modules.
 - `-N` net: the local devserver, and later your application's Admin and
   Publishing APIs and the Cloudflare API.
 - `-E` env: checking your shell for names that collide with an instance's
@@ -43,12 +44,14 @@ No FFI access is needed.
 `kixx-dev` runs your project's code in three ways, and no other:
 
 - **The Kixx tooling, in its own process:** `kixx-dev generate`,
-  `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, and
-  `kixx-dev local create` load the Kixx tooling from your project's `kixx/`
-  directory.
+  `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, `kixx-dev dev`,
+  `kixx-dev local create`, and `kixx-dev local start` load the Kixx tooling
+  from your project's `kixx/` directory.
 - **Your app's modules, in its own process:** two commands, and only these,
-  import your `app/` code and your plugins. That code runs under the
-  permissions `kixx-dev` itself was given, and no entry point is imported.
+  import your `app/` code and your plugins. No entry point is imported.
+  That code runs under the permissions `kixx-dev` itself was given. So on
+  Deno, app or plugin code that needs more than the permissions above fails
+  under these two commands, though it runs under `kixx-dev dev`.
   - `kixx-dev routes` imports your `virtual-hosts.js`, and with it your
     routes and handler modules. It starts nothing.
   - `kixx-dev render` imports your `node-registry.generated.js` and
@@ -57,7 +60,7 @@ No FFI access is needed.
     `initialize` hooks of your app and plugins run; `start` hooks never do.
     The app is stopped and closed before the command exits.
 - **As a child process:** `kixx-dev dev` and `kixx-dev local start` run your
-  app's `node-server.js`.
+  app's `node-server.js`. On Deno the child gets full access (`-A`).
 
 Everything else in a project is read as data.
 
@@ -100,7 +103,8 @@ Commands
 - `kixx-dev generate` — rewrite the generated registries, routes, and
   `example.env.secrets` after you change a manifest (`kixx/plugin.json`, a
   plugin's `plugin.json`, or `app/app.json`). Commit what it writes.
-- `kixx-dev dev` — run the app locally, restarting after code changes.
+- `kixx-dev dev` — run the app locally. It restarts after a change to code,
+  and shows a change to content without one.
 - `kixx-dev local create` — create a throwaway local instance.
 - `kixx-dev local start` — run an instance under the devserver.
 - `kixx-dev local list` — list instances.

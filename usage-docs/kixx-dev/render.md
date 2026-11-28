@@ -51,7 +51,12 @@ does not listen on a port.
 
 Your app's code runs with the permissions `kixx-dev` itself has. On Deno
 that is less than `kixx-dev dev` gives your app, which runs it as a child
-process with full access.
+process with full access. So code that needs more than `kixx-dev` was
+granted fails under `render`, though it runs under `dev`.
+
+On Node.js 24, Node itself prints an `ExperimentalWarning` about SQLite on
+stderr when your app's data stores load. It is not an error, and stdout is
+not affected.
 
 ## What it prints
 

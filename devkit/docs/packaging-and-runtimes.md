@@ -60,11 +60,11 @@ The CLI runs project code in three ways, and no other:
 
 - `kixx-dev dev` and `kixx-dev local start` run the app's `node-server.js` in a child process.
 - A command that declares `requiresTooling` (today `kixx-dev generate`, `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, `kixx-dev dev`, `kixx-dev local create`, and `kixx-dev local start`) imports the project's own Kixx tooling into the CLI's process: `kixx/tooling/mod.js` and two adapter modules under `kixx/adapters/node/`.
-- A command that calls the loader's `loadVirtualHosts()` or `loadApplication()` imports the project's app modules into the CLI's process, under the CLI's own permissions: `virtual-hosts.js` and the routes modules it imports, or `node-registry.generated.js`, `app/app.js`, and core's `build-node-application.js`. These are for `routes` and `render`. Nothing is imported until the command calls one, and no entry point is ever imported.
+- A command that calls the loader's `loadVirtualHosts()` or `loadApplication()` imports the project's app modules into the CLI's process, under the CLI's own permissions: `virtual-hosts.js` and the routes modules it imports, or `node-registry.generated.js`, `app/app.js`, and core's `build-node-application.js`. These are for `routes` and `render`. Nothing is imported until the command calls one, and no entry point is ever imported. On Deno that code gets the CLI's permissions, not the `-A` the `dev` child gets, so app or plugin code that needs more fails under `routes` or `render`. That is by design: don't widen the install permissions to make a project's code load.
 
 Everything else in a project is read as data: `kixx/plugin.json` for discovery and the version gate, the `.kixx/` settings, and files such as `cloudflare-config.jsonc`. Keep it that way.
 
-The dynamic import of a local file needs only `-R`, which the install already grants. `test/kixx-dev.test.js` proves it: under Deno it runs `generate` against a real project in a child process with exactly the installed permissions.
+The dynamic import of a local file needs only `-R`, which the install already grants. `test/kixx-dev.test.js` proves it: under Deno it runs `generate`, `check`, `routes`, and `render` against a real project, each in a child process with exactly the installed permissions. The `render` case also proves the booted app leaves no handle open: the child must exit by itself.
 
 `--allow-run` covers two things: the local `git` binary, which no code runs yet (git is a documented prerequisite of the CLI), and that app child process. `node:child_process` is imported only by `lib/devserver/app-process.js`, and `test/import-hygiene.test.js` pins the list. A new module that starts a process must be added there on purpose.
 

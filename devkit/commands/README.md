@@ -74,7 +74,7 @@ A command that sets `static requiresProject = true` runs inside a Kixx project. 
 2. **Discovery** (`lib/project/find-project.js`). The project is the nearest directory, at or above the start directory, that holds `kixx/plugin.json`. So a command works from any subdirectory of a project. With none found, `ProjectNotFoundError` exits 3. The `.kixx/` settings directory does not mark a project: a fresh clone has none.
 3. **The version gate** (`lib/project/project-version.js`). The runner reads `version` from `kixx/plugin.json` as data, before any project code is loaded. A project is supported when its major version equals that of `OLDEST_SUPPORTED_PROJECT_VERSION` (`7.0.0`) and its version is at least that, with a prerelease tag ignored: `7.0.0-alpha.0` passes. Anything else, a manifest that is not JSON, or one with no valid `version`, is `UnsupportedProjectVersionError`, exit 3, with a message that names both versions and what to do. A supported project that is newer than this `kixx-dev` runs, after one line on stderr saying so.
 4. **Settings** (`lib/config-loader.js`). `~/.kixx/` merged under `<project>/.kixx/`. A project needs no `.kixx/` directory. When the project is the home directory, the one `.kixx/` is loaded once. Then `requiredConfig` and `requiredSecrets` are checked.
-5. **Tooling**, only for `static requiresTooling = true` (`lib/project/load-project-tooling.js`). The runner imports three modules from the project's own `kixx/` and passes the command a frozen bag as `tooling`:
+5. **Tooling**, only for `static requiresTooling = true` (`lib/project/load-project-tooling.js`). The runner imports the project's tooling entry and two adapter modules from the project's own `kixx/`, and passes the command a frozen bag as `tooling`:
 
    ```js
    const {
@@ -101,7 +101,7 @@ A command that sets `static requiresProject = true` runs inside a Kixx project. 
 
 This is how one `kixx-dev` works across project versions: framework logic comes from the project, never from a copy in the devkit. Three rules follow.
 
-- **The loader is the only module with a dynamic `import()`**, and it imports only those seven modules: the three above for every `requiresTooling` command, and the four the two lazy functions name. Never an entry point, and never a plugin by name. `test/import-hygiene.test.js` pins the list, and checks that nothing else in the devkit imports from outside it.
+- **The loader is the only module with a dynamic `import()`**, and it imports only those seven modules: the tooling entry and the two adapter modules for every `requiresTooling` command, and the four the two lazy functions name. Never an entry point, and never a plugin by name. `test/import-hygiene.test.js` pins the list, and checks that nothing else in the devkit imports from outside it.
 - **Never use `instanceof` on something project code made or threw.** Its classes come from the project's copy of Kixx, so they are never a devkit class. Match an error by `error.name`, and check a value by its shape.
 - **A command takes `tooling` as a constructor argument and never imports core.** Its unit test passes a fake.
 
