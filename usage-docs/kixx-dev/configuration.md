@@ -45,14 +45,23 @@ it does anything else in the project.
 `kixx-dev` loads it from your project's `kixx/` directory:
 
 - `kixx-dev generate` runs your project's generator.
+- `kixx-dev check` runs your project's content compiler.
+- `kixx-dev routes` describes your route table with your project's router
+  rules.
+- `kixx-dev render` boots your app with your project's own boot code.
+- `kixx-dev dev` and `kixx-dev local start` ask your project's Kixx which
+  files are code, to decide when to restart your app.
 - `kixx-dev local create` reads `example.env.secrets` with your project's
   parser.
 
 That is why one `kixx-dev` works with every supported project version, and
 why what it writes is what your project's Kixx expects.
 
-`kixx-dev` never loads your `app/` code, your plugins, or your entry points
-into its own process. `kixx-dev dev` and `kixx-dev local start` run your
+Two commands load your app's code into `kixx-dev`'s own process:
+[`routes`](routes.md) imports your `virtual-hosts.js` and the routes modules
+it names, and [`render`](render.md) imports your registry, your `app/app.js`,
+and your plugins' lifecycle modules. No other command does, and no command
+imports an entry point. `kixx-dev dev` and `kixx-dev local start` run your
 app's `node-server.js` in a separate process; see [dev.md](dev.md#runtimes).
 
 If a file `kixx-dev` needs is missing from your project's `kixx/`, the

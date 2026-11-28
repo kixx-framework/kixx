@@ -19,7 +19,7 @@ export default class LocalStartCommand {
         server restarts after code changes.
     `;
 
-    static requiresProject = true;
+    static requiresTooling = true;
 
     static positionals = [ NAME_POSITIONAL ];
 
@@ -28,6 +28,7 @@ export default class LocalStartCommand {
     };
 
     #projectDirectory;
+    #tooling;
     #cwd;
     #output;
     #stdout;
@@ -42,6 +43,7 @@ export default class LocalStartCommand {
     constructor(args) {
         const {
             projectDirectory,
+            tooling,
             cwd = process.cwd(),
             output = process.stdout,
             stdout = process.stdout,
@@ -55,6 +57,7 @@ export default class LocalStartCommand {
         } = args ?? {};
 
         this.#projectDirectory = projectDirectory;
+        this.#tooling = tooling;
         this.#cwd = cwd;
         this.#output = output;
         this.#stdout = stdout;
@@ -95,6 +98,7 @@ export default class LocalStartCommand {
             dotenv: instance.paths.dotenv,
             label: 'kixx-dev local',
             missingServerHint: 'Pass a directory in the project the instance was created from.',
+            tooling: this.#tooling,
             output: this.#output,
             stdout: this.#stdout,
             stderr: this.#stderr,

@@ -7,6 +7,7 @@ import { assert, assertEqual, assertMatches } from '../../lib/vendor/kixx-assert
 import DevCommand from '../../commands/dev.js';
 import UsageError from '../../lib/usage-error.js';
 import captureOutput from '../helpers/capture-output.js';
+import { makeFakeDevTooling } from '../helpers/fake-path-classifier.js';
 
 
 function makeFakeDevServer(options) {
@@ -53,6 +54,7 @@ function makeCommand(projectDirectory, options) {
 
     const command = new DevCommand({
         projectDirectory,
+        tooling: makeFakeDevTooling(),
         cwd,
         output,
         signals,
@@ -124,6 +126,20 @@ describe('dev', ({ it }) => {
             assertEqual('development', subject.created[0].environment);
             assertEqual(undefined, subject.created[0].dotenv);
             assertEqual(directory, subject.created[0].projectDirectory);
+        });
+    });
+
+    it('loads the project\'s tooling and gives the devserver a restart rule built from it', async () => {
+        assertEqual(true, DevCommand.requiresTooling);
+
+        await withProject(async (directory) => {
+            const subject = makeCommand(directory);
+
+            await runAndInterrupt(subject, {});
+
+            assertEqual(true, subject.created[0].isRestartTrigger('app/app.js'));
+            assertEqual(false, subject.created[0].isRestartTrigger('pages/index/page.html'));
+            assertEqual(false, subject.created[0].isRestartTrigger('test/app.test.js'));
         });
     });
 

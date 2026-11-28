@@ -8,6 +8,10 @@ import { canConnect, getFreePort } from '../../../lib/devserver/app-process.js';
 import UsageError from '../../../lib/usage-error.js';
 
 
+// The rule is the caller's. This one restarts for everything outside pages/.
+const isRestartTrigger = (filename) => !String(filename).startsWith('pages/');
+
+
 function makeFakeAppProcess(result, output) {
     return {
         output: output || '',
@@ -56,6 +60,7 @@ async function startDevServer(appProcess, options) {
         port: 0,
         appProcess,
         log: (message) => logs.push(message),
+        isRestartTrigger,
         watch,
         ...options,
     });
@@ -252,6 +257,52 @@ describe('DevServer', ({ describe }) => {
             }
         });
 
+        it('asks the rule it was given about every changed path', async () => {
+            const appProcess = makeFakeAppProcess({ failure: { reason: 'x', output: '' } });
+            const asked = [];
+
+            const { devServer, logs, watch } = await startDevServer(appProcess, {
+                isRestartTrigger(filename) {
+                    asked.push(filename);
+                    return filename === null;
+                },
+            });
+
+            try {
+                watch.watcher.emitChange('app/foo.js');
+                watch.watcher.emitChange(null);
+
+                assertEqual(2, asked.length);
+                assertEqual('app/foo.js', asked[0]);
+                assertEqual(null, asked[1]);
+                assertEqual(1, appProcess.markChangedCount);
+                assert(logs.includes('change detected: (unknown file); restarting on next request'));
+            } finally {
+                await devServer.stop();
+            }
+        });
+
+        it('tells the hook each path that was a trigger, after marking the app changed', async () => {
+            const appProcess = makeFakeAppProcess({ failure: { reason: 'x', output: '' } });
+            const told = [];
+
+            const { devServer, watch } = await startDevServer(appProcess, {
+                onRestartTrigger(filename) {
+                    told.push(`${ filename } after ${ appProcess.markChangedCount }`);
+                },
+            });
+
+            try {
+                watch.watcher.emitChange('pages/x.js');
+                watch.watcher.emitChange('plugins/blog/plugin.json');
+                watch.watcher.emitChange('app/foo.js');
+
+                assertEqual('plugins/blog/plugin.json after 1,app/foo.js after 2', told.join(','));
+            } finally {
+                await devServer.stop();
+            }
+        });
+
         it('warns and keeps serving when the watcher fails', async () => {
             const appProcess = makeFakeAppProcess({ failure: { reason: 'still serving', output: '' } });
             const { devServer, logs, watch } = await startDevServer(appProcess);
@@ -285,7 +336,7 @@ describe('DevServer', ({ describe }) => {
             const appProcess = makeFakeAppProcess({ port: 1 });
             const watch = makeFakeWatch();
 
-            const devServer = new DevServer({ projectDirectory: '/project', port, appProcess, log: () => {}, watch });
+            const devServer = new DevServer({ projectDirectory: '/project', port, appProcess, log: () => {}, isRestartTrigger, watch });
 
             let error;
 

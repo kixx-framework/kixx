@@ -7,6 +7,7 @@ import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-ass
 import runDevServer from '../../../lib/devserver/run-dev-server.js';
 import UsageError from '../../../lib/usage-error.js';
 import captureOutput from '../../helpers/capture-output.js';
+import { makeFakeDevTooling } from '../../helpers/fake-path-classifier.js';
 
 
 describe('runDevServer()', ({ before, after, it }) => {
@@ -37,6 +38,14 @@ describe('runDevServer()', ({ before, after, it }) => {
         assertEqual('local', subject.created[0].environment);
         assertEqual('/instances/alpha/.env', subject.created[0].dotenv);
         assertEqual(directory, subject.created[0].projectDirectory);
+
+        // The rule is built from the project's manifests, read at its real path.
+        assertEqual(1, subject.tooling.calls.length);
+        assertEqual(directory, subject.tooling.calls[0].fileSystem.projectDirectory);
+        assertEqual(true, subject.created[0].isRestartTrigger('app/app.js'));
+        assertEqual(false, subject.created[0].isRestartTrigger('pages/index/page.html'));
+        assertEqual(false, subject.created[0].isRestartTrigger('plugins/blog/pages/x.html'));
+        assertEqual('function', typeof subject.created[0].onRestartTrigger);
         assertMatches('[kixx-dev local] listening on http://localhost:4321', subject.output.chunks.join(''));
 
         subject.signals.emit('SIGINT');
@@ -69,12 +78,44 @@ describe('runDevServer()', ({ before, after, it }) => {
             error.message,
         );
         assertEqual(0, subject.created.length);
+        assertEqual(0, subject.tooling.calls.length);
+    });
+
+    it('still starts, with one log line, when the manifests cannot be read', async () => {
+        const subject = makeSubject({
+            async readInstallation() {
+                throw new Error('kixx/plugin.json is not valid JSON');
+            },
+        });
+
+        const pending = runDevServer(subject.args({ projectDirectory: directory, port: 0, environment: 'development' }));
+
+        await waitForListener(subject.signals);
+
+        // Log lines are wrapped to the terminal's width.
+        const text = subject.output.chunks.join('').replace(/\s+/g, ' ');
+
+        assertEqual(2, text.split('could not read the project\'s manifests').length);
+        assertMatches('[kixx-dev local] warning: could not read the project\'s manifests (kixx/plugin.json is not valid JSON)', text);
+        assertEqual(false, subject.created[0].isRestartTrigger('pages/index/page.html'));
+        assertEqual(true, subject.created[0].isRestartTrigger('plugins/blog/pages/x.html'));
+        assertEqual(true, subject.created[0].isRestartTrigger('app/app.js'));
+
+        subject.signals.emit('SIGINT');
+        await pending;
+
+        assertEqual(1, subject.devServer.stopCount);
     });
 });
 
 
-function makeSubject() {
+function makeSubject(toolingOptions) {
     const output = captureOutput();
+    const tooling = makeFakeDevTooling(toolingOptions ?? {
+        async readInstallation() {
+            return { contentRoots: [ { plugin: 'blog', pagesDirectory: 'plugins/blog/pages' } ] };
+        },
+    });
     const signals = new EventEmitter();
     const created = [];
 
@@ -92,6 +133,7 @@ function makeSubject() {
         missingServerHint: 'Use the source app.',
         output,
         signals,
+        tooling,
         createDevServer: (options) => {
             created.push(options);
             return devServer;
@@ -99,7 +141,7 @@ function makeSubject() {
         ...overrides,
     });
 
-    return { output, signals, created, devServer, args };
+    return { output, signals, tooling, created, devServer, args };
 }
 
 async function waitForListener(signals) {

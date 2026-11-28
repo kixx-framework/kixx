@@ -12,11 +12,11 @@ export default class DevCommand {
 
     static description = `
         Run the project's node-server.js behind a local proxy. The app server
-        restarts on the next request after a server-side file changes, and an
-        error page shows when it fails to start.
+        restarts on the next request after its code changes, content shows
+        without a restart, and an error page shows when the app fails to start.
     `;
 
-    static requiresProject = true;
+    static requiresTooling = true;
 
     static options = {
         port: {
@@ -36,6 +36,7 @@ export default class DevCommand {
     };
 
     #projectDirectory;
+    #tooling;
     #output;
     #cwd;
     #stdout;
@@ -47,6 +48,7 @@ export default class DevCommand {
     constructor(args) {
         const {
             projectDirectory,
+            tooling,
             cwd = process.cwd(),
             output = process.stdout,
             stdout = process.stdout,
@@ -57,6 +59,7 @@ export default class DevCommand {
         } = args ?? {};
 
         this.#projectDirectory = projectDirectory;
+        this.#tooling = tooling;
         this.#cwd = cwd;
         this.#output = output;
         this.#stdout = stdout;
@@ -82,6 +85,7 @@ export default class DevCommand {
             dotenv,
             label: 'kixx-dev dev',
             missingServerHint: 'kixx-dev dev runs the project through this file.',
+            tooling: this.#tooling,
             output: this.#output,
             stdout: this.#stdout,
             stderr: this.#stderr,

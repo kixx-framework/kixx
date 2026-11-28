@@ -56,6 +56,9 @@ export const REQUIRED_TOOLING_EXPORTS = Object.freeze([
     'parseSecretsManifest',
     'compileProjectContent',
     'describeVirtualHosts',
+    'readInstallation',
+    'listPluginContentRoots',
+    'createPathClassifier',
 ]);
 
 

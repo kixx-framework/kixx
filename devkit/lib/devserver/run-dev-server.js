@@ -3,6 +3,7 @@ import process from 'node:process';
 import defaultFileSystem from '../file-system.js';
 import { AppProcess } from './app-process.js';
 import { DevServer } from './dev-server.js';
+import { createRestartRule } from './restart-rule.js';
 import { wrapText } from '../text-wrap.js';
 import UsageError from '../usage-error.js';
 
@@ -17,6 +18,7 @@ import UsageError from '../usage-error.js';
  * @param {string} [args.dotenv] - Absolute dotenv path passed to node-server.js
  * @param {string} args.label - Log prefix label, such as "kixx-dev dev"
  * @param {string} args.missingServerHint - Sentence following the missing node-server.js message
+ * @param {Object} args.tooling - What the project tooling loader resolved; the restart rule is built from it
  * @param {Object} [args.output] - Stream for devserver log lines
  * @param {Object} [args.stdout] - Stream for app server stdout
  * @param {Object} [args.stderr] - Stream for app server stderr
@@ -34,6 +36,7 @@ export default async function runDevServer(args) {
         dotenv,
         label,
         missingServerHint,
+        tooling,
         output = process.stdout,
         stdout = process.stdout,
         stderr = process.stderr,
@@ -56,12 +59,18 @@ export default async function runDevServer(args) {
         output.write(`${ wrapText(`[${ label }] ${ message }`) }\n`);
     };
 
+    // Code restarts the app; content, tests, and docs don't. The project's
+    // own Kixx says which is which.
+    const { isRestartTrigger, onRestartTrigger } = await createRestartRule({ projectDirectory, tooling, log });
+
     const devServer = createDevServer({
         projectDirectory,
         port,
         environment,
         dotenv,
         log,
+        isRestartTrigger,
+        onRestartTrigger,
         stdout,
         stderr,
     });
@@ -116,9 +125,9 @@ function waitForShutdown({ devServer, signals, log }) {
 }
 
 function createDefaultDevServer(options) {
-    const { projectDirectory, port, environment, dotenv, log, stdout, stderr } = options;
+    const { projectDirectory, port, environment, dotenv, log, isRestartTrigger, onRestartTrigger, stdout, stderr } = options;
 
     const appProcess = new AppProcess({ projectDirectory, environment, dotenv, stdout, stderr, log });
 
-    return new DevServer({ projectDirectory, port, appProcess, log });
+    return new DevServer({ projectDirectory, port, appProcess, log, isRestartTrigger, onRestartTrigger });
 }

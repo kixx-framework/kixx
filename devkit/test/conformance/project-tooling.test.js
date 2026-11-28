@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { EventEmitter } from 'node:events';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches, isFunction } from '../../lib/vendor/kixx-assert/mod.js';
 import commands, { groups } from '../../commands/index.js';
@@ -9,6 +10,8 @@ import loadProjectTooling, { REQUIRED_TOOLING_EXPORTS } from '../../lib/project/
 import { OLDEST_SUPPORTED_PROJECT_VERSION, checkProjectVersion } from '../../lib/project/project-version.js';
 import { loadCloudflareConfig } from '../../lib/cloudflare-config-loader.js';
 import { readSecretsManifest } from '../../lib/read-secrets-manifest.js';
+import { createRestartRule } from '../../lib/devserver/restart-rule.js';
+import runDevServer from '../../lib/devserver/run-dev-server.js';
 import captureOutput from '../helpers/capture-output.js';
 import { GENERATED_FILE_NAMES, buildProject, readGeneratedFiles, removeProject } from './built-project.js';
 import denoManifest from '../../deno.json' with { type: 'json' };
@@ -26,6 +29,9 @@ const TOOLING_EXPORTS_CALLED = [
     'parseSecretsManifest', // commands/local/create.js
     'compileProjectContent', // lib/content/check-content.js
     'describeVirtualHosts', // commands/routes.js
+    'readInstallation', // lib/devserver/restart-rule.js
+    'listPluginContentRoots', // lib/devserver/restart-rule.js
+    'createPathClassifier', // lib/devserver/restart-rule.js
 ];
 
 
@@ -304,5 +310,175 @@ describe('project tooling conformance with core', ({ before, after, it }) => {
         assertEqual(0, code);
         assertEqual(expected, await fsp.readFile(routesFile, 'utf8'));
         assertEqual(5, (await readGeneratedFiles(projectDirectory)).size);
+    }, TIMEOUT);
+});
+
+
+// The devserver's restart rule, with the project's real classifier and the
+// content roots of a real installation: core and one plugin with pages.
+describe('the restart rule with the project\'s classifier', ({ before, after, it }) => {
+    const RESTARTS = [
+        'app/app.js',
+        'app/app.json',
+        'virtual-hosts.js',
+        'node-config.jsonc',
+        'node-registry.generated.js',
+        'kixx/context/boot-application.js',
+        'plugins/blog/plugin.json',
+        'plugins/blog/lib/x.js',
+        'package.json',
+        'deno.json',
+        '.env',
+        '.env.development',
+        '.env.development.secrets',
+        'config/.env.local',
+        null,
+        undefined,
+        '',
+    ];
+
+    const DOES_NOT_RESTART = [
+        'pages/index/page.html',
+        'templates/base/default.html',
+        'static-assets/site.css',
+        'public/robots.txt',
+        'plugins/blog/pages/posts/page.html',
+        'test/app.test.js',
+        'docs/notes.md',
+        'README.md',
+        'LICENSE',
+        'AGENTS.md',
+        'kixx/agents/skills/x.md',
+        '.git/HEAD',
+        '.github/workflows/ci.yml',
+        '.kixx/instances/a/data.db',
+        'node_modules/x/index.js',
+        'app/node_modules/x.js',
+        'data/kv.sqlite',
+        'tmp/scratch.js',
+        'kixx.lock.json',
+        'example.env',
+        'example.env.secrets',
+        '.gitignore',
+        '.DS_Store',
+    ];
+
+    let projectDirectory;
+    let loaded;
+    let rule;
+    let logs;
+
+    before(async () => {
+        projectDirectory = await buildProject();
+
+        const pluginDirectory = path.join(projectDirectory, 'plugins', 'blog');
+
+        await fsp.mkdir(path.join(pluginDirectory, 'pages'), { recursive: true });
+        await fsp.writeFile(path.join(pluginDirectory, 'plugin.json'), JSON.stringify({
+            name: 'blog',
+            version: '1.0.0',
+            core: coreManifest.version.split('-')[0],
+            description: 'Test only. A plugin with pages.',
+            content: { pagesDirectory: './pages' },
+        }));
+
+        loaded = await loadProjectTooling(projectDirectory);
+        logs = [];
+        rule = await createRestartRule({ projectDirectory, tooling: loaded, log: (line) => logs.push(line) });
+    }, TIMEOUT);
+
+    after(async () => {
+        await removeProject(projectDirectory);
+    });
+
+    it('reads the installation without a problem', () => {
+        assertEqual('', logs.join('\n'));
+    });
+
+    it('restarts for code, dotenv files, and a missing path', () => {
+        for (const changed of RESTARTS) {
+            assertEqual(true, rule.isRestartTrigger(changed), String(changed));
+        }
+    });
+
+    it('does not restart for content, agent files, tests, docs, or ignored paths', () => {
+        for (const changed of DOES_NOT_RESTART) {
+            assertEqual(false, rule.isRestartTrigger(changed), changed);
+        }
+    });
+
+    it('judges a Windows-style path like its POSIX form', () => {
+        assertEqual(true, rule.isRestartTrigger('app\\app.js'));
+        assertEqual(false, rule.isRestartTrigger('pages\\index\\page.html'));
+    });
+
+    it('restarts for a path the real classifier refuses', () => {
+        let refusal = null;
+
+        try {
+            loaded.tooling.createPathClassifier([])('app//x.js');
+        } catch (cause) {
+            refusal = cause;
+        }
+
+        assertEqual('AssertionError', refusal?.name);
+        assertEqual(true, rule.isRestartTrigger('app//x.js'));
+    });
+
+    // Everything of the devserver but the server itself: the real loader's
+    // bag goes in, and the rule comes out to the devserver's factory.
+    it('gives the devserver the rule when run with the real tooling', async () => {
+        const signals = new EventEmitter();
+        const output = captureOutput();
+        const created = [];
+
+        const pending = runDevServer({
+            projectDirectory,
+            port: 0,
+            environment: 'development',
+            label: 'kixx-dev dev',
+            missingServerHint: '',
+            tooling: loaded,
+            output,
+            signals,
+            createDevServer(options) {
+                created.push(options);
+                return { port: 4321, async start() {}, async stop() {} };
+            },
+        });
+
+        for (let i = 0; i < 2000 && signals.listenerCount('SIGINT') === 0; i += 1) {
+            // eslint-disable-next-line no-await-in-loop
+            await new Promise((resolve) => {
+                setTimeout(resolve, 1);
+            });
+        }
+
+        signals.emit('SIGINT');
+        await pending;
+
+        assertEqual(true, created[0].isRestartTrigger('app/app.js'));
+        assertEqual(false, created[0].isRestartTrigger('plugins/blog/pages/posts/page.html'));
+        assertEqual(false, created[0].isRestartTrigger('test/app.test.js'));
+        assert(!output.chunks.join('').includes('warning'), 'no warning');
+    }, TIMEOUT);
+
+    it('treats a plugin\'s content as code once its manifest stops declaring it, and keeps the rule when the manifest breaks', async () => {
+        const manifestFile = path.join(projectDirectory, 'plugins', 'blog', 'plugin.json');
+        const manifest = JSON.parse(await fsp.readFile(manifestFile, 'utf8'));
+
+        await fsp.writeFile(manifestFile, '{ not json');
+        await rule.onRestartTrigger('plugins/blog/plugin.json');
+
+        assertEqual(1, logs.length);
+        assertMatches('keeping the previous restart rule', logs[0]);
+        assertEqual(false, rule.isRestartTrigger('plugins/blog/pages/posts/page.html'));
+
+        delete manifest.content;
+        await fsp.writeFile(manifestFile, JSON.stringify(manifest));
+        await rule.onRestartTrigger('plugins/blog/plugin.json');
+
+        assertEqual(1, logs.length);
+        assertEqual(true, rule.isRestartTrigger('plugins/blog/pages/posts/page.html'));
     }, TIMEOUT);
 });
