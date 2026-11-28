@@ -15,8 +15,9 @@ unquoted keys or single-quoted strings.
 
 `kixx/config/read-config.js` turns a source config and a selected
 environment name into the frozen runtime config the application uses. The
-two server modules call it. On Node.js
-(`kixx/adapters/node/server/lib/node-server.js`):
+two server modules call it. On Node.js, in the build step of
+`startNodeServer()`
+(`kixx/adapters/node/server/lib/build-node-application.js`):
 
 ```js
 import { readConfig } from '../../../../config/read-config.js';

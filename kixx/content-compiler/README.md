@@ -220,7 +220,7 @@ A render from supplied content never reads or writes the rendered-page cache, wh
 
 Both functions are platform-neutral, like the rest of the compiler.
 
-**The development server.** On Node.js and Deno, `startNodeServer()` calls `installWorkingTreeContent()` (`kixx/adapters/node/content-compiler/lib/install-working-tree-content.js`) after boot. When `CONTENT_STORE.workingTree` is on, which is the default in development, it registers a supplier built by `createWorkingTreeContent()` in `working-tree-content.js` beside it:
+**The development server.** On Node.js and Deno, `startNodeServer()`'s build step, `buildNodeApplication()`, calls `installWorkingTreeContent()` (`kixx/adapters/node/content-compiler/lib/install-working-tree-content.js`) after boot. When `CONTENT_STORE.workingTree` is on, which is the default in development, it registers a supplier built by `createWorkingTreeContent()` in `working-tree-content.js` beside it:
 
 - **Every request checks every content file's modified time and size**, and reads none. The directories checked are those `listContentDirectories()` returns.
 - **The tree is compiled again only when that check differs** from the last compile's. Requests that see the same state share one compile.
