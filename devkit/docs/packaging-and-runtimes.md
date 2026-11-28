@@ -59,7 +59,7 @@ The JSR install grants `-RWNE --allow-sys=homedir --allow-run`. The README expla
 The CLI runs project code in three ways, and no other:
 
 - `kixx-dev dev` and `kixx-dev local start` run the app's `node-server.js` in a child process.
-- A command that declares `requiresTooling` (today `kixx-dev generate`, `kixx-dev check`, and `kixx-dev local create`) imports the project's own Kixx tooling into the CLI's process: `kixx/tooling/mod.js` and two adapter modules under `kixx/adapters/node/`.
+- A command that declares `requiresTooling` (today `kixx-dev generate`, `kixx-dev check`, `kixx-dev routes`, and `kixx-dev local create`) imports the project's own Kixx tooling into the CLI's process: `kixx/tooling/mod.js` and two adapter modules under `kixx/adapters/node/`.
 - A command that calls the loader's `loadVirtualHosts()` or `loadApplication()` imports the project's app modules into the CLI's process, under the CLI's own permissions: `virtual-hosts.js` and the routes modules it imports, or `node-registry.generated.js`, `app/app.js`, and core's `build-node-application.js`. These are for `routes` and `render`. Nothing is imported until the command calls one, and no entry point is ever imported.
 
 Everything else in a project is read as data: `kixx/plugin.json` for discovery and the version gate, the `.kixx/` settings, and files such as `cloudflare-config.jsonc`. Keep it that way.

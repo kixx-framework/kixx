@@ -44,3 +44,5 @@ Every command has `--help` and `--json`. See the
   their own port, secrets, and data.
 - [`kixx-dev check`](kixx-dev/check.md) — check your content and list every
   problem and every page.
+- [`kixx-dev routes`](kixx-dev/routes.md) — list your project's routes
+  without starting your app.

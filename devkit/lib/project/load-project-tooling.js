@@ -55,6 +55,7 @@ export const REQUIRED_TOOLING_EXPORTS = Object.freeze([
     'writeProjectFiles',
     'parseSecretsManifest',
     'compileProjectContent',
+    'describeVirtualHosts',
 ]);
 
 

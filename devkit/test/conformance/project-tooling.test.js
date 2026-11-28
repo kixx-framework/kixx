@@ -25,6 +25,7 @@ const TOOLING_EXPORTS_CALLED = [
     'writeProjectFiles', // commands/generate.js
     'parseSecretsManifest', // commands/local/create.js
     'compileProjectContent', // lib/content/check-content.js
+    'describeVirtualHosts', // commands/routes.js
 ];
 
 

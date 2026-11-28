@@ -41,7 +41,7 @@ export default Object.freeze({
 });
 ```
 
-**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Seven work in this version (`generate`, `dev`, `check`, and `local create`, `start`, `list`, and `destroy`). The other 25 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
+**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Eight work in this version (`generate`, `dev`, `check`, `routes`, and `local create`, `start`, `list`, and `destroy`). The other 24 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
 
 A one-word command lives at `commands/<name>.js`. A two-word command lives at `commands/<group>/<name>.js`.
 
@@ -180,7 +180,7 @@ Each check runs before construction. A missing value is a usage error naming the
 
 **`requiresProject`**: `true` for a command that runs inside a project. The runner finds the project, checks its version, loads the settings, accepts the trailing `[directory]`, and passes `projectDirectory`, `config`, and `secrets`. See "Finding the Project".
 
-**`requiresTooling`**: `true` for a command that calls the project's own Kixx code (`generate` runs the generator; `check` runs the content compiler; `local create` parses `example.env.secrets`). It implies `requiresProject`, and the runner also passes `tooling`.
+**`requiresTooling`**: `true` for a command that calls the project's own Kixx code (`generate` runs the generator; `check` runs the content compiler; `routes` describes the route table; `local create` parses `example.env.secrets`). It implies `requiresProject`, and the runner also passes `tooling`.
 
 A command with neither runs anywhere. It is given its streams and `cwd`, and nothing else.
 
@@ -228,6 +228,7 @@ What the working commands return:
 | `local list` | `{ instances: [ { name, port, seeded, running } ] }`; `port` and `running` are `null` for an instance directory with no readable metadata |
 | `local destroy` | `{ name }` |
 | `check` | `{ problemCount, problems, pages, unmatchedFiles }`: the content check's report. A failing check throws `ContentCheckFailedError`, which carries the same report as the failure envelope's `data` |
+| `routes` | `{ virtualHosts }`: exactly what the project's `describeVirtualHosts()` returned, so the schema is core's |
 
 **Signal failure only by throwing.** A command never picks an exit code and never returns one. Throw `UsageError` (from `lib/usage-error.js`) for anything the user can fix by changing arguments, settings, or the outside world. Any other error is treated as a defect. See `docs/error-handling.md`.
 

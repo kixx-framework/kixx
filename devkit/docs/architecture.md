@@ -64,6 +64,7 @@ So one `kixx-dev` works with every project version the gate allows, and what it 
 | `lib/bundler/` | no command in this version | Crawls an app's static ES module graph and strips comments for upload, using `parse-javascript.js` |
 | `lib/cloudflare/` | no command in this version | Cloudflare API client, config validation, bindings, secrets parity, resource checks, Durable Object exports, and the Worker version and deploy pipelines |
 | `lib/content/` | `check`, the runner | The content check over the project's compiler (`check-content.js`), and the text formatter for the compiler's problems (`format-problems.js`) |
+| `lib/inspect/` | `routes` | The text formatter for a route table (`format-routes.js`) |
 | `lib/devserver/` | `dev`, `local` | Proxy server, app child process, and restart decisions on file change |
 | `lib/local/` | `local` | Local instance files: names, paths, generated dotenv pair, `instance.json`, credentials, listing, removal, and seeding an instance over HTTP |
 | `lib/project/` | the runner | Project discovery, the version gate, and the tooling loader (above) |

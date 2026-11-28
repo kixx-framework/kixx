@@ -4,7 +4,7 @@ Kixx Devkit
 The `kixx-dev` command: local development, build, and deployment tools for Kixx
 applications. In this version it regenerates a project's generated files, runs
 the app locally with restarts after code changes, manages throwaway local
-instances, and checks a project's content.
+instances, checks a project's content, and lists its routes.
 
 Install
 -------
@@ -40,11 +40,17 @@ The Deno permissions:
 
 No FFI access is needed.
 
-`kixx-dev` runs your project's code in two ways, and no other:
+`kixx-dev` runs your project's code in three ways, and no other:
 
-- **In its own process:** `kixx-dev generate`, `kixx-dev check`, and
-  `kixx-dev local create` load the Kixx tooling from your project's `kixx/` directory. Your `app/`
-  code, your plugins, and your entry points are never loaded this way.
+- **The Kixx tooling, in its own process:** `kixx-dev generate`,
+  `kixx-dev check`, `kixx-dev routes`, and `kixx-dev local create` load the
+  Kixx tooling from your project's `kixx/` directory.
+- **Your route table, in its own process:** `kixx-dev routes` also imports
+  your `virtual-hosts.js`, and with it the routes and handler modules of your
+  app and your plugins. It starts nothing. That code runs under the
+  permissions `kixx-dev` itself was given. No other command in this version
+  loads your `app/` code or your plugins this way, and none loads an entry
+  point.
 - **As a child process:** `kixx-dev dev` and `kixx-dev local start` run your
   app's `node-server.js`.
 
@@ -96,6 +102,7 @@ Commands
 - `kixx-dev local destroy` — delete a stopped instance.
 - `kixx-dev check` — check the project's content, and list every problem and
   every page. It exits `10` when there is a problem.
+- `kixx-dev routes` — list the project's routes, without starting the app.
 
 `kixx-dev --help` also lists the commands that are not available in this
 version, under their own heading. Each has `--help`, and running one exits
@@ -104,7 +111,7 @@ version, under their own heading. Each has `--help`, and running one exits
 - `new`, `add`, `remove`, `upgrade`
 - `agents sync`
 - `local seed`, `local publish`
-- `routes`, `render`
+- `render`
 - `publish`, `deploy`
 - `release list`, `release assign`
 - `media upload`
@@ -127,6 +134,7 @@ Documentation:
 - [dev.md][dev-doc]: the local devserver.
 - [local.md][local-doc]: throwaway local instances.
 - [check.md][check-doc]: the content check.
+- [routes.md][routes-doc]: the route table.
 
 <!-- Absolute links so they resolve on npmjs.com and jsr.io. -->
 [commands-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/commands.md
@@ -134,6 +142,7 @@ Documentation:
 [dev-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/dev.md
 [local-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/local.md
 [check-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/check.md
+[routes-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/routes.md
 
 Development
 -----------

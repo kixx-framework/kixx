@@ -5,6 +5,7 @@ import LocalCreateCommand from './local/create.js';
 import LocalDestroyCommand from './local/destroy.js';
 import LocalListCommand from './local/list.js';
 import LocalStartCommand from './local/start.js';
+import RoutesCommand from './routes.js';
 import createPlaceholderCommand from '../lib/placeholder-command.js';
 
 
@@ -49,7 +50,7 @@ export default Object.freeze({
     'local publish': createPlaceholderCommand('Publish content to a local instance'),
 
     'check': CheckCommand,
-    'routes': createPlaceholderCommand('List routes'),
+    'routes': RoutesCommand,
     'render': createPlaceholderCommand('Render a page'),
 
     'publish': createPlaceholderCommand('Content-only publish, or pre-stage a build'),
