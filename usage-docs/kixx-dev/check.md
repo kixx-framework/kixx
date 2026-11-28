@@ -25,7 +25,8 @@ needs no config and no secrets. See [what the checks catch and what they
 don't](../kixx-app/content.md#what-the-checks-catch), and
 [every problem code](../../kixx/content-compiler/README.md#problem-codes).
 
-`check` reads your files and writes nothing.
+`check` reads your files and writes nothing. To see what one page renders
+to, use [`kixx-dev render`](render.md).
 
 ## What it prints
 

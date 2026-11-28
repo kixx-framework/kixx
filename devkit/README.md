@@ -4,7 +4,7 @@ Kixx Devkit
 The `kixx-dev` command: local development, build, and deployment tools for Kixx
 applications. In this version it regenerates a project's generated files, runs
 the app locally with restarts after code changes, manages throwaway local
-instances, checks a project's content, and lists its routes.
+instances, checks a project's content, lists its routes, and renders one of its pages.
 
 Install
 -------
@@ -43,14 +43,19 @@ No FFI access is needed.
 `kixx-dev` runs your project's code in three ways, and no other:
 
 - **The Kixx tooling, in its own process:** `kixx-dev generate`,
-  `kixx-dev check`, `kixx-dev routes`, and `kixx-dev local create` load the
-  Kixx tooling from your project's `kixx/` directory.
-- **Your route table, in its own process:** `kixx-dev routes` also imports
-  your `virtual-hosts.js`, and with it the routes and handler modules of your
-  app and your plugins. It starts nothing. That code runs under the
-  permissions `kixx-dev` itself was given. No other command in this version
-  loads your `app/` code or your plugins this way, and none loads an entry
-  point.
+  `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, and
+  `kixx-dev local create` load the Kixx tooling from your project's `kixx/`
+  directory.
+- **Your app's modules, in its own process:** two commands, and only these,
+  import your `app/` code and your plugins. That code runs under the
+  permissions `kixx-dev` itself was given, and no entry point is imported.
+  - `kixx-dev routes` imports your `virtual-hosts.js`, and with it your
+    routes and handler modules. It starts nothing.
+  - `kixx-dev render` imports your `node-registry.generated.js` and
+    `app/app.js`, and boots your app with the boot code in your project's
+    `kixx/` directory, without listening on a port. The `register` and
+    `initialize` hooks of your app and plugins run; `start` hooks never do.
+    The app is stopped and closed before the command exits.
 - **As a child process:** `kixx-dev dev` and `kixx-dev local start` run your
   app's `node-server.js`.
 
@@ -103,6 +108,8 @@ Commands
 - `kixx-dev check` — check the project's content, and list every problem and
   every page. It exits `10` when there is a problem.
 - `kixx-dev routes` — list the project's routes, without starting the app.
+- `kixx-dev render <path>` — print the HTML the working tree renders for one
+  page.
 
 `kixx-dev --help` also lists the commands that are not available in this
 version, under their own heading. Each has `--help`, and running one exits
@@ -111,7 +118,6 @@ version, under their own heading. Each has `--help`, and running one exits
 - `new`, `add`, `remove`, `upgrade`
 - `agents sync`
 - `local seed`, `local publish`
-- `render`
 - `publish`, `deploy`
 - `release list`, `release assign`
 - `media upload`
@@ -135,6 +141,7 @@ Documentation:
 - [local.md][local-doc]: throwaway local instances.
 - [check.md][check-doc]: the content check.
 - [routes.md][routes-doc]: the route table.
+- [render.md][render-doc]: rendering one page.
 
 <!-- Absolute links so they resolve on npmjs.com and jsr.io. -->
 [commands-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/commands.md
@@ -143,6 +150,7 @@ Documentation:
 [local-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/local.md
 [check-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/check.md
 [routes-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/routes.md
+[render-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/render.md
 
 Development
 -----------

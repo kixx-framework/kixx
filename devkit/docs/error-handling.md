@@ -27,6 +27,8 @@ A subclass that needs its own exit code declares `static code` equal to a name i
 | `CommandNotAvailableError` | `lib/placeholder-command.js` | `CommandNotAvailable` | 4 |
 | `ContentCheckFailedError` | `lib/content/check-content.js` | `ContentCheckFailed` | 10 |
 
+`PageNotFoundError` (`lib/inspect/render-page.js`) is a plain subclass: it exits `2`, and its `code` is its class name. `render` throws it when the project's renderer throws an error named `NotFoundError`.
+
 `UnsupportedProjectVersionError` covers every case where this `kixx-dev` can't work with the project's copy of Kixx: an unsupported version, a `kixx/plugin.json` that can't be read, and a tooling module or export that is missing.
 
 ### Errors from the project's own Kixx code
@@ -38,6 +40,8 @@ An `OperationalError` whose `code` is `ContentProblems` has its own row in the m
 A `UsageError` may carry a plain object as `data`, which the runner adds to the failure envelope. Use it when a failure still has a result worth returning: a failed content check returns its whole report. The runner copies no other error's `data`.
 
 An error thrown while the loader imports a project's app code (`loadVirtualHosts()`, `loadApplication()`), or while that code runs, is not wrapped. It exits `1` with its stack, which names the project file and line. Only a file that is missing becomes a `UsageError`.
+
+`lib/inspect/render-page.js` translates three errors of the project's renderer, each matched by `name` (and, for the two assertions, by the start of its message), and rethrows everything else: `NotFoundError` becomes `PageNotFoundError`, and the two `AssertionError`s for a base template that doesn't exist or isn't a valid id become a `UsageError` that names `--base-template`. It boots the app with a `LoggerWriter` that keeps log lines in memory, and writes them to stderr only before an error that exits `1`.
 
 ### Defects: everything else
 

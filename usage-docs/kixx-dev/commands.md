@@ -24,6 +24,7 @@ and both words of a two-word name go together, before the command's options:
 | `local destroy` | Deletes a stopped local instance. |
 | `check` | Checks your content and lists every problem and every page. See [check.md](check.md). |
 | `routes` | Lists your project's routes without starting your app. See [routes.md](routes.md). |
+| `render` | Prints the HTML your working tree renders for one page. See [render.md](render.md). |
 
 ## Commands that are not available in this version
 
@@ -40,7 +41,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `agents sync` | Regenerate harness files |
 | `local seed` | Create the root admin of a local instance |
 | `local publish` | Publish content to a local instance |
-| `render` | Render a page |
 | `publish` | Content-only publish, or pre-stage a build |
 | `deploy` | Cloudflare: bundle, pre-stage, deploy |
 | `release list` | Show the release history |
@@ -95,8 +95,8 @@ wrote /home/you/my-site/example.env.secrets
 
 ## Where a command runs
 
-`generate`, `dev`, `check`, `routes`, and the `local` commands need a Kixx
-project. Run them
+`generate`, `dev`, `check`, `routes`, `render`, and the `local` commands need
+a Kixx project. Run them
 anywhere inside your project, or pass a directory in the project as the last
 argument:
 

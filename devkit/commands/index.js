@@ -5,6 +5,7 @@ import LocalCreateCommand from './local/create.js';
 import LocalDestroyCommand from './local/destroy.js';
 import LocalListCommand from './local/list.js';
 import LocalStartCommand from './local/start.js';
+import RenderCommand from './render.js';
 import RoutesCommand from './routes.js';
 import createPlaceholderCommand from '../lib/placeholder-command.js';
 
@@ -51,7 +52,7 @@ export default Object.freeze({
 
     'check': CheckCommand,
     'routes': RoutesCommand,
-    'render': createPlaceholderCommand('Render a page'),
+    'render': RenderCommand,
 
     'publish': createPlaceholderCommand('Content-only publish, or pre-stage a build'),
     'deploy': createPlaceholderCommand('Cloudflare: bundle, pre-stage, deploy'),

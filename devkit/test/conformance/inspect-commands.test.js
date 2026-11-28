@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import process from 'node:process';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../lib/vendor/kixx-assert/mod.js';
 import commands, { groups } from '../../commands/index.js';
@@ -221,6 +222,144 @@ describe('the inspection commands against a built project', ({ before, after, it
             assertEqual(envelope.error.message, text.stderr.replace(/\s+/g, ' ').trim());
         } finally {
             await removeProject(brokenProject);
+        }
+    }, TIMEOUT);
+
+    it('render prints the skeleton\'s home page inside its base template, and leaves nothing behind', async () => {
+        const listeners = () => `${ process.listenerCount('SIGINT') },${ process.listenerCount('SIGTERM') }`;
+        const listenersBefore = listeners();
+
+        const text = await runKixxDev([ 'render', '/', projectDirectory ]);
+        const json = await runKixxDev([ 'render', '/', projectDirectory, '--json' ]);
+        const envelope = JSON.parse(json.stdout);
+
+        assertEqual(0, json.code, json.stdout);
+        assertMatches(/^[^\n]+\n$/, json.stdout);
+        assertEqual(true, envelope.ok);
+        assertEqual('render', envelope.command);
+        assertEqual('pathname,baseTemplate,html', Object.keys(envelope.data).join(','));
+        assertEqual('/', envelope.data.pathname);
+        assertEqual('default.html', envelope.data.baseTemplate);
+
+        // The base template's document around the page's own markup.
+        assertMatches(/^<!doctype html>/, envelope.data.html);
+        assertMatches('<title>Welcome to Kixx</title>', envelope.data.html);
+        assertMatches('<h1>Welcome to Kixx</h1>', envelope.data.html);
+        assertMatches(/<\/html>\s*$/, envelope.data.html);
+
+        // Text mode writes the HTML and nothing else: the app's log lines
+        // were captured, not printed.
+        assertEqual(0, text.code, text.stderr);
+        assertEqual(envelope.data.html, text.stdout);
+        assertEqual('', text.stderr);
+
+        // Under --json the HTML is the human text, so it is all of stderr.
+        assertEqual(envelope.data.html, json.stderr);
+
+        // Nothing was started: no signal handler, and no data store opened.
+        assertEqual(listenersBefore, listeners());
+        assert(!(await fsp.readdir(projectDirectory)).includes('data'), 'created data/');
+    }, TIMEOUT);
+
+    it('render takes a query string and another page', async () => {
+        const { code, stdout } = await runKixxDev([ 'render', '/about?preview=1', projectDirectory, '--json' ]);
+        const envelope = JSON.parse(stdout);
+
+        assertEqual(0, code, stdout);
+        assertEqual('/about', envelope.data.pathname);
+        assertMatches(/^<!doctype html>/, envelope.data.html);
+    }, TIMEOUT);
+
+    it('render exits 2 with the problems of a page whose template does not compile', async () => {
+        const templateFile = path.join(projectDirectory, 'pages', 'about', 'page.html');
+        const original = await fsp.readFile(templateFile, 'utf8');
+
+        // Content is read from disk on every boot, so the edit is seen.
+        await fsp.writeFile(templateFile, '<h1>{{#if open}}Never closed</h1>\n');
+
+        try {
+            const text = await runKixxDev([ 'render', '/about', projectDirectory ]);
+            const json = await runKixxDev([ 'render', '/about', projectDirectory, '--json' ]);
+            const envelope = JSON.parse(json.stdout);
+
+            assertEqual(2, text.code);
+            assertEqual('', text.stdout);
+            assertMatches('\npages/about/page.html\n  template-syntax-error: ', text.stderr);
+            assert(!/\n\s+at /.test(text.stderr), 'printed a stack');
+
+            assertEqual(2, json.code);
+            assertMatches(/^[^\n]+\n$/, json.stdout);
+            assertEqual(false, envelope.ok);
+            assertEqual('ContentProblems', envelope.error.code);
+            assertEqual(2, envelope.error.exitCode);
+            assertEqual('/about', envelope.error.pathname);
+            assertEqual(1, envelope.error.problems.length);
+            assertEqual('pages/about/page.html', envelope.error.problems[0].filepath);
+            assertEqual('template-syntax-error', envelope.error.problems[0].code);
+
+            // A page with no problem of its own still renders.
+            const home = await runKixxDev([ 'render', '/', projectDirectory, '--json' ]);
+
+            assertEqual(0, home.code);
+        } finally {
+            await fsp.writeFile(templateFile, original);
+        }
+    }, TIMEOUT);
+
+    it('render exits 2 for a page that does not exist, and for a base template that does not', async () => {
+        const page = await runKixxDev([ 'render', '/no-such-page', projectDirectory, '--json' ]);
+        const baseTemplate = await runKixxDev([ 'render', '/', projectDirectory, '--base-template', 'nope.html', '--json' ]);
+        const invalid = await runKixxDev([ 'render', '/', projectDirectory, '--base-template', 'Default.html', '--json' ]);
+
+        assertEqual(2, page.code);
+        assertEqual('PageNotFoundError', JSON.parse(page.stdout).error.code);
+        assertMatches('"/no-such-page"', JSON.parse(page.stdout).error.message);
+
+        // Core's two assertions, as core words them today.
+        assertEqual(2, baseTemplate.code, baseTemplate.stderr);
+        assertEqual('UsageError', JSON.parse(baseTemplate.stdout).error.code);
+        assertMatches('"nope.html" does not exist', JSON.parse(baseTemplate.stdout).error.message);
+
+        assertEqual(2, invalid.code, invalid.stderr);
+        assertMatches('--base-template value "Default.html"', JSON.parse(invalid.stdout).error.message);
+    }, TIMEOUT);
+
+    it('render exits 2 outside development: for the missing secret, then for the working tree', async () => {
+        // The skeleton has a production config section, and core requires
+        // DEPLOY_KEY_HASH outside development. That check comes first.
+        const withoutSecret = await runKixxDev([ 'render', '/', projectDirectory, '--environment', 'production', '--json' ]);
+        const missingSecret = JSON.parse(withoutSecret.stdout);
+
+        assertEqual(2, withoutSecret.code);
+        assertEqual('OperationalError', missingSecret.error.code);
+        assertMatches('DEPLOY_KEY_HASH', missingSecret.error.message);
+
+        // With the secret in a dotenv file the app boots, and serves no
+        // working tree.
+        const dotenvFile = path.join(projectDirectory, 'render-test.env');
+        const secretsFile = `${ dotenvFile }.secrets`;
+        const secret = '0'.repeat(64);
+
+        await fsp.writeFile(dotenvFile, '');
+        await fsp.writeFile(secretsFile, `DEPLOY_KEY_HASH=${ secret }\n`);
+
+        try {
+            const result = await runKixxDev([
+                'render', '/', projectDirectory, '-e', 'production', '--dotenv', dotenvFile, '--json',
+            ]);
+
+            const envelope = JSON.parse(result.stdout);
+
+            assertEqual(2, result.code, result.stdout);
+            assertEqual('UsageError', envelope.error.code);
+            assertMatches('working tree', envelope.error.message);
+            assertMatches('"production" environment', envelope.error.message);
+            assert(!result.stdout.includes(secret), 'the secret is in the envelope');
+            assert(!result.stderr.includes(secret), 'the secret was printed');
+            assert(!(await fsp.readdir(projectDirectory)).includes('data'), 'created data/');
+        } finally {
+            await fsp.rm(dotenvFile);
+            await fsp.rm(secretsFile);
         }
     }, TIMEOUT);
 });

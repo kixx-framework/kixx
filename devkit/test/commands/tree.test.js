@@ -24,7 +24,7 @@ const TREE = [
     [ 'dev', true ],
     [ 'local create', true ], [ 'local start', true ], [ 'local list', true ], [ 'local destroy', true ],
     [ 'local seed', false ], [ 'local publish', false ],
-    [ 'check', true ], [ 'routes', true ], [ 'render', false ],
+    [ 'check', true ], [ 'routes', true ], [ 'render', true ],
     [ 'publish', false ],
     [ 'deploy', false ],
     [ 'release list', false ], [ 'release assign', false ],
@@ -93,9 +93,9 @@ async function readCommandSources() {
 
 describe('the command tree', ({ it }) => {
 
-    it('is the CLI-5 table and generate: 8 working commands and 24 placeholders', () => {
-        assertEqual(8, WORKING.length);
-        assertEqual(24, PLACEHOLDERS.length);
+    it('is the CLI-5 table and generate: 9 working commands and 23 placeholders', () => {
+        assertEqual(9, WORKING.length);
+        assertEqual(23, PLACEHOLDERS.length);
 
         assertEqual(
             TREE.map(([ name ]) => name).toSorted().join('\n'),
@@ -246,6 +246,7 @@ describe('the command tree', ({ it }) => {
                 [ 'local', 'destroy', 'alpha' ],
                 [ 'check' ],
                 [ 'routes' ],
+                [ 'render', '/' ],
             ];
 
             for (const argv of commandLines) {
