@@ -45,6 +45,7 @@ does not listen on a port.
   `kixx-dev generate` in a project that has never been generated),
   `node-config.jsonc`, and every secret your app requires in the
   environment.
+- Nothing listens, so `PORT` is not read.
 - It works only where the working tree is served, which is the development
   environment. See [working-tree content in
   development](../kixx-app/configuration.md#working-tree-content-in-development).
@@ -97,7 +98,7 @@ Each of these exits `2`, with a message and no stack.
 | The page, or its base template, has content problems. The problems are listed, grouped by file. | `ContentProblems` |
 | There is no page at `path`. `kixx-dev check` lists the pages. | `PageNotFoundError` |
 | `path` does not start with `/`, or the base template does not exist or is not a template name. | `UsageError` |
-| The environment does not serve the working tree. | `UsageError` |
+| The environment does not serve the working tree, or its config sets `CONTENT_STORE.workingTree` to `false`. | `UsageError` |
 | A required secret is missing, a dotenv or config file can't be read, or the config has no section for the environment. | `OperationalError` |
 | `node-registry.generated.js` or `app/app.js` is missing. | `UsageError` |
 

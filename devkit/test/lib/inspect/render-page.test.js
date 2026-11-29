@@ -57,7 +57,7 @@ describe('renderPage()', ({ it }) => {
         assertEqual(PROJECT_DIRECTORY, options.baseDirectory);
         assertEqual(application.app, options.app);
         assertEqual(PROCESS_ENV, options.processEnv);
-        assertEqual('--environment,development', options.argv.join(','));
+        assertEqual('--environment,development,--port,0', options.argv.join(','));
 
         // The registry is a copy with the writer replaced by a subclass of
         // the project's own; the project's registry is left as it was.
@@ -67,13 +67,13 @@ describe('renderPage()', ({ it }) => {
         assertEqual(application.registry.plugins, options.registry.plugins);
     });
 
-    it('always passes --environment, and --dotenv when one is given', async () => {
+    it('always passes --environment and --port 0, and --dotenv when one is given', async () => {
         const application = createFakeApplication();
         const dotenv = path.resolve('/work/envs/.env.staging');
 
         await render(application, { environment: 'staging', dotenv });
 
-        assertEqual(`--environment,staging,--dotenv,${ dotenv }`, application.calls.buildNodeApplication[0].argv.join(','));
+        assertEqual(`--environment,staging,--port,0,--dotenv,${ dotenv }`, application.calls.buildNodeApplication[0].argv.join(','));
     });
 
     it('renders once with a URL, empty props, the base template, and no JSON response', async () => {
@@ -135,7 +135,7 @@ describe('renderPage()', ({ it }) => {
     });
 
     it('stops and closes after a NotFoundError, and throws PageNotFoundError', async () => {
-        const notFound = makeProjectError('NotFoundError', 'No page found for URL "http://localhost/nope"');
+        const notFound = makeProjectError('NotFoundError', 'No page found for URL "http://localhost/nope?x=1"');
 
         const application = createFakeApplication({
             render() {
@@ -153,6 +153,21 @@ describe('renderPage()', ({ it }) => {
         assertEqual(2, describeError(error).exitCode);
         assertEqual('build,renderPage,stop,close', application.events.join(','));
         assertEqual('', stderr);
+    });
+
+    it('lets a NotFoundError that is not the page lookup through unchanged', async () => {
+        const notFound = makeProjectError('NotFoundError', 'No document "posts/42"');
+
+        const application = createFakeApplication({
+            render() {
+                throw notFound;
+            },
+        });
+
+        const { error } = await render(application, { path: '/blog/42' });
+
+        assertEqual(notFound, error);
+        assertEqual('build,renderPage,stop,close', application.events.join(','));
     });
 
     it('stops and closes after an unexpected error, and writes the captured log lines to stderr', async () => {
@@ -217,6 +232,19 @@ describe('renderPage()', ({ it }) => {
         assertMatches('"production" environment', error.message);
         assertEqual('build,stop,close', application.events.join(','));
         assertEqual(0, application.calls.renderPage.length);
+    });
+
+    it('says the config turned the working tree off when it did', async () => {
+        const application = createFakeApplication({
+            servesWorkingTree: false,
+            config: { env: { CONTENT_STORE: { workingTree: false } } },
+        });
+
+        const { error } = await render(application);
+
+        assert(error instanceof UsageError);
+        assertMatches('the "development" environment sets CONTENT_STORE.workingTree to false', error.message);
+        assert(!error.message.includes('--environment'), 'no advice to drop --environment');
     });
 
     it('refuses a path that does not start with one slash before anything is loaded', async () => {

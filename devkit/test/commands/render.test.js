@@ -119,7 +119,7 @@ describe('render command', ({ it }) => {
         const [ options ] = application.calls.buildNodeApplication;
 
         // NODE_ENV in the shell never picks the environment.
-        assertEqual('--environment,development', options.argv.join(','));
+        assertEqual('--environment,development,--port,0', options.argv.join(','));
         assertEqual(env, options.processEnv);
         assertEqual(PROJECT_DIRECTORY, options.baseDirectory);
         assertEqual('default.html', application.calls.renderPage[0].options.baseTemplateId);
@@ -137,7 +137,7 @@ describe('render command', ({ it }) => {
         const [ options ] = application.calls.buildNodeApplication;
 
         assertEqual(
-            `--environment,staging,--dotenv,${ path.resolve(CWD, '../.env.staging') }`,
+            `--environment,staging,--port,0,--dotenv,${ path.resolve(CWD, '../.env.staging') }`,
             options.argv.join(','),
         );
         assertEqual('wide.html', application.calls.renderPage[0].options.baseTemplateId);
@@ -146,7 +146,7 @@ describe('render command', ({ it }) => {
     it('writes nothing when the render fails', async () => {
         const application = createFakeApplication({
             render() {
-                throw makeProjectError('NotFoundError', 'No page found');
+                throw makeProjectError('NotFoundError', 'No page found for URL "http://localhost/nope"');
             },
         });
 
@@ -200,7 +200,7 @@ describe('render command', ({ it }) => {
 
         const cases = [
             { spec: { render: throwing(contentProblems) }, code: 'ContentProblems', exitCode: 2 },
-            { spec: { render: throwing(makeProjectError('NotFoundError', 'No page')) }, code: 'PageNotFoundError', exitCode: 2 },
+            { spec: { render: throwing(makeProjectError('NotFoundError', 'No page found for URL "http://localhost/"')) }, code: 'PageNotFoundError', exitCode: 2 },
             { spec: { servesWorkingTree: false }, code: 'UsageError', exitCode: 2 },
             { spec: { buildError: makeProjectError('OperationalError', 'Missing required environment secrets: X.') }, code: 'OperationalError', exitCode: 2 },
             { spec: { render: throwing(new TypeError('a defect')) }, code: 'UnexpectedError', exitCode: 1 },

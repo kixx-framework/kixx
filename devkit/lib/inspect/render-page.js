@@ -75,7 +75,9 @@ export async function renderPage(args) {
 
     const logLines = [];
 
-    const argv = [ '--environment', environment ];
+    // Nothing listens, so the port is fixed: a PORT in the shell or the
+    // dotenv file that the server would refuse can't fail the render.
+    const argv = [ '--environment', environment, '--port', '0' ];
 
     if (isNonEmptyString(dotenv)) {
         argv.push('--dotenv', dotenv);
@@ -126,15 +128,11 @@ export async function renderPage(args) {
 }
 
 async function renderWorkingTreePage(application, options) {
-    const { appContext, env, servesWorkingTree } = application;
+    const { appContext, env, config, servesWorkingTree } = application;
     const { url, baseTemplate, environment } = options;
 
     if (servesWorkingTree !== true) {
-        throw new UsageError(
-            `"kixx-dev render" shows the project's working tree, which the "${ environment }" environment `
-            + 'does not serve. Only the development environment serves it, unless its config sets '
-            + 'CONTENT_STORE.workingTree to false. Run it without --environment.',
-        );
+        throw makeNoWorkingTreeError(environment, config);
     }
 
     const context = appContext.createRequestContext(env);
@@ -156,7 +154,9 @@ async function renderWorkingTreePage(application, options) {
 function describeRenderFailure(error, options) {
     const { url, baseTemplate } = options;
 
-    if (error?.name === 'NotFoundError') {
+    // Only the renderer's own lookup. A NotFoundError from a data source or
+    // a helper is about something else, so it goes through unchanged.
+    if (error?.name === 'NotFoundError' && error.message === `No page found for URL "${ url.href }"`) {
         return new PageNotFoundError(
             `The project has no page at "${ url.pathname }". Run "kixx-dev check" to list the pages.`,
             { cause: error },
@@ -178,6 +178,20 @@ function describeRenderFailure(error, options) {
     }
 
     return error;
+}
+
+function makeNoWorkingTreeError(environment, config) {
+    if (config?.env?.CONTENT_STORE?.workingTree === false) {
+        return new UsageError(
+            `"kixx-dev render" shows the project's working tree, and the config of the "${ environment }" `
+            + 'environment sets CONTENT_STORE.workingTree to false. Remove that setting to render.',
+        );
+    }
+
+    return new UsageError(
+        `"kixx-dev render" shows the project's working tree, which the "${ environment }" environment `
+        + 'does not serve. Only the development environment serves it. Run it without --environment.',
+    );
 }
 
 function parsePagePath(path) {

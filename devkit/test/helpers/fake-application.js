@@ -7,6 +7,7 @@
  * @param {Object} [spec]
  * @param {function(Object, Object): *} [spec.render] - Called with the request context and the render options; resolves the hypertext or throws
  * @param {boolean} [spec.servesWorkingTree=true]
+ * @param {Object} [spec.config={}] - The booted application's config
  * @param {Error} [spec.buildError] - Thrown by the build step, after it logs
  * @param {Error} [spec.stopError] - Thrown by stop()
  * @param {Error} [spec.closeError] - Thrown by appContext.close()
@@ -17,6 +18,7 @@ export default function createFakeApplication(spec) {
     const {
         render = () => '<p>rendered</p>',
         servesWorkingTree = true,
+        config = {},
         buildError,
         stopError,
         closeError,
@@ -99,7 +101,7 @@ export default function createFakeApplication(spec) {
                 }
             },
             env,
-            config: {},
+            config,
             environment: 'development',
             port: 2026,
             servesWorkingTree,
