@@ -56,6 +56,10 @@ export async function createRestartRule(args) {
         classify = tooling.tooling.createPathClassifier([]);
     }
 
+    // `isReloading` is set and cleared in step with the read loop. A loader
+    // that throws synchronously ends the loop before `reloading` is
+    // assigned, so the promise alone can't say whether a read is running.
+    let isReloading = false;
     let reloading = null;
     let isStale = false;
 
@@ -74,7 +78,7 @@ export async function createRestartRule(args) {
             }
         } while (isStale);
 
-        reloading = null;
+        isReloading = false;
     }
 
     function onRestartTrigger(relativePath) {
@@ -84,11 +88,13 @@ export async function createRestartRule(args) {
 
         // One save arrives as several events. A change during a read means
         // that read may be out of date, so it runs once more.
-        if (reloading) {
+        if (isReloading) {
             isStale = true;
-        } else {
-            reloading = reloadUntilCurrent();
+            return reloading;
         }
+
+        isReloading = true;
+        reloading = reloadUntilCurrent();
 
         return reloading;
     }

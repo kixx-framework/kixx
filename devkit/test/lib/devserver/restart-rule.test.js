@@ -157,4 +157,35 @@ describe('createRestartRule()', ({ it }) => {
 
         assertEqual(1, logs.length);
     });
+
+    it('keeps reading after a loader that threw synchronously', async () => {
+        const logs = [];
+        let loads = 0;
+
+        const tooling = makeFakeDevTooling({});
+
+        function loadClassifier() {
+            loads += 1;
+
+            if (loads === 2) {
+                throw new Error('thrown synchronously');
+            }
+
+            return Promise.resolve(() => 'code');
+        }
+
+        const rule = await createRestartRule({
+            projectDirectory: '/project',
+            tooling,
+            log: (line) => logs.push(line),
+            loadClassifier,
+        });
+
+        await rule.onRestartTrigger('plugins/blog/plugin.json');
+        assertEqual(2, loads);
+        assertMatches('thrown synchronously', logs[0]);
+
+        await rule.onRestartTrigger('plugins/blog/plugin.json');
+        assertEqual(3, loads);
+    });
 });
