@@ -107,8 +107,11 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 - `kixx-dev generate` - Rewrite your project's generated files after you change a manifest.
 - `kixx-dev dev` - Run your app locally. It restarts when you change the code.
 - `kixx-dev local` - Run throwaway local instances with writable data.
+- `kixx-dev check` - Check your content and list every problem and every page.
+- `kixx-dev routes` - List your routes without starting your app.
+- `kixx-dev render` - Print the HTML your working tree renders for one page.
 
-The rest of the command tree (`new`, `check`, `publish`, `deploy`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
+The rest of the command tree (`new`, `add`, `publish`, `deploy`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
 
 `devkit/templates/project/` is the project skeleton: every hand-written file of a new project with no plugins. It ships inside the devkit, and holds no core and no generated file.
 

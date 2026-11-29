@@ -67,6 +67,7 @@ import {
  * @param {Map<string, PluginModule>} options.plugins - Lifecycle modules, in the order they run.
  * @param {PluginModule} options.app - The application's own lifecycle hooks.
  * @param {SecretsManifest} [options.secrets] - Declared secret names. When given, every name required in config.environment must be set in options.env.
+ * @param {function(ApplicationContext): void} [options.onBootError] - Called with the ApplicationContext when a register() or initialize() hook, or the template helper check, throws, before the error is rethrown. A caller that must release what the hooks opened closes it there, or after the throw.
  * @param {string[]} [options.templateHelpers] - Declared template helper names. When given, HyperviewService must be a registered service: after the app's initialize(), it logs a warning for each difference between these names and the helpers registered. A difference never fails boot.
  * @returns {BootedApplication}
  * @throws {OperationalError} When options.secrets is given and a required secret is missing from options.env
@@ -80,6 +81,7 @@ export function bootApplication(options) {
         app,
         secrets,
         templateHelpers,
+        onBootError,
     } = options ?? {};
 
     // Check before anything is built, so a deployment that lacks a secret
@@ -112,32 +114,15 @@ export function bootApplication(options) {
         logger,
     });
 
-    // Register all plugins before calling initialize() on each, so registry
-    // order between plugins is irrelevant.
-    for (const plugin of plugins.values()) {
-        if (isFunction(plugin?.register)) {
-            plugin.register(appContext);
+    try {
+        registerAndInitialize({ appContext, plugins, app, templateHelpers });
+    } catch (error) {
+        // A hook may have opened a store before another threw. Boot is
+        // synchronous, so the caller closes it.
+        if (isFunction(onBootError)) {
+            onBootError(appContext);
         }
-    }
-
-    for (const plugin of plugins.values()) {
-        if (isFunction(plugin?.initialize)) {
-            plugin.initialize(appContext);
-        }
-    }
-
-    if (isFunction(app.register)) {
-        app.register(appContext);
-    }
-
-    if (isFunction(app.initialize)) {
-        app.initialize(appContext);
-    }
-
-    // Checked after every initialize(), which is where plugins and the app
-    // register their helpers.
-    if (!isUndefined(templateHelpers)) {
-        appContext.getService('HyperviewService').reportTemplateHelperDifferences(templateHelpers);
+        throw error;
     }
 
     // Finalize the logger to prevent creating infinite child loggers.
@@ -194,4 +179,34 @@ export function bootApplication(options) {
         start,
         stop,
     };
+}
+
+function registerAndInitialize({ appContext, plugins, app, templateHelpers }) {
+    // Register all plugins before calling initialize() on each, so registry
+    // order between plugins is irrelevant.
+    for (const plugin of plugins.values()) {
+        if (isFunction(plugin?.register)) {
+            plugin.register(appContext);
+        }
+    }
+
+    for (const plugin of plugins.values()) {
+        if (isFunction(plugin?.initialize)) {
+            plugin.initialize(appContext);
+        }
+    }
+
+    if (isFunction(app.register)) {
+        app.register(appContext);
+    }
+
+    if (isFunction(app.initialize)) {
+        app.initialize(appContext);
+    }
+
+    // Checked after every initialize(), which is where plugins and the app
+    // register their helpers.
+    if (!isUndefined(templateHelpers)) {
+        appContext.getService('HyperviewService').reportTemplateHelperDifferences(templateHelpers);
+    }
 }

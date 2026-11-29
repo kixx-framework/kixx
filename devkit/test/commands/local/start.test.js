@@ -36,12 +36,15 @@ describe('local start', ({ before, after, it }) => {
         await fsp.rm(root, { recursive: true, force: true });
     });
 
+    const tooling = { name: 'the project tooling' };
+
     const makeCommand = (overrides) => {
         const output = captureOutput();
         const runs = [];
 
         const command = new LocalStartCommand({
             projectDirectory: source,
+            tooling,
             output,
             env: {},
             canConnect: async () => false,
@@ -56,6 +59,8 @@ describe('local start', ({ before, after, it }) => {
     };
 
     it('runs the devserver on the instance port with its dotenv', async () => {
+        assertEqual(true, LocalStartCommand.requiresTooling);
+
         const { command, output, runs } = makeCommand();
 
         const data = await command.run({ target }, { name: 'alpha' });
@@ -69,6 +74,9 @@ describe('local start', ({ before, after, it }) => {
         assert(path.isAbsolute(runs[0].dotenv), 'absolute dotenv');
         assertEqual('kixx-dev local', runs[0].label);
         assertMatches('the project the instance was created from', runs[0].missingServerHint);
+
+        // The devserver builds dev's restart rule from it.
+        assertEqual(tooling, runs[0].tooling);
 
         // An unseeded instance starts without a hint: the command that seeds
         // one is not available in this version.

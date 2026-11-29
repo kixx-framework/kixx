@@ -1,7 +1,5 @@
 import defaultProcess from 'node:process';
-import path from 'node:path';
 import http from 'node:http';
-import util from 'node:util';
 import { Readable } from 'node:stream';
 import {
     assert,
@@ -11,22 +9,11 @@ import {
     isNonEmptyString,
     isObjectNotNull,
 } from '../../../../assertions/mod.js';
-import { OperationalError } from '../../../../errors/mod.js';
 import HttpRouter from '../../../../http-router/http-router.js';
 import ServerResponse from '../../../../http-router/server-response.js';
-import { readConfig } from '../../../../config/read-config.js';
-import { bootApplication } from '../../../../context/boot-application.js';
 import TraceLogger from '../../../../logger/trace-logger.js';
-import { installWorkingTreeContent } from '../../content-compiler/lib/install-working-tree-content.js';
-import {
-    resolveDotenvFilepath,
-    readEnvironment,
-    readSourceConfigFile,
-    createResolveFilepath,
-} from './node-environment.js';
+import { buildNodeApplication } from './build-node-application.js';
 
-
-const DEFAULT_PORT = '2026';
 
 // Milliseconds to wait for in-flight requests and plugins' stop() hooks to
 // finish before forcing exit. A stop() hook must finish inside this.
@@ -63,9 +50,10 @@ const SHUTDOWN_TIMEOUT_MS = 10000;
  * the selected environment's section, every declared secret is checked, and
  * each lifecycle module is registered and initialized. In development the
  * project's working tree is then compiled and installed as the content every
- * request renders (see installWorkingTreeContent()). Then the server
- * listens, the start() hooks run, and the SIGTERM and SIGINT handlers are
- * registered.
+ * request renders (see installWorkingTreeContent()). All of that is the
+ * build step, buildNodeApplication(), which a tool can call on its own to
+ * boot the application without serving it. Then the server listens, the
+ * start() hooks run, and the SIGTERM and SIGINT handlers are registered.
  *
  * A failure before the server listens rejects, with nothing listening and no
  * signal handler registered. A start() hook that fails is logged and shuts the
@@ -104,86 +92,14 @@ export async function startNodeServer(options) {
 
     const { ServerRequest } = registry;
 
-    // Parse CLI options.
-    const { values: cliOptions } = util.parseArgs({
-        args: process.argv.slice(2),
-        options: {
-            environment: { type: 'string', short: 'e' },
-            port: { type: 'string', short: 'p' },
-            dotenv: { type: 'string' },
-        },
-        strict: false,
-        allowPositionals: true,
-    });
-
-    // The environment selects a section of the config file's `environments` map;
-    // default to development when --environment or NODE_ENV is not provided.
-    let environment = isNonEmptyString(cliOptions.environment)
-        ? cliOptions.environment
-        : process.env.NODE_ENV;
-
-    if (!environment) {
-        environment = 'development';
-    }
-
-    const dotenvFile = resolveDotenvFilepath({
+    const { appContext, logger, start, stop, env, port } = await buildNodeApplication({
+        registry,
+        app,
         baseDirectory,
-        environment,
-        dotenv: cliOptions.dotenv,
-    });
-
-    const env = readEnvironment({
-        dotenvFile,
+        argv: process.argv.slice(2),
         processEnv: process.env,
         readFile,
     });
-
-    const resolveFilepath = createResolveFilepath({
-        baseDirectory,
-        dataDirectory: env.DATA_DIRECTORY,
-    });
-
-    const sourceConfig = readSourceConfigFile(path.join(baseDirectory, 'node-config.jsonc'), readFile);
-
-    const config = readConfig(sourceConfig, environment, {
-        resolveFilepath,
-        defaults: registry.configDefaults,
-    });
-
-    // The server port defaults to 2026, can be set with PORT, and is overridable by --port.
-    let portValue = DEFAULT_PORT;
-    if (isNonEmptyString(env.PORT)) {
-        portValue = env.PORT;
-    }
-    if (isNonEmptyString(cliOptions.port)) {
-        portValue = cliOptions.port;
-    }
-    const port = parsePort(portValue);
-
-    if (port === null) {
-        throw new OperationalError(
-            'The server port must be a valid integer from 0 to 65535',
-        );
-    }
-
-    const { appContext, logger, start, stop } = bootApplication({
-        env,
-        config,
-        LoggerWriter: registry.LoggerWriter,
-        plugins: registry.plugins,
-        app,
-        secrets: registry.secrets,
-        templateHelpers: registry.templateHelpers,
-    });
-
-    // The project root is baseDirectory, never config.resolveFilepath(),
-    // which DATA_DIRECTORY redirects.
-    try {
-        await installWorkingTreeContent({ appContext, registry, baseDirectory });
-    } catch (cause) {
-        await appContext.close();
-        throw cause;
-    }
 
     // Whether to trust the X-Forwarded-For header when resolving a request's client
     // IP. Enable only when running behind a trusted reverse proxy that sets it;
@@ -496,17 +412,4 @@ function sendBadRequest(nodeResponse, isHeadRequest) {
     } else {
         nodeResponse.end('Bad Request\n');
     }
-}
-
-function parsePort(value) {
-    if (!isNonEmptyString(value) || !/^\d+$/.test(value)) {
-        return null;
-    }
-
-    const parsedPort = Number.parseInt(value, 10);
-    if (parsedPort < 0 || parsedPort > 65535) {
-        return null;
-    }
-
-    return parsedPort;
 }

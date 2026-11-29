@@ -703,6 +703,94 @@ describe('runCli()', ({ describe }) => {
             assertEqual('', stderr);
         });
 
+        it('adds the data of a UsageError to a failure envelope', async () => {
+            class ContentCheckFailedError extends UsageError {
+                static code = 'ContentCheckFailed';
+            }
+
+            const problem = { code: 'empty-template', message: 'The template is empty', filepath: 'templates/a.html' };
+            const report = { problemCount: 1, problems: [ problem ], pages: [], unmatchedFiles: [] };
+
+            const Check = makeCommand(() => {
+                const error = new ContentCheckFailedError('Content check failed: 1 problem.');
+                error.problems = report.problems;
+                error.data = report;
+                throw error;
+            });
+
+            const { code, stdout, stderr } = await run([ 'check', '--json' ], { check: Check });
+            const envelope = parseEnvelope(stdout);
+
+            assertEqual(10, code);
+            assertEqual('ok,command,error,data', Object.keys(envelope).join(','));
+            assertEqual(false, envelope.ok);
+            assertEqual('check', envelope.command);
+            assertEqual('ContentCheckFailed', envelope.error.code);
+            assertEqual(10, envelope.error.exitCode);
+            assertEqual(JSON.stringify([ problem ]), JSON.stringify(envelope.error.problems));
+            assertEqual(JSON.stringify(report), JSON.stringify(envelope.data));
+            assertEqual('', stderr);
+        });
+
+        it('adds no data for a UsageError whose data is not a plain object', async () => {
+            for (const data of [ undefined, null, 'text', [ 1 ], new Map() ]) {
+                const Build = makeCommand(() => {
+                    const error = new UsageError('Pick a color.');
+                    error.data = data;
+                    throw error;
+                });
+
+                // eslint-disable-next-line no-await-in-loop
+                const { stdout } = await run([ 'build', '--json' ], { build: Build });
+
+                assertEqual('ok,command,error', Object.keys(parseEnvelope(stdout)).join(','));
+            }
+        });
+
+        it('never adds the data of an error that is not a UsageError', async () => {
+            const errors = [
+                Object.assign(new Error('It broke.'), { data: { secret: 'x' } }),
+                Object.assign(new Error('Invalid.'), { name: 'ValidationError', data: { secret: 'x' } }),
+                Object.assign(new Error('Not here.'), { code: 'ProjectNotFound', data: { secret: 'x' } }),
+            ];
+
+            for (const error of errors) {
+                const Build = makeCommand(() => {
+                    throw error;
+                });
+
+                // eslint-disable-next-line no-await-in-loop
+                const { stdout } = await run([ 'build', '--json' ], { build: Build });
+
+                assertEqual('ok,command,error', Object.keys(parseEnvelope(stdout)).join(','));
+            }
+        });
+
+        it('reports a project ContentProblems error with its problems and pathname', async () => {
+            const Render = makeCommand(() => {
+                // Shaped like core's class, which the devkit never imports.
+                const error = new Error('The page /blog has content problems.');
+                error.name = 'OperationalError';
+                error.code = 'ContentProblems';
+                error.pathname = '/blog';
+                error.problems = [ { code: 'empty-template', message: 'The template is empty', filepath: 'pages/blog/page.html' } ];
+                throw error;
+            });
+
+            const { code, stdout, stderr } = await run([ 'render', '--json' ], { render: Render });
+            const envelope = parseEnvelope(stdout);
+
+            assertEqual(2, code);
+            assertEqual('ContentProblems', envelope.error.code);
+            assertEqual(2, envelope.error.exitCode);
+            assertEqual('/blog', envelope.error.pathname);
+            assertEqual('pages/blog/page.html', envelope.error.problems[0].filepath);
+            assert(!Object.hasOwn(envelope, 'data'), 'no data key');
+
+            // Nothing extra goes to stderr under --json.
+            assertEqual('', stderr);
+        });
+
         it('reports data that cannot be serialized as a defect', async () => {
             const { code, stdout } = await run([ 'build', '--json' ], { build: makeCommand(() => ({ size: 1n })) });
 
@@ -765,6 +853,55 @@ describe('runCli()', ({ describe }) => {
 
             assertEqual(2, code);
             assertEqual('kixx/plugin.json is missing.\n', stderr);
+        });
+
+        it('prints the message and the problems of a ContentProblems error, with no stack, and exits 2', async () => {
+            const Render = makeCommand(() => {
+                const error = new Error('The page /blog has content problems.');
+                error.name = 'OperationalError';
+                error.code = 'ContentProblems';
+                error.pathname = '/blog';
+                error.problems = [
+                    { code: 'template-syntax-error', message: 'Unclosed block', filepath: 'pages/blog/page.html' },
+                    { code: 'empty-template', message: 'The template is empty', filepath: 'templates/base/default.html' },
+                ];
+                throw error;
+            });
+
+            const { code, stdout, stderr } = await run([ 'render' ], { render: Render });
+
+            assertEqual(2, code);
+            assertEqual('', stdout);
+            assertEqual([
+                'The page /blog has content problems.',
+                '',
+                'pages/blog/page.html',
+                '  template-syntax-error: Unclosed block',
+                'templates/base/default.html',
+                '  empty-template: The template is empty',
+                '',
+            ].join('\n'), stderr);
+        });
+
+        it('prints the message alone for a failed content check, which printed its own report', async () => {
+            class ContentCheckFailedError extends UsageError {
+                static code = 'ContentCheckFailed';
+            }
+
+            const Check = makeCommand(({ output }) => {
+                output.write('the report\n');
+
+                const error = new ContentCheckFailedError('Content check failed: 1 problem.');
+                error.problems = [ { code: 'empty-template', message: 'The template is empty', filepath: 'templates/a.html' } ];
+                error.data = { problemCount: 1 };
+                throw error;
+            });
+
+            const { code, stdout, stderr } = await run([ 'check' ], { check: Check });
+
+            assertEqual(10, code);
+            assertEqual('the report\n', stdout);
+            assertEqual('Content check failed: 1 problem.\n', stderr);
         });
 
         it('exits 2 for an unknown command and lists what exists on stderr', async () => {
@@ -944,8 +1081,8 @@ describe('runCli()', ({ describe }) => {
             assertEqual('build,tools sharpen,tools polish', data.commands.map(({ name }) => name).join(','));
             assertEqual('true,true,false', data.commands.map(({ available }) => available).join(','));
             assertEqual('Build the thing', data.commands[0].description);
-            assertEqual('0,1,2,3,3,4', data.exitCodes.map(({ code: exitCode }) => exitCode).join(','));
-            assertEqual('CommandNotAvailable', data.exitCodes.at(-1).name);
+            assertEqual('0,1,2,3,3,4,10', data.exitCodes.map(({ code: exitCode }) => exitCode).join(','));
+            assertEqual('ContentCheckFailed', data.exitCodes.at(-1).name);
             assert(data.exitCodes.every(({ meaning }) => meaning.length > 0), 'every code has a meaning');
         });
 

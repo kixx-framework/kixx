@@ -38,7 +38,13 @@ Every command has `--help` and `--json`. See the
 - [Configuration](kixx-dev/configuration.md) — how a project is found, the
   supported project versions, the `.kixx` settings layers, and the project
   files the CLI reads.
-- [`kixx-dev dev`](kixx-dev/dev.md) — run the app locally with automatic
-  restarts.
+- [`kixx-dev dev`](kixx-dev/dev.md) — run the app locally. It restarts when
+  code changes, and shows content changes without a restart.
 - [`kixx-dev local`](kixx-dev/local.md) — throwaway local instances with
   their own port, secrets, and data.
+- [`kixx-dev check`](kixx-dev/check.md) — check your content and list every
+  problem and every page.
+- [`kixx-dev routes`](kixx-dev/routes.md) — list your project's routes
+  without starting your app.
+- [`kixx-dev render`](kixx-dev/render.md) — print the HTML your working
+  tree renders for one page.

@@ -118,6 +118,37 @@ export default class VirtualHost {
     }
 
     /**
+     * Validates a virtual host specification and every route in it.
+     *
+     * @param {Object} spec - Virtual host specification
+     * @throws {ValidationError} When specification is invalid
+     */
+    static validateSpecification(spec) {
+        spec = spec || {};
+
+        // Require exactly one matching strategy: either exact hostname or pattern
+        // Having both would create ambiguous matching behavior
+        if (!isNonEmptyString(spec.hostname) && !isNonEmptyString(spec.pattern)) {
+            throw new ValidationError('vhost.pattern or vhost.hostname must be provided');
+        }
+
+        if (isNonEmptyString(spec.hostname) && isNonEmptyString(spec.pattern)) {
+            throw new ValidationError('vhost.pattern and vhost.hostname cannot be defined together');
+        }
+
+        if (!Array.isArray(spec.routes)) {
+            throw new ValidationError('vhost.routes must be an Array');
+        }
+        if (spec.routes.length === 0) {
+            throw new ValidationError('vhost.routes must not be empty');
+        }
+
+        for (const routeSpec of spec.routes) {
+            HttpRoute.validateSpecification(routeSpec);
+        }
+    }
+
+    /**
      * Builds a VirtualHost from a configuration object, validating and flattening
      * nested route trees into a flat array of HttpRoute instances.
      *
@@ -132,17 +163,9 @@ export default class VirtualHost {
     static fromSpecification(spec) {
         spec = spec || {};
 
-        // Require exactly one matching strategy: either exact hostname or pattern
-        // Having both would create ambiguous matching behavior
-        if (!isNonEmptyString(spec.hostname) && !isNonEmptyString(spec.pattern)) {
-            throw new ValidationError('vhost.pattern or vhost.hostname must be provided');
-        }
+        VirtualHost.validateSpecification(spec);
 
-        if (isNonEmptyString(spec.hostname) && isNonEmptyString(spec.pattern)) {
-            throw new ValidationError('vhost.pattern and vhost.hostname cannot be defined together');
-        }
-
-        const name = spec.name || spec.hostname || spec.pattern;
+        const name = resolveVirtualHostName(spec);
 
         // Hostnames are matched in reverse; from least to most specific.
         const hostname = spec.hostname
@@ -151,17 +174,6 @@ export default class VirtualHost {
         const pattern = spec.pattern
             ? reverseHostnamePattern(spec.pattern)
             : null;
-
-        if (!Array.isArray(spec.routes)) {
-            throw new ValidationError('vhost.routes must be an Array');
-        }
-        if (spec.routes.length === 0) {
-            throw new ValidationError('vhost.routes must not be empty');
-        }
-
-        for (const routeSpec of spec.routes) {
-            HttpRoute.validateSpecification(routeSpec);
-        }
 
         const routes = flattenRoutes(spec.routes)
             .map((routeSpec) => HttpRoute.fromSpecification(routeSpec));
@@ -175,6 +187,15 @@ export default class VirtualHost {
     }
 }
 
+/**
+ * Names a virtual host specification: its name, else its hostname or pattern.
+ * @param {Object} spec - Virtual host specification
+ * @returns {string}
+ */
+export function resolveVirtualHostName(spec) {
+    return spec.name || spec.hostname || spec.pattern;
+}
+
 function reverseHostnamePattern(pattern) {
     return pattern.split('.').reverse().join('.');
 }
@@ -186,7 +207,14 @@ function appendWildcardPattern(pattern) {
     return `${ pattern.replace(/[/]+$/g, '') }{/*path}`;
 }
 
-function flattenRoutes(routes) {
+/**
+ * Flattens nested route specifications into leaf route specifications, in
+ * matching order. A parent's name, pattern, middleware, and error handlers
+ * are merged onto each of its children. The specifications are not changed.
+ * @param {Array<Object>} routes - Validated route specifications (may be nested)
+ * @returns {Array<Object>} Route specifications which all have targets
+ */
+export function flattenRoutes(routes) {
 
     // Flatten nested route specifications into a single array.
     const flattenedRoutes = [];

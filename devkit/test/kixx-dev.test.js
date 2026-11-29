@@ -24,6 +24,11 @@ const DENO_RUN_ARGS = [ 'run', '-RWNE', '--allow-sys=homedir', '--allow-run', '-
 // machine.
 const TIMEOUT = 10000;
 
+// A command that loads a real project's code takes longer. The child is
+// killed before the test's own timeout, so a hang is reported as one.
+const CHILD_TIMEOUT = 20000;
+const INSPECT_TIMEOUT = { timeout: 30000 };
+
 
 describe('kixx-dev.js entry point', ({ it }) => {
 
@@ -150,13 +155,86 @@ describe('kixx-dev.js entry point', ({ it }) => {
 });
 
 
+// The commands that inspect a project, each in its own process against one
+// real project. `routes` and `render` import the project's app code into the
+// CLI's process, so on Deno this is the proof that doing so needs no
+// permission beyond the installed set. Each child must also end by itself:
+// a booted app that left a handle open would hang here until it was killed.
+describe('kixx-dev.js entry point, inspecting a real project', ({ before, after, it }) => {
+    let projectDirectory;
+
+    before(async () => {
+        projectDirectory = await buildProject();
+
+        const { code, stderr } = await runEntryPoint([ 'generate', projectDirectory ], { cwd: os.tmpdir() });
+
+        assertEqual(0, code, stderr);
+    }, { timeout: 30000 });
+
+    after(async () => {
+        await removeProject(projectDirectory);
+    });
+
+    async function inspect(args) {
+        const result = await runEntryPoint([ ...args, projectDirectory, '--json' ], {
+            cwd: os.tmpdir(),
+            timeout: CHILD_TIMEOUT,
+        });
+
+        assertEqual(false, result.killed, `the child was killed after ${ CHILD_TIMEOUT }ms: ${ result.stderr }`);
+        assertEqual(null, result.signal);
+        assertEqual(0, result.code, result.stderr);
+
+        // stdout holds the envelope and nothing else.
+        assertMatches(/^[^\n]+\n$/, result.stdout);
+
+        const envelope = JSON.parse(result.stdout);
+
+        assertEqual(true, envelope.ok);
+
+        return envelope;
+    }
+
+    it('checks the project\'s content', async () => {
+        const envelope = await inspect([ 'check' ]);
+
+        assertEqual('check', envelope.command);
+        assertEqual(0, envelope.data.problemCount);
+        assert(envelope.data.pages.some((page) => page.pathname === '/'), 'lists the home page');
+    }, INSPECT_TIMEOUT);
+
+    it('lists the project\'s routes', async () => {
+        const envelope = await inspect([ 'routes' ]);
+        const names = envelope.data.virtualHosts.flatMap((host) => host.routes.map((route) => route.name));
+
+        assertEqual('routes', envelope.command);
+        assert(names.includes('catch-all'), `names catch-all: ${ names.join(', ') }`);
+    }, INSPECT_TIMEOUT);
+
+    it('renders a page of the project and exits by itself', async () => {
+        const envelope = await inspect([ 'render', '/' ]);
+
+        assertEqual('render', envelope.command);
+        assertEqual('/', envelope.data.pathname);
+        assert(envelope.data.html.length > 0, 'the page has HTML');
+        assertMatches(/<html[\s>]/i, envelope.data.html);
+    }, INSPECT_TIMEOUT);
+});
+
+
 // Runs the entry point with whichever runtime runs the test suite.
 function runEntryPoint(args, options) {
     const runtimeArgs = process.versions.deno ? DENO_RUN_ARGS : [];
 
     return new Promise((resolve) => {
         execFile(process.execPath, [ ...runtimeArgs, ENTRY_POINT, ...args ], options ?? {}, (error, stdout, stderr) => {
-            resolve({ code: error ? error.code : 0, stdout, stderr });
+            resolve({
+                code: error ? error.code : 0,
+                signal: error?.signal ?? null,
+                killed: error?.killed === true,
+                stdout,
+                stderr,
+            });
         });
     });
 }

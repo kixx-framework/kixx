@@ -4,7 +4,8 @@
  * command line tool can load a project's own copy of it and it can run in any
  * runtime.
  *
- * A tool on Node.js or Deno loads three modules from the project's `kixx/`:
+ * A tool on Node.js or Deno loads three modules from the project's `kixx/`
+ * to read manifests and compile content:
  *
  * - `tooling/mod.js`, this file;
  * - `adapters/node/tooling/lib/project-file-system.js`, which reads the
@@ -25,6 +26,15 @@
  *
  * So do the content contract version and the addressing format the compiler
  * writes, which a publishing tool checks against the server before any write.
+ *
+ * `describeVirtualHosts()` turns the virtual host specifications a project
+ * exports from `virtual-hosts.js` into a plain description of every route and
+ * target, by the router's own rules, without building a router. A tool that
+ * lists a project's routes imports that file and passes its default export.
+ *
+ * A tool that needs the booted application also imports the project's
+ * registry and `app/app.js`, and calls `buildNodeApplication()` from
+ * `adapters/node/server/lib/build-node-application.js`.
  *
  * A running app needs no manifest read. It passes the `contentRoots` and
  * `templateHelpers` exports of its generated registry to `compileContent()`.
@@ -48,6 +58,7 @@ export { parseSecretsManifest } from '../config/secrets-manifest.js';
 export { compileContent, serializeContentObject } from '../content-compiler/mod.js';
 export { CONTENT_CONTRACT_VERSION } from '../content-addressable-store/content-addressable-store.js';
 export { FORMAT as ADDRESSING_FORMAT } from '../content-addressable-store/addressing.js';
+export { describeVirtualHosts } from '../http-router/describe-virtual-hosts.js';
 export {
     PATH_CLASSES,
     classifyPath,

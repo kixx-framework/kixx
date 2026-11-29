@@ -39,10 +39,17 @@ The devkit holds no copy of the registry generator, the manifest rules, or the c
 - `kixx/adapters/node/tooling/lib/project-file-system.js`, for `createProjectFileSystem()`;
 - `kixx/adapters/node/content-compiler/lib/file-system-content-source.js`, for `createFileSystemContentSource()`.
 
+The same loader can also load the project's app, but only when a command asks. The bag a command is given holds two async functions, and neither imports anything until it is called:
+
+- `loadVirtualHosts()` imports `virtual-hosts.js` and resolves the virtual host specifications. `routes` passes them to the project's `describeVirtualHosts()`. Nothing is booted.
+- `loadApplication()` imports `node-registry.generated.js`, `app/app.js`, and core's `kixx/adapters/node/server/lib/build-node-application.js`, and resolves `{ registry, app, buildNodeApplication }`. `render` boots the app with it, in the CLI's process, without listening.
+
+So the CLI runs project code in three ways: the app as a child process (`dev`, `local start`), the project's tooling in process (every `requiresTooling` command), and the app's own modules in process (`routes`, `render`). A command that only reads content, such as `check` or `generate`, never loads app code. Nor does the CLI's own process under `dev` and `local start`: they take only the path classifier from the tooling, and read the manifests as data.
+
 So one `kixx-dev` works with every project version the gate allows, and what it generates or compiles is what that project's Kixx would. `kixx-dev generate` is the first command built this way: it calls the project's `writeProjectFiles()`.
 
 - A project is supported when its `kixx/plugin.json` version has the major version of `OLDEST_SUPPORTED_PROJECT_VERSION` and is at least that version. The gate reads the manifest as data and runs before anything is imported.
-- The loader is the only module with a dynamic `import()`, and it never imports a project's `app/`, `plugins/`, or entry points. `test/import-hygiene.test.js` enforces it.
+- The loader is the only module with a dynamic `import()`. It imports seven project modules: the three tooling modules, and the four the two lazy functions name. It never imports an entry point. `test/import-hygiene.test.js` pins the list.
 - Classes loaded from a project are not devkit classes. Match an error project code throws by `error.name`, never with `instanceof`.
 - `test/conformance/project-tooling.test.js` builds a real project from the skeleton and this repository's core and runs `generate` against it.
 
@@ -56,7 +63,9 @@ So one `kixx-dev` works with every project version the gate allows, and what it 
 | `lib/publishing/` | no command in this version | Capability negotiation, uploading a compilation's objects, Release creation, and build assignment over the Publishing API |
 | `lib/bundler/` | no command in this version | Crawls an app's static ES module graph and strips comments for upload, using `parse-javascript.js` |
 | `lib/cloudflare/` | no command in this version | Cloudflare API client, config validation, bindings, secrets parity, resource checks, Durable Object exports, and the Worker version and deploy pipelines |
-| `lib/devserver/` | `dev`, `local` | Proxy server, app child process, and restart decisions on file change |
+| `lib/content/` | `check`, the runner | The content check over the project's compiler (`check-content.js`), and the text formatter for the compiler's problems (`format-problems.js`) |
+| `lib/inspect/` | `routes`, `render` | The text formatter for a route table (`format-routes.js`), and the in-process boot, render, and shutdown of a project's app (`render-page.js`) |
+| `lib/devserver/` | `dev`, `local` | Proxy server, app child process, and the restart rule: a changed path restarts the app when the project's own path classifier calls it code (`restart-rule.js`, `restart-trigger.js`) |
 | `lib/local/` | `local` | Local instance files: names, paths, generated dotenv pair, `instance.json`, credentials, listing, removal, and seeding an instance over HTTP |
 | `lib/project/` | the runner | Project discovery, the version gate, and the tooling loader (above) |
 | `lib/vendor/` | — | Unmodified third-party code; not linted |

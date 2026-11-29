@@ -24,7 +24,7 @@ const TREE = [
     [ 'dev', true ],
     [ 'local create', true ], [ 'local start', true ], [ 'local list', true ], [ 'local destroy', true ],
     [ 'local seed', false ], [ 'local publish', false ],
-    [ 'check', false ], [ 'routes', false ], [ 'render', false ],
+    [ 'check', true ], [ 'routes', true ], [ 'render', true ],
     [ 'publish', false ],
     [ 'deploy', false ],
     [ 'release list', false ], [ 'release assign', false ],
@@ -93,9 +93,9 @@ async function readCommandSources() {
 
 describe('the command tree', ({ it }) => {
 
-    it('is the CLI-5 table and generate: 6 working commands and 26 placeholders', () => {
-        assertEqual(6, WORKING.length);
-        assertEqual(26, PLACEHOLDERS.length);
+    it('is the CLI-5 table and generate: 9 working commands and 23 placeholders', () => {
+        assertEqual(9, WORKING.length);
+        assertEqual(23, PLACEHOLDERS.length);
 
         assertEqual(
             TREE.map(([ name ]) => name).toSorted().join('\n'),
@@ -236,7 +236,7 @@ describe('the command tree', ({ it }) => {
         });
     });
 
-    it('exits 3 for dev and the local commands outside a project', async () => {
+    it('exits 3 for every command that needs a project, outside a project', async () => {
         await withTemporaryDirectory(async (directory) => {
             const commandLines = [
                 [ 'dev' ],
@@ -244,6 +244,9 @@ describe('the command tree', ({ it }) => {
                 [ 'local', 'start', 'alpha' ],
                 [ 'local', 'list' ],
                 [ 'local', 'destroy', 'alpha' ],
+                [ 'check' ],
+                [ 'routes' ],
+                [ 'render', '/' ],
             ];
 
             for (const argv of commandLines) {

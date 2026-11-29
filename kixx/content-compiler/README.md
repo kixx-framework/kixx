@@ -10,11 +10,11 @@ Module paths here are from core's directory, which is `kixx/` in a project.
 
 ## Compiling a Project
 
-A tool on Node.js or Deno loads three modules from the project's own `kixx/`. The `kixx-dev` CLI loads exactly these, at run time, and a project regenerates its generated files with `kixx-dev generate`, which calls `writeProjectFiles()` from the same `tooling/mod.js`:
+A tool on Node.js or Deno loads three modules from the project's own `kixx/` to compile content. The `kixx-dev` CLI loads exactly these for every command that uses the project's Kixx, at run time. Two of its commands also load the project's app: the one that lists routes imports `virtual-hosts.js`, and the one that renders a page imports the registry, `app/app.js`, and `adapters/node/server/lib/build-node-application.js`. A project regenerates its generated files with `kixx-dev generate`, which calls `writeProjectFiles()` from the same `tooling/mod.js`:
 
 | Module | What it gives |
 |---|---|
-| `tooling/mod.js` | `compileProjectContent()`, `listPluginContentRoots()`, `compileContent()`, `serializeContentObject()`, and the parsers of the config dialects a tool reads as data: `parseJsonc()` and `parseSecretsManifest()` |
+| `tooling/mod.js` | `compileProjectContent()`, `listPluginContentRoots()`, `compileContent()`, `serializeContentObject()`, the parsers of the config dialects a tool reads as data, `parseJsonc()` and `parseSecretsManifest()`, and `describeVirtualHosts()`, which describes a project's route table as plain data |
 | `adapters/node/tooling/lib/project-file-system.js` | `createProjectFileSystem(projectDirectory)`, which reads the manifests |
 | `adapters/node/content-compiler/lib/file-system-content-source.js` | `createFileSystemContentSource(projectDirectory)`, which reads the content |
 
@@ -220,7 +220,7 @@ A render from supplied content never reads or writes the rendered-page cache, wh
 
 Both functions are platform-neutral, like the rest of the compiler.
 
-**The development server.** On Node.js and Deno, `startNodeServer()` calls `installWorkingTreeContent()` (`kixx/adapters/node/content-compiler/lib/install-working-tree-content.js`) after boot. When `CONTENT_STORE.workingTree` is on, which is the default in development, it registers a supplier built by `createWorkingTreeContent()` in `working-tree-content.js` beside it:
+**The development server.** On Node.js and Deno, `startNodeServer()`'s build step, `buildNodeApplication()`, calls `installWorkingTreeContent()` (`kixx/adapters/node/content-compiler/lib/install-working-tree-content.js`) after boot. When `CONTENT_STORE.workingTree` is on, which is the default in development, it registers a supplier built by `createWorkingTreeContent()` in `working-tree-content.js` beside it:
 
 - **Every request checks every content file's modified time and size**, and reads none. The directories checked are those `listContentDirectories()` returns.
 - **The tree is compiled again only when that check differs** from the last compile's. Requests that see the same state share one compile.

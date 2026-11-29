@@ -2,7 +2,6 @@ import fs from 'node:fs';
 import http from 'node:http';
 import { Buffer } from 'node:buffer';
 import UsageError from '../usage-error.js';
-import { isRestartTrigger } from './restart-trigger.js';
 
 
 /**
@@ -16,6 +15,8 @@ export class DevServer {
     #port;
     #appProcess;
     #log;
+    #isRestartTrigger;
+    #onRestartTrigger;
     #watch;
 
     #server = null;
@@ -30,6 +31,8 @@ export class DevServer {
      * @param {number} args.port - Port to listen on; 0 picks a free port.
      * @param {import('./app-process.js').AppProcess} args.appProcess - Owns the app server child.
      * @param {function(string): void} args.log - Writes a devserver status line.
+     * @param {function(string): boolean} args.isRestartTrigger - Says whether a changed path, relative to the project directory, restarts the app.
+     * @param {function(string): void} [args.onRestartTrigger] - Told each changed path that was a trigger, after the app is marked changed.
      * @param {function} [args.watch] - node:fs watch().
      */
     constructor(args) {
@@ -38,6 +41,8 @@ export class DevServer {
             port,
             appProcess,
             log,
+            isRestartTrigger,
+            onRestartTrigger,
             watch = fs.watch,
         } = args ?? {};
 
@@ -45,6 +50,8 @@ export class DevServer {
         this.#port = port;
         this.#appProcess = appProcess;
         this.#log = log;
+        this.#isRestartTrigger = isRestartTrigger;
+        this.#onRestartTrigger = onRestartTrigger;
         this.#watch = watch;
     }
 
@@ -156,11 +163,15 @@ export class DevServer {
     }
 
     #onFileChange(filename) {
-        if (!isRestartTrigger(filename)) {
+        if (!this.#isRestartTrigger(filename)) {
             return;
         }
 
         this.#appProcess.markChanged();
+
+        if (this.#onRestartTrigger) {
+            this.#onRestartTrigger(filename);
+        }
 
         // Deno reports one save as several events; log the first only.
         if (!this.#isChangeLogged) {

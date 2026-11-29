@@ -7,7 +7,9 @@ import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches, assertNotEqual } from '../../../lib/vendor/kixx-assert/mod.js';
 import { AppProcess, canConnect } from '../../../lib/devserver/app-process.js';
 import { DevServer } from '../../../lib/devserver/dev-server.js';
+import { createRestartTrigger } from '../../../lib/devserver/restart-trigger.js';
 import captureOutput from '../../helpers/capture-output.js';
+import { createPathClassifier } from '../../helpers/fake-path-classifier.js';
 
 
 // Real processes, watchers, and sockets: each case spawns the runtime at least
@@ -67,7 +69,8 @@ async function withDevServer(fn) {
 
     // Built the same way as the dev command builds it.
     const appProcess = new AppProcess({ projectDirectory: directory, environment: 'development', stdout, stderr, log });
-    const devServer = new DevServer({ projectDirectory: directory, port: 0, appProcess, log });
+    const isRestartTrigger = createRestartTrigger({ classify: createPathClassifier() });
+    const devServer = new DevServer({ projectDirectory: directory, port: 0, appProcess, log, isRestartTrigger });
 
     try {
         await devServer.start();

@@ -29,11 +29,17 @@ export const EXIT_CODES = Object.freeze([
     { code: 3, name: 'ProjectNotFound', meaning: 'The command needs a Kixx project and was not run inside one.' },
     { code: 3, name: 'UnsupportedProjectVersion', meaning: 'This kixx-dev does not support the project\'s Kixx version.' },
     { code: 4, name: 'CommandNotAvailable', meaning: 'The command is not available in this version of kixx-dev.' },
+    { code: 10, name: 'ContentCheckFailed', meaning: 'The content check found problems.' },
 ].map((row) => Object.freeze(row)));
 
 const SUCCESS = 'Success';
 const UNEXPECTED_ERROR = 'UnexpectedError';
 const USAGE_ERROR = 'UsageError';
+const CONTENT_CHECK_FAILED = 'ContentCheckFailed';
+
+// The code of the OperationalError a project's Kixx throws when a page or a
+// base template it was asked to render has content problems.
+const CONTENT_PROBLEMS = 'ContentProblems';
 
 /**
  * Error code to exit code, for every row an error can carry.
@@ -56,8 +62,11 @@ const PROJECT_ERROR_NAMES = Object.freeze([ 'ValidationError', 'OperationalError
  * @property {string} code - Stable name of the failure
  * @property {number} exitCode
  * @property {string} message
- * @property {Array<{message: string, source: *}>} [problems] - The entries of a
- *   project ValidationError's `errors` array
+ * @property {Array<Object>} [problems] - For `ValidationError`, the entries of the
+ *   project error's `errors` array as `{ message, source }`. For `ContentCheckFailed`
+ *   and `ContentProblems`, the content compiler's problems as it made them:
+ *   `{ code, message, filepath }`, an optional `page`, and per-code fields.
+ * @property {string|null} [pathname] - For `ContentProblems`, the page asked for
  */
 
 /**
@@ -71,13 +80,30 @@ export function describeError(error) {
     const name = isObjectNotNull(error) ? error.name : undefined;
 
     if (isNonEmptyString(code) && Object.hasOwn(EXIT_CODE_BY_ERROR_CODE, code)) {
-        return { code, exitCode: EXIT_CODE_BY_ERROR_CODE[code], message };
+        const report = { code, exitCode: EXIT_CODE_BY_ERROR_CODE[code], message };
+
+        if (code === CONTENT_CHECK_FAILED) {
+            report.problems = copyContentProblems(error.problems);
+        }
+
+        return report;
     }
 
     // UsageError is a devkit class, so instanceof is safe here and also
     // matches subclasses, which keep their own code.
     if (error instanceof UsageError) {
         return { code: isNonEmptyString(code) ? code : USAGE_ERROR, exitCode: EXIT_CODE_BY_ERROR_CODE[USAGE_ERROR], message };
+    }
+
+    // Matched by name and code: the class is the project's.
+    if (name === 'OperationalError' && code === CONTENT_PROBLEMS) {
+        return {
+            code: CONTENT_PROBLEMS,
+            exitCode: EXIT_CODE_BY_ERROR_CODE[USAGE_ERROR],
+            message,
+            problems: copyContentProblems(error.problems),
+            pathname: isNonEmptyString(error.pathname) ? error.pathname : null,
+        };
     }
 
     if (PROJECT_ERROR_NAMES.includes(name)) {
@@ -102,4 +128,28 @@ export function describeError(error) {
  */
 export function getExitCodeForError(error) {
     return describeError(error).exitCode;
+}
+
+// A JSON-safe copy of the content compiler's problems, each as the compiler
+// made it. A problem that is not an object, or can't be serialized, is left out.
+function copyContentProblems(problems) {
+    if (!Array.isArray(problems)) {
+        return [];
+    }
+
+    const copies = [];
+
+    for (const problem of problems) {
+        if (!isObjectNotNull(problem)) {
+            continue;
+        }
+
+        try {
+            copies.push(JSON.parse(JSON.stringify(problem)));
+        } catch {
+            // Nothing a compiler makes fails here; a cycle would.
+        }
+    }
+
+    return copies;
 }

@@ -22,6 +22,9 @@ and both words of a two-word name go together, before the command's options:
 | `local start` | Runs a local instance. |
 | `local list` | Lists local instances. |
 | `local destroy` | Deletes a stopped local instance. |
+| `check` | Checks your content and lists every problem and every page. See [check.md](check.md). |
+| `routes` | Lists your project's routes without starting your app. See [routes.md](routes.md). |
+| `render` | Prints the HTML your working tree renders for one page. See [render.md](render.md). |
 
 ## Commands that are not available in this version
 
@@ -38,9 +41,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `agents sync` | Regenerate harness files |
 | `local seed` | Create the root admin of a local instance |
 | `local publish` | Publish content to a local instance |
-| `check` | Validate content |
-| `routes` | List routes |
-| `render` | Render a page |
 | `publish` | Content-only publish, or pre-stage a build |
 | `deploy` | Cloudflare: bundle, pre-stage, deploy |
 | `release list` | Show the release history |
@@ -95,7 +95,8 @@ wrote /home/you/my-site/example.env.secrets
 
 ## Where a command runs
 
-`generate`, `dev`, and the `local` commands need a Kixx project. Run them
+`generate`, `dev`, `check`, `routes`, `render`, and the `local` commands need
+a Kixx project. Run them
 anywhere inside your project, or pass a directory in the project as the last
 argument:
 
@@ -160,8 +161,19 @@ exit code, and `error.message` is the text a person would have read.
 
 `command` is the command's name, or `null` when no command was found (for
 example `kixx-dev --version --json`, or a name that does not exist). An error
-may carry more fields beside the three above. When a manifest is invalid,
-`error.problems` lists each problem as `{ "message", "source" }`.
+may carry more fields beside the three above:
+
+- When a manifest is invalid (`error.code` is `ValidationError`),
+  `error.problems` lists each problem as `{ "message", "source" }`.
+- When content has problems (`error.code` is `ContentCheckFailed` or
+  `ContentProblems`), `error.problems` lists each problem as
+  `{ "code", "message", "filepath" }`. A problem in a page's own files also has
+  `page`, and some codes add fields of their own.
+- When one page could not be rendered (`error.code` is `ContentProblems`),
+  `error.pathname` is that page.
+
+A failure may also carry `data` beside `error`, when the command has a result
+to return anyway. A failed content check does: see [check.md](check.md#--json).
 
 New fields may be added to these objects. Fields are not removed or renamed.
 
@@ -209,6 +221,14 @@ $ kixx-dev publish --json
 {"ok":false,"command":"publish","error":{"code":"CommandNotAvailable","exitCode":4,"message":"The \"publish\" command is not available in this version of kixx-dev."}}
 ```
 
+A content check that found a problem (exit `10`). The failure carries
+`data` beside `error`: the same full report a passing check returns.
+
+```
+$ kixx-dev check --json 2>/dev/null
+{"ok":false,"command":"check","error":{"code":"ContentCheckFailed","exitCode":10,"message":"Content check failed: 1 problem. Fix it and run \"kixx-dev check\" again.","problems":[{"code":"template-syntax-error","filepath":"pages/about/page.html","message":"Failed to close block opened in pages/about/page.html on line 1","line":1,"page":"/about"}]},"data":{"problemCount":1,"problems":[{"code":"template-syntax-error","filepath":"pages/about/page.html","message":"Failed to close block opened in pages/about/page.html on line 1","line":1,"page":"/about"}],"pages":[{"pathname":"/","problems":[]},{"pathname":"/about","problems":[{"code":"template-syntax-error","filepath":"pages/about/page.html","message":"Failed to close block opened in pages/about/page.html on line 1","line":1,"page":"/about"}]}],"unmatchedFiles":["templates/README.md"]}}
+```
+
 The version:
 
 ```
@@ -249,11 +269,12 @@ Each number means the same thing for every command.
 | `3` | `ProjectNotFound` | The command needs a Kixx project and was not run inside one. |
 | `3` | `UnsupportedProjectVersion` | This kixx-dev does not support the project's Kixx version. |
 | `4` | `CommandNotAvailable` | The command is not available in this version of kixx-dev. |
+| `10` | `ContentCheckFailed` | The content check found problems. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an
 invalid manifest. Check `error.exitCode` to tell the kind of failure, and
 `error.code` to tell which one.
 
-Later versions add codes from `10` up, each for one named refusal. No code is
+Codes from `10` up each name one refusal, and later versions add more. No code is
 `126` or higher, because shells use those.

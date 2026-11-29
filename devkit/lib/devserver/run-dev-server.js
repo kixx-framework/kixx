@@ -3,6 +3,8 @@ import process from 'node:process';
 import defaultFileSystem from '../file-system.js';
 import { AppProcess } from './app-process.js';
 import { DevServer } from './dev-server.js';
+import { createRestartRule } from './restart-rule.js';
+import { parseEnvFile } from '../env-file.js';
 import { wrapText } from '../text-wrap.js';
 import UsageError from '../usage-error.js';
 
@@ -17,6 +19,7 @@ import UsageError from '../usage-error.js';
  * @param {string} [args.dotenv] - Absolute dotenv path passed to node-server.js
  * @param {string} args.label - Log prefix label, such as "kixx-dev dev"
  * @param {string} args.missingServerHint - Sentence following the missing node-server.js message
+ * @param {Object} args.tooling - What the project tooling loader resolved; the restart rule is built from it
  * @param {Object} [args.output] - Stream for devserver log lines
  * @param {Object} [args.stdout] - Stream for app server stdout
  * @param {Object} [args.stderr] - Stream for app server stderr
@@ -34,6 +37,7 @@ export default async function runDevServer(args) {
         dotenv,
         label,
         missingServerHint,
+        tooling,
         output = process.stdout,
         stdout = process.stdout,
         stderr = process.stderr,
@@ -56,12 +60,28 @@ export default async function runDevServer(args) {
         output.write(`${ wrapText(`[${ label }] ${ message }`) }\n`);
     };
 
+    // Code restarts the app; content, tests, and docs don't. The project's
+    // own Kixx says which is which.
+    // The app writes its stores under its data directory, so a write there
+    // must not restart it.
+    const dataDirectory = await findDataDirectory({ projectDirectory, environment, dotenv, fileSystem });
+    const ignoredDirectories = dataDirectory ? [ dataDirectory ] : [];
+
+    const { isRestartTrigger, onRestartTrigger } = await createRestartRule({
+        projectDirectory,
+        tooling,
+        log,
+        ignoredDirectories,
+    });
+
     const devServer = createDevServer({
         projectDirectory,
         port,
         environment,
         dotenv,
         log,
+        isRestartTrigger,
+        onRestartTrigger,
         stdout,
         stderr,
     });
@@ -80,6 +100,53 @@ export default async function runDevServer(args) {
     return { port: devServer.port, environment };
 }
 
+
+/**
+ * Finds the app's DATA_DIRECTORY as node-server.js will: from the process
+ * environment, else from the dotenv file it reads. Relative paths resolve
+ * against the project directory, the child's working directory.
+ *
+ * The devserver never fails over this: an unreadable dotenv file is the app
+ * server's to report.
+ *
+ * @returns {Promise<string|null>} The POSIX path relative to the project
+ *   directory, or null when it is unset, the project root, or outside it
+ */
+async function findDataDirectory({ projectDirectory, environment, dotenv, fileSystem }) {
+    let value = process.env.DATA_DIRECTORY;
+
+    if (!value) {
+        const dotenvFile = dotenv || path.join(projectDirectory, `.env.${ environment }`);
+
+        try {
+            const values = parseEnvFile(await fileSystem.readFile(dotenvFile), dotenvFile, { reservedNames: [] });
+            value = values.DATA_DIRECTORY;
+        } catch {
+            return null;
+        }
+    }
+
+    if (!value) {
+        return null;
+    }
+
+    let directory = path.resolve(projectDirectory, value);
+
+    // Watcher paths are relative to the real path.
+    try {
+        directory = await fileSystem.realpath(directory);
+    } catch {
+        // Not created yet; the app creates it.
+    }
+
+    const relative = path.relative(projectDirectory, directory);
+
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+        return null;
+    }
+
+    return relative.split(path.sep).join('/');
+}
 
 function waitForShutdown({ devServer, signals, log }) {
     return new Promise((resolve, reject) => {
@@ -116,9 +183,9 @@ function waitForShutdown({ devServer, signals, log }) {
 }
 
 function createDefaultDevServer(options) {
-    const { projectDirectory, port, environment, dotenv, log, stdout, stderr } = options;
+    const { projectDirectory, port, environment, dotenv, log, isRestartTrigger, onRestartTrigger, stdout, stderr } = options;
 
     const appProcess = new AppProcess({ projectDirectory, environment, dotenv, stdout, stderr, log });
 
-    return new DevServer({ projectDirectory, port, appProcess, log });
+    return new DevServer({ projectDirectory, port, appProcess, log, isRestartTrigger, onRestartTrigger });
 }

@@ -19,16 +19,28 @@ const SUBPROCESS_MODULES = [ 'lib/devserver/app-process.js' ];
 const CHILD_PROCESS_SPECIFIER = /['"`](?:node:)?child_process['"`]/;
 
 // The one module that loads code at run time: the project's own tooling
-// (CLI-3). It is the only way the devkit reaches code outside itself.
+// and, for two commands, its app (CLI-3). It is the only way the devkit
+// reaches code outside itself.
 const DYNAMIC_IMPORT_MODULES = [ 'lib/project/load-project-tooling.js' ];
 
 // What that module may import from a project, as paths from the project
-// root: three modules of the project's core. Never its app/, plugins/, or an
-// entry point.
+// root. Never an entry point, and never a plugin by name.
+//
+// Three are core's tooling, imported for every command that declares
+// `requiresTooling`: kixx/tooling/mod.js and the two adapter modules under
+// kixx/adapters/node/tooling/ and kixx/adapters/node/content-compiler/.
+//
+// Four are loaded lazily, only when a command asks: virtual-hosts.js by
+// `routes` (loadVirtualHosts()); and node-registry.generated.js, app/app.js,
+// and core's build-node-application.js by `render` (loadApplication()).
 const PROJECT_MODULES = [
+    'app/app.js',
     'kixx/adapters/node/content-compiler/lib/file-system-content-source.js',
+    'kixx/adapters/node/server/lib/build-node-application.js',
     'kixx/adapters/node/tooling/lib/project-file-system.js',
     'kixx/tooling/mod.js',
+    'node-registry.generated.js',
+    'virtual-hosts.js',
 ];
 
 // `import x from '...'`, `export ... from '...'`, and `import '...'`.
@@ -38,8 +50,9 @@ const STATIC_IMPORT = /(?:^|[\n;])\s*(?:import|export)\b[^'"`;]*?\bfrom\s*(['"])
 const DYNAMIC_IMPORT = /\bimport\s*\(\s*[^)\s]/;
 
 // A quoted path that ends in .js and starts at a project's kixx/, app/, or
-// plugins/ directory, or names a file at the project root.
-const PROJECT_MODULE_LITERAL = /['"`]((?:kixx|app|plugins)\/[^'"`\s]*\.js|[a-z-]+-server\.js|virtual-hosts\.js)['"`]/g;
+// plugins/ directory, or names a file at the project root: an entry point,
+// virtual-hosts.js, or a generated file.
+const PROJECT_MODULE_LITERAL = /['"`]((?:kixx|app|plugins)\/[^'"`\s]*\.js|[a-z-]+-server\.js|virtual-hosts\.js|[a-z-]+\.generated\.js)['"`]/g;
 
 
 describe('devkit import hygiene', ({ before, describe, it }) => {
@@ -84,7 +97,7 @@ describe('devkit import hygiene', ({ before, describe, it }) => {
         assertEqual(DYNAMIC_IMPORT_MODULES.join(','), findDynamicImportModules(runtimeFiles).join(','));
     });
 
-    it('loads only the three core modules from a project', () => {
+    it('loads only the seven pinned modules from a project: three of core\'s tooling, and four lazily for routes and render', () => {
         const [ loader ] = runtimeFiles.filter(({ pathname }) => DYNAMIC_IMPORT_MODULES.includes(pathname));
 
         assertEqual(PROJECT_MODULES.join(','), findProjectModuleLiterals(loader.source).join(','));
@@ -171,10 +184,11 @@ describe('devkit import hygiene', ({ before, describe, it }) => {
                 'const APP_MODULE = \'app/app.js\';',
                 'const PLUGIN = `plugins/blog/plugin.js`;',
                 'const ENTRY = "node-server.js";',
+                'const REGISTRY = \'cloudflare-registry.generated.js\';',
             ].join('\n');
 
             assertEqual(
-                'app/app.js,kixx/tooling/mod.js,node-server.js,plugins/blog/plugin.js',
+                'app/app.js,cloudflare-registry.generated.js,kixx/tooling/mod.js,node-server.js,plugins/blog/plugin.js',
                 findProjectModuleLiterals(source).join(','),
             );
         });
