@@ -5,7 +5,7 @@ import { assert, assertEqual } from '../../lib/vendor/kixx-assert/mod.js';
 
 import * as prompt from '../../lib/prompt.js';
 
-const { promptForValue, promptForValueTwice } = prompt;
+const { promptForChoice, promptForOptionalValue, promptForValue, promptForValueTwice } = prompt;
 
 const ENV_VAR = 'KIXX_TEST_PROMPT_VALUE';
 
@@ -13,7 +13,10 @@ const ENV_VAR = 'KIXX_TEST_PROMPT_VALUE';
 describe('prompt', ({ it }) => {
 
     it('exports no confirmation prompt', () => {
-        assertEqual('promptForValue,promptForValueTwice', Object.keys(prompt).sort().join(','));
+        assertEqual(
+            'promptForChoice,promptForOptionalValue,promptForValue,promptForValueTwice',
+            Object.keys(prompt).sort().join(','),
+        );
     });
 
     it('returns a set environment variable without reading the input stream', async () => {
@@ -166,6 +169,150 @@ describe('prompt', ({ it }) => {
         assertEqual('UsageError', caught.name);
         assert(!caught.message.includes('first-value'));
         assert(!caught.message.includes('second-value'));
+    });
+});
+
+// SCAF-2: `kixx-dev new` asks for its targets with a choice, and for an
+// optional repository URL.
+describe('promptForChoice', ({ it }) => {
+    const CHOICES = Object.freeze([
+        { value: 'both', description: 'Cloudflare and Node.js' },
+        { value: 'cloudflare', description: 'Cloudflare' },
+        { value: 'node', description: 'Node.js' },
+    ]);
+
+    function ask(input) {
+        return promptForChoice({
+            label: 'Targets',
+            choices: CHOICES,
+            defaultValue: 'both',
+            input,
+            output: input.output,
+        });
+    }
+
+    it('lists the choices by number and names the default in the prompt', async () => {
+        const input = makeTerminal({ isTTY: true });
+        const promise = ask(input);
+
+        input.write('\n');
+        await promise;
+
+        const expected = 'Targets:\n  1. both - Cloudflare and Node.js\n  2. cloudflare - Cloudflare\n  3. node - Node.js\nTargets [both]: ';
+
+        // The terminal echoes what was typed after the prompt.
+        assert(input.written().startsWith(expected), input.written());
+    });
+
+    it('takes a choice by its number', async () => {
+        const input = makeTerminal({ isTTY: true });
+        const promise = ask(input);
+
+        input.write('3\n');
+
+        assertEqual('node', await promise);
+    });
+
+    it('takes a choice by its exact value, trimmed', async () => {
+        const input = makeTerminal({ isTTY: true });
+        const promise = ask(input);
+
+        input.write('  cloudflare \n');
+
+        assertEqual('cloudflare', await promise);
+    });
+
+    it('takes the default for an empty line', async () => {
+        const input = makeTerminal({ isTTY: true });
+        const promise = ask(input);
+
+        input.write('\n');
+
+        assertEqual('both', await promise);
+    });
+
+    it('refuses an answer that is not a choice, naming the valid ones', async () => {
+        for (const answer of [ '4', '0', 'Node', 'deno' ]) {
+            const input = makeTerminal({ isTTY: true });
+            const promise = ask(input);
+
+            input.write(`${ answer }\n`);
+
+            const caught = await catchAsyncError(() => promise);
+
+            assert(caught, `expected "${ answer }" to be refused`);
+            assertEqual('UsageError', caught.name);
+            assert(caught.message.includes(`"${ answer }"`), caught.message);
+            assert(caught.message.includes('1 (both), 2 (cloudflare), 3 (node)'), caught.message);
+        }
+    });
+
+    it('refuses when stdin is not a TTY, without writing anything', async () => {
+        const input = makeTerminal({ isTTY: false });
+        const caught = await catchAsyncError(() => ask(input));
+
+        assert(caught, 'expected an error to be thrown');
+        assertEqual('UsageError', caught.name);
+        assert(caught.message.includes('flag'), caught.message);
+        assertEqual('', input.written());
+    });
+
+    it('refuses on EOF instead of hanging', async () => {
+        const input = makeTerminal({ isTTY: true });
+        const promise = ask(input);
+
+        input.end();
+
+        const caught = await catchAsyncError(() => promise);
+
+        assert(caught, 'expected an error to be thrown');
+        assertEqual('UsageError', caught.name);
+    });
+});
+
+describe('promptForOptionalValue', ({ it }) => {
+    function ask(input) {
+        return promptForOptionalValue({ label: 'Repository URL (optional)', input, output: input.output });
+    }
+
+    it('resolves the trimmed value given', async () => {
+        const input = makeTerminal({ isTTY: true });
+        const promise = ask(input);
+
+        input.write('  https://github.com/example/site.git  \n');
+
+        assertEqual('https://github.com/example/site.git', await promise);
+        assert(input.written().startsWith('Repository URL (optional): '), input.written());
+    });
+
+    it('resolves null for a blank line', async () => {
+        const input = makeTerminal({ isTTY: true });
+        const promise = ask(input);
+
+        input.write('   \n');
+
+        assertEqual(null, await promise);
+    });
+
+    it('refuses when stdin is not a TTY', async () => {
+        const input = makeTerminal({ isTTY: false });
+        const caught = await catchAsyncError(() => ask(input));
+
+        assert(caught, 'expected an error to be thrown');
+        assertEqual('UsageError', caught.name);
+        assertEqual('', input.written());
+    });
+
+    it('refuses on EOF instead of hanging', async () => {
+        const input = makeTerminal({ isTTY: true });
+        const promise = ask(input);
+
+        input.end();
+
+        const caught = await catchAsyncError(() => promise);
+
+        assert(caught, 'expected an error to be thrown');
+        assertEqual('UsageError', caught.name);
     });
 });
 

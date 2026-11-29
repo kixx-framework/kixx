@@ -194,7 +194,7 @@ The runner constructs the class with a single object:
 
 ```js
 constructor(args) {
-    const { projectDirectory, config, secrets, tooling, cwd, output, stdout, stderr } = args ?? {};
+    const { projectDirectory, config, secrets, tooling, cwd, input, output, stdout, stderr } = args ?? {};
 }
 ```
 
@@ -203,10 +203,11 @@ constructor(args) {
 - `secrets`: the same merge for `secrets.json`. Only with `requiresProject`.
 - `tooling`: the frozen `{ tooling, createProjectFileSystem, createFileSystemContentSource, loadVirtualHosts, loadApplication }` loaded from the project. Only with `requiresTooling`.
 - `cwd`: the working directory the runner was given. Resolve every relative path from the command line (`--dotenv`, `--target`) against it, never against `process.cwd()`.
+- `input`: the stream a command reads answers from; default `process.stdin`. Prompt through `lib/prompt.js`, which refuses when it is not a TTY. Under `--json` a prompt writes to `output`, which is stderr. `kixx-dev.js` passes `process.stdin`; a runner given no `stdin` passes an empty stream that is not a TTY.
 - `output`: the stream for the command's human-readable text.
 - `stdout` and `stderr`: streams for a child process's output, used by the commands that run the app.
 
-The runner passes nothing else. A command also accepts any collaborator it wants a test to replace (API client factories, `fileSystem`, `now`). Default `cwd` to `process.cwd()`, and `output`, `stdout`, and `stderr` to the process streams, so a test can construct the command with only what it cares about; the runner always passes all four, so nothing it constructs falls back to those defaults. A command which needs none of this can omit the constructor.
+The runner passes nothing else. A command also accepts any collaborator it wants a test to replace (API client factories, `fileSystem`, `now`). Default `cwd` to `process.cwd()`, and `input`, `output`, `stdout`, and `stderr` to the process streams, so a test can construct the command with only what it cares about; the runner always passes all five, so nothing it constructs falls back to those defaults. A command which needs none of this can omit the constructor.
 
 ### run()
 

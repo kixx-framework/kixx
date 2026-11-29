@@ -9,6 +9,7 @@
 
 import fsp from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import { inspect, parseArgs } from 'node:util';
 import CommandRegistry from './command-registry.js';
 import UsageError from './usage-error.js';
@@ -65,6 +66,8 @@ class UnknownCommandError extends UsageError {
  * @param {string} args.homeDirectory - Directory holding the home settings layer
  * @param {{write: function(string): *}} args.stdout
  * @param {{write: function(string): *}} args.stderr
+ * @param {NodeJS.ReadableStream} [args.stdin] - What a command reads answers from. Defaults to an
+ *   empty stream that is not a TTY, so a command that would prompt refuses instead.
  * @param {Object<string, Function>} args.commands - Command name to command class
  * @param {Object<string, string>} [args.groups] - Group name to description
  * @param {function(string): Promise<Object>} [args.loadProjectTooling] - Loads a project's own
@@ -80,6 +83,7 @@ export default async function runCli(args) {
         homeDirectory,
         stdout,
         stderr,
+        stdin = Readable.from([]),
         commands,
         groups,
         loadProjectTooling,
@@ -101,6 +105,7 @@ export default async function runCli(args) {
             homeDirectory,
             stdout,
             stderr,
+            stdin,
             loadProjectTooling,
             registry,
             version,
@@ -254,14 +259,17 @@ async function runCommand(args) {
         commandArgv,
         stdout,
         stderr,
+        stdin,
         cwd,
     } = args;
 
     // Under --json, stdout holds only the envelope, so everything a command
-    // writes for a person goes to stderr. A command resolves a relative path
-    // from the command line against `cwd`, as the runner does.
+    // writes for a person, a prompt included, goes to stderr. A command
+    // resolves a relative path from the command line against `cwd`, as the
+    // runner does.
     const streams = {
         cwd,
+        input: stdin,
         output: flags.json ? stderr : stdout,
         stdout: flags.json ? stderr : stdout,
         stderr,
