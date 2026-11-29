@@ -74,6 +74,7 @@ kixx/
 │   ├── build-project.js         # Builds a project with no plugins from the skeleton, core, and theme
 │   ├── build-test-app.js        # Builds the integration suite's test app into test-app/build/
 │   ├── generate-registries.js   # Writes a project's registries from its manifests
+│   ├── stage-devkit-payload.js  # Stages core, plugins, and themes into devkit/payload/ for a pack
 │   └── lib/                     # The project assembly and the import walker
 ├── usage-docs/                  # Public docs (see usage-docs/README.md)
 ├── agents/plans/                # Structured implementation plans

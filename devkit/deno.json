@@ -11,12 +11,14 @@
             "commands/",
             "lib/",
             "templates/",
+            "payload/",
             "README.md",
             "LICENSE"
         ],
         "exclude": [
             "commands/README.md",
-            "test/"
+            "test/",
+            "!payload/"
         ]
     },
     "tasks": {

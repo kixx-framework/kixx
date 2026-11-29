@@ -271,7 +271,9 @@ Helpers live in `devkit/test/helpers/`. The runner imports only `*.test.js`
 files, so a helper module is never collected as a suite.
 
 - `capture-output.js`: an `output` stream that records writes.
-- `memory-file-system.js`: an in-memory text file system.
+- `memory-file-system.js`: an in-memory file system of text and byte files,
+  with directories implied by the files under them, and optional `realpaths`
+  standing in for symbolic links.
 - `temporary-project.js`: `withTemporaryDirectory(fn)` makes and removes a
   temporary directory, and `writeProjectMarker(directory, { version })` writes
   the `kixx/plugin.json` that makes a directory a project to the CLI. Use them

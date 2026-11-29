@@ -1,6 +1,6 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertNotEqual, assertMatches } from '../../lib/vendor/kixx-assert/mod.js';
-import { canonicalize, sha256Hex, hashValue } from '../../lib/canonical-hash.js';
+import { canonicalize, sha256Hex, sha256HexBytes, hashValue } from '../../lib/canonical-hash.js';
 
 
 describe('canonical-hash', ({ it }) => {
@@ -86,6 +86,16 @@ describe('canonical-hash', ({ it }) => {
         assertEqual(
             'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855',
             digest,
+        );
+    });
+
+    it('hashes exact bytes, matching the text digest for UTF-8 bytes', () => {
+        assertEqual(sha256Hex(''), sha256HexBytes(new Uint8Array(0)));
+        assertEqual(sha256Hex('héllo'), sha256HexBytes(new TextEncoder().encode('héllo')));
+        // Bytes that are not valid UTF-8 are hashed as they are.
+        assertEqual(
+            'ef192b7af54e943f206ab27075ec1805384c972c9959fc5820f1fa7d5268fcef',
+            sha256HexBytes(Uint8Array.from([ 0xff, 0x00, 0x80 ])),
         );
     });
 });

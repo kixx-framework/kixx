@@ -1,22 +1,80 @@
 /**
- * Creates an in-memory stand-in for `lib/file-system.js` holding text files.
- * Reads of an unknown path reject with an `ENOENT` error, like the real one.
- * Only text reads and writes are supported; add methods as tests need them.
- * @param {Object<string, string>} [files] - Absolute filepath to file contents
- * @returns {{ files: Map<string, string>, readFile: Function, writeFile: Function, isFile: Function }}
+ * Creates an in-memory stand-in for `lib/file-system.js`. A file's contents
+ * are a string (text) or a `Uint8Array` (bytes). Directories are implied by
+ * the files under them. Reads of an unknown path reject with an `ENOENT`
+ * error, like the real one. Paths are absolute POSIX paths. Add methods as
+ * tests need them.
+ * @param {Object<string, string|Uint8Array>} [files] - Absolute filepath to file contents
+ * @param {Object} [options]
+ * @param {Object<string, string>} [options.realpaths] - What `realpath()` resolves a path to, standing in for a symbolic link. Any other existing path resolves to itself.
+ * @returns {{ files: Map<string, string|Uint8Array>, readFile: Function, readBinaryFile: Function, readDirectory: Function, stat: Function, realpath: Function, writeFile: Function, isFile: Function }}
  */
-export default function createMemoryFileSystem(files) {
+export default function createMemoryFileSystem(files, options) {
     const contents = new Map(Object.entries(files ?? {}));
+    const realpaths = options?.realpaths ?? {};
+
+    const isDirectory = (filepath) => {
+        const prefix = filepath.endsWith('/') ? filepath : `${ filepath }/`;
+        for (const name of contents.keys()) {
+            if (name.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    };
+
+    const readContents = (filepath) => {
+        if (!contents.has(filepath)) {
+            throw createNotFoundError(filepath);
+        }
+        return contents.get(filepath);
+    };
 
     return {
         files: contents,
         async readFile(filepath) {
-            if (!contents.has(filepath)) {
-                const error = new Error(`ENOENT: no such file or directory, open '${ filepath }'`);
-                error.code = 'ENOENT';
-                throw error;
+            const value = readContents(filepath);
+            return typeof value === 'string' ? value : new TextDecoder().decode(value);
+        },
+        async readBinaryFile(filepath) {
+            const value = readContents(filepath);
+            const bytes = typeof value === 'string' ? new TextEncoder().encode(value) : value;
+            return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+        },
+        async readDirectory(directory) {
+            if (!isDirectory(directory)) {
+                throw createNotFoundError(directory);
             }
-            return contents.get(filepath);
+
+            const prefix = directory.endsWith('/') ? directory : `${ directory }/`;
+            const entries = new Map();
+
+            for (const name of contents.keys()) {
+                if (name.startsWith(prefix)) {
+                    const [ first, ...rest ] = name.slice(prefix.length).split('/');
+                    entries.set(first, rest.length > 0);
+                }
+            }
+
+            return [ ...entries ].map(([ name, directoryEntry ]) => createEntry(name, directoryEntry));
+        },
+        async stat(filepath) {
+            if (contents.has(filepath)) {
+                return createEntry(filepath, false);
+            }
+            if (isDirectory(filepath)) {
+                return createEntry(filepath, true);
+            }
+            throw createNotFoundError(filepath);
+        },
+        async realpath(filepath) {
+            if (Object.hasOwn(realpaths, filepath)) {
+                return realpaths[filepath];
+            }
+            if (contents.has(filepath) || isDirectory(filepath)) {
+                return filepath;
+            }
+            throw createNotFoundError(filepath);
         },
         async writeFile(filepath, text) {
             contents.set(filepath, text);
@@ -25,4 +83,19 @@ export default function createMemoryFileSystem(files) {
             return contents.has(filepath);
         },
     };
+}
+
+function createEntry(name, directory) {
+    return {
+        name,
+        isFile: () => !directory,
+        isDirectory: () => directory,
+        isSymbolicLink: () => false,
+    };
+}
+
+function createNotFoundError(filepath) {
+    const error = new Error(`ENOENT: no such file or directory, open '${ filepath }'`);
+    error.code = 'ENOENT';
+    return error;
 }

@@ -12,6 +12,7 @@
         "!commands/README.md",
         "lib/",
         "templates/",
+        "payload/",
         "deno.json",
         "README.md",
         "LICENSE"
