@@ -11,10 +11,12 @@ const DEVKIT_DIRECTORY = fileURLToPath(new URL('../', import.meta.url));
 // ours. Paths are relative to devkit/, with forward slashes.
 const SKIPPED_DIRECTORIES = [ 'lib/vendor', 'node_modules', 'test' ];
 
-// The CLI's Deno permissions include --allow-run for two things only: the
-// local git binary and the app child process (CLI-10). Every module that can
-// start a process is listed here, so a new one is a deliberate change.
-const SUBPROCESS_MODULES = [ 'lib/devserver/app-process.js' ];
+// The CLI's Deno permissions include --allow-run for three things only: the
+// app child process (CLI-10), and git and the package installer, which
+// `kixx-dev new` runs through lib/run-process.js (SCAF-6, R8). Every module
+// that can start a process is listed here, so a new one is a deliberate
+// change.
+const SUBPROCESS_MODULES = [ 'lib/devserver/app-process.js', 'lib/run-process.js' ];
 
 const CHILD_PROCESS_SPECIFIER = /['"`](?:node:)?child_process['"`]/;
 

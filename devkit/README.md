@@ -21,8 +21,8 @@ Or with Deno 2.8 or later:
 deno install -g -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev
 ```
 
-You also need `git` installed. `kixx-dev` may run your local `git`; no
-command in this version does yet.
+You also need `git` 2.28 or later installed. `kixx-dev` may run your local
+`git`; no command in this version does yet.
 
 The Deno permissions:
 

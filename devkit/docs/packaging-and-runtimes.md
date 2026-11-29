@@ -66,7 +66,7 @@ Everything else in a project is read as data: `kixx/plugin.json` for discovery a
 
 The dynamic import of a local file needs only `-R`, which the install already grants. `test/kixx-dev.test.js` proves it: under Deno it runs `generate`, `check`, `routes`, and `render` against a real project, each in a child process with exactly the installed permissions. The `render` case also proves the booted app leaves no handle open: the child must exit by itself.
 
-`--allow-run` covers two things: the local `git` binary, which no code runs yet (git is a documented prerequisite of the CLI), and that app child process. `node:child_process` is imported only by `lib/devserver/app-process.js`, and `test/import-hygiene.test.js` pins the list. A new module that starts a process must be added there on purpose.
+`--allow-run` covers three things: that app child process; the local `git` binary, which `kixx-dev new` runs to create the repository, commit, and push (git is a documented prerequisite of the CLI, version 2.28 or later for `git init --initial-branch`); and the package installer `new` runs, `npm install` under Node.js or the Deno binary's `deno install` under Deno. `node:child_process` is imported only by `lib/devserver/app-process.js` and `lib/run-process.js`, and `test/import-hygiene.test.js` pins the list. A new module that starts a process must be added there on purpose. Code that runs git or the installer (`lib/scaffold/git.js`, `lib/scaffold/install-dependencies.js`) takes `runProcess` as an argument, and its tests pass the fake in `test/helpers/fake-run-process.js`.
 
 Test Seams
 ----------
@@ -76,6 +76,7 @@ Code that touches the outside world takes the dependency as an injectable argume
 - `output` (default `process.stdout`) for command output.
 - `fileSystem` (default `lib/file-system.js`) for disk access.
 - `fetch` (default `globalThis.fetch`) for API clients.
+- `runProcess` (default `lib/run-process.js`) for git and the package installer, and `spawn` (default `node:child_process`) inside `run-process.js` and `app-process.js`.
 - `now`, `wait`, `random`, and API client factories where timing or remote calls matter.
 
 Follow the same pattern for new collaborators. `test/helpers/` holds the matching stand-ins; see `test/README.md`.

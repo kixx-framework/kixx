@@ -1,0 +1,199 @@
+/**
+ * The git steps of `kixx-dev new` (SCAF-6): check that git can commit,
+ * create the repository on `main`, make the initial commit, and push it to
+ * a remote.
+ *
+ * Every function takes `runProcess` (`lib/run-process.js`), so a test drives
+ * each path with a fake. A failed step throws a plain `Error` carrying
+ * `step` and `exitCode`, which the command maps to a refusal.
+ * @module scaffold/git
+ */
+
+import { runProcess as defaultRunProcess } from '../run-process.js';
+
+
+/**
+ * Checks that git exists and has a commit identity, before anything is
+ * written.
+ *
+ * `git var` reports the identity a commit would use: `user.name` and
+ * `user.email` from any config git reads, or the `GIT_AUTHOR_*` and
+ * `GIT_COMMITTER_*` environment variables. It is run in `cwd`, so the local
+ * config of a repository enclosing `cwd` can satisfy the check, though the
+ * new repository won't read that config. That case is rare, and the commit
+ * then fails with its own named error.
+ * @param {Object} args
+ * @param {string} args.cwd - The nearest existing ancestor of the target directory
+ * @param {Function} [args.runProcess]
+ * @returns {Promise<{ready: true}|{ready: false, reason: 'git-missing'|'identity-missing'}>}
+ */
+export async function checkGitReady(args) {
+    const { cwd, runProcess = defaultRunProcess } = args ?? {};
+
+    const version = await runProcess({ command: 'git', args: [ '--version' ], cwd, captureStdout: true });
+
+    if (version.notFound || version.exitCode !== 0) {
+        return { ready: false, reason: 'git-missing' };
+    }
+
+    for (const variable of [ 'GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT' ]) {
+        // Captured, and never printed: it holds the user's email address.
+        const ident = await runProcess({ command: 'git', args: [ 'var', variable ], cwd, captureStdout: true });
+
+        if (ident.notFound) {
+            return { ready: false, reason: 'git-missing' };
+        }
+
+        if (ident.exitCode !== 0) {
+            return { ready: false, reason: 'identity-missing' };
+        }
+    }
+
+    return { ready: true };
+}
+
+/**
+ * Creates a repository in the directory with `main` as its first branch.
+ * `--initial-branch` needs git 2.28 or later.
+ * @param {Object} args
+ * @param {string} args.directory - The project directory
+ * @param {Function} [args.runProcess]
+ * @param {{write: function(string): *}} [args.stdout] - Receives git's output
+ * @param {{write: function(string): *}} [args.stderr] - Receives git's errors
+ * @returns {Promise<void>}
+ * @throws {Error} With `step: 'init'`
+ */
+export async function initRepository(args) {
+    const { directory, runProcess = defaultRunProcess, stdout, stderr } = args ?? {};
+
+    await runGit({ step: 'init', args: [ 'init', '--initial-branch=main' ], directory, runProcess, stdout, stderr });
+}
+
+/**
+ * Stages every file and commits it.
+ * @param {Object} args
+ * @param {string} args.directory - The repository
+ * @param {string} args.message - The commit message
+ * @param {Function} [args.runProcess]
+ * @param {{write: function(string): *}} [args.stdout]
+ * @param {{write: function(string): *}} [args.stderr]
+ * @returns {Promise<string>} The new commit's id
+ * @throws {Error} With `step: 'add'` or `step: 'commit'`
+ */
+export async function commitAll(args) {
+    const { directory, message, runProcess = defaultRunProcess, stdout, stderr } = args ?? {};
+    const options = { directory, runProcess, stdout, stderr };
+
+    await runGit({ step: 'add', args: [ 'add', '-A' ], ...options });
+    await runGit({ step: 'commit', args: [ 'commit', '-m', message ], ...options });
+
+    const { stdoutText } = await runGit({
+        step: 'commit',
+        args: [ 'rev-parse', 'HEAD' ],
+        captureStdout: true,
+        ...options,
+    });
+
+    return stdoutText.trim();
+}
+
+/**
+ * Adds the repository URL as `origin`.
+ * @param {Object} args
+ * @param {string} args.directory - The repository
+ * @param {string} args.url - The remote repository's URL
+ * @param {Function} [args.runProcess]
+ * @param {{write: function(string): *}} [args.stdout]
+ * @param {{write: function(string): *}} [args.stderr]
+ * @returns {Promise<void>}
+ * @throws {Error} With `step: 'remote'`. Its message never holds credentials from the URL.
+ */
+export async function addRemote(args) {
+    const { directory, url, runProcess = defaultRunProcess, stdout, stderr } = args ?? {};
+
+    await runGit({
+        step: 'remote',
+        args: [ 'remote', 'add', 'origin', url ],
+        label: `git remote add origin ${ redactUrl(url) }`,
+        directory,
+        runProcess,
+        stdout,
+        stderr,
+    });
+}
+
+/**
+ * Pushes `main` to `origin` and sets it as the upstream.
+ * @param {Object} args
+ * @param {string} args.directory - The repository
+ * @param {Function} [args.runProcess]
+ * @param {{write: function(string): *}} [args.stdout]
+ * @param {{write: function(string): *}} [args.stderr]
+ * @returns {Promise<void>}
+ * @throws {Error} With `step: 'push'`
+ */
+export async function pushMain(args) {
+    const { directory, runProcess = defaultRunProcess, stdout, stderr } = args ?? {};
+
+    await runGit({ step: 'push', args: [ 'push', '-u', 'origin', 'main' ], directory, runProcess, stdout, stderr });
+}
+
+/**
+ * A URL with any user name and password replaced by `***`, for messages
+ * (SCAF-8). Text that isn't a URL, such as `git@github.com:me/site.git`,
+ * holds no password and is returned as it is.
+ * @param {string} url
+ * @returns {string}
+ */
+export function redactUrl(url) {
+    let parsed;
+
+    try {
+        parsed = new URL(url);
+    } catch {
+        return url;
+    }
+
+    if (!parsed.username && !parsed.password) {
+        return url;
+    }
+
+    parsed.username = '***';
+    parsed.password = '';
+
+    return parsed.href;
+}
+
+async function runGit(args) {
+    const {
+        step,
+        args: gitArgs,
+        label = `git ${ gitArgs.join(' ') }`,
+        captureStdout = false,
+        directory,
+        runProcess,
+        stdout,
+        stderr,
+    } = args;
+
+    const result = await runProcess({ command: 'git', args: gitArgs, cwd: directory, captureStdout, stdout, stderr });
+
+    if (result.notFound) {
+        throw createStepError(step, null, `${ label } failed: git was not found.`);
+    }
+
+    if (result.exitCode !== 0) {
+        throw createStepError(step, result.exitCode, `${ label } failed with exit code ${ result.exitCode }.`);
+    }
+
+    return result;
+}
+
+function createStepError(step, exitCode, message) {
+    const error = new Error(message);
+
+    error.step = step;
+    error.exitCode = exitCode;
+
+    return error;
+}
