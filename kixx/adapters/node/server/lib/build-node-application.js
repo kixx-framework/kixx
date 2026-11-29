@@ -145,15 +145,31 @@ export async function buildNodeApplication(options) {
         );
     }
 
-    const { appContext, logger, start, stop } = bootApplication({
-        env,
-        config,
-        LoggerWriter: registry.LoggerWriter,
-        plugins: registry.plugins,
-        app,
-        secrets: registry.secrets,
-        templateHelpers: registry.templateHelpers,
-    });
+    let failedContext = null;
+    let booted;
+
+    try {
+        booted = bootApplication({
+            env,
+            config,
+            LoggerWriter: registry.LoggerWriter,
+            plugins: registry.plugins,
+            app,
+            secrets: registry.secrets,
+            templateHelpers: registry.templateHelpers,
+            onBootError(appContext) {
+                failedContext = appContext;
+            },
+        });
+    } catch (cause) {
+        // Close what the hooks opened before one of them threw.
+        if (failedContext) {
+            await failedContext.close();
+        }
+        throw cause;
+    }
+
+    const { appContext, logger, start, stop } = booted;
 
     let servesWorkingTree;
 

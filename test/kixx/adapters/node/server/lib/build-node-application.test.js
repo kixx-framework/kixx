@@ -433,6 +433,22 @@ describe('buildNodeApplication', ({ describe }) => {
             assertEqual(expected.name, caught.name);
             assertEqual(expected.message, caught.message);
         });
+
+        it('closes the application before it rejects when a lifecycle hook throws', async () => {
+            const { buildOptions, events } = makeBuildOptions({
+                app: {
+                    initialize() {
+                        throw new Error('app initialize failed');
+                    },
+                },
+            });
+
+            const caught = await catchRejection(buildNodeApplication(buildOptions));
+
+            assert(caught, 'expected a rejection');
+            assertEqual('app initialize failed', caught.message);
+            assertEqual('register:recorder,initialize:recorder,close:recorderService', events.join(','));
+        });
     });
 
     describe('failures, each the one startNodeServer() rejects with', ({ it }) => {

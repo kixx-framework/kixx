@@ -182,6 +182,47 @@ describe('bootApplication', ({ it, describe }) => {
         assert(appContext instanceof ApplicationContext);
     });
 
+    it('hands onBootError the application context when a hook throws, then rethrows', () => {
+        const closed = [];
+        const handed = [];
+        const failure = new Error('initialize failed');
+
+        const plugins = new Map([
+            [ 'store', {
+                register(context) {
+                    context.registerService('Store', { close: () => closed.push('Store') });
+                },
+                initialize() {
+                    throw failure;
+                },
+            } ],
+        ]);
+
+        const caught = catchError(() => boot({ plugins, onBootError: (context) => handed.push(context) }));
+
+        assertEqual(failure, caught);
+        assertEqual(1, handed.length);
+        assert(handed[0] instanceof ApplicationContext);
+        assertEqual(0, closed.length, 'boot leaves closing to the caller');
+    });
+
+    it('rethrows a hook error when onBootError is absent', () => {
+        const failure = new Error('register failed');
+        const app = {
+            register() {
+                throw failure;
+            },
+        };
+
+        assertEqual(failure, catchError(() => boot({ app })));
+    });
+
+    it('does not call onBootError when boot succeeds', () => {
+        const handed = [];
+        boot({ onBootError: (context) => handed.push(context) });
+        assertEqual(0, handed.length);
+    });
+
     describe('with declared secrets', ({ it }) => {
         const secrets = {
             required: [ 'ZEBRA_SECRET', 'ALPHA_SECRET' ],
