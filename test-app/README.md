@@ -15,6 +15,7 @@ test-app/
 │   └── server-process.js         # Starts, watches, and stops a server process
 ├── integration-probe/            # The test app's one plugin: mounts the probe (test only)
 ├── cloudflare-config.jsonc       # The test app's Cloudflare config
+├── pages/about/                  # The test app's /about page, overlaid on the theme
 ├── build/                        # The built test app (git-ignored)
 ├── probe/                        # Runs shared suites inside a target
 │   ├── probe-handler.js          # In the target: lists and runs a suite's tests
@@ -33,7 +34,7 @@ test-app/
 
 ## The Test App
 
-The test app is a real Kixx project: the project skeleton (`devkit/templates/project/`), core, and one test-only plugin, `integration-probe`. Build it from the repository root:
+The test app is a real Kixx project: the project skeleton (`devkit/templates/project/`), core, the 2027 Theme's content (`themes/2027/`), an `/about` page, and one test-only plugin, `integration-probe`. Build it from the repository root:
 
 ```
 node tools/build-test-app.js
@@ -42,6 +43,8 @@ node tools/build-test-app.js
 It writes `test-app/build/`, replacing what it built before. The directory is git-ignored, never linted, and never read by the unit suite. Building runs nothing and contacts nothing.
 
 - **Every skeleton file is the skeleton's, byte for byte**, except `cloudflare-config.jsonc`, which is replaced by `test-app/cloudflare-config.jsonc`: the test app's Cloudflare resources are its own. Its namespace ids are placeholders until the test app is provisioned.
+- **Every theme file is the theme's, byte for byte**, laid in at the project root as `kixx-dev new` lays it in. The theme's home page is the test app's `/`.
+- **`test-app/pages/about/` is overlaid at `pages/about/`.** A new project has only the theme's home page, and the suite needs a second page in a subdirectory. It renders inside the theme's base template.
 - **The plugin is installed the way any plugin is.** `test-app/integration-probe/` is copied to `plugins/integration-probe/`, and the generator wires its routes and lifecycle modules through the registries. The source sits two levels below the repository root, as a plugin sits two levels below a project root, so its imports (`../../kixx/…`, `../../test-app/probe/…`) are the same in both places.
 - **What the plugin imports comes along.** The probe and the conformance suites it runs are copied to the same paths they have here (`test-app/probe/`, `test/kixx/…`), so the project root holds everything a Worker bundle needs.
 
@@ -172,9 +175,9 @@ Integration tests use three more functions from that file, which take the target
 
 - `ensurePublished()` publishes the test app's content once for the run. Call it in a `before`. Every test file shares the one publish, so no file depends on another having run first.
 - `publishTestAppContent(extraFiles, target)` publishes the test app's content with extra files and assigns that Release. `target` (`{ baseUrl, deployKey }`) names a server the test started itself.
-- `readTestAppContent()` reads the test app's content: the project skeleton's own (`devkit/templates/project/`) and the plugin's page, at the paths they have in the built test app.
+- `readTestAppContent()` reads the test app's content: the theme's (`themes/2027/`), the `/about` page (`test-app/pages/`), and the plugin's page, at the paths they have in the built test app.
 
-Every Release a test assigns holds the skeleton's files, so the skeleton's pages render whichever test published last.
+Every Release a test assigns holds the theme's files, so the theme's pages render whichever test published last.
 
 ## What the Suite Covers
 
@@ -196,7 +199,7 @@ Every Release a test assigns holds the skeleton's files, so the skeleton's pages
 
 **The `local` tests start their own servers.** They don't use the server `run-local.js` started. Each starts the built test app (`test-app/build/`), or a copy of it in a temporary directory when it edits a file, on a free port, with its own data directory and deploy key, on the runtime the runner runs on: a Node.js run tests Node.js servers and a Deno run tests Deno servers. They register nothing on any other target. They need the build, which `run-local.js` makes; before a bare `run-tests.js --local`, run `node tools/build-test-app.js`. The drain test prints the time it measured from the held response to the exit.
 
-**A rerun against the same running target passes.** A publish of content the store holds uploads nothing and assigns the same Release. The publishing test adds a file unique to the run, so each run makes a new Release. The pages test assigns the skeleton's content back before it looks for its extra page, and leaves the Release with the extra page assigned.
+**A rerun against the same running target passes.** A publish of content the store holds uploads nothing and assigns the same Release. The publishing test adds a file unique to the run, so each run makes a new Release. The pages test assigns the test app's content back before it looks for its extra page, and leaves the Release with the extra page assigned.
 
 **The rate-limit test** makes 21 wrong-key requests from an address it makes up and sends in `X-Forwarded-For`. The local target trusts that header (`TRUST_PROXY=true`), so the test limits no other test and no rerun. Cloudflare sets the client address itself, so there the test would limit your own address for wrong-key requests for up to 15 minutes. It runs on `local` always, and on any other target only with `INTEGRATION_TESTS_RATE_LIMIT=1`. Run it last.
 

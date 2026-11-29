@@ -1,10 +1,10 @@
 // Builds a complete Kixx project in a directory: the project skeleton from
-// devkit/templates/project/, core as kixx/, optional overlays, the files the
-// overlays import, and the generated files. assembleTestApp() builds the
+// devkit/templates/project/, core as kixx/, the 2027 Theme's content,
+// optional overlays, the files the overlays import, and the generated files. assembleTestApp() builds the
 // integration suite's test app the same way.
 //
 // It copies bytes and substitutes nothing, so every file in the result is the
-// one a real project gets. The skeleton and core are always this
+// one a real project gets. The skeleton, core, and theme are always this
 // repository's: they are not options.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
@@ -20,6 +20,11 @@ import { readImportGraph } from './import-graph.js';
 const REPOSITORY_DIRECTORY = fileURLToPath(new URL('../../', import.meta.url));
 const CORE_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'kixx');
 const SKELETON_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'devkit', 'templates', 'project');
+const THEME_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'themes', '2027');
+
+// The only directories copied from a theme, each to the same path at the
+// project root. The rest of a theme, such as its README, stays behind.
+const THEME_CONTENT_DIRECTORIES = Object.freeze([ 'pages', 'templates', 'static-assets', 'public' ]);
 
 // Written at the root of every directory this module builds. A directory
 // that holds it may be replaced. Any other directory that isn't empty is
@@ -35,7 +40,7 @@ const MARKER_TEXT = 'Built by tools/lib/assemble-project.js. The next build repl
  *
  * @param {Object} options
  * @param {string} options.targetDirectory - Absolute path. It must not exist, be empty, or hold the marker file of an earlier build.
- * @param {Array<{from: string, to: string}>} [options.overlays] - Files or directories to copy over the skeleton, in order. `from` is an absolute path. `to` is a POSIX path relative to the target. A later file replaces an earlier one.
+ * @param {Array<{from: string, to: string}>} [options.overlays] - Files or directories to copy over the skeleton and theme, in order. `from` is an absolute path. `to` is a POSIX path relative to the target. A later file replaces an earlier one.
  * @param {string[]} [options.closureEntries] - Absolute paths of files in this repository to copy with everything they import.
  * @returns {Promise<string[]>} Every file written, as sorted POSIX paths relative to the target
  * @throws {OperationalError} When the target can't be replaced, or an import can't be resolved
@@ -55,6 +60,14 @@ export async function assembleProject(options) {
     await fsp.rename(path.join(targetDirectory, 'gitignore'), path.join(targetDirectory, '.gitignore'));
 
     await fsp.cp(CORE_DIRECTORY, path.join(targetDirectory, 'kixx'), { recursive: true });
+
+    for (const name of THEME_CONTENT_DIRECTORIES) {
+        const from = path.join(THEME_DIRECTORY, name);
+
+        if (fs.existsSync(from)) {
+            await fsp.cp(from, path.join(targetDirectory, name), { recursive: true });
+        }
+    }
 
     const overlaySourceFiles = [];
 
@@ -85,16 +98,16 @@ export async function assembleProject(options) {
     return listFiles(targetDirectory).map((name) => name.split(path.sep).join('/')).sort();
 }
 
-// The integration suite's test app: the skeleton, core, and one test-only
-// plugin that mounts the probe.
+// The integration suite's test app: the skeleton, core, the theme, one
+// test-only plugin that mounts the probe, and a second page.
 const TEST_APP_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'test-app');
 const TEST_APP_PLUGIN_NAME = 'integration-probe';
 
 /**
  * Builds the integration suite's test app in targetDirectory: a project
  * with the integration-probe plugin installed, the probe and the suites it
- * runs, and the test app's own Cloudflare config. Every other skeleton file
- * is the skeleton's, byte for byte.
+ * runs, the test app's own Cloudflare config, and its /about page. Every
+ * other skeleton and theme file is copied byte for byte.
  *
  * @param {string} targetDirectory - As for assembleProject()
  * @returns {Promise<string[]>} Every file written, as sorted POSIX paths relative to the target
@@ -112,6 +125,12 @@ export function assembleTestApp(targetDirectory) {
             {
                 from: path.join(TEST_APP_DIRECTORY, 'cloudflare-config.jsonc'),
                 to: 'cloudflare-config.jsonc',
+            },
+            // A second page, rendered in the theme's base template. A new
+            // project has only the theme's home page.
+            {
+                from: path.join(TEST_APP_DIRECTORY, 'pages', 'about'),
+                to: 'pages/about',
             },
         ],
         // The plugin's imports reach both already. They are named so the

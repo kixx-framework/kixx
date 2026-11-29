@@ -1,5 +1,6 @@
 node_modules/
 package-lock.json
+deno.lock
 data/
 .env.*.secrets
 cloudflare-config.generated.js

@@ -1,6 +1,7 @@
 /**
  * Builds a Kixx project with no plugins in a directory: the project skeleton
- * from devkit/templates/project/, core as kixx/, and the generated files.
+ * from devkit/templates/project/, core as kixx/, the 2027 Theme's content
+ * from themes/2027/, and the generated files.
  *
  * Usage: node tools/build-project.js <directory>
  *

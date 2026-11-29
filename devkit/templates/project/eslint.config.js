@@ -321,13 +321,17 @@ const serverRules = Object.assign({}, rules, {
     ],
 });
 
+const browserRules = Object.assign({}, rules, {});
+
 export default [
     {
-        // Vendored code, installed packages, data, and generated files.
+        // Vendored code, installed packages, public files, data, and
+        // generated files.
         ignores: [
             'kixx/',
             'plugins/',
             'node_modules/',
+            'public/',
             'data/',
             'tmp/',
             'node-registry.generated.js',
@@ -338,7 +342,18 @@ export default [
         ],
     },
     {
-        // For Cloudflare Worker and Node.js
+        // For Cloudflare Worker and Node.js. A listed file a project doesn't
+        // have, such as cloudflare-server.js, is skipped.
+        files: [
+            'app/',
+            'test/',
+            'virtual-hosts.js',
+            'node-server.js',
+            'cloudflare-server.js',
+            'run-tests.js',
+            'run-linter.js',
+            'eslint.config.js',
+        ],
         languageOptions: {
             ecmaVersion: 2022,
             sourceType: 'module',
@@ -372,5 +387,46 @@ export default [
             },
         },
         rules: serverRules,
+    },
+    {
+        // For Web browsers
+        files: [
+            'pages/',
+            'static-assets/',
+            'templates/',
+        ],
+        languageOptions: {
+            ecmaVersion: 2017,
+            sourceType: 'module',
+            globals: {
+                window: 'readonly',
+                document: 'readonly',
+                navigator: 'readonly',
+                localStorage: 'readonly',
+                NodeList: 'readonly',
+                Blob: 'readonly',
+                Uint8Array: 'readonly',
+                TextEncoder: 'readonly',
+                TextDecoder: 'readonly',
+                FormData: 'readonly',
+                Date: 'readonly',
+                fetch: 'readonly',
+                Headers: 'readonly',
+                ReadableStream: 'readonly',
+                Request: 'readonly',
+                Response: 'readonly',
+                URL: 'readonly',
+                atob: 'readonly',
+                btoa: 'readonly',
+                setTimeout: 'readonly',
+                clearTimeout: 'readonly',
+                console: 'readonly',
+                structuredClone: 'readonly',
+                crypto: 'readonly',
+                XMLHttpRequest: 'readonly',
+                URLSearchParams: 'readonly',
+            },
+        },
+        rules: browserRules,
     },
 ];

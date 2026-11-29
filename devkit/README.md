@@ -177,16 +177,21 @@ also takes `--skip <path>` (repeatable). See
 
 ### The project skeleton
 
-`templates/project/` holds every hand-written file of a new Kixx project
-with no plugins: the app, its entry points and configs for each target,
-placeholder pages, and its own test and lint setup. It ships in the package
-as data. The scaffold command (`kixx-dev new`, not written yet) will copy it
-into a new project, copy core in beside it as `kixx/`, and generate the
-registries.
+`templates/project/` holds the hand-written code and config of a new Kixx
+project with no plugins: the app, its entry points and configs for each
+target, and its own test and lint setup. It ships in the package as data.
+The scaffold command (`kixx-dev new`, not written yet) will copy it into a
+new project, copy core in beside it as `kixx/`, lay in the theme's content,
+and generate the registries.
 
 - Its files import core as `./kixx/...`, which exists only once a project is
   built. Nothing in the devkit imports, runs, or lints them.
-- It holds no core and no generated file.
+- It holds no core, no generated file, and no content: no `pages/`,
+  `templates/`, `static-assets/`, or `public/`. A project's content comes
+  from a theme, today the 2027 Theme in the repository's `themes/2027/`.
+- Its `eslint.config.js` lints server code (`app/`, `test/`, and the
+  top-level scripts) and browser code (`pages/`, `static-assets/`,
+  `templates/`) with separate globals, and skips `public/`.
 - `gitignore` is written into the project as `.gitignore`. It is the only
   file that is renamed.
 - The repository's import hygiene test (`test/kixx/import-hygiene.test.js`)

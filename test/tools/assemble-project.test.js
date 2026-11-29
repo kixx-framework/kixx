@@ -16,6 +16,15 @@ import {
 const REPOSITORY_DIRECTORY = fileURLToPath(new URL('../../', import.meta.url));
 const CORE_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'kixx');
 const SKELETON_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'devkit', 'templates', 'project');
+const THEME_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'themes', '2027');
+
+// THM-2: what a project takes from a theme, at the same paths. The theme's
+// README stays behind.
+const THEME_CONTENT_DIRECTORIES = [ 'pages', 'templates', 'static-assets', 'public' ];
+
+function listThemeContentFiles() {
+    return listFiles(THEME_DIRECTORY).filter((name) => THEME_CONTENT_DIRECTORIES.includes(name.split('/')[0]));
+}
 
 const GENERATED_FILE_NAMES = [
     'cloudflare-durable-objects.generated.js',
@@ -125,6 +134,19 @@ describe('assembleProject', ({ before, after, describe }) => {
             }
         });
 
+        it('writes the theme\'s content directories at the project root byte for byte (THM-2)', () => {
+            const names = listThemeContentFiles();
+
+            assert(names.includes('pages/page.json'));
+            assert(names.includes('public/robots.txt'));
+            assertFalsy(written.includes('README.md'));
+
+            for (const name of names) {
+                assert(written.includes(name), `${ name } was not written`);
+                assert(isSameFile(THEME_DIRECTORY, name, targetDirectory, name), `${ name } differs from the theme`);
+            }
+        });
+
         it('writes the five generated files', () => {
             for (const name of GENERATED_FILE_NAMES) {
                 assert(written.includes(name), `${ name } was not written`);
@@ -156,9 +178,10 @@ describe('assembleProject', ({ before, after, describe }) => {
             assert(written.includes(MARKER_FILE_NAME));
         });
 
-        it('writes only the skeleton, core, the generated files, and the marker', () => {
+        it('writes only the skeleton, core, the theme, the generated files, and the marker', () => {
             const expected = listFiles(SKELETON_DIRECTORY).length
                 + listFiles(CORE_DIRECTORY).length
+                + listThemeContentFiles().length
                 + GENERATED_FILE_NAMES.length
                 + 1;
 

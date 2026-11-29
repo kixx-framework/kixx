@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe } from 'kixx-test';
-import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import { assert, assertEqual, assertFalsy, assertMatches } from 'kixx-assert';
 
 import IntegrationProbeSqlStoreCore from '../../test-app/integration-probe/adapters/cloudflare/lib/integration-probe-sql-store-core.js';
 import { comparePlatformObservation } from '../../test-app/integration-probe/lib/platform-expectations.js';
@@ -21,6 +21,8 @@ import {
 
 
 const SKELETON_DIRECTORY = fileURLToPath(new URL('../../devkit/templates/project/', import.meta.url));
+const THEME_DIRECTORY = fileURLToPath(new URL('../../themes/2027/', import.meta.url));
+const ABOUT_PAGE_DIRECTORY = fileURLToPath(new URL('../../test-app/pages/about/', import.meta.url));
 
 const PROBE_PATHNAME = '/integration-probe/probe';
 const ENVIRONMENT_PATHNAME = '/integration-probe/environment';
@@ -95,7 +97,7 @@ function assertProbe({ tests, results, withoutKey, environment, home }, target) 
     assertEqual(200, environment.status);
     assertEqual(JSON.stringify({ target, environment: 'production', buildId: BUILD_ID }), JSON.stringify(environment.body));
 
-    // The skeleton's pages are behind the same catch-all as in a project
+    // The theme's pages are behind the same catch-all as in a project
     // with no plugins: no Release is assigned, so the build can't serve.
     assertEqual(503, home.status);
     assertEqual('BuildNotServable', home.body.errors[0].code);
@@ -106,8 +108,8 @@ function assertProbe({ tests, results, withoutKey, environment, home }, target) 
 const TIMEOUT = { timeout: 5000 };
 
 
-// The integration suite's test app: the skeleton, core, and the
-// integration-probe plugin, assembled once for this file and booted the
+// The integration suite's test app: the skeleton, core, the theme, an
+// /about page, and the integration-probe plugin, assembled once for this file and booted the
 // way the core-only project is. The integration suite runs it on real
 // hosts.
 describe('test app', ({ before, after, describe, it }) => {
@@ -131,6 +133,32 @@ describe('test app', ({ before, after, describe, it }) => {
             const same = built === fs.readFileSync(path.join(SKELETON_DIRECTORY, ...name.split('/')), 'utf8');
 
             assertEqual(name !== 'cloudflare-config.jsonc', same, `${ name }: unexpected ${ same ? 'match' : 'difference' }`);
+        }
+    });
+
+    it('holds the theme\'s content files byte for byte, and not its README', () => {
+        const names = listFiles(THEME_DIRECTORY).filter((name) => name !== 'README.md');
+
+        assert(names.includes('templates/base/default.html'));
+        assertFalsy(project.written.includes('README.md'));
+
+        for (const name of names) {
+            assert(project.written.includes(name), `${ name } was not written`);
+            assert(
+                fs.readFileSync(path.join(THEME_DIRECTORY, ...name.split('/'))).equals(
+                    fs.readFileSync(path.join(project.directory, ...name.split('/'))),
+                ),
+                `${ name } differs from the theme`,
+            );
+        }
+    });
+
+    it('holds the test app\'s /about page at pages/about/', () => {
+        for (const name of listFiles(ABOUT_PAGE_DIRECTORY)) {
+            assertEqual(
+                fs.readFileSync(path.join(ABOUT_PAGE_DIRECTORY, name), 'utf8'),
+                project.readFile(`pages/about/${ name }`),
+            );
         }
     });
 
@@ -253,7 +281,7 @@ describe('test app', ({ before, after, describe, it }) => {
             assertEqual(BUILD_ID, published.buildId);
         });
 
-        it('renders the skeleton\'s home page and the plugin\'s page from the Release', () => {
+        it('renders the theme\'s home page and the plugin\'s page from the Release', () => {
             assertEqual(200, home.status);
             assertEqual(200, pluginPage.status);
             assertMatches('<h1>Integration probe page</h1>', pluginPage.text);

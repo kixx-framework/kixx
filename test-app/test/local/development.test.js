@@ -46,8 +46,8 @@ describeOnTarget([ 'local' ], 'local: development', ({ before, after, it }) => {
 
         assertEqual(200, status);
         assertMatches(/^<!doctype html>/i, text);
-        assertMatches('<title>Welcome to Kixx</title>', text);
-        assertMatches('<h1>Welcome to Kixx</h1>', text);
+        assertMatches('<title>A Kixx App</title>', text);
+        assertMatches('<h1>CSS Zen Garden</h1>', text);
     });
 
     it('renders a plugin\'s page from the plugin\'s directory', async () => {
@@ -67,15 +67,16 @@ describeOnTarget([ 'local' ], 'local: development', ({ before, after, it }) => {
 
     it('links a fingerprinted stylesheet and serves it', async () => {
         const home = await get('/');
-        const [ , href ] = home.text.match(/<link rel="stylesheet" href="([^"]+)">/) ?? [];
+        const [ , href ] = home.text.match(/<link href="([^"]+)" rel="stylesheet">/) ?? [];
 
         assert(href, 'the home page links no stylesheet');
-        assertMatches(/^\/assets\/[^/]+\/site\.css$/, href);
+        assertMatches(/^\/assets\/[^/]+\/stylesheets\/stylesheet\.css$/, href);
 
         const { status, text } = await get(href);
 
         assertEqual(200, status);
-        assertMatches('font-family: sans-serif', text);
+        // A declaration from a file the theme's stylesheet imports.
+        assertMatches('--palette-paper: hsl(40 20% 97%);', text);
     });
 
     it('shows an edit to a page on the next request', async () => {
@@ -122,8 +123,10 @@ describeOnTarget([ 'local' ], 'local: development', ({ before, after, it }) => {
 
         const home = await get('/');
 
+        // The edits above replaced the home page's own template, so only
+        // the theme's base template is left to recognize it by.
         assertEqual(200, home.status);
-        assertMatches('<h1>Welcome to Kixx</h1>', home.text);
+        assertMatches('<title>A Kixx App</title>', home.text);
 
         const exit = await server.exitWithin(200);
 
@@ -136,7 +139,7 @@ describeOnTarget([ 'local' ], 'local: development', ({ before, after, it }) => {
         return { status: response.status, text: await response.text() };
     }
 
-    // The skeleton's home page template, with a line added.
+    // Replaces the theme's home page template with one that shows the marker.
     function writeHomePage(marker) {
         return fsp.writeFile(
             path.join(projectDirectory, 'pages', 'page.html'),

@@ -62,26 +62,13 @@ not affected.
 ## What it prints
 
 The HTML, exactly as rendered, and nothing else. So you can write it to a
-file or search it:
+file or search it. A new project's home page is the 2027 Theme's:
 
 ```
-$ kixx-dev render /
-<!doctype html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Welcome to Kixx</title>
-    <meta name="description" content="A new Kixx app.">
-    <link rel="stylesheet" href="/assets/hrsueyxrif4xvejgi2iuejyeve/site.css">
-</head>
-<body>
-    <h1>Welcome to Kixx</h1>
-<p>This page is <code>pages/page.html</code>. Edit it, and add pages beside it.</p>
-<p><a href="/about">About</a></p>
-
-</body>
-</html>
+$ kixx-dev render / | grep -E '<title>|<h1>|stylesheet.css'
+                <title>A Kixx App</title>
+        <link href="/assets/skt3eurmjyeyrveacto54crlli/stylesheets/stylesheet.css" rel="stylesheet">
+            <h1>CSS Zen Garden</h1>
 ```
 
 ```sh

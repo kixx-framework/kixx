@@ -37,14 +37,30 @@ async function runKixxDev(argv) {
 }
 
 
+// A second page, written into the built project: a new project has only
+// the theme's home page, and these tests break and render another one.
+const ABOUT_PAGE_FILES = Object.freeze({
+    'page.json': '{\n    "template": "page.html",\n    "page": { "title": "About" }\n}\n',
+    'page.html': '<h1>{{ page.title }}</h1>\n',
+});
+
+
 // The commands that inspect a project, against a real one: the skeleton with
-// this repository's core as its kixx/, and its generated files written by
-// `kixx-dev generate`.
+// this repository's core as its kixx/, the 2027 Theme's content, an /about
+// page, and its generated files written by `kixx-dev generate`.
 describe('the inspection commands against a built project', ({ before, after, it }) => {
     let projectDirectory;
 
     before(async () => {
         projectDirectory = await buildProject();
+
+        const aboutDirectory = path.join(projectDirectory, 'pages', 'about');
+
+        await fsp.mkdir(aboutDirectory);
+
+        for (const [ name, text ] of Object.entries(ABOUT_PAGE_FILES)) {
+            await fsp.writeFile(path.join(aboutDirectory, name), text);
+        }
 
         const { code, stderr } = await runKixxDev([ 'generate', projectDirectory ]);
 
@@ -55,7 +71,7 @@ describe('the inspection commands against a built project', ({ before, after, it
         await removeProject(projectDirectory);
     });
 
-    it('check passes the skeleton\'s content and lists its pages', async () => {
+    it('check passes the theme\'s content and lists its pages', async () => {
         const text = await runKixxDev([ 'check', projectDirectory ]);
         const json = await runKixxDev([ 'check', projectDirectory, '--json' ]);
         const envelope = JSON.parse(json.stdout);
@@ -225,7 +241,7 @@ describe('the inspection commands against a built project', ({ before, after, it
         }
     }, TIMEOUT);
 
-    it('render prints the skeleton\'s home page inside its base template, and leaves nothing behind', async () => {
+    it('render prints the theme\'s home page inside its base template, and leaves nothing behind', async () => {
         const listeners = () => `${ process.listenerCount('SIGINT') },${ process.listenerCount('SIGTERM') }`;
         const listenersBefore = listeners();
 
@@ -243,8 +259,8 @@ describe('the inspection commands against a built project', ({ before, after, it
 
         // The base template's document around the page's own markup.
         assertMatches(/^<!doctype html>/, envelope.data.html);
-        assertMatches('<title>Welcome to Kixx</title>', envelope.data.html);
-        assertMatches('<h1>Welcome to Kixx</h1>', envelope.data.html);
+        assertMatches('<title>A Kixx App</title>', envelope.data.html);
+        assertMatches('<h1>CSS Zen Garden</h1>', envelope.data.html);
         assertMatches(/<\/html>\s*$/, envelope.data.html);
 
         // Text mode writes the HTML and nothing else: the app's log lines
