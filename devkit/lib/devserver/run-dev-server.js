@@ -4,6 +4,7 @@ import defaultFileSystem from '../file-system.js';
 import { AppProcess } from './app-process.js';
 import { DevServer } from './dev-server.js';
 import { createRestartRule } from './restart-rule.js';
+import { parseEnvFile } from '../env-file.js';
 import { wrapText } from '../text-wrap.js';
 import UsageError from '../usage-error.js';
 
@@ -61,7 +62,17 @@ export default async function runDevServer(args) {
 
     // Code restarts the app; content, tests, and docs don't. The project's
     // own Kixx says which is which.
-    const { isRestartTrigger, onRestartTrigger } = await createRestartRule({ projectDirectory, tooling, log });
+    // The app writes its stores under its data directory, so a write there
+    // must not restart it.
+    const dataDirectory = await findDataDirectory({ projectDirectory, environment, dotenv, fileSystem });
+    const ignoredDirectories = dataDirectory ? [ dataDirectory ] : [];
+
+    const { isRestartTrigger, onRestartTrigger } = await createRestartRule({
+        projectDirectory,
+        tooling,
+        log,
+        ignoredDirectories,
+    });
 
     const devServer = createDevServer({
         projectDirectory,
@@ -89,6 +100,53 @@ export default async function runDevServer(args) {
     return { port: devServer.port, environment };
 }
 
+
+/**
+ * Finds the app's DATA_DIRECTORY as node-server.js will: from the process
+ * environment, else from the dotenv file it reads. Relative paths resolve
+ * against the project directory, the child's working directory.
+ *
+ * The devserver never fails over this: an unreadable dotenv file is the app
+ * server's to report.
+ *
+ * @returns {Promise<string|null>} The POSIX path relative to the project
+ *   directory, or null when it is unset, the project root, or outside it
+ */
+async function findDataDirectory({ projectDirectory, environment, dotenv, fileSystem }) {
+    let value = process.env.DATA_DIRECTORY;
+
+    if (!value) {
+        const dotenvFile = dotenv || path.join(projectDirectory, `.env.${ environment }`);
+
+        try {
+            const values = parseEnvFile(await fileSystem.readFile(dotenvFile), dotenvFile, { reservedNames: [] });
+            value = values.DATA_DIRECTORY;
+        } catch {
+            return null;
+        }
+    }
+
+    if (!value) {
+        return null;
+    }
+
+    let directory = path.resolve(projectDirectory, value);
+
+    // Watcher paths are relative to the real path.
+    try {
+        directory = await fileSystem.realpath(directory);
+    } catch {
+        // Not created yet; the app creates it.
+    }
+
+    const relative = path.relative(projectDirectory, directory);
+
+    if (!relative || relative.startsWith('..') || path.isAbsolute(relative)) {
+        return null;
+    }
+
+    return relative.split(path.sep).join('/');
+}
 
 function waitForShutdown({ devServer, signals, log }) {
     return new Promise((resolve, reject) => {

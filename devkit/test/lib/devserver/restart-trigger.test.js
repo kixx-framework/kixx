@@ -120,6 +120,20 @@ describe('createRestartTrigger()', ({ it }) => {
 
         assertEqual(true, subject('app/app.js'));
     });
+
+    it('does not restart for a file in an ignored directory, except a dotenv file', () => {
+        const subject = createRestartTrigger({
+            classify: () => 'code',
+            ignoredDirectories: [ 'local-data/instances/a', 'var/' ],
+        });
+
+        assertEqual(false, subject('local-data/instances/a/data/kv.json'));
+        assertEqual(false, subject('local-data/instances/a/instance.json'));
+        assertEqual(false, subject('var/data/key-value-store.sqlite'));
+        assertEqual(true, subject('local-data/instances/a/.env'));
+        assertEqual(true, subject('local-data/instances/ab/x.js'));
+        assertEqual(true, subject('variables.js'));
+    });
 });
 
 describe('isPluginManifestPath()', ({ it }) => {

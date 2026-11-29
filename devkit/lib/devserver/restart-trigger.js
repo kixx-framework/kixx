@@ -21,15 +21,20 @@ const CODE = 'code';
  * On top of the classifier the rule ignores paths that never affect a
  * running server (dependencies, dot-directories, data, scratch files, the
  * lock file, example dotenv files, dot-files), and restarts for dotenv files.
+ * It also ignores the app's data directories, where the server writes its
+ * own stores, so a write never restarts it.
  *
  * @param {Object} args
  * @param {function(string): string} args.classify - Classifies a POSIX path relative to the project root; may throw for a path it refuses
+ * @param {Array<string>} [args.ignoredDirectories] - POSIX directories relative to the project root whose files are never triggers, except dotenv files
  * @returns {function(string|null|undefined): boolean} Takes a path relative
  *   to the real project directory, as a recursive fs.watch() reports it, and
  *   returns true for a trigger. A missing path, or one the classifier
  *   refuses, counts as a trigger: a missed restart is worse than an extra one.
  */
-export function createRestartTrigger({ classify }) {
+export function createRestartTrigger({ classify, ignoredDirectories = [] }) {
+    const ignoredPrefixes = ignoredDirectories.map((directory) => `${ directory.replace(/\/+$/, '') }/`);
+
     return function isRestartTrigger(relativePath) {
         if (!isNonEmptyString(relativePath)) {
             return true;
@@ -58,8 +63,14 @@ export function createRestartTrigger({ classify }) {
             return false;
         }
 
+        const posixPath = [ ...segments, basename ].join('/');
+
+        if (ignoredPrefixes.some((prefix) => posixPath.startsWith(prefix))) {
+            return false;
+        }
+
         try {
-            return classify([ ...segments, basename ].join('/')) === CODE;
+            return classify(posixPath) === CODE;
         } catch {
             return true;
         }

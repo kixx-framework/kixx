@@ -60,6 +60,45 @@ describe('runDevServer()', ({ before, after, it }) => {
         assertEqual(0, subject.signals.listenerCount('SIGTERM'));
     });
 
+    it('ignores the DATA_DIRECTORY the dotenv file names, when it is inside the project', async () => {
+        const subject = makeSubject();
+        const dotenv = path.join(directory, 'instances', 'a', '.env');
+
+        await fsp.mkdir(path.dirname(dotenv), { recursive: true });
+        await fsp.writeFile(dotenv, `DATA_DIRECTORY=${ path.dirname(dotenv) }\n`);
+
+        const pending = runDevServer(subject.args({ projectDirectory: directory, port: 5000, environment: 'local', dotenv }));
+
+        await waitForListener(subject.signals);
+
+        assertEqual(false, subject.created[0].isRestartTrigger('instances/a/data/kv/x.json'));
+        assertEqual(true, subject.created[0].isRestartTrigger('instances/a/.env'));
+        assertEqual(true, subject.created[0].isRestartTrigger('instances/b/x.js'));
+
+        subject.signals.emit('SIGINT');
+        await pending;
+    });
+
+    it('resolves a relative DATA_DIRECTORY in the environment\'s dotenv file against the project', async () => {
+        const subject = makeSubject();
+
+        await fsp.writeFile(path.join(directory, '.env.development'), 'DATA_DIRECTORY=var\n');
+
+        try {
+            const pending = runDevServer(subject.args({ projectDirectory: directory, port: 5000, environment: 'development' }));
+
+            await waitForListener(subject.signals);
+
+            assertEqual(false, subject.created[0].isRestartTrigger('var/data/key-value-store.sqlite'));
+            assertEqual(true, subject.created[0].isRestartTrigger('app/app.js'));
+
+            subject.signals.emit('SIGINT');
+            await pending;
+        } finally {
+            await fsp.rm(path.join(directory, '.env.development'));
+        }
+    });
+
     it('throws a UsageError with the given hint when node-server.js is missing', async () => {
         const subject = makeSubject();
         const missing = path.join(directory, 'missing-app');

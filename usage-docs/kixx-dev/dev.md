@@ -66,6 +66,9 @@ meanwhile wait for the same restart.
 - `node_modules/` and any directory whose name starts with `.` (such as
   `.git/`, `.github/`, and `.kixx/`), at any depth.
 - `data/` and `tmp/` at the top of the project.
+- The app's `DATA_DIRECTORY`, when it is inside the project, except a dotenv
+  file in it. `dev` reads it from the environment, else from the dotenv file
+  the app reads, once when it starts.
 - `kixx.lock.json`, `example.env`, and `example.env.secrets` at the top of
   the project.
 - Any other file whose name starts with `.`, such as `.gitignore`,
@@ -127,10 +130,8 @@ app's output go to stderr. When `dev` stops, stdout gets one object whose
 - Content shows without a restart only where the working tree is served,
   which is the `development` environment. In another environment the app
   serves a published Release.
-- Keep your app's data in `data/`, in a directory whose name starts with
-  `.`, or outside the project. A `DATA_DIRECTORY` anywhere else inside the
-  project looks like code, so every write to it would mark the app as
-  changed.
+- After you change `DATA_DIRECTORY`, stop and start `dev`, so it ignores
+  the new directory.
 - After you change dependencies, the app restarts, but nothing is installed
   for you. Run your package manager first.
 - Windows is untested.

@@ -33,6 +33,7 @@ export async function loadPathClassifier({ projectDirectory, tooling }) {
  * @param {string} args.projectDirectory - The project directory
  * @param {Object} args.tooling - What the project tooling loader resolved
  * @param {function(string): void} args.log - Writes a devserver status line
+ * @param {Array<string>} [args.ignoredDirectories] - POSIX directories relative to the project root that never restart the app
  * @param {Function} [args.loadClassifier] - Classifier loader, replaced in tests
  * @returns {Promise<{isRestartTrigger: function(string): boolean, onRestartTrigger: function(string): Promise<void>}>}
  *   `isRestartTrigger` judges a changed path. `onRestartTrigger` is told
@@ -40,7 +41,7 @@ export async function loadPathClassifier({ projectDirectory, tooling }) {
  *   them changed; its promise never rejects.
  */
 export async function createRestartRule(args) {
-    const { projectDirectory, tooling, log, loadClassifier = loadPathClassifier } = args;
+    const { projectDirectory, tooling, log, ignoredDirectories, loadClassifier = loadPathClassifier } = args;
 
     let classify;
 
@@ -94,7 +95,7 @@ export async function createRestartRule(args) {
 
     // The path is always judged by the classifier in hand, so a change is
     // never lost while the manifests are read again.
-    const isRestartTrigger = createRestartTrigger({ classify: (path) => classify(path) });
+    const isRestartTrigger = createRestartTrigger({ classify: (path) => classify(path), ignoredDirectories });
 
     return { isRestartTrigger, onRestartTrigger };
 }

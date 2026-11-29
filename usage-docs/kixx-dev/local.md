@@ -82,8 +82,9 @@ directory. It never prints a secret value.
 Runs the [devserver](dev.md) in the foreground on the instance port, with the
 `local` environment and the instance's `.env`. The app restarts after a
 change to its code and not after a change to content, by the same rule as
-`kixx-dev dev`; see [Restarts](dev.md#restarts). An instance's own files are
-under `.kixx/`, so writing to its data never restarts it. Ctrl-C stops it.
+`kixx-dev dev`; see [Restarts](dev.md#restarts). An instance's directory is its
+`DATA_DIRECTORY`, so writing to its data never restarts it, wherever
+`--target` puts it. Ctrl-C stops it.
 
 `start` refuses an instance whose port already accepts connections.
 
