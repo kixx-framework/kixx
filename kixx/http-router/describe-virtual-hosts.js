@@ -1,3 +1,4 @@
+import * as PathToRegexp from '../vendor/path-to-regexp/dist/index.js';
 import { ValidationError } from '../errors/mod.js';
 import { isNonEmptyString } from '../assertions/mod.js';
 import VirtualHost, { flattenRoutes, resolveVirtualHostName } from './virtual-host.js';
@@ -40,19 +41,24 @@ const ANONYMOUS_FUNCTION_NAME = '(anonymous)';
  * Describes a project's route table as plain data, without building a router
  * or calling a handler.
  *
- * It applies the router's own validation and flattening, so a route is named
- * and patterned here exactly as the router names and matches it. Hosts and
+ * It applies the router's own validation and flattening, and compiles every
+ * pattern as the router does, so a table described here is one the router
+ * accepts, and a route is named and patterned exactly as the router names and
+ * matches it. Hosts and
  * routes keep the order of the specification, which is the matching order. A
  * function with no name is reported as `'(anonymous)'`. The result survives
  * `JSON.stringify()` unchanged, and the specifications are not changed.
  *
  * @param {Array<Object>} virtualHosts - The virtual host specifications a project's `virtual-hosts.js` exports
  * @returns {Array<VirtualHostDescription>}
- * @throws {ValidationError} When `virtualHosts` is not an Array, or a specification is invalid
+ * @throws {ValidationError} When `virtualHosts` is not a non-empty Array, a specification is invalid, or a pattern doesn't compile
  */
 export function describeVirtualHosts(virtualHosts) {
     if (!Array.isArray(virtualHosts)) {
         throw new ValidationError('virtual hosts must be an Array of virtual host specifications');
+    }
+    if (virtualHosts.length === 0) {
+        throw new ValidationError('virtual hosts must not be empty');
     }
 
     return virtualHosts.map(describeVirtualHost);
@@ -63,8 +69,16 @@ function describeVirtualHost(spec) {
 
     VirtualHost.validateSpecification(spec);
 
+    const name = resolveVirtualHostName(spec);
+
+    if (isNonEmptyString(spec.pattern)) {
+        // The router matches hostnames reversed, so it compiles the reversed pattern.
+        const reversed = spec.pattern.split('.').reverse().join('.');
+        compilePattern(reversed, `virtual host "${ name }" pattern "${ spec.pattern }"`);
+    }
+
     return {
-        name: resolveVirtualHostName(spec),
+        name,
         hostname: isNonEmptyString(spec.hostname) ? spec.hostname : null,
         pattern: isNonEmptyString(spec.pattern) ? spec.pattern : null,
         routes: flattenRoutes(spec.routes).map(describeRoute),
@@ -73,6 +87,11 @@ function describeVirtualHost(spec) {
 
 function describeRoute(routeSpec) {
     const name = resolveRouteName(routeSpec);
+
+    // The router matches "*" without compiling it.
+    if (routeSpec.pattern !== '*') {
+        compilePattern(routeSpec.pattern, `route "${ name }" pattern "${ routeSpec.pattern }"`);
+    }
 
     return {
         name,
@@ -93,6 +112,14 @@ function describeTarget(routeName, targetSpec) {
         requestHandlers: listFunctionNames(targetSpec.requestHandlers),
         errorHandlers: listFunctionNames(targetSpec.errorHandlers),
     };
+}
+
+function compilePattern(pattern, label) {
+    try {
+        PathToRegexp.match(pattern);
+    } catch (cause) {
+        throw new ValidationError(`${ label } is invalid: ${ cause.message }`, { cause });
+    }
 }
 
 function listFunctionNames(functions) {

@@ -2,6 +2,7 @@ import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
 
 import { describeVirtualHosts } from '../../../kixx/http-router/describe-virtual-hosts.js';
+import HttpRouter from '../../../kixx/http-router/http-router.js';
 import VirtualHost from '../../../kixx/http-router/virtual-host.js';
 import * as tooling from '../../../kixx/tooling/mod.js';
 
@@ -340,8 +341,46 @@ describe('describeVirtualHosts', ({ it }) => {
         assertEqual(before, JSON.stringify(snapshot(virtualHosts, functions)));
     });
 
-    it('returns an empty list for no virtual hosts', () => {
-        assertEqual(0, describeVirtualHosts([]).length);
+    it('throws ValidationError for no virtual hosts, as the router refuses them', () => {
+        const caught = catchError(() => describeVirtualHosts([]));
+
+        assertEqual('ValidationError', caught.name);
+        assertEqual('virtual hosts must not be empty', caught.message);
+        assert(catchError(() => new HttpRouter([])), 'expected the router to refuse no virtual hosts');
+    });
+
+    it('throws ValidationError for a route pattern the router cannot compile', () => {
+        const { virtualHosts } = makeSpecifications();
+        virtualHosts[0].routes[0].pattern = '/files/*';
+
+        const caught = catchError(() => describeVirtualHosts(virtualHosts));
+
+        assertEqual('ValidationError', caught.name);
+        assert(caught.message.startsWith('route "home" pattern "/files/*" is invalid: '), caught.message);
+        assert(caught.cause, 'expected the compile error as the cause');
+        assert(catchError(() => new HttpRouter(virtualHosts)), 'expected the router to refuse the pattern');
+    });
+
+    it('throws ValidationError for a flattened route pattern the router cannot compile', () => {
+        const { virtualHosts } = makeSpecifications();
+        virtualHosts[0].routes[1].pattern = '/api/:';
+
+        const caught = catchError(() => describeVirtualHosts(virtualHosts));
+
+        assertEqual('ValidationError', caught.name);
+        assert(caught.message.startsWith('route "api/users" pattern "/api/:/users/:id" is invalid: '), caught.message);
+    });
+
+    it('throws ValidationError for a host pattern the router cannot compile', () => {
+        const caught = catchError(() => describeVirtualHosts([
+            {
+                pattern: '*.example.com',
+                routes: [{ pattern: '/', targets: [{ name: 'view', methods: [ 'GET' ], requestHandlers: [ () => null ] }] }],
+            },
+        ]));
+
+        assertEqual('ValidationError', caught.name);
+        assert(caught.message.startsWith('virtual host "*.example.com" pattern "*.example.com" is invalid: '), caught.message);
     });
 
     it('throws ValidationError for a value which is not an Array', () => {

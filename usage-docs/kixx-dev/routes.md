@@ -38,13 +38,13 @@ What that means for failures:
 
 | What happened | Exit | `error.code` |
 | --- | --- | --- |
-| A route or virtual host is invalid: a route with no pattern, for example. The message says what is wrong. | `2` | `ValidationError` |
+| A route or virtual host is invalid: a route with no pattern, a pattern with a syntax error, or no virtual hosts at all, for example. The message says what is wrong. | `2` | `ValidationError` |
 | The project has no `virtual-hosts.js`. | `2` | `UsageError` |
 | `virtual-hosts.js`, or a module it imports, throws while it loads: a syntax error, or an import of a file that doesn't exist. The error is printed with its stack, which names the file and line. | `1` | `UnexpectedError` |
 
-A pattern is listed as you wrote it. `routes` checks that every route and
-target is well formed, but it does not compile the patterns, so a pattern
-with a mistake in its syntax is listed here and fails when your app starts.
+A pattern is listed as you wrote it. `routes` checks the table as the
+router does, and compiles every pattern, so a table it lists is one your app
+starts with.
 
 ## What it prints
 
