@@ -7,6 +7,7 @@ import npmManifest from '../../package.json' with { type: 'json' };
 // installed from the root package.json.
 import coreManifest from '../../../kixx/plugin.json' with { type: 'json' };
 import rootManifest from '../../../package.json' with { type: 'json' };
+import skeletonManifest from '../../templates/project/package.json' with { type: 'json' };
 
 
 describe('versions conformance with the repository', ({ it }) => {
@@ -30,6 +31,22 @@ describe('versions conformance with the repository', ({ it }) => {
                 rootManifest.devDependencies?.[name],
                 npmManifest.devDependencies[name],
                 `devkit/package.json devDependencies["${ name }"]`,
+            );
+        }
+    });
+
+    // A new project installs these from the skeleton's package.json. The
+    // repository's tests and CI ran with the root's versions (R8, TECH-6).
+    it('pins every skeleton devDependency to the root version', () => {
+        const names = Object.keys(skeletonManifest.devDependencies ?? {});
+
+        assert(names.length > 0, 'templates/project/package.json has devDependencies');
+
+        for (const name of names) {
+            assertEqual(
+                rootManifest.devDependencies?.[name],
+                skeletonManifest.devDependencies[name],
+                `templates/project/package.json devDependencies["${ name }"]`,
             );
         }
     });

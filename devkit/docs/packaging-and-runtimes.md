@@ -29,10 +29,45 @@ The Two Manifests
 - list `kixx-dev.js` in the published files.
 - declare no runtime dependencies (`dependencies` / `imports`).
 - leave `test/` out of the published files.
+- ship the staged `payload/` (see "The Payload").
 
 When you add a top-level file or directory that must ship, add it to both `package.json` `files` and `deno.json` `publish.include`.
 
 Core, plugins, and the CLI share one version. `test/conformance/versions.test.js` checks that `package.json`, `deno.json`, and core's `kixx/plugin.json` hold the same one, so bump all three together. It also checks that each devkit `devDependencies` version equals the root `package.json`'s: the devkit has no `node_modules/` of its own, and its runners resolve `kixx-test` and `kixx-linting` from the root's.
+
+The Payload
+-----------
+
+`kixx-dev` carries the source of core, first-party plugins, starter themes, and the project skeleton for its own version (CLI-4). `new` copies from it, and `add` and `upgrade` will. All of it is read through one reader, `lib/payload/`, addressed by logical POSIX paths under four roots:
+
+- `kixx/...`: core.
+- `plugins/<name>/...`: each directory directly under the repository's `plugins/` that holds a `plugin.json`.
+- `themes/<name>/...`: each directory under `themes/`.
+- `skeleton/...`: the files of `templates/project/`.
+
+A reader has `version` (core's, from `kixx/plugin.json`), `listFiles(prefix)` (sorted logical paths), `readFile(path)` (exact bytes as a `Uint8Array`), and `listThemes()`. `locatePayload()` in `lib/payload/locate-payload.js` finds it from the devkit's own `import.meta.url`, trying in order:
+
+1. **Source.** The devkit's parent directory holds `kixx/plugin.json`, `devkit/templates/project/`, and a `devkit/` whose real path is this devkit's: the monorepo. The roots are the monorepo's `kixx/`, `plugins/`, `themes/`, and `devkit/templates/project/`. The real-path check keeps an npm install (`node_modules/kixx-dev/`) from being taken for the monorepo. Source wins over a stale staged `payload/` in a checkout.
+2. **Packed on disk.** `payload/index.json` exists beside `lib/`: an npm install. The reader walks `payload/kixx/`, `payload/plugins/`, `payload/themes/`, and `templates/project/`, and doesn't read the index.
+3. **Packed remote.** The devkit was loaded from an `https:` URL: JSR, which serves every published file at its path under `https://jsr.io/@kixx/dev/<version>/`. A URL can't be listed, so the reader fetches `payload/index.json`, then each file, and checks each one's SHA-256 against the index. `fetch` is injectable and needs only `-N`. Raw imports aren't used: `with { type: 'bytes' }` is unstable in Deno.
+
+Anything else is a packaging defect: `locatePayload()` throws an `Error` naming what it looked for, and the command exits 1.
+
+The directory reader skips every file or directory whose name starts with `.`, at any depth, and the plain files directly under `plugins/` and `themes/` (such as `plugins/README.md`). Everything else is copied byte for byte. It refuses a symbolic link.
+
+**Staging.** Before a pack or publish, run `node tools/stage-devkit-payload.js` from the repository root. It replaces `devkit/payload/` with core, plugins, and themes read through the source reader, so filtering is identical, and writes `payload/index.json`. The skeleton is not copied again: a package already ships `templates/project/`. `devkit/payload/` is git-ignored, and both manifests list it: `package.json` `files` has `payload/` (npm's `files` overrides `.gitignore`), and `deno.json` has `payload/` in `publish.include` and `!payload/` in `publish.exclude` (JSR's documented way to publish a git-ignored path). The devkit linter skips it.
+
+The index, `payload/index.json`, is `{ "payloadVersion": 1, "kixxVersion": "<version>", "files": { "<logical path>": "<sha256 hex>" } }`, with the file keys sorted, in 4-space JSON with a trailing newline. It lists every logical path, the skeleton's included. `sha256HexBytes()` in `lib/canonical-hash.js` computes the digests, and the project lockfile uses the same function.
+
+To check what ships, stage and then run both dry runs from the repository root (never publish; S17 publishes):
+
+```
+node tools/stage-devkit-payload.js
+npm pack ./devkit --dry-run --json
+deno publish --dry-run --allow-dirty --config devkit/deno.json
+```
+
+Pass `npm pack` a path that starts with `./`: `devkit` alone names a package on the npm registry. Both lists must hold `payload/index.json`, `payload/kixx/plugin.json`, `payload/themes/2027/...`, `templates/project/package.json`, and `templates/project/gitignore`. npm and JSR both publish a nested `package.json` and a file named `gitignore`, and neither publishes a `.gitignore`. JSR allows 20 MB per package and 4 MB per file.
 
 Node.js and Deno Differences
 ----------------------------
@@ -66,7 +101,7 @@ Everything else in a project is read as data: `kixx/plugin.json` for discovery a
 
 The dynamic import of a local file needs only `-R`, which the install already grants. `test/kixx-dev.test.js` proves it: under Deno it runs `generate`, `check`, `routes`, and `render` against a real project, each in a child process with exactly the installed permissions. The `render` case also proves the booted app leaves no handle open: the child must exit by itself.
 
-`--allow-run` covers two things: the local `git` binary, which no code runs yet (git is a documented prerequisite of the CLI), and that app child process. `node:child_process` is imported only by `lib/devserver/app-process.js`, and `test/import-hygiene.test.js` pins the list. A new module that starts a process must be added there on purpose.
+`--allow-run` covers three things: that app child process; the local `git` binary, which `kixx-dev new` runs to create the repository, commit, and push (git is a documented prerequisite of the CLI, version 2.28 or later for `git init --initial-branch`); and the package installer `new` runs, `npm install` under Node.js or the Deno binary's `deno install` under Deno. `node:child_process` is imported only by `lib/devserver/app-process.js` and `lib/run-process.js`, and `test/import-hygiene.test.js` pins the list. A new module that starts a process must be added there on purpose. Code that runs git or the installer (`lib/scaffold/git.js`, `lib/scaffold/install-dependencies.js`) takes `runProcess` as an argument, and its tests pass the fake in `test/helpers/fake-run-process.js`.
 
 Test Seams
 ----------
@@ -76,6 +111,7 @@ Code that touches the outside world takes the dependency as an injectable argume
 - `output` (default `process.stdout`) for command output.
 - `fileSystem` (default `lib/file-system.js`) for disk access.
 - `fetch` (default `globalThis.fetch`) for API clients.
+- `runProcess` (default `lib/run-process.js`) for git and the package installer, and `spawn` (default `node:child_process`) inside `run-process.js` and `app-process.js`.
 - `now`, `wait`, `random`, and API client factories where timing or remote calls matter.
 
 Follow the same pattern for new collaborators. `test/helpers/` holds the matching stand-ins; see `test/README.md`.

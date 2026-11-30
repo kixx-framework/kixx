@@ -1,8 +1,8 @@
 # Lints the repository, runs the unit suite on Node.js and Deno, lints the
-# devkit and runs its unit suite on Node.js and Deno, builds a project from
-# the skeleton to run its own tests and lint, and runs the integration suite
-# against a test app started on the runner, on Node.js and on Deno, for every
-# push to any branch and every pull request.
+# devkit and runs its unit suite on Node.js and Deno, scaffolds a project with
+# kixx-dev new on Node.js and Deno to run its own tests and lint, and runs the
+# integration suite against a test app started on the runner, on Node.js and
+# on Deno, for every push to any branch and every pull request.
 #
 # The integration suite's deployed targets are not run here: the operator
 # runs those.
@@ -169,13 +169,28 @@ jobs:
       - name: Test the devkit on Deno
         run: deno run -A devkit/run-tests.js
 
-  # A project with no plugins, built from the skeleton and core, passes its
-  # own tests and lint with no further setup (SCAF-7). Its package.json,
-  # runners, and lint config are used here and nowhere else.
+  # `kixx-dev new` scaffolds a core-preset project with real git and a real
+  # install, and the project passes its own tests and lint with no further
+  # setup (SCAF-7, the seed of QA-4). The Node.js leg installs with npm and
+  # writes both targets; the Deno leg runs kixx-dev with the installed
+  # permissions, installs with deno install, and writes the Node.js target
+  # only. Both legs run the project's tests on both runtimes, which proves a
+  # deno install tree works for Node.js too. The project's package.json,
+  # runners, and lint config are used here and nowhere else. CI scaffolds
+  # with new; tools/build-project.js stays for local builds under tmp/.
   skeleton:
-    name: Skeleton project
+    name: Skeleton project on ${{ matrix.runtime }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: Node.js
+            scaffold: node devkit/kixx-dev.js new "$RUNNER_TEMP/core-only" --yes
+          - runtime: Deno
+            scaffold: deno run -RWNE --allow-sys=homedir --allow-run devkit/kixx-dev.js new "$RUNNER_TEMP/core-only" --yes --targets node
 
     steps:
       - name: Check out the commit
@@ -194,24 +209,40 @@ jobs:
       - name: Install dev dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Build a project with no plugins
-        run: node tools/build-project.js "$RUNNER_TEMP/core-only"
+      # Runners have no git identity, and new refuses to start without one.
+      - name: Set a git identity
+        run: |
+          git config --global user.name "Kixx CI"
+          git config --global user.email "ci@kixx.invalid"
 
-      - name: Install the project's dev dependencies
+      - name: Scaffold a project with kixx-dev new on ${{ matrix.runtime }}
+        run: ${{ matrix.scaffold }}
+
+      # node_modules/, package-lock.json, and deno.lock are ignored.
+      - name: Check the install left the working tree clean
         working-directory: ${{ runner.temp }}/core-only
-        run: npm install --no-audit --no-fund
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
 
       - name: Run the project's tests on Node.js
         working-directory: ${{ runner.temp }}/core-only
         run: node run-tests.js
 
+      - name: Run the project's tests on Deno
+        working-directory: ${{ runner.temp }}/core-only
+        run: deno run -A run-tests.js
+
       - name: Lint the project
         working-directory: ${{ runner.temp }}/core-only
         run: node run-linter.js
 
-      - name: Run the project's tests on Deno
-        working-directory: ${{ runner.temp }}/core-only
-        run: deno run -A run-tests.js
+      # render boots the app in process; the unit suite boots a listening
+      # server from a built project.
+      - name: Check the project's content and render its home page
+        run: |
+          node devkit/kixx-dev.js check "$RUNNER_TEMP/core-only"
+          node devkit/kixx-dev.js render / "$RUNNER_TEMP/core-only" > /dev/null
 
       # The project's drift test must notice an edited generated file.
       - name: Fail the project's tests on an edited generated file

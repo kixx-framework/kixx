@@ -41,7 +41,7 @@ export default Object.freeze({
 });
 ```
 
-**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Nine work in this version (`generate`, `dev`, `check`, `routes`, `render`, and `local create`, `start`, `list`, and `destroy`). The other 23 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
+**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Ten work in this version (`new`, `generate`, `dev`, `check`, `routes`, `render`, and `local create`, `start`, `list`, and `destroy`). The other 22 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
 
 A one-word command lives at `commands/<name>.js`. A two-word command lives at `commands/<group>/<name>.js`.
 
@@ -194,7 +194,7 @@ The runner constructs the class with a single object:
 
 ```js
 constructor(args) {
-    const { projectDirectory, config, secrets, tooling, cwd, output, stdout, stderr } = args ?? {};
+    const { projectDirectory, config, secrets, tooling, cwd, input, output, stdout, stderr, json } = args ?? {};
 }
 ```
 
@@ -203,10 +203,12 @@ constructor(args) {
 - `secrets`: the same merge for `secrets.json`. Only with `requiresProject`.
 - `tooling`: the frozen `{ tooling, createProjectFileSystem, createFileSystemContentSource, loadVirtualHosts, loadApplication }` loaded from the project. Only with `requiresTooling`.
 - `cwd`: the working directory the runner was given. Resolve every relative path from the command line (`--dotenv`, `--target`) against it, never against `process.cwd()`.
+- `input`: the stream a command reads answers from; default `process.stdin`. Prompt through `lib/prompt.js`, which refuses when it is not a TTY. Under `--json` a prompt writes to `output`, which is stderr. `kixx-dev.js` passes `process.stdin`; a runner given no `stdin` passes an empty stream that is not a TTY.
 - `output`: the stream for the command's human-readable text.
 - `stdout` and `stderr`: streams for a child process's output, used by the commands that run the app.
+- `json`: `true` when `--json` was given. A script or an agent is reading, so a command never prompts under it. Only `new` reads it.
 
-The runner passes nothing else. A command also accepts any collaborator it wants a test to replace (API client factories, `fileSystem`, `now`). Default `cwd` to `process.cwd()`, and `output`, `stdout`, and `stderr` to the process streams, so a test can construct the command with only what it cares about; the runner always passes all four, so nothing it constructs falls back to those defaults. A command which needs none of this can omit the constructor.
+The runner passes nothing else. A command also accepts any collaborator it wants a test to replace (API client factories, `fileSystem`, `now`). Default `cwd` to `process.cwd()`, and `input`, `output`, `stdout`, and `stderr` to the process streams, so a test can construct the command with only what it cares about; the runner always passes all of them, so nothing it constructs falls back to those defaults. A command which needs none of this can omit the constructor.
 
 ### run()
 
@@ -222,6 +224,7 @@ What the working commands return:
 
 | Command | `data` |
 |---|---|
+| `new` | `{ directory, name, preset, theme, targets, kixxVersion, files, lockfile, git: { branch, commit, remote, pushed }, install: { ran, command } }`; `remote` has any URL credentials redacted. `InstallFailedError` and `PushFailedError` carry the same shape as the failure envelope's `data` |
 | `generate` | `{ projectDirectory, files }` |
 | `dev`, `local start` | `{ port, environment }`, when the server stops; `port` is the port it bound |
 | `local create` | `{ name, port, buildId, directory }`; never the secrets it generates |
@@ -320,6 +323,10 @@ Each number means one thing for every command. The table lives in `lib/exit-code
 | 3 | `UnsupportedProjectVersion` | This kixx-dev does not support the project's Kixx version. |
 | 4 | `CommandNotAvailable` | The command is not available in this version of kixx-dev. |
 | 10 | `ContentCheckFailed` | The content check found problems. |
+| 11 | `DirectoryNotEmpty` | The directory to create a project in already holds files. |
+| 12 | `GitNotReady` | git is not installed, or has no commit identity. |
+| 13 | `InstallFailed` | The project was written and committed, but installing its dev dependencies failed. |
+| 14 | `PushFailed` | The project was written and committed, but pushing it to the repository failed. |
 
 Codes 10 and up are for named refusals, which later commands add as rows of this table. Every code stays below 126, where shells' own codes start.
 

@@ -1,6 +1,12 @@
 /**
  * Reads a value from the operator's terminal, or from an environment
- * variable when one is set.
+ * variable when one is set. Also asks the operator to pick one of a few
+ * choices, or to type an optional value.
+ *
+ * Every prompt refuses with a UsageError when its input is not a TTY, and
+ * when the operator ends the input (Ctrl-D) or cancels (Ctrl-C). A command
+ * that prompts must offer a flag for each answer, so a script never needs
+ * the terminal.
  * @module prompt
  */
 
@@ -48,7 +54,7 @@ export async function promptForValue(args) {
         );
     }
 
-    return await readLineFromTerminal({ label, mask, input, output });
+    return await readLineFromTerminal({ label, prompt: `${ label }: `, mask, input, output });
 }
 
 /**
@@ -94,6 +100,80 @@ export async function promptForValueTwice(args) {
     return first;
 }
 
+/**
+ * Asks the operator to pick one of the choices, listed by number.
+ *
+ * The answer is a choice's number or its exact value. An empty line takes
+ * the default. Any other answer is refused, naming the valid choices: the
+ * operator runs the command again. It never asks twice.
+ * @param {Object} args - Prompt configuration
+ * @param {string} args.label - Operator-facing question, such as "Targets"
+ * @param {Array<{value: string, description: string}>} args.choices - In the order to list them
+ * @param {string} args.defaultValue - The value of one of the choices
+ * @param {NodeJS.ReadableStream} [args.input=process.stdin] - Input stream to read from
+ * @param {NodeJS.WritableStream} [args.output=process.stdout] - Output stream for the list and the prompt
+ * @returns {Promise<string>} The chosen value
+ * @throws {UsageError} When the input stream is not a TTY, the prompt is cancelled, or the answer is not a choice
+ */
+export async function promptForChoice(args) {
+    const {
+        label,
+        choices,
+        defaultValue,
+        input = process.stdin,
+        output = process.stdout,
+    } = args ?? {};
+
+    if (!input.isTTY) {
+        throw new UsageError(`${ label } must be chosen in a terminal. Pass it as a flag instead.`);
+    }
+
+    const list = choices.map(({ value, description }, index) => `  ${ index + 1 }. ${ value } - ${ description }\n`);
+
+    output.write(`${ label }:\n${ list.join('') }`);
+
+    const answer = await readLineFromTerminal({ label, prompt: `${ label } [${ defaultValue }]: `, input, output });
+
+    if (answer === '') {
+        return defaultValue;
+    }
+
+    const byNumber = /^[0-9]+$/.test(answer) ? choices[Number(answer) - 1] : undefined;
+    const chosen = byNumber ?? choices.find(({ value }) => value === answer);
+
+    if (!chosen) {
+        const valid = choices.map(({ value }, index) => `${ index + 1 } (${ value })`).join(', ');
+        throw new UsageError(`"${ answer }" is not a choice for ${ label }. Choose one of ${ valid }.`);
+    }
+
+    return chosen.value;
+}
+
+/**
+ * Asks the operator for a value they may leave blank.
+ * @param {Object} args - Prompt configuration
+ * @param {string} args.label - Operator-facing prompt label, such as "GitHub repository URL (optional)"
+ * @param {NodeJS.ReadableStream} [args.input=process.stdin] - Input stream to read from
+ * @param {NodeJS.WritableStream} [args.output=process.stdout] - Output stream for the prompt and echo
+ * @returns {Promise<string|null>} The trimmed line, or null for an empty one
+ * @throws {UsageError} When the input stream is not a TTY, or the prompt is cancelled
+ */
+export async function promptForOptionalValue(args) {
+    const {
+        label,
+        input = process.stdin,
+        output = process.stdout,
+    } = args ?? {};
+
+    if (!input.isTTY) {
+        throw new UsageError(`${ label } must be entered in a terminal. Pass it as a flag instead.`);
+    }
+
+    const answer = await readLineFromTerminal({ label, prompt: `${ label }: `, input, output });
+
+    return answer === '' ? null : answer;
+}
+
 function readEnvironmentValue(env, envVar) {
     const value = env?.[envVar];
 
@@ -104,8 +184,10 @@ function readEnvironmentValue(env, envVar) {
     return undefined;
 }
 
+// Writes the prompt, reads one line, and resolves it trimmed. `label` names
+// the value in the error for a cancelled prompt.
 function readLineFromTerminal(args) {
-    const { label, mask, input, output } = args;
+    const { label, prompt, mask = false, input, output } = args;
 
     return new Promise((resolve, reject) => {
         const rl = readline.createInterface({ input, output, terminal: true });
@@ -117,7 +199,7 @@ function readLineFromTerminal(args) {
             rl._writeToOutput = () => {};
         }
 
-        output.write(`${ label }: `);
+        output.write(prompt);
 
         rl.on('line', (line) => {
             if (mask) {

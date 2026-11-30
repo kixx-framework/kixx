@@ -35,8 +35,8 @@ describe('pages', ({ before, it }) => {
         assertEqual(200, response.status);
         assertEqual('text/html; charset=utf-8', response.headers.get('content-type'));
         assertMatches(/^<!doctype html>/i, text);
-        assertMatches('<title>Welcome to Kixx</title>', text);
-        assertMatches('<h1>Welcome to Kixx</h1>', text);
+        assertMatches('<title>A Kixx App</title>', text);
+        assertMatches('<h1>CSS Zen Garden</h1>', text);
     });
 
     it('renders a page in a subdirectory, with no route of its own', async () => {
@@ -50,10 +50,10 @@ describe('pages', ({ before, it }) => {
 
     it('links a fingerprinted stylesheet, served to be cached forever', async () => {
         const home = await (await get('/')).text();
-        const [ , href ] = home.match(/<link rel="stylesheet" href="([^"]+)">/) ?? [];
+        const [ , href ] = home.match(/<link href="([^"]+)" rel="stylesheet">/) ?? [];
 
         assert(href, 'the home page links no stylesheet');
-        assertMatches(/^\/assets\/[^/]+\/site\.css$/, href);
+        assertMatches(/^\/assets\/[^/]+\/stylesheets\/stylesheet\.css$/, href);
 
         const response = await get(href);
         const text = await response.text();
@@ -62,8 +62,9 @@ describe('pages', ({ before, it }) => {
         assertEqual('text/css; charset=utf-8', response.headers.get('content-type'));
         assertEqual(IMMUTABLE_CACHE_CONTROL, response.headers.get('cache-control'));
 
-        // The compiler bundles a stylesheet, so it is not served byte for byte.
-        assertMatches('font-family: sans-serif', text);
+        // The compiler bundles a stylesheet, so it is not served byte for
+        // byte. This declaration is in a file the theme's stylesheet imports.
+        assertMatches('--palette-paper: hsl(40 20% 97%);', text);
     });
 
     it('serves a public file at the root', async () => {

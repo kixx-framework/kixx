@@ -25,7 +25,7 @@ describeOnTarget([ 'local' ], 'local: persistence', ({ it }) => {
             const before = await first.fetch('/');
 
             assertEqual(200, before.status);
-            assertMatches('<h1>Welcome to Kixx</h1>', await before.text());
+            assertMatches('<h1>CSS Zen Garden</h1>', await before.text());
 
             const exit = await first.close();
 
@@ -40,7 +40,7 @@ describeOnTarget([ 'local' ], 'local: persistence', ({ it }) => {
             const after = await second.fetch('/');
 
             assertEqual(200, after.status);
-            assertMatches('<h1>Welcome to Kixx</h1>', await after.text());
+            assertMatches('<h1>CSS Zen Garden</h1>', await after.text());
 
             // The assignment is there too, not only the objects.
             const build = await second.fetch(`/publishing-api/v1/builds/${ encodeURIComponent(first.buildId) }`);

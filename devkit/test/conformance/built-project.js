@@ -1,5 +1,6 @@
 // Builds a real project for the conformance tests and the entry point test:
-// the skeleton, with this repository's core as its kixx/. It is what
+// the skeleton, with this repository's core as its kixx/ and the 2027
+// Theme's content at its root. It is what
 // tools/lib/assemble-project.js builds, without the generated files, which
 // the tests write with `kixx-dev generate`.
 //
@@ -13,6 +14,11 @@ import { fileURLToPath } from 'node:url';
 
 const SKELETON_DIRECTORY = fileURLToPath(new URL('../../templates/project/', import.meta.url));
 const CORE_DIRECTORY = fileURLToPath(new URL('../../../kixx/', import.meta.url));
+const THEME_DIRECTORY = fileURLToPath(new URL('../../../themes/2027/', import.meta.url));
+
+// The only directories copied from a theme, each to the same path at the
+// project root.
+const THEME_CONTENT_DIRECTORIES = Object.freeze([ 'pages', 'templates', 'static-assets', 'public' ]);
 
 /**
  * The files `kixx-dev generate` writes, in the order the generator names them.
@@ -28,7 +34,8 @@ export const GENERATED_FILE_NAMES = Object.freeze([
 
 /**
  * Builds a project with no plugins and no generated files in a new
- * temporary directory. The caller removes it with `removeProject()`.
+ * temporary directory. Its only page is the theme's home page. The caller
+ * removes it with `removeProject()`.
  *
  * @returns {Promise<string>} The project directory, as a real path
  */
@@ -38,6 +45,10 @@ export async function buildProject() {
     await fsp.cp(SKELETON_DIRECTORY, directory, { recursive: true });
     await fsp.rename(path.join(directory, 'gitignore'), path.join(directory, '.gitignore'));
     await fsp.cp(CORE_DIRECTORY, path.join(directory, 'kixx'), { recursive: true });
+
+    for (const name of THEME_CONTENT_DIRECTORIES) {
+        await fsp.cp(path.join(THEME_DIRECTORY, name), path.join(directory, name), { recursive: true });
+    }
 
     return directory;
 }

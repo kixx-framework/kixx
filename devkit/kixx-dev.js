@@ -15,6 +15,7 @@ runCli({
     homeDirectory: os.homedir(),
     stdout: process.stdout,
     stderr: process.stderr,
+    stdin: process.stdin,
     commands,
     groups,
     loadProjectTooling,

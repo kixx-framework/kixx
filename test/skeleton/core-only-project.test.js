@@ -15,8 +15,13 @@ import {
 } from './assembled-project-boot.js';
 
 
-// The href of the stylesheet link the base template writes with assetUrl.
-const STYLESHEET_HREF = /<link rel="stylesheet" href="(\/assets\/[a-z0-9]+\/site\.css)">/;
+// The href of the stylesheet link the theme's base template writes with
+// assetUrl.
+const STYLESHEET_HREF = /<link href="(\/assets\/[a-z0-9]+\/stylesheets\/stylesheet\.css)" rel="stylesheet">/;
+
+// A declaration from a file the theme's stylesheet imports: it is in the
+// served text only if the import was bundled.
+const BUNDLED_DECLARATION = '--palette-paper: hsl(40 20% 97%);';
 
 const GENERATED_FILE_NAMES = [
     'cloudflare-durable-objects.generated.js',
@@ -40,23 +45,21 @@ async function fetchText(fetch, url) {
 // The pages and files every boot must serve, read through a fetch function.
 async function fetchSite(fetch, origin) {
     const home = await fetchText(fetch, `${ origin }/`);
-    const about = await fetchText(fetch, `${ origin }/about`);
     const robots = await fetchText(fetch, `${ origin }/robots.txt`);
     const unknown = await fetchText(fetch, `${ origin }/no-such-page`);
     const href = STYLESHEET_HREF.exec(home.text)?.[1];
     const stylesheet = href ? await fetchText(fetch, `${ origin }${ href }`) : null;
 
-    return { home, about, robots, unknown, stylesheet };
+    return { home, robots, unknown, stylesheet };
 }
 
-function assertSite(project, { home, about, robots, unknown, stylesheet }) {
+// THM-1: the project serves the 2027 Theme's home page, its public files,
+// and its bundled stylesheet.
+function assertSite(project, { home, robots, unknown, stylesheet }) {
     assertEqual(200, home.status);
     assertEqual('text/html; charset=utf-8', home.contentType);
-    assertMatches('<title>Welcome to Kixx</title>', home.text);
-    assertMatches('<h1>Welcome to Kixx</h1>', home.text);
-
-    assertEqual(200, about.status);
-    assertMatches('<h1>About</h1>', about.text);
+    assertMatches('<title>A Kixx App</title>', home.text);
+    assertMatches('<h1>CSS Zen Garden</h1>', home.text);
 
     assertEqual(200, robots.status);
     assertEqual(project.readFile('public/robots.txt'), robots.text);
@@ -66,7 +69,7 @@ function assertSite(project, { home, about, robots, unknown, stylesheet }) {
     assertEqual('text/css; charset=utf-8', stylesheet.contentType);
 
     // The compiler bundles a stylesheet, so it is not served byte for byte.
-    assertMatches('font-family: sans-serif', stylesheet.text);
+    assertMatches(BUNDLED_DECLARATION, stylesheet.text);
 
     assertEqual(404, unknown.status);
 }
@@ -87,7 +90,7 @@ const TIMEOUT = { timeout: 5000 };
 
 // CORE-2: a project with no plugins boots and serves pages, from a config
 // that holds only the app name and the log level. The project is the
-// skeleton and core, assembled once for this file.
+// skeleton, core, and the 2027 Theme, assembled once for this file.
 describe('core-only project', ({ before, after, describe }) => {
     let project;
 
@@ -221,7 +224,7 @@ describe('core-only project', ({ before, after, describe }) => {
             files = await readContentFiles(project);
 
             beforeRelease = await fetchText(fetch, `${ booted.origin }/`);
-            secondBeforeRelease = await fetchText(fetch, `${ booted.origin }/about`);
+            secondBeforeRelease = await fetchText(fetch, `${ booted.origin }/robots.txt`);
             listeningBeforeRelease = booted.server.listening;
 
             const publishOptions = {

@@ -17,7 +17,7 @@ const DEVKIT_DIRECTORY = fileURLToPath(new URL('../../', import.meta.url));
 // and `false` is a placeholder. A section that builds a command changes its
 // line here in the same change, so the tree never moves by accident.
 const TREE = [
-    [ 'new', false ],
+    [ 'new', true ],
     [ 'add', false ], [ 'remove', false ],
     [ 'upgrade', false ],
     [ 'agents sync', false ],
@@ -93,9 +93,9 @@ async function readCommandSources() {
 
 describe('the command tree', ({ it }) => {
 
-    it('is the CLI-5 table and generate: 9 working commands and 23 placeholders', () => {
-        assertEqual(9, WORKING.length);
-        assertEqual(23, PLACEHOLDERS.length);
+    it('is the CLI-5 table and generate: 10 working commands and 22 placeholders', () => {
+        assertEqual(10, WORKING.length);
+        assertEqual(22, PLACEHOLDERS.length);
 
         assertEqual(
             TREE.map(([ name ]) => name).toSorted().join('\n'),

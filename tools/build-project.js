@@ -1,6 +1,9 @@
 /**
- * Builds a Kixx project with no plugins in a directory: the project skeleton
- * from devkit/templates/project/, core as kixx/, and the generated files.
+ * Builds a Kixx project with no plugins in a directory, with the writer
+ * `kixx-dev new` uses: the project skeleton from devkit/templates/project/,
+ * core as kixx/, the 2027 Theme's content from themes/2027/, the generated
+ * files, and kixx.lock.json. The project is named after the directory, as
+ * `kixx-dev new` names it (tmp/core-only is named core-only).
  *
  * Usage: node tools/build-project.js <directory>
  *

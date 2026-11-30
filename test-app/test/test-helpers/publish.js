@@ -26,9 +26,10 @@ const JSON_API = 'application/vnd.api+json';
 export const DEFAULT_SOURCE_REVISION = '5131300000000000000000000000000000000000';
 export const DEFAULT_CODE_FINGERPRINT = `kxfp1:${ '51313'.padEnd(64, '0') }`;
 
-// The test app's content is the project skeleton's own, plus the one page
-// of its plugin. The plugin adds no template helper to core's.
-const SKELETON_DIRECTORY = fileURLToPath(new URL('../../../devkit/templates/project', import.meta.url));
+// The test app's content is the 2027 Theme's, its own /about page, and the
+// one page of its plugin. The plugin adds no template helper to core's.
+const THEME_DIRECTORY = fileURLToPath(new URL('../../../themes/2027', import.meta.url));
+const TEST_APP_DIRECTORY = fileURLToPath(new URL('../..', import.meta.url));
 const PLUGIN_DIRECTORY = fileURLToPath(new URL('../../integration-probe', import.meta.url));
 
 // As the built test app's registries export it (`contentRoots`).
@@ -42,9 +43,9 @@ let published = null;
 
 
 /**
- * Reads the test app's content: every content file of the project skeleton
- * and of the plugin, by its path from the project root of the built test
- * app. Read once for the run.
+ * Reads the test app's content: every content file of the theme, the test
+ * app's own pages, and the plugin's pages, by its path from the project root
+ * of the built test app. Read once for the run.
  *
  * @returns {Promise<Object<string, Uint8Array>>} A new object on each call, so a caller may add files to it
  */
@@ -60,7 +61,7 @@ export async function readTestAppContent() {
  * come from the environment (see target.js), unless a test names a server
  * it started itself.
  *
- * Every test's Release holds the skeleton's files, so the skeleton's pages
+ * Every test's Release holds the theme's files, so the theme's pages
  * render whichever Release was assigned last.
  *
  * @param {Object<string, Uint8Array|string>} [extraFiles] - Content files to add, by their path from the project root
@@ -87,7 +88,7 @@ export async function publishTestAppContent(extraFiles = {}, target = {}) {
  * imported into one process, so they share the one publish through this
  * module, and none depends on another having run first.
  *
- * It only makes sure the build has been staged and serves the skeleton's
+ * It only makes sure the build has been staged and serves the theme's
  * pages. A test that needs a particular Release assigned publishes it.
  *
  * @returns {Promise<{ releaseId: string, buildId: string, assignmentId: string, intent: string, uploaded: number }>}
@@ -304,7 +305,10 @@ function describeErrors(text) {
 async function readContent() {
     const files = {};
 
-    await readDirectories(files, SKELETON_DIRECTORY, listContentDirectories([]), '');
+    await readDirectories(files, THEME_DIRECTORY, listContentDirectories([]), '');
+
+    // Overlaid on the theme's pages in the built test app.
+    await readDirectories(files, TEST_APP_DIRECTORY, [ 'pages' ], '');
 
     // In the built test app the plugin is at plugins/integration-probe/.
     await readDirectories(files, PLUGIN_DIRECTORY, [ 'pages' ], 'plugins/integration-probe/');

@@ -244,8 +244,37 @@ describe('runCli()', ({ describe }) => {
             const { code } = await run([ 'build' ], { build: Build });
 
             assertEqual(0, code);
-            assertEqual('cwd,output,stdout,stderr', Object.keys(Build.calls[0].args).join(','));
+            assertEqual('cwd,input,output,stdout,stderr,json', Object.keys(Build.calls[0].args).join(','));
             assertEqual(EMPTY_DIRECTORY, Build.calls[0].args.cwd);
+        });
+
+        // SCAF-2: a command prompts on the stream it is given.
+        it('is given the stdin it was run with as its input', async () => {
+            const stdin = { isTTY: true, name: 'the given stdin' };
+            const Build = makeCommand();
+            const { code } = await run([ 'build' ], { build: Build }, { stdin });
+
+            assertEqual(0, code);
+            assert(Build.calls[0].args.input === stdin, 'input is the given stdin');
+        });
+
+        it('is told whether --json was given, so it never prompts under it', async () => {
+            const Build = makeCommand();
+
+            await run([ 'build' ], { build: Build });
+            await run([ 'build', '--json' ], { build: Build });
+
+            assertEqual(false, Build.calls[0].args.json);
+            assertEqual(true, Build.calls[1].args.json);
+        });
+
+        it('is given an input that is not a TTY when no stdin was given', async () => {
+            const Build = makeCommand();
+            const { code } = await run([ 'build' ], { build: Build });
+
+            assertEqual(0, code);
+            assert(Build.calls[0].args.input, 'expected an input stream');
+            assert(!Build.calls[0].args.input.isTTY, 'the default input is not a TTY');
         });
 
         it('runs outside a project', async () => {
@@ -300,7 +329,7 @@ describe('runCli()', ({ describe }) => {
 
                 assertEqual(0, code);
                 assertEqual('', stderr);
-                assertEqual('projectDirectory,config,secrets,cwd,output,stdout,stderr', Object.keys(Build.calls[0].args).join(','));
+                assertEqual('projectDirectory,config,secrets,cwd,input,output,stdout,stderr,json', Object.keys(Build.calls[0].args).join(','));
                 assertEqual(project, Build.calls[0].args.projectDirectory);
                 assertEqual(project, Build.calls[0].args.cwd);
                 assertEqual(0, Object.keys(Build.calls[0].args.config).length);
@@ -540,7 +569,7 @@ describe('runCli()', ({ describe }) => {
                 assertEqual(tooling, Sync.calls[0].args.tooling);
                 assertEqual(project, Sync.calls[0].args.projectDirectory);
                 assertEqual(
-                    'projectDirectory,config,secrets,tooling,cwd,output,stdout,stderr',
+                    'projectDirectory,config,secrets,tooling,cwd,input,output,stdout,stderr,json',
                     Object.keys(Sync.calls[0].args).join(','),
                 );
             });
@@ -1081,8 +1110,8 @@ describe('runCli()', ({ describe }) => {
             assertEqual('build,tools sharpen,tools polish', data.commands.map(({ name }) => name).join(','));
             assertEqual('true,true,false', data.commands.map(({ available }) => available).join(','));
             assertEqual('Build the thing', data.commands[0].description);
-            assertEqual('0,1,2,3,3,4,10', data.exitCodes.map(({ code: exitCode }) => exitCode).join(','));
-            assertEqual('ContentCheckFailed', data.exitCodes.at(-1).name);
+            assertEqual('0,1,2,3,3,4,10,11,12,13,14', data.exitCodes.map(({ code: exitCode }) => exitCode).join(','));
+            assertEqual('PushFailed', data.exitCodes.at(-1).name);
             assert(data.exitCodes.every(({ meaning }) => meaning.length > 0), 'every code has a meaning');
         });
 

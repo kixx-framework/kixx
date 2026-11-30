@@ -67,10 +67,10 @@ describe('publish pipeline conformance with core', ({ before, after, it }) => {
         assertEqual(CORE_BUILD_ASSIGNMENT_PROTOCOL_VERSION, BUILD_ASSIGNMENT_PROTOCOL_VERSION);
     });
 
-    it('compiles the skeleton\'s content with no problems', () => {
+    it('compiles the theme\'s content with no problems', () => {
         assertEqual('', compilation.report.problems.map(({ message }) => message).join('\n'));
         assert(compilation.release, 'the compilation has a Release');
-        assert(compilation.objects.length > 0, 'the skeleton has content');
+        assert(compilation.objects.length > 0, 'the theme has content');
     });
 
     it('sends the compiler\'s manifest, which core accepts', async () => {

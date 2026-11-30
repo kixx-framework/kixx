@@ -1,0 +1,88 @@
+Scaffold and Lockfile
+=====================
+
+One module writes every Kixx project: `lib/scaffold/write-project.js`. `kixx-dev new` calls it, and so do the repository's `tools/build-project.js` and `tools/build-test-app.js` (through `tools/lib/assemble-project.js`), so the unit suite, the test app, and CI check what `new` writes (A-ONE-WRITER).
+
+The Writer
+----------
+
+`checkTargetDirectory(directory)` resolves when the directory doesn't exist or is empty. It throws `DirectoryNotEmptyError` (a `UsageError` with code `DirectoryNotEmpty`) when the directory holds anything, and a `UsageError` when the path is a file. `new` calls it before anything else. The tools have their own check instead: they replace a directory holding their `.kixx-assembled` marker.
+
+`writeProject({ payload, targetDirectory, name, targets, theme, overlays, loadProjectTooling, fileSystem })` writes into an existing directory and never deletes. It reads from a payload (see "The Payload" in `packaging-and-runtimes.md`), and in order:
+
+1. Copies the skeleton. `gitignore` is written as `.gitignore`. When `targets.cloudflare` is false, `cloudflare-server.js` and `cloudflare-config.jsonc` are left out; every project gets the Node.js entry point and config, which `kixx-dev dev` runs (OP1). The project name is substituted (below).
+2. Copies core to `kixx/`. The `core` preset installs no plugins.
+3. Copies the theme's `pages/`, `templates/`, `static-assets/`, and `public/` to the project root. The rest of a theme, such as its README, stays behind (THM-2).
+4. Writes an empty `.env.development.secrets`, which the skeleton's `.gitignore` ignores (SCAF-8).
+5. Runs `overlays(targetDirectory)`, if given. The test-app builder adds its plugin, its Cloudflare config, its `/about` page, and the probe's imports there.
+6. Generates the registries, the routes, and `example.env.secrets` with the new project's own tooling: `loadProjectTooling(targetDirectory)`, then `tooling.writeProjectFiles()`, as `kixx-dev generate` does.
+7. Writes `kixx.lock.json`, last, so it hashes what is on disk, overlays included.
+
+It resolves `{ files }`, the sorted POSIX paths it wrote itself; an overlay's files aren't listed.
+
+**The project name** comes from the directory (`lib/scaffold/project-name.js`, `deriveProjectName()`): the basename, lowercased, with each run of characters outside `[a-z0-9]` turned into one `-`, and `-` trimmed from both ends. It must match `^[a-z][a-z0-9-]{0,62}$`, which fits a Cloudflare Worker name on a workers.dev subdomain (63 characters at most, not starting or ending with a dash), or it is refused with a `UsageError`. `my-site` and `My Site!` both give `my-site`; `2027` is refused. There is no `--name` flag.
+
+**Substitution** is plain string replacement. Each token must occur exactly once in its file, or the writer throws: a mismatch means the skeleton changed without the writer.
+
+| File | Token | Becomes |
+|---|---|---|
+| `README.md` | `# kixx-app` (its title) | `# <name>` |
+| `node-config.jsonc` | `"name": "kixx-app"` | `"name": "<name>"` |
+| `cloudflare-config.jsonc` | `"name": "kixx-app"` | `"name": "<name>"` |
+| | `replace-with-worker-name` | `<name>` |
+| | `replace-with-key-value-namespace-name` | `<name>-key-value-store` |
+| | `replace-with-content-namespace-name` | `<name>-content-store` |
+| `virtual-hosts.js` | `name: 'kixx-app'` | `name: '<name>'` |
+
+The `replace-with-...-id` placeholders stay until `kixx-dev cloudflare provision` (S19) fills them.
+
+The Lockfile
+------------
+
+`kixx.lock.json` records what a project was written from (D4). `lib/lockfile/lockfile.js` computes it from disk (`createLockfile({ directory, fileSystem })`) and serializes it (`serializeLockfile()`). Version 1:
+
+```json
+{
+    "files": {
+        "kixx/assertions/mod.js": "<64 lowercase hex: the SHA-256 of the file's bytes>",
+        "kixx/plugin.json": "..."
+    },
+    "kixx": {
+        "version": "7.0.0-alpha.0"
+    },
+    "lockfileVersion": 1,
+    "plugins": {
+        "integration-probe": {
+            "version": "7.0.0-alpha.0"
+        }
+    }
+}
+```
+
+- `kixx.version` is from the project's `kixx/plugin.json`.
+- `plugins` maps each installed plugin to its `plugin.json` version. An installed plugin is a directory directly under `plugins/` that holds a `plugin.json`.
+- `files` covers every file under `kixx/` and under each installed plugin's directory, by POSIX path from the project root. Names starting with `.` are skipped, as the payload skips them.
+- Theme, skeleton, generated, and app files are left out. The project owns them (D31, THM-2).
+- Object keys are sorted at every level, with 4-space indentation and a trailing newline, so two writes of the same tree are byte-identical.
+- The digests use `sha256HexBytes()` from `lib/canonical-hash.js`, as the payload index does.
+- It holds hashes only: `upgrade` downloads the recorded version's payload as its merge base (D39).
+- Nothing checks it, and no project test reads it. Editing a vendored file is allowed (D54); `upgrade` merges the edit.
+
+Nothing reads a lockfile yet. `kixx-dev add` (S26) and `kixx-dev upgrade` (S50) add a reader and a verifier with their first callers.
+
+The `new` Flow
+--------------
+
+`lib/scaffold/create-project.js` (`createProject()`) is all of `kixx-dev new`; `commands/new.js` only wires the flags to it. In order:
+
+1. Resolve `<dir>`, derive the name, and check `--preset`, `--targets`, and `--repository`. Nothing is read from disk yet.
+2. `checkTargetDirectory()` (exit 11), then `checkGitReady()` from the nearest existing ancestor of `<dir>` (exit 12).
+3. Locate the payload and check `--theme` against `payload.listThemes()`.
+4. Prompt for the targets and the repository, only when there is no `--yes`, no `--json` (the runner passes `json` to the command), and `input.isTTY` is true. Otherwise print one line naming the defaults taken.
+5. Make the directory, `writeProject()`, `initRepository()`, and `commitAll()`. Any failure here removes what was written (the directory and its parents too, if `new` made them). A failed cleanup is reported beside the failure, never in its place. A git step's `Error` becomes `GitFailedError` (exit 2); anything else is rethrown.
+6. `installDependencies()` unless `--no-install`: `InstallFailedError` (exit 13).
+7. With a repository, `addRemote()` and `pushMain()`: `PushFailedError` (exit 14).
+
+Errors 13 and 14 carry the success data as `data`. git's own stdout is dropped (the commit lists every file); its stderr and the installer's output go to the command's streams. `initRepository()` also runs `git symbolic-ref HEAD refs/heads/main`, because a git template holding a `HEAD` file makes `git init` ignore `--initial-branch`. The refusals are in `lib/scaffold/errors.js`; `DirectoryNotEmptyError` is beside its check in `write-project.js`.
+
+Tests: `test/lib/scaffold/create-project.test.js` drives every path with fakes. `test/commands/new-end-to-end.test.js` runs `kixx-dev.js new --yes --no-install --json` in a child process with real git and an isolated identity (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`), on Node.js and on Deno with the installed permissions, then `check` and `render /` against the result. Real installs run only in CI.

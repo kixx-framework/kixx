@@ -16,3 +16,6 @@ test-app/build/
 # Dev tooling only; there are no runtime dependencies (TECH-2)
 node_modules/
 package-lock.json
+
+# The payload tools/stage-devkit-payload.js stages for a pack or publish
+devkit/payload/

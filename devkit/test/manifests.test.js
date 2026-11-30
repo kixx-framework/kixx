@@ -27,6 +27,15 @@ describe('package manifests', ({ it }) => {
         assert(npmManifest.files?.includes('deno.json'), 'package.json files has deno.json');
     });
 
+    // CLI-4: the payload is git-ignored, staged by
+    // tools/stage-devkit-payload.js. npm's `files` overrides the package's
+    // .gitignore; JSR needs the negated exclude to publish a git-ignored path.
+    it('ship the staged payload in both published file lists', () => {
+        assert(npmManifest.files?.includes('payload/'), 'package.json files has payload/');
+        assert(denoManifest.publish?.include?.includes('payload/'), 'deno.json publish.include has payload/');
+        assert(denoManifest.publish?.exclude?.includes('!payload/'), 'deno.json publish.exclude has !payload/');
+    });
+
     // Third-party runtime code is vendored under lib/vendor/. Dev tools come
     // from package.json devDependencies on both runtimes.
     it('declare no runtime dependencies', () => {

@@ -31,6 +31,16 @@ export function sha256Hex(text) {
 }
 
 /**
+ * Hashes exact bytes with SHA-256. The payload index and the project
+ * lockfile both hash files with it.
+ * @param {Uint8Array} bytes - Bytes to hash.
+ * @returns {string} 64-character lowercase hex digest.
+ */
+export function sha256HexBytes(bytes) {
+    return createHash('sha256').update(bytes).digest('hex');
+}
+
+/**
  * Hashes a JSON-representable value by its canonical form.
  * @param {*} value - Any JSON-representable value.
  * @returns {string} 64-character lowercase hex digest.

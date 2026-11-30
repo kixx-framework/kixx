@@ -30,7 +30,7 @@ describe('exit-codes', ({ describe }) => {
         it('holds the documented rows in order', () => {
             assertEqual(
                 '0 Success,1 UnexpectedError,2 UsageError,3 ProjectNotFound,3 UnsupportedProjectVersion,4 CommandNotAvailable,'
-                + '10 ContentCheckFailed',
+                + '10 ContentCheckFailed,11 DirectoryNotEmpty,12 GitNotReady,13 InstallFailed,14 PushFailed',
                 EXIT_CODES.map(({ code, name }) => `${ code } ${ name }`).join(','),
             );
         });
@@ -74,7 +74,8 @@ describe('exit-codes', ({ describe }) => {
     describe('EXIT_CODE_BY_ERROR_CODE', ({ it }) => {
         it('maps every row an error can carry', () => {
             assertEqual(
-                'UnexpectedError=1,UsageError=2,ProjectNotFound=3,UnsupportedProjectVersion=3,CommandNotAvailable=4,ContentCheckFailed=10',
+                'UnexpectedError=1,UsageError=2,ProjectNotFound=3,UnsupportedProjectVersion=3,CommandNotAvailable=4,ContentCheckFailed=10,'
+                + 'DirectoryNotEmpty=11,GitNotReady=12,InstallFailed=13,PushFailed=14',
                 Object.entries(EXIT_CODE_BY_ERROR_CODE).map(([ name, code ]) => `${ name }=${ code }`).join(','),
             );
         });

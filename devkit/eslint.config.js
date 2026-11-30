@@ -331,6 +331,9 @@ export default [
             // The project skeleton. It is linted by its own config, inside a
             // project built from it.
             'templates/',
+            // The staged payload (tools/stage-devkit-payload.js): core,
+            // plugins, and themes, linted where they live.
+            'payload/',
         ],
     },
     {

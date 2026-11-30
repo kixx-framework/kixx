@@ -42,10 +42,12 @@ kixx/
 │   └── document-store/, jobs/, object-store/, permissions/
 │                                # Leaving core in later sections (see test/kixx/import-hygiene.test.js)
 ├── plugins/                     # First-party plugins; today only README.md, the plugin guide
+├── themes/                      # Starter themes, whose content is copied into new projects
+│   └── 2027/                    # The 2027 Theme: pages/, templates/, static-assets/, public/
 ├── test/                        # Unit tests mirroring kixx/ (and later plugins/)
 │   ├── fakes/                   # Shared fakes of platform services (KV, Durable Objects)
 │   ├── fixtures/                # A small project that boots from generated registries
-│   ├── skeleton/                # Assembles the skeleton and core into a project, and the test app, and boots them
+│   ├── skeleton/                # Assembles the skeleton, core, and theme into a project, and the test app, and boots them
 │   ├── test-app/                # Unit tests for the integration runner and the probe
 │   └── tools/                   # Unit tests for tools/lib/
 ├── test-app/                    # Integration suite, run against a real target (see test-app/README.md)
@@ -69,9 +71,10 @@ kixx/
 ├── reference-app/               # What remains of the v6 starter app: source material, not runnable
 ├── test-v6/                     # v6 tests not yet brought back; never run or linted
 ├── tools/                       # Scripts for working on this repo
-│   ├── build-project.js         # Builds a project with no plugins from the skeleton and core
+│   ├── build-project.js         # Builds a project with no plugins from the skeleton, core, and theme
 │   ├── build-test-app.js        # Builds the integration suite's test app into test-app/build/
 │   ├── generate-registries.js   # Writes a project's registries from its manifests
+│   ├── stage-devkit-payload.js  # Stages core, plugins, and themes into devkit/payload/ for a pack
 │   └── lib/                     # The project assembly and the import walker
 ├── usage-docs/                  # Public docs (see usage-docs/README.md)
 ├── agents/plans/                # Structured implementation plans
@@ -85,7 +88,7 @@ kixx/
 
 `reference-app/` is what remains of the v6 starter app. It is not maintained or runnable; it shrinks as code moves out of it, and is deleted at the end of the extraction. `test-v6/` holds the v6 tests (the v6 integration suites included) until each is brought back beside the code it covers.
 
-**Continuous Integration.** GitHub Actions runs `.github/workflows/ci.yml` on every push and pull request. It runs `node run-linter.js` on Node.js 24, and the unit suite with `node run-tests.js` on Node.js 24 and `deno run -A run-tests.js` on Deno 2.8. Its `skeleton` job builds a project with no plugins (`node tools/build-project.js`), installs that project's own dev dependencies, and runs its tests and lint on Node.js and its tests on Deno. Its `integration-local` job runs the integration suite in `test-app/` against a test app started on the runner with production settings (`test-app/run-local.js`), once on Node.js and once on Deno. The deployed integration targets aren't in CI: the operator runs those. Its `devkit-lint`, `devkit-test-node`, and `devkit-test-deno` jobs lint the devkit (`node devkit/run-linter.js devkit`) and run its unit suite on Node.js 24 and Deno 2.8 (`node devkit/run-tests.js`, `deno run -A devkit/run-tests.js`); they install only the root's dev dependencies.
+**Continuous Integration.** GitHub Actions runs `.github/workflows/ci.yml` on every push and pull request. It runs `node run-linter.js` on Node.js 24, and the unit suite with `node run-tests.js` on Node.js 24 and `deno run -A run-tests.js` on Deno 2.8. Its `skeleton` job scaffolds a project with `kixx-dev new`, once on Node.js (with `npm install`, both targets) and once on Deno (with `deno install` under the installed permissions, the Node.js target only). Each leg checks the working tree is clean after the install, runs the project's tests on Node.js and Deno and its lint, runs `kixx-dev check` and `kixx-dev render /` against it, and checks that its drift test fails on an edited generated file. `tools/build-project.js` builds the same project for local work under `tmp/`. Its `integration-local` job runs the integration suite in `test-app/` against a test app started on the runner with production settings (`test-app/run-local.js`), once on Node.js and once on Deno. The deployed integration targets aren't in CI: the operator runs those. Its `devkit-lint`, `devkit-test-node`, and `devkit-test-deno` jobs lint the devkit (`node devkit/run-linter.js devkit`) and run its unit suite on Node.js 24 and Deno 2.8 (`node devkit/run-tests.js`, `deno run -A devkit/run-tests.js`); they install only the root's dev dependencies.
 
 Kixx Core
 ---------
@@ -104,6 +107,7 @@ The Kixx Devkit lives in `devkit/`. It provides the `kixx-dev` command line tool
 
 Every command supports `--help` and `--json`, and exits with a code from one documented table (`usage-docs/kixx-dev/commands.md`). It finds your project by its `kixx/plugin.json`, and loads the framework's own logic from your project's `kixx/`, so one `kixx-dev` works across project versions. In this version you can:
 
+- `kixx-dev new` - Create a project, commit it, and install its dev dependencies.
 - `kixx-dev generate` - Rewrite your project's generated files after you change a manifest.
 - `kixx-dev dev` - Run your app locally. It restarts when you change the code.
 - `kixx-dev local` - Run throwaway local instances with writable data.
@@ -111,7 +115,7 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 - `kixx-dev routes` - List your routes without starting your app.
 - `kixx-dev render` - Print the HTML your working tree renders for one page.
 
-The rest of the command tree (`new`, `add`, `publish`, `deploy`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
+The rest of the command tree (`add`, `publish`, `deploy`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
 
 `devkit/templates/project/` is the project skeleton: every hand-written file of a new project with no plugins. It ships inside the devkit, and holds no core and no generated file.
 

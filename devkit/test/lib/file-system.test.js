@@ -95,6 +95,34 @@ describe('file system', ({ after, before, it }) => {
         const contents = await fsp.readFile(filepath, 'utf8');
         assertEqual('second', contents);
     });
+
+    it('writes exact bytes, creating a missing parent directory', async () => {
+        const filepath = path.join(directory, 'bytes', 'nested', 'binary.bin');
+
+        await fileSystem.writeBinaryFile(filepath, Uint8Array.from([ 0, 127, 128, 255 ]));
+
+        const bytes = await fsp.readFile(filepath);
+        assertEqual('0,127,128,255', new Uint8Array(bytes).join(','));
+    });
+
+    it('makes a directory and its parents, and accepts an existing one', async () => {
+        const nested = path.join(directory, 'made', 'nested');
+
+        await fileSystem.makeDirectory(nested);
+        await fileSystem.makeDirectory(nested);
+
+        assert((await fsp.stat(nested)).isDirectory(), 'made the directory');
+    });
+
+    it('removes a directory and everything in it, and accepts an absent path', async () => {
+        const doomed = path.join(directory, 'doomed');
+
+        await fileSystem.writeFile(path.join(doomed, 'inner', 'file.txt'), 'x');
+        await fileSystem.remove(doomed);
+        await fileSystem.remove(doomed);
+
+        assertEqual('ENOENT', (await catchAsyncError(() => fsp.stat(doomed)))?.code);
+    });
 });
 
 async function catchAsyncError(fn) {
