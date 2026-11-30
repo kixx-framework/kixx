@@ -141,7 +141,7 @@ export async function createProject(args) {
     const gitReady = await checkGitReady({ cwd: await findExistingAncestor(directory, fileSystem), runProcess });
 
     if (!gitReady.ready) {
-        throw createGitNotReadyError(gitReady.reason);
+        throw createGitNotReadyError(gitReady);
     }
 
     // 5. The payload, and the theme it must hold.
@@ -322,7 +322,13 @@ function checkRepository(repository) {
     }
 }
 
-function createGitNotReadyError(reason) {
+function createGitNotReadyError({ reason, version }) {
+    if (reason === 'git-too-old') {
+        return new GitNotReadyError(
+            `kixx-dev new needs git 2.28 or later, and this git is ${ version }. Upgrade git, then run it again.`,
+        );
+    }
+
     if (reason === 'identity-missing') {
         return new GitNotReadyError(
             'git has no commit identity, so kixx-dev new can\'t make the initial commit. Set one, then run it again:\n'

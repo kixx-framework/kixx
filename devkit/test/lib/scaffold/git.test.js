@@ -6,6 +6,7 @@ import {
     checkGitReady,
     commitAll,
     initRepository,
+    parseGitVersion,
     pushMain,
     redactUrl,
 } from '../../../lib/scaffold/git.js';
@@ -81,6 +82,25 @@ describe('checkGitReady', ({ it }) => {
         assertEqual('git-missing', (await checkGitReady({ cwd: '/projects', runProcess })).reason);
     });
 
+    it('reports git-too-old, with the version, below 2.28', async () => {
+        const runProcess = createFakeRunProcess(failOn('--version', { stdoutText: 'git version 2.25.1\n' }));
+
+        const result = await checkGitReady({ cwd: '/projects', runProcess });
+
+        assertEqual(false, result.ready);
+        assertEqual('git-too-old', result.reason);
+        assertEqual('2.25.1', result.version);
+        assertEqual(1, runProcess.calls.length);
+    });
+
+    it('is ready at 2.28 and later, and when the version can\'t be read', async () => {
+        for (const stdoutText of [ 'git version 2.28.0\n', 'git version 2.39.3 (Apple Git-146)\n', 'git version 3.0\n', 'something else\n' ]) {
+            const runProcess = createFakeRunProcess(failOn('--version', { stdoutText }));
+
+            assertEqual(true, (await checkGitReady({ cwd: '/projects', runProcess })).ready, stdoutText);
+        }
+    });
+
     it('reports identity-missing when the author identity is not set', async () => {
         const runProcess = createFakeRunProcess(failOn('var GIT_AUTHOR_IDENT', { exitCode: 128 }));
 
@@ -94,6 +114,14 @@ describe('checkGitReady', ({ it }) => {
         const runProcess = createFakeRunProcess(failOn('var GIT_COMMITTER_IDENT', { exitCode: 128 }));
 
         assertEqual('identity-missing', (await checkGitReady({ cwd: '/projects', runProcess })).reason);
+    });
+});
+
+describe('parseGitVersion', ({ it }) => {
+    it('reads the numbers from git --version output', () => {
+        assertEqual('2,39,3', parseGitVersion('git version 2.39.3 (Apple Git-146)\n').join(','));
+        assertEqual('2,28', parseGitVersion('git version 2.28.windows.1').join(','));
+        assertEqual(null, parseGitVersion(''));
     });
 });
 

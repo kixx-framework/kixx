@@ -12,9 +12,13 @@
 import { runProcess as defaultRunProcess } from '../run-process.js';
 
 
+/** The oldest git with `git init --initial-branch`. */
+export const MINIMUM_GIT_VERSION = Object.freeze([ 2, 28 ]);
+
+
 /**
- * Checks that git exists and has a commit identity, before anything is
- * written.
+ * Checks that git exists, is 2.28 or later, and has a commit identity,
+ * before anything is written.
  *
  * `git var` reports the identity a commit would use: `user.name` and
  * `user.email` from any config git reads, or the `GIT_AUTHOR_*` and
@@ -25,7 +29,7 @@ import { runProcess as defaultRunProcess } from '../run-process.js';
  * @param {Object} args
  * @param {string} args.cwd - The nearest existing ancestor of the target directory
  * @param {Function} [args.runProcess]
- * @returns {Promise<{ready: true}|{ready: false, reason: 'git-missing'|'identity-missing'}>}
+ * @returns {Promise<{ready: true}|{ready: false, reason: 'git-missing'|'git-too-old'|'identity-missing', version?: string}>}
  */
 export async function checkGitReady(args) {
     const { cwd, runProcess = defaultRunProcess } = args ?? {};
@@ -34,6 +38,14 @@ export async function checkGitReady(args) {
 
     if (version.notFound || version.exitCode !== 0) {
         return { ready: false, reason: 'git-missing' };
+    }
+
+    // A version git prints in a form we can't read is let through: the
+    // init step still fails with its own error.
+    const parsed = parseGitVersion(version.stdoutText);
+
+    if (parsed && isOlderThan(parsed, MINIMUM_GIT_VERSION)) {
+        return { ready: false, reason: 'git-too-old', version: parsed.join('.') };
     }
 
     for (const variable of [ 'GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT' ]) {
@@ -166,6 +178,34 @@ export function redactUrl(url) {
     parsed.password = '';
 
     return parsed.href;
+}
+
+/**
+ * Reads the version from `git --version` output, such as
+ * `git version 2.39.3 (Apple Git-146)`.
+ * @param {string} text
+ * @returns {number[]|null} Its numbers, or null when there are none
+ */
+export function parseGitVersion(text) {
+    const match = /git version (\d+)\.(\d+)(?:\.(\d+))?/.exec(text ?? '');
+
+    if (!match) {
+        return null;
+    }
+
+    return match.slice(1).filter((part) => part !== undefined).map(Number);
+}
+
+function isOlderThan(version, minimum) {
+    for (let i = 0; i < minimum.length; i += 1) {
+        const part = version[i] ?? 0;
+
+        if (part !== minimum[i]) {
+            return part < minimum[i];
+        }
+    }
+
+    return false;
 }
 
 async function runGit(args) {

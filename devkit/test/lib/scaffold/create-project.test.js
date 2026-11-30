@@ -375,6 +375,15 @@ describe('createProject: refusals before anything is written', ({ it }) => {
         assertEqual(0, located.length);
     });
 
+    it('refuses with GitNotReady, naming the version, when git is older than 2.28', async () => {
+        const { located } = await assertRefused(
+            { respond: failOn('git --version', { stdoutText: 'git version 2.25.1\n' }) },
+            { name: 'GitNotReadyError', code: 'GitNotReady', message: 'this git is 2.25.1' },
+        );
+
+        assertEqual(0, located.length);
+    });
+
     it('refuses with GitNotReady and the git config commands when there is no identity', async () => {
         await assertRefused(
             { respond: failOn('git var', { exitCode: 128 }) },
