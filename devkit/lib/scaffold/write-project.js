@@ -34,14 +34,15 @@ const DEVELOPMENT_SECRETS_FILE = '.env.development.secrets';
 
 /**
  * Each substituted skeleton file and its replacements (A-SUBST). Each
- * `from` must occur exactly once in its file.
+ * `from` must occur exactly once in its file. A pattern matches a whole
+ * line, so a checkout with CRLF line endings matches too.
  * @param {string} name - The project name.
- * @returns {Object<string, Array<[string, string]>>}
+ * @returns {Object<string, Array<[string|RegExp, string]>>}
  */
 export function skeletonSubstitutions(name) {
     return {
         'README.md': [
-            [ '# kixx-app\n', `# ${ name }\n` ],
+            [ /^# kixx-app(?=\r?$)/m, `# ${ name }` ],
         ],
         'node-config.jsonc': [
             [ '"name": "kixx-app"', `"name": "${ name }"` ],
@@ -210,11 +211,15 @@ function substitute(bytes, skeletonPath, replacements) {
     let text = new TextDecoder().decode(bytes);
 
     for (const [ from, to ] of replacements) {
-        const count = text.split(from).length - 1;
+        const count = from instanceof RegExp
+            ? [ ...text.matchAll(new RegExp(from.source, `${ from.flags }g`)) ].length
+            : text.split(from).length - 1;
 
         if (count !== 1) {
+            const described = from instanceof RegExp ? String(from) : JSON.stringify(from);
+
             throw new Error(
-                `The skeleton's ${ skeletonPath } must hold ${ JSON.stringify(from) } exactly once, and holds it ${ count } times`,
+                `The skeleton's ${ skeletonPath } must hold ${ described } exactly once, and holds it ${ count } times`,
             );
         }
 

@@ -247,6 +247,21 @@ describe('writeProject', ({ describe, it }) => {
         }
     });
 
+    it('substitutes the README title in a checkout with CRLF line endings', async () => {
+        const { fileSystem } = await write({ files: { '/skeleton/README.md': '# kixx-app\r\n\r\nA project.\r\n' } });
+
+        assertEqual('# my-site\r\n\r\nA project.\r\n', text(fileSystem, 'README.md'));
+    });
+
+    it('refuses a README whose title line isn\'t exactly # kixx-app once', async () => {
+        for (const contents of [ '# kixx-apps\n', '# kixx-app\n# kixx-app\n' ]) {
+            const error = await catchAsyncError(() => write({ files: { '/skeleton/README.md': contents } }));
+
+            assertMatches('README.md', error?.message);
+            assertMatches('exactly once', error.message);
+        }
+    });
+
     it('refuses a theme the payload doesn\'t have, naming the themes it has', async () => {
         const error = await catchAsyncError(() => write({ options: { theme: 'nope' } }));
 
