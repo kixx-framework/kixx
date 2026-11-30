@@ -221,15 +221,16 @@ describe('createProject: flags', ({ it }) => {
         assertEqual('deno install', result.install.command);
     });
 
-    it('adds the repository as origin and pushes main', async () => {
+    it('adds the repository as origin and pushes main, with prompts off', async () => {
         const { args, runProcess } = setUp({ args: { repository: 'git@github.com:me/site.git' } });
 
         const result = await createProject(args);
 
         assertEqual(
             'git remote add origin git@github.com:me/site.git\ngit push -u origin main',
-            commandLines(runProcess).slice(-2).join('\n'),
+            commandLines(runProcess).filter((line) => !line.startsWith('git config')).slice(-2).join('\n'),
         );
+        assertEqual('0', runProcess.calls.at(-1).env?.GIT_TERMINAL_PROMPT);
         assertEqual('git@github.com:me/site.git', result.git.remote);
         assertEqual(true, result.git.pushed);
     });
@@ -274,6 +275,7 @@ describe('createProject: prompts (SCAF-2)', ({ it }) => {
         assertEqual('node', result.targets);
         assertEqual(true, result.git.pushed);
         assert(commandLines(runProcess).includes('git push -u origin main'), 'pushed');
+        assertEqual(undefined, runProcess.calls.at(-1).env, 'a person may be asked for credentials');
         assert(!output.chunks.join('').includes('Creating my-site'), 'no defaults line after prompts');
     });
 

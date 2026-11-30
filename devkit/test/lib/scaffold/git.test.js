@@ -235,14 +235,46 @@ describe('pushMain', ({ it }) => {
         const stderr = captureOutput();
         const runProcess = createFakeRunProcess(() => ({ writeStderr: 'To github.com:example/my-site.git\n' }));
 
-        await pushMain({ directory: DIRECTORY, runProcess, stderr });
+        await pushMain({ directory: DIRECTORY, interactive: true, runProcess, stderr });
 
         assertEqual(`${ DIRECTORY }: git push -u origin main`, describeCalls(runProcess).join('\n'));
         assertEqual('To github.com:example/my-site.git\n', stderr.chunks.join(''));
+        assertEqual(undefined, runProcess.calls[0].env);
+    });
+
+    it('turns off git\'s and ssh\'s prompts unless interactive', async () => {
+        const runProcess = createFakeRunProcess(failOn('config', { exitCode: 1 }));
+
+        await pushMain({ directory: DIRECTORY, env: { PATH: '/bin' }, runProcess });
+
+        const { env } = runProcess.calls.at(-1);
+
+        assertEqual(`${ DIRECTORY }: git push -u origin main`, describeCalls(runProcess).at(-1));
+        assertEqual('/bin', env.PATH);
+        assertEqual('0', env.GIT_TERMINAL_PROMPT);
+        assertEqual('ssh -o BatchMode=yes', env.GIT_SSH_COMMAND);
+    });
+
+    it('adds BatchMode to a configured core.sshCommand', async () => {
+        const runProcess = createFakeRunProcess(failOn('config', { stdoutText: 'ssh -i ~/.ssh/deploy\n' }));
+
+        await pushMain({ directory: DIRECTORY, env: {}, runProcess });
+
+        assertEqual('ssh -i ~/.ssh/deploy -o BatchMode=yes', runProcess.calls.at(-1).env.GIT_SSH_COMMAND);
+    });
+
+    it('leaves a GIT_SSH_COMMAND the user set alone', async () => {
+        const runProcess = createFakeRunProcess();
+
+        await pushMain({ directory: DIRECTORY, env: { GIT_SSH_COMMAND: 'my-ssh' }, runProcess });
+
+        assertEqual(1, runProcess.calls.length);
+        assertEqual('my-ssh', runProcess.calls[0].env.GIT_SSH_COMMAND);
+        assertEqual('0', runProcess.calls[0].env.GIT_TERMINAL_PROMPT);
     });
 
     it('throws with step push and the exit code when the push fails', async () => {
-        const runProcess = createFakeRunProcess(() => ({ exitCode: 128 }));
+        const runProcess = createFakeRunProcess(({ args }) => (args[0] === 'push' ? { exitCode: 128 } : {}));
 
         const error = await catchAsyncError(() => pushMain({ directory: DIRECTORY, runProcess }));
 

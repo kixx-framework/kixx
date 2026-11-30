@@ -9,6 +9,8 @@
  * @module scaffold/git
  */
 
+import process from 'node:process';
+
 import { runProcess as defaultRunProcess } from '../run-process.js';
 
 
@@ -139,9 +141,15 @@ export async function addRemote(args) {
 }
 
 /**
- * Pushes `main` to `origin` and sets it as the upstream.
+ * Pushes `main` to `origin` and sets the upstream.
+ *
+ * Unless `interactive`, git and ssh may not ask for anything: git asks for
+ * credentials and ssh for a passphrase or a host key on the terminal, not
+ * on stdin, so a script or agent would hang. The push fails instead.
  * @param {Object} args
  * @param {string} args.directory - The repository
+ * @param {boolean} [args.interactive=false] - A person is at the terminal and may be asked
+ * @param {Object<string, string>} [args.env] - The environment to start from; defaults to this process's
  * @param {Function} [args.runProcess]
  * @param {{write: function(string): *}} [args.stdout]
  * @param {{write: function(string): *}} [args.stderr]
@@ -149,9 +157,50 @@ export async function addRemote(args) {
  * @throws {Error} With `step: 'push'`
  */
 export async function pushMain(args) {
-    const { directory, runProcess = defaultRunProcess, stdout, stderr } = args ?? {};
+    const {
+        directory,
+        interactive = false,
+        env = process.env,
+        runProcess = defaultRunProcess,
+        stdout,
+        stderr,
+    } = args ?? {};
 
-    await runGit({ step: 'push', args: [ 'push', '-u', 'origin', 'main' ], directory, runProcess, stdout, stderr });
+    const pushEnv = interactive ? undefined : await createNoPromptEnv({ directory, env, runProcess });
+
+    await runGit({
+        step: 'push',
+        args: [ 'push', '-u', 'origin', 'main' ],
+        env: pushEnv,
+        directory,
+        runProcess,
+        stdout,
+        stderr,
+    });
+}
+
+// GIT_TERMINAL_PROMPT=0 stops git's own prompts. ssh's are stopped with
+// BatchMode, added to the ssh command the user configured, if any. A
+// GIT_SSH_COMMAND or GIT_SSH the user set is theirs and is left alone.
+async function createNoPromptEnv({ directory, env, runProcess }) {
+    const noPromptEnv = { ...env, GIT_TERMINAL_PROMPT: '0' };
+
+    if (env.GIT_SSH_COMMAND || env.GIT_SSH) {
+        return noPromptEnv;
+    }
+
+    const configured = await runProcess({
+        command: 'git',
+        args: [ 'config', '--get', 'core.sshCommand' ],
+        cwd: directory,
+        captureStdout: true,
+    });
+
+    const sshCommand = (!configured.notFound && configured.exitCode === 0 && configured.stdoutText.trim()) || 'ssh';
+
+    noPromptEnv.GIT_SSH_COMMAND = `${ sshCommand } -o BatchMode=yes`;
+
+    return noPromptEnv;
 }
 
 /**
@@ -214,13 +263,20 @@ async function runGit(args) {
         args: gitArgs,
         label = `git ${ gitArgs.join(' ') }`,
         captureStdout = false,
+        env,
         directory,
         runProcess,
         stdout,
         stderr,
     } = args;
 
-    const result = await runProcess({ command: 'git', args: gitArgs, cwd: directory, captureStdout, stdout, stderr });
+    const call = { command: 'git', args: gitArgs, cwd: directory, captureStdout, stdout, stderr };
+
+    if (env) {
+        call.env = env;
+    }
+
+    const result = await runProcess(call);
 
     if (result.notFound) {
         throw createStepError(step, null, `${ label } failed: git was not found.`);

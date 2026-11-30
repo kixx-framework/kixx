@@ -264,7 +264,7 @@ export async function createProject(args) {
             await addRemote({ directory, url: repository, runProcess, stderr });
             result.git.remote = redacted;
 
-            await pushMain({ directory, runProcess, stderr });
+            await pushMain({ directory, interactive, runProcess, stderr });
         } catch (cause) {
             const how = result.git.remote === null
                 ? `git remote add origin ${ redacted } && git push -u origin ${ BRANCH }`
