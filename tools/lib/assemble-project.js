@@ -1,30 +1,28 @@
-// Builds a complete Kixx project in a directory: the project skeleton from
-// devkit/templates/project/, core as kixx/, the 2027 Theme's content,
-// optional overlays, the files the overlays import, and the generated files. assembleTestApp() builds the
-// integration suite's test app the same way.
+// Builds a complete Kixx project in a directory with the same writer
+// `kixx-dev new` uses (devkit/lib/scaffold/write-project.js): the project
+// skeleton with its names substituted, core as kixx/, the 2027 Theme's
+// content, an empty .env.development.secrets, optional overlays and the
+// files they import, the generated files, and kixx.lock.json.
+// assembleTestApp() builds the integration suite's test app the same way.
 //
-// It copies bytes and substitutes nothing, so every file in the result is the
-// one a real project gets. The skeleton, core, and theme are always this
-// repository's: they are not options.
+// The skeleton, core, and theme are always this repository's, read through
+// the devkit's source payload: they are not options. Tools may import the
+// devkit (A-ONE-WRITER); core may not.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { writeProjectFiles } from '../../kixx/tooling/mod.js';
 import { OperationalError } from '../../kixx/errors/mod.js';
-import { createProjectFileSystem } from '../../kixx/adapters/node/tooling/lib/project-file-system.js';
+import { locatePayload } from '../../devkit/lib/payload/locate-payload.js';
+import loadProjectTooling from '../../devkit/lib/project/load-project-tooling.js';
+import { deriveProjectName } from '../../devkit/lib/scaffold/project-name.js';
+import { writeProject } from '../../devkit/lib/scaffold/write-project.js';
 import { readImportGraph } from './import-graph.js';
 
 
 const REPOSITORY_DIRECTORY = fileURLToPath(new URL('../../', import.meta.url));
 const CORE_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'kixx');
-const SKELETON_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'devkit', 'templates', 'project');
-const THEME_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'themes', '2027');
-
-// The only directories copied from a theme, each to the same path at the
-// project root. The rest of a theme, such as its README, stays behind.
-const THEME_CONTENT_DIRECTORIES = Object.freeze([ 'pages', 'templates', 'static-assets', 'public' ]);
 
 // Written at the root of every directory this module builds. A directory
 // that holds it may be replaced. Any other directory that isn't empty is
@@ -36,44 +34,49 @@ const MARKER_TEXT = 'Built by tools/lib/assemble-project.js. The next build repl
 
 /**
  * Builds a project in targetDirectory, replacing a project built there
- * before.
+ * before. It targets Cloudflare and Node.js, with the 2027 Theme.
  *
  * @param {Object} options
  * @param {string} options.targetDirectory - Absolute path. It must not exist, be empty, or hold the marker file of an earlier build.
- * @param {Array<{from: string, to: string}>} [options.overlays] - Files or directories to copy over the skeleton and theme, in order. `from` is an absolute path. `to` is a POSIX path relative to the target. A later file replaces an earlier one.
+ * @param {string} [options.name] - The project name. Defaults to one derived from the directory's basename, as `kixx-dev new` derives it.
+ * @param {Array<{from: string, to: string}>} [options.overlays] - Files or directories to copy over the skeleton and theme, in order, before the files are generated. `from` is an absolute path. `to` is a POSIX path relative to the target. A later file replaces an earlier one.
  * @param {string[]} [options.closureEntries] - Absolute paths of files in this repository to copy with everything they import.
  * @returns {Promise<string[]>} Every file written, as sorted POSIX paths relative to the target
- * @throws {OperationalError} When the target can't be replaced, or an import can't be resolved
+ * @throws {OperationalError} When the target can't be replaced, the name is invalid, or an import can't be resolved
  */
 export async function assembleProject(options) {
-    const { targetDirectory, overlays = [], closureEntries = [] } = options ?? {};
+    const { targetDirectory, name, overlays = [], closureEntries = [] } = options ?? {};
 
     await prepareTargetDirectory(targetDirectory);
+
+    const projectName = name ?? deriveName(targetDirectory);
 
     // The marker goes in first, so the next build may replace a build that
     // failed part way.
     await fsp.writeFile(path.join(targetDirectory, MARKER_FILE_NAME), MARKER_TEXT);
 
-    // The skeleton stores its .gitignore as `gitignore`: a real one would
-    // act on this repository, and npm leaves one out of a package.
-    await fsp.cp(SKELETON_DIRECTORY, targetDirectory, { recursive: true });
-    await fsp.rename(path.join(targetDirectory, 'gitignore'), path.join(targetDirectory, '.gitignore'));
+    await writeProject({
+        payload: await locatePayload(),
+        targetDirectory,
+        name: projectName,
+        targets: { cloudflare: true },
+        theme: '2027',
+        loadProjectTooling,
+        overlays: () => copyOverlays({ targetDirectory, overlays, closureEntries }),
+    });
 
-    await fsp.cp(CORE_DIRECTORY, path.join(targetDirectory, 'kixx'), { recursive: true });
+    // The target was empty, so everything in it now was written here.
+    return listFiles(targetDirectory).map((filename) => filename.split(path.sep).join('/')).sort();
+}
 
-    for (const name of THEME_CONTENT_DIRECTORIES) {
-        const from = path.join(THEME_DIRECTORY, name);
-
-        if (fs.existsSync(from)) {
-            await fsp.cp(from, path.join(targetDirectory, name), { recursive: true });
-        }
-    }
-
+// Copies the overlays, then what they and the closure entries import from
+// the rest of the repository, at their repository paths.
+async function copyOverlays({ targetDirectory, overlays, closureEntries }) {
     const overlaySourceFiles = [];
 
     for (const { from, to } of overlays) {
         await fsp.cp(from, path.join(targetDirectory, ...to.split('/')), { recursive: true });
-        overlaySourceFiles.push(...listFiles(from).map((name) => path.join(from, name)));
+        overlaySourceFiles.push(...listFiles(from).map((filename) => path.join(from, filename)));
     }
 
     // An overlay's own files are already in the target, at its `to`. What
@@ -91,11 +94,20 @@ export async function assembleProject(options) {
             await fsp.copyFile(filepath, destination);
         }
     }
+}
 
-    await writeProjectFiles({ fileSystem: createProjectFileSystem(targetDirectory) });
+// The devkit's name rule throws its own UsageError; a tool reports an
+// OperationalError.
+function deriveName(targetDirectory) {
+    try {
+        return deriveProjectName(targetDirectory);
+    } catch (cause) {
+        if (cause.name === 'UsageError') {
+            throw new OperationalError(`Can't build the project: ${ cause.message }`, { cause });
+        }
 
-    // The target was empty, so everything in it now was written here.
-    return listFiles(targetDirectory).map((name) => name.split(path.sep).join('/')).sort();
+        throw cause;
+    }
 }
 
 // The integration suite's test app: the skeleton, core, the theme, one
@@ -104,10 +116,10 @@ const TEST_APP_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'test-app');
 const TEST_APP_PLUGIN_NAME = 'integration-probe';
 
 /**
- * Builds the integration suite's test app in targetDirectory: a project
- * with the integration-probe plugin installed, the probe and the suites it
- * runs, the test app's own Cloudflare config, and its /about page. Every
- * other skeleton and theme file is copied byte for byte.
+ * Builds the integration suite's test app, named kixx-test-app, in
+ * targetDirectory: a project with the integration-probe plugin installed,
+ * the probe and the suites it runs, the test app's own Cloudflare config,
+ * and its /about page. Everything else is what `kixx-dev new` writes.
  *
  * @param {string} targetDirectory - As for assembleProject()
  * @returns {Promise<string[]>} Every file written, as sorted POSIX paths relative to the target
@@ -116,6 +128,7 @@ const TEST_APP_PLUGIN_NAME = 'integration-probe';
 export function assembleTestApp(targetDirectory) {
     return assembleProject({
         targetDirectory,
+        name: 'kixx-test-app',
         overlays: [
             {
                 from: path.join(TEST_APP_DIRECTORY, TEST_APP_PLUGIN_NAME),

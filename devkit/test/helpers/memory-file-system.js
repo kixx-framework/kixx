@@ -7,7 +7,7 @@
  * @param {Object<string, string|Uint8Array>} [files] - Absolute filepath to file contents
  * @param {Object} [options]
  * @param {Object<string, string>} [options.realpaths] - What `realpath()` resolves a path to, standing in for a symbolic link. Any other existing path resolves to itself.
- * @returns {{ files: Map<string, string|Uint8Array>, readFile: Function, readBinaryFile: Function, readDirectory: Function, stat: Function, realpath: Function, writeFile: Function, isFile: Function }}
+ * @returns {{ files: Map<string, string|Uint8Array>, readFile: Function, readBinaryFile: Function, readDirectory: Function, stat: Function, realpath: Function, writeFile: Function, writeBinaryFile: Function, isFile: Function }}
  */
 export default function createMemoryFileSystem(files, options) {
     const contents = new Map(Object.entries(files ?? {}));
@@ -42,6 +42,11 @@ export default function createMemoryFileSystem(files, options) {
             return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
         },
         async readDirectory(directory) {
+            if (contents.has(directory)) {
+                const error = new Error(`ENOTDIR: not a directory, scandir '${ directory }'`);
+                error.code = 'ENOTDIR';
+                throw error;
+            }
             if (!isDirectory(directory)) {
                 throw createNotFoundError(directory);
             }
@@ -78,6 +83,9 @@ export default function createMemoryFileSystem(files, options) {
         },
         async writeFile(filepath, text) {
             contents.set(filepath, text);
+        },
+        async writeBinaryFile(filepath, bytes) {
+            contents.set(filepath, Uint8Array.from(bytes));
         },
         async isFile(filepath) {
             return contents.has(filepath);

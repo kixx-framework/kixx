@@ -179,10 +179,12 @@ also takes `--skip <path>` (repeatable). See
 
 `templates/project/` holds the hand-written code and config of a new Kixx
 project with no plugins: the app, its entry points and configs for each
-target, and its own test and lint setup. It ships in the package as data.
-The scaffold command (`kixx-dev new`, not written yet) will copy it into a
-new project, copy core in beside it as `kixx/`, lay in the theme's content,
-and generate the registries.
+target, its README, and its own test and lint setup. It ships in the
+package as data. The project writer (`lib/scaffold/write-project.js`, which
+`kixx-dev new` will call) copies it into a new project, copies core in
+beside it as `kixx/`, lays in the theme's content, generates the
+registries, and writes `kixx.lock.json`. See
+[docs/scaffold-and-lockfile.md](docs/scaffold-and-lockfile.md).
 
 - Its files import core as `./kixx/...`, which exists only once a project is
   built. Nothing in the devkit imports, runs, or lints them.
@@ -194,6 +196,15 @@ and generate the registries.
   `templates/`) with separate globals, and skips `public/`.
 - `gitignore` is written into the project as `.gitignore`. It is the only
   file that is renamed.
+- Four files carry the project name, and the writer replaces each token,
+  which must occur exactly once: `# kixx-app` in `README.md`,
+  `"name": "kixx-app"` in `node-config.jsonc` and `cloudflare-config.jsonc`,
+  `name: 'kixx-app'` in `virtual-hosts.js`, and in
+  `cloudflare-config.jsonc` the `replace-with-worker-name`,
+  `replace-with-key-value-namespace-name`, and
+  `replace-with-content-namespace-name` placeholders. The
+  `replace-with-...-id` placeholders stay until `kixx-dev cloudflare
+  provision` fills them. Change a token and the writer must change with it.
 - The repository's import hygiene test (`test/kixx/import-hygiene.test.js`)
   checks its imports.
 

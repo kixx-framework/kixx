@@ -1,8 +1,9 @@
 /**
- * Builds the integration suite's test app in test-app/build/: the project
- * skeleton, core as kixx/, the 2027 Theme's content, the test app's /about
- * page, the integration-probe plugin with the probe and the suites it runs,
- * and the generated files.
+ * Builds the integration suite's test app, named kixx-test-app, in
+ * test-app/build/ with the writer `kixx-dev new` uses: the project skeleton,
+ * core as kixx/, the 2027 Theme's content, the test app's /about page, the
+ * integration-probe plugin with the probe and the suites it runs, the
+ * generated files, and kixx.lock.json.
  *
  * Usage: node tools/build-test-app.js
  *

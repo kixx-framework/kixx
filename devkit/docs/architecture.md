@@ -68,6 +68,8 @@ So one `kixx-dev` works with every project version the gate allows, and what it 
 | `lib/devserver/` | `dev`, `local` | Proxy server, app child process, and the restart rule: a changed path restarts the app when the project's own path classifier calls it code (`restart-rule.js`, `restart-trigger.js`) |
 | `lib/local/` | `local` | Local instance files: names, paths, generated dotenv pair, `instance.json`, credentials, listing, removal, and seeding an instance over HTTP |
 | `lib/project/` | the runner | Project discovery, the version gate, and the tooling loader (above) |
+| `lib/scaffold/` | no command in this version (`new` next); `tools/` | The project writer and name rule (`write-project.js`, `project-name.js`), and git and the package installer (`git.js`, `install-dependencies.js`); see `docs/scaffold-and-lockfile.md` |
+| `lib/lockfile/` | the project writer | `kixx.lock.json`: computing and serializing it |
 | `lib/payload/` | no command in this version (`new` next) | The payload kixx-dev carries: core, plugins, themes, and the skeleton, read from the monorepo, an npm install, or JSR (`locate-payload.js`); see "The Payload" in `docs/packaging-and-runtimes.md` |
 | `lib/vendor/` | — | Unmodified third-party code; not linted |
 

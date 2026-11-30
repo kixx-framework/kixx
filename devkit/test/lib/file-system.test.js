@@ -95,6 +95,15 @@ describe('file system', ({ after, before, it }) => {
         const contents = await fsp.readFile(filepath, 'utf8');
         assertEqual('second', contents);
     });
+
+    it('writes exact bytes, creating a missing parent directory', async () => {
+        const filepath = path.join(directory, 'bytes', 'nested', 'binary.bin');
+
+        await fileSystem.writeBinaryFile(filepath, Uint8Array.from([ 0, 127, 128, 255 ]));
+
+        const bytes = await fsp.readFile(filepath);
+        assertEqual('0,127,128,255', new Uint8Array(bytes).join(','));
+    });
 });
 
 async function catchAsyncError(fn) {

@@ -22,15 +22,16 @@ import defaultFileSystem from '../file-system.js';
  * Every file or directory whose name starts with `.` is skipped, at any
  * depth. Under `plugins/` only directories holding a `plugin.json` are
  * plugins, and plain files directly under `plugins/` and `themes/` (such as
- * a README) are skipped. A missing root directory holds nothing. Everything
- * else is read byte for byte.
+ * a README) are skipped. A root that isn't given, or whose directory doesn't
+ * exist, holds nothing. Everything else is read byte for byte. The project
+ * lockfile reads a project's `kixx/` and `plugins/` the same way.
  *
  * @param {Object} options
  * @param {Object} options.roots - Absolute directories.
  * @param {string} options.roots.kixx - Core.
- * @param {string} options.roots.plugins - Holds one directory per plugin.
- * @param {string} options.roots.themes - Holds one directory per theme.
- * @param {string} options.roots.skeleton - The project skeleton.
+ * @param {string} [options.roots.plugins] - Holds one directory per plugin.
+ * @param {string} [options.roots.themes] - Holds one directory per theme.
+ * @param {string} [options.roots.skeleton] - The project skeleton.
  * @param {import('../file-system.js').FileSystem} [options.fileSystem]
  * @returns {Promise<Payload>}
  * @throws {Error} When `kixx/plugin.json` is missing or has no version, or a root holds a symbolic link.
@@ -40,6 +41,10 @@ export async function createDirectoryPayload({ roots, fileSystem = defaultFileSy
     const files = new Map();
 
     const addTree = async (logicalDirectory, directory) => {
+        if (!directory) {
+            return;
+        }
+
         for (const [ name, filepath ] of await walkFiles(fileSystem, directory)) {
             files.set(`${ logicalDirectory }/${ name }`, filepath);
         }
@@ -157,6 +162,10 @@ async function walkFiles(fileSystem, directory) {
 }
 
 async function listChildDirectories(fileSystem, directory) {
+    if (!directory) {
+        return [];
+    }
+
     const entries = await readEntries(fileSystem, directory);
 
     return entries

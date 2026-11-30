@@ -13,6 +13,7 @@ import path from 'node:path';
  * @property {(filepath: string) => Promise<import('node:fs').Stats>} lstat - Reads metadata without following symbolic links.
  * @property {(filepath: string) => Promise<import('node:fs').Stats>} stat - Reads filesystem metadata.
  * @property {(filepath: string, contents: string) => Promise<void>} writeFile - Writes UTF-8 text, creating the parent directory.
+ * @property {(filepath: string, bytes: Uint8Array) => Promise<void>} writeBinaryFile - Writes exact bytes, creating the parent directory.
  * @property {(filepath: string) => Promise<string>} realpath - Resolves symlinks and on-disk casing.
  * @property {(filepath: string) => Promise<boolean>} isFile - Reports whether filepath names a file.
  */
@@ -37,6 +38,10 @@ const fileSystem = Object.freeze({
     async writeFile(filepath, contents) {
         await fsp.mkdir(path.dirname(filepath), { recursive: true });
         await fsp.writeFile(filepath, contents, 'utf8');
+    },
+    async writeBinaryFile(filepath, bytes) {
+        await fsp.mkdir(path.dirname(filepath), { recursive: true });
+        await fsp.writeFile(filepath, bytes);
     },
     async realpath(filepath) {
         return fsp.realpath(filepath);

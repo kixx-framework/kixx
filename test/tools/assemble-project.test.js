@@ -26,6 +26,9 @@ function listThemeContentFiles() {
     return listFiles(THEME_DIRECTORY).filter((name) => THEME_CONTENT_DIRECTORIES.includes(name.split('/')[0]));
 }
 
+// The skeleton files that carry the project name (A-SUBST).
+const NAMED_SKELETON_FILES = [ 'README.md', 'cloudflare-config.jsonc', 'node-config.jsonc', 'virtual-hosts.js' ];
+
 const GENERATED_FILE_NAMES = [
     'cloudflare-durable-objects.generated.js',
     'cloudflare-registry.generated.js',
@@ -102,7 +105,7 @@ describe('assembleProject', ({ before, after, describe }) => {
             assertEqual(listFiles(targetDirectory).join('\n'), written.join('\n'));
         });
 
-        it('writes every skeleton file byte for byte', () => {
+        it('writes every skeleton file byte for byte, but for the named ones', () => {
             const names = listFiles(SKELETON_DIRECTORY);
 
             assert(names.length > 0);
@@ -110,10 +113,33 @@ describe('assembleProject', ({ before, after, describe }) => {
             for (const name of names) {
                 // The one rename: the skeleton keeps its .gitignore as `gitignore`.
                 const targetName = name === 'gitignore' ? '.gitignore' : name;
+                const same = isSameFile(SKELETON_DIRECTORY, name, targetDirectory, targetName);
 
                 assert(written.includes(targetName), `${ targetName } was not written`);
-                assert(isSameFile(SKELETON_DIRECTORY, name, targetDirectory, targetName), `${ targetName } differs from the skeleton`);
+                assertEqual(!NAMED_SKELETON_FILES.includes(name), same, `${ targetName }: unexpected ${ same ? 'match' : 'difference' }`);
             }
+        });
+
+        it('names the project after its directory, as kixx-dev new does', () => {
+            const read = (name) => readBytes(targetDirectory, name).toString('utf8');
+
+            assertMatches(/^# project\n/, read('README.md'));
+            assertMatches('"name": "project"', read('node-config.jsonc'));
+            assertMatches('name: \'project\'', read('virtual-hosts.js'));
+            assertMatches('"WORKER": { "name": "project" }', read('cloudflare-config.jsonc'));
+        });
+
+        it('writes an empty .env.development.secrets and kixx.lock.json over core', () => {
+            assertEqual('', readBytes(targetDirectory, '.env.development.secrets').toString('utf8'));
+
+            const lockfile = JSON.parse(readBytes(targetDirectory, 'kixx.lock.json').toString('utf8'));
+
+            assertEqual(
+                listFiles(CORE_DIRECTORY).map((name) => `kixx/${ name }`).join(','),
+                Object.keys(lockfile.files).join(','),
+            );
+            assertEqual('{}', JSON.stringify(lockfile.plugins));
+            assertFalsy(Object.hasOwn(lockfile.files, MARKER_FILE_NAME));
         });
 
         it('writes .gitignore and no file named gitignore', () => {
@@ -139,7 +165,8 @@ describe('assembleProject', ({ before, after, describe }) => {
 
             assert(names.includes('pages/page.json'));
             assert(names.includes('public/robots.txt'));
-            assertFalsy(written.includes('README.md'));
+            // README.md is the skeleton's, not the theme's.
+            assertFalsy(readBytes(targetDirectory, 'README.md').toString('utf8').includes('2027 Theme'));
 
             for (const name of names) {
                 assert(written.includes(name), `${ name } was not written`);
@@ -178,12 +205,13 @@ describe('assembleProject', ({ before, after, describe }) => {
             assert(written.includes(MARKER_FILE_NAME));
         });
 
-        it('writes only the skeleton, core, the theme, the generated files, and the marker', () => {
+        it('writes only the skeleton, core, the theme, the secrets file, the generated files, the lockfile, and the marker', () => {
             const expected = listFiles(SKELETON_DIRECTORY).length
                 + listFiles(CORE_DIRECTORY).length
                 + listThemeContentFiles().length
+                + 1
                 + GENERATED_FILE_NAMES.length
-                + 1;
+                + 2;
 
             assertEqual(expected, written.length);
         });
@@ -245,7 +273,7 @@ describe('assembleProject', ({ before, after, describe }) => {
 
         it('leaves every other skeleton file as the skeleton has it', () => {
             for (const name of listFiles(SKELETON_DIRECTORY)) {
-                if (name !== 'cloudflare-config.jsonc' && name !== 'gitignore') {
+                if (!NAMED_SKELETON_FILES.includes(name) && name !== 'gitignore') {
                     assert(isSameFile(SKELETON_DIRECTORY, name, targetDirectory, name), `${ name } differs from the skeleton`);
                 }
             }
@@ -314,6 +342,13 @@ describe('assembleProject', ({ before, after, describe }) => {
             assertMatches(MARKER_FILE_NAME, error.message);
             assertEqual('keep.txt', listFiles(targetDirectory).join(','));
             assertEqual('keep me\n', readBytes(targetDirectory, 'keep.txt').toString('utf8'));
+        });
+
+        it('refuses a directory whose name isn\'t a project name', async () => {
+            const error = await catchAsyncError(() => assembleProject({ targetDirectory: path.join(temporaryDirectory, '2027') }));
+
+            assertEqual('OperationalError', error?.name);
+            assertMatches('"2027"', error.message);
         });
 
         it('refuses a target that is a file', async () => {

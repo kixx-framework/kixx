@@ -123,7 +123,11 @@ describe('test app', ({ before, after, describe, it }) => {
         await project.remove();
     });
 
-    it('holds every skeleton file byte for byte, but for cloudflare-config.jsonc', () => {
+    // The test app's own cloudflare-config.jsonc replaces the skeleton's,
+    // and three files carry the project name (A-SUBST).
+    const CHANGED_SKELETON_FILES = [ 'cloudflare-config.jsonc', 'node-config.jsonc', 'virtual-hosts.js', 'README.md' ];
+
+    it('holds every skeleton file byte for byte, but for the named and replaced ones', () => {
         const names = listFiles(SKELETON_DIRECTORY);
 
         assert(names.length > 0);
@@ -132,15 +136,34 @@ describe('test app', ({ before, after, describe, it }) => {
             const built = project.readFile(name === 'gitignore' ? '.gitignore' : name);
             const same = built === fs.readFileSync(path.join(SKELETON_DIRECTORY, ...name.split('/')), 'utf8');
 
-            assertEqual(name !== 'cloudflare-config.jsonc', same, `${ name }: unexpected ${ same ? 'match' : 'difference' }`);
+            assertEqual(!CHANGED_SKELETON_FILES.includes(name), same, `${ name }: unexpected ${ same ? 'match' : 'difference' }`);
         }
+    });
+
+    it('is named kixx-test-app', () => {
+        assertEqual('kixx-test-app', project.parseJsonc(project.readFile('node-config.jsonc')).name);
+        assertMatches('name: \'kixx-test-app\'', project.readFile('virtual-hosts.js'));
+        assertMatches(/^# kixx-test-app\n/, project.readFile('README.md'));
+    });
+
+    it('locks core and the integration-probe plugin with its version (A-LOCK)', () => {
+        const lockfile = JSON.parse(project.readFile('kixx.lock.json'));
+        const probeManifest = JSON.parse(project.readFile('plugins/integration-probe/plugin.json'));
+        const names = Object.keys(lockfile.files);
+
+        assertEqual(probeManifest.version, lockfile.plugins['integration-probe'].version);
+        assertEqual('integration-probe', Object.keys(lockfile.plugins).join(','));
+        assert(names.includes('kixx/plugin.json'), 'core is locked');
+        assert(names.includes('plugins/integration-probe/plugin.json'), 'the plugin is locked');
+        assertFalsy(names.some((name) => !name.startsWith('kixx/') && !name.startsWith('plugins/')), 'only vendored files');
     });
 
     it('holds the theme\'s content files byte for byte, and not its README', () => {
         const names = listFiles(THEME_DIRECTORY).filter((name) => name !== 'README.md');
 
         assert(names.includes('templates/base/default.html'));
-        assertFalsy(project.written.includes('README.md'));
+        // README.md is the skeleton's.
+        assertFalsy(project.readFile('README.md').includes('2027 Theme'));
 
         for (const name of names) {
             assert(project.written.includes(name), `${ name } was not written`);
