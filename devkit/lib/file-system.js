@@ -14,6 +14,8 @@ import path from 'node:path';
  * @property {(filepath: string) => Promise<import('node:fs').Stats>} stat - Reads filesystem metadata.
  * @property {(filepath: string, contents: string) => Promise<void>} writeFile - Writes UTF-8 text, creating the parent directory.
  * @property {(filepath: string, bytes: Uint8Array) => Promise<void>} writeBinaryFile - Writes exact bytes, creating the parent directory.
+ * @property {(directory: string) => Promise<void>} makeDirectory - Creates a directory and its missing parents; an existing one is fine.
+ * @property {(filepath: string) => Promise<void>} remove - Deletes a file, or a directory and everything in it; an absent path is fine.
  * @property {(filepath: string) => Promise<string>} realpath - Resolves symlinks and on-disk casing.
  * @property {(filepath: string) => Promise<boolean>} isFile - Reports whether filepath names a file.
  */
@@ -42,6 +44,12 @@ const fileSystem = Object.freeze({
     async writeBinaryFile(filepath, bytes) {
         await fsp.mkdir(path.dirname(filepath), { recursive: true });
         await fsp.writeFile(filepath, bytes);
+    },
+    async makeDirectory(directory) {
+        await fsp.mkdir(directory, { recursive: true });
+    },
+    async remove(filepath) {
+        await fsp.rm(filepath, { recursive: true, force: true });
     },
     async realpath(filepath) {
         return fsp.realpath(filepath);

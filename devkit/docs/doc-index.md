@@ -40,7 +40,7 @@ Publishing to npm and JSR from one tree: the stand-alone and no-dependency rules
 
 docs/scaffold-and-lockfile.md
 
-The one project writer (`lib/scaffold/write-project.js`) that `kixx-dev new` and the repository's builders use: the target-directory check, the write order, the project name rule, the skeleton's substitution tokens, the overlays callback, and generation through the project's own tooling; and the `kixx.lock.json` schema, what it covers, and why nothing checks it.
+The one project writer (`lib/scaffold/write-project.js`) that `kixx-dev new` and the repository's builders use, and the flow of `new` (`lib/scaffold/create-project.js`): the target-directory check, the write order, the project name rule, the skeleton's substitution tokens, the overlays callback, and generation through the project's own tooling; and the `kixx.lock.json` schema, what it covers, and why nothing checks it.
 
 ### Unit Testing Guide
 

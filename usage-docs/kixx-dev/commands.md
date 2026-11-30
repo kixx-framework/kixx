@@ -16,6 +16,7 @@ and both words of a two-word name go together, before the command's options:
 
 | Command | What it does |
 | --- | --- |
+| `new` | Creates a project, commits it, and installs its dev dependencies. See [new.md](new.md). |
 | `generate` | Rewrites your project's generated files from its manifests. See [below](#generate). |
 | `dev` | Runs your app locally and restarts it after code changes. See [dev.md](dev.md). |
 | `local create` | Creates a throwaway local instance. See [local.md](local.md). |
@@ -34,7 +35,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 
 | Command | What it will do |
 | --- | --- |
-| `new` | Scaffold a project |
 | `add` | Install a plugin |
 | `remove` | Remove a plugin |
 | `upgrade` | Upgrade vendored code |
@@ -96,8 +96,8 @@ wrote /home/you/my-site/example.env.secrets
 ## Where a command runs
 
 `generate`, `dev`, `check`, `routes`, `render`, and the `local` commands need
-a Kixx project. Run them
-anywhere inside your project, or pass a directory in the project as the last
+a Kixx project. (`new` doesn't: it runs anywhere, and its `<dir>` is where
+the project goes.) Run them anywhere inside your project, or pass a directory in the project as the last
 argument:
 
 ```sh
@@ -270,6 +270,10 @@ Each number means the same thing for every command.
 | `3` | `UnsupportedProjectVersion` | This kixx-dev does not support the project's Kixx version. |
 | `4` | `CommandNotAvailable` | The command is not available in this version of kixx-dev. |
 | `10` | `ContentCheckFailed` | The content check found problems. |
+| `11` | `DirectoryNotEmpty` | The directory to create a project in already holds files. |
+| `12` | `GitNotReady` | git is not installed, or has no commit identity. |
+| `13` | `InstallFailed` | The project was written and committed, but installing its dev dependencies failed. |
+| `14` | `PushFailed` | The project was written and committed, but pushing it to the repository failed. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an

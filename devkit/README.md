@@ -2,7 +2,7 @@ Kixx Devkit
 ===========
 
 The `kixx-dev` command: local development, build, and deployment tools for Kixx
-applications. In this version it regenerates a project's generated files, runs
+applications. In this version it creates a project, regenerates a project's generated files, runs
 the app locally with restarts after code changes, manages throwaway local
 instances, checks a project's content, lists its routes, and renders one of its pages.
 
@@ -21,8 +21,9 @@ Or with Deno 2.8 or later:
 deno install -g -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev
 ```
 
-You also need `git` 2.28 or later installed. `kixx-dev` may run your local
-`git`; no command in this version does yet.
+You also need `git` 2.28 or later installed, with a commit identity
+(`user.name` and `user.email`): `kixx-dev new` runs it to create a project's
+repository and initial commit.
 
 The Deno permissions:
 
@@ -35,9 +36,10 @@ The Deno permissions:
 - `-E` env: checking your shell for names that collide with an instance's
   dotenv files, and the environment your app's process inherits.
 - `--allow-sys=homedir`: find the `~/.kixx` settings layer.
-- `--allow-run`: two things only. `kixx-dev dev` and `kixx-dev local start`
+- `--allow-run`: three things only. `kixx-dev dev` and `kixx-dev local start`
   run your app's `node-server.js` in a child Deno process with `-A`, so this
-  grants it full access. And `kixx-dev` may run your local `git`.
+  grants it full access. `kixx-dev new` runs your local `git`, and
+  `deno install` to install a new project's dev dependencies.
 
 No FFI access is needed.
 
@@ -61,6 +63,9 @@ No FFI access is needed.
     The app is stopped and closed before the command exits.
 - **As a child process:** `kixx-dev dev` and `kixx-dev local start` run your
   app's `node-server.js`. On Deno the child gets full access (`-A`).
+- **While writing a new project:** `kixx-dev new` loads the Kixx tooling from
+  the `kixx/` directory it has just written, to generate the project's
+  registries.
 
 Everything else in a project is read as data.
 
@@ -82,8 +87,9 @@ and everything written for a person goes to stderr.
 Exit codes mean the same thing for every command: `0` success, `1` an
 unexpected error, `2` a mistake you can fix (bad arguments or settings), `3`
 not inside a Kixx project or an unsupported project version, `4` a command
-that is not available in this version, and `10` a content check that found
-problems. `kixx-dev --help --json` returns the
+that is not available in this version, `10` a content check that found
+problems, and `11` to `14` the refusals of `kixx-dev new` (a directory that
+isn't empty, git not ready, a failed install, a failed push). `kixx-dev --help --json` returns the
 table, and [commands.md][commands-doc] documents it.
 
 Run a command anywhere inside your project. A Kixx project is the nearest
@@ -100,6 +106,10 @@ line on stderr suggests upgrading.
 Commands
 --------
 
+- `kixx-dev new <dir>` — create a project: the skeleton, vendored core, the
+  2027 Theme, the generated files, and `kixx.lock.json`, committed on `main`,
+  with its dev dependencies installed (`npm install` on Node.js,
+  `deno install` on Deno). It pushes to `--repository` when given one.
 - `kixx-dev generate` — rewrite the generated registries, routes, and
   `example.env.secrets` after you change a manifest (`kixx/plugin.json`, a
   plugin's `plugin.json`, or `app/app.json`). Commit what it writes.
@@ -119,7 +129,7 @@ Commands
 version, under their own heading. Each has `--help`, and running one exits
 `4`:
 
-- `new`, `add`, `remove`, `upgrade`
+- `add`, `remove`, `upgrade`
 - `agents sync`
 - `local seed`, `local publish`
 - `publish`, `deploy`
@@ -137,6 +147,7 @@ alias.
 
 Documentation:
 
+- [new.md][new-doc]: creating a project.
 - [commands.md][commands-doc]: every command and whether it is available,
   `generate`, `--help`, `--json` and its output, and the exit codes.
 - [configuration.md][configuration-doc]: how a project is found, supported
@@ -148,6 +159,7 @@ Documentation:
 - [render.md][render-doc]: rendering one page.
 
 <!-- Absolute links so they resolve on npmjs.com and jsr.io. -->
+[new-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/new.md
 [commands-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/commands.md
 [configuration-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/configuration.md
 [dev-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/dev.md
@@ -181,7 +193,7 @@ also takes `--skip <path>` (repeatable). See
 project with no plugins: the app, its entry points and configs for each
 target, its README, and its own test and lint setup. It ships in the
 package as data. The project writer (`lib/scaffold/write-project.js`, which
-`kixx-dev new` will call) copies it into a new project, copies core in
+`kixx-dev new` calls) copies it into a new project, copies core in
 beside it as `kixx/`, lays in the theme's content, generates the
 registries, and writes `kixx.lock.json`. See
 [docs/scaffold-and-lockfile.md](docs/scaffold-and-lockfile.md).

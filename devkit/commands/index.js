@@ -5,6 +5,7 @@ import LocalCreateCommand from './local/create.js';
 import LocalDestroyCommand from './local/destroy.js';
 import LocalListCommand from './local/list.js';
 import LocalStartCommand from './local/start.js';
+import NewCommand from './new.js';
 import RenderCommand from './render.js';
 import RoutesCommand from './routes.js';
 import createPlaceholderCommand from '../lib/placeholder-command.js';
@@ -35,7 +36,7 @@ export const groups = Object.freeze({
 // no module: the section that builds the command adds one and registers it
 // here in the placeholder's place. test/commands/tree.test.js pins every name.
 export default Object.freeze({
-    'new': createPlaceholderCommand('Scaffold a project'),
+    'new': NewCommand,
     'add': createPlaceholderCommand('Install a plugin'),
     'remove': createPlaceholderCommand('Remove a plugin'),
     'upgrade': createPlaceholderCommand('Upgrade vendored code'),

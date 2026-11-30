@@ -67,6 +67,10 @@ export async function initRepository(args) {
     const { directory, runProcess = defaultRunProcess, stdout, stderr } = args ?? {};
 
     await runGit({ step: 'init', args: [ 'init', '--initial-branch=main' ], directory, runProcess, stdout, stderr });
+
+    // A git template that holds a HEAD file (`init.templateDir`) makes git
+    // ignore --initial-branch, so the branch is named again.
+    await runGit({ step: 'init', args: [ 'symbolic-ref', 'HEAD', 'refs/heads/main' ], directory, runProcess, stdout, stderr });
 }
 
 /**

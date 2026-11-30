@@ -7,15 +7,21 @@
  * @param {Object<string, string|Uint8Array>} [files] - Absolute filepath to file contents
  * @param {Object} [options]
  * @param {Object<string, string>} [options.realpaths] - What `realpath()` resolves a path to, standing in for a symbolic link. Any other existing path resolves to itself.
- * @returns {{ files: Map<string, string|Uint8Array>, readFile: Function, readBinaryFile: Function, readDirectory: Function, stat: Function, realpath: Function, writeFile: Function, writeBinaryFile: Function, isFile: Function }}
+ * @returns {{ files: Map<string, string|Uint8Array>, readFile: Function, readBinaryFile: Function, readDirectory: Function, stat: Function, realpath: Function, writeFile: Function, writeBinaryFile: Function, isFile: Function, makeDirectory: Function, remove: Function }}
  */
 export default function createMemoryFileSystem(files, options) {
     const contents = new Map(Object.entries(files ?? {}));
     const realpaths = options?.realpaths ?? {};
 
+    // Directories made with makeDirectory(), which may hold no file.
+    const directories = new Set();
+
     const isDirectory = (filepath) => {
         const prefix = filepath.endsWith('/') ? filepath : `${ filepath }/`;
-        for (const name of contents.keys()) {
+        if (directories.has(filepath.replace(/\/+$/, ''))) {
+            return true;
+        }
+        for (const name of [ ...contents.keys(), ...directories ]) {
             if (name.startsWith(prefix)) {
                 return true;
             }
@@ -61,6 +67,12 @@ export default function createMemoryFileSystem(files, options) {
                 }
             }
 
+            for (const name of directories) {
+                if (name.startsWith(prefix)) {
+                    entries.set(name.slice(prefix.length).split('/')[0], true);
+                }
+            }
+
             return [ ...entries ].map(([ name, directoryEntry ]) => createEntry(name, directoryEntry));
         },
         async stat(filepath) {
@@ -89,6 +101,27 @@ export default function createMemoryFileSystem(files, options) {
         },
         async isFile(filepath) {
             return contents.has(filepath);
+        },
+        async makeDirectory(directory) {
+            if (contents.has(directory)) {
+                const error = new Error(`EEXIST: file already exists, mkdir '${ directory }'`);
+                error.code = 'EEXIST';
+                throw error;
+            }
+            directories.add(directory.replace(/\/+$/, ''));
+        },
+        async remove(filepath) {
+            const prefix = `${ filepath.replace(/\/+$/, '') }/`;
+            for (const name of [ ...contents.keys() ]) {
+                if (name === filepath || name.startsWith(prefix)) {
+                    contents.delete(name);
+                }
+            }
+            for (const name of [ ...directories ]) {
+                if (name === filepath.replace(/\/+$/, '') || name.startsWith(prefix)) {
+                    directories.delete(name);
+                }
+            }
         },
     };
 }

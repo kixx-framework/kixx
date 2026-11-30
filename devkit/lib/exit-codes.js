@@ -30,6 +30,10 @@ export const EXIT_CODES = Object.freeze([
     { code: 3, name: 'UnsupportedProjectVersion', meaning: 'This kixx-dev does not support the project\'s Kixx version.' },
     { code: 4, name: 'CommandNotAvailable', meaning: 'The command is not available in this version of kixx-dev.' },
     { code: 10, name: 'ContentCheckFailed', meaning: 'The content check found problems.' },
+    { code: 11, name: 'DirectoryNotEmpty', meaning: 'The directory to create a project in already holds files.' },
+    { code: 12, name: 'GitNotReady', meaning: 'git is not installed, or has no commit identity.' },
+    { code: 13, name: 'InstallFailed', meaning: 'The project was written and committed, but installing its dev dependencies failed.' },
+    { code: 14, name: 'PushFailed', meaning: 'The project was written and committed, but pushing it to the repository failed.' },
 ].map((row) => Object.freeze(row)));
 
 const SUCCESS = 'Success';

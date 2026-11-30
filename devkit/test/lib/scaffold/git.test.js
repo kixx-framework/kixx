@@ -101,11 +101,14 @@ describe('initRepository', ({ it }) => {
     it('runs git init with main as the first branch, in the directory, streaming to the given streams', async () => {
         const stdout = captureOutput();
         const stderr = captureOutput();
-        const runProcess = createFakeRunProcess(() => ({ writeStdout: 'Initialized empty Git repository\n' }));
+        const runProcess = createFakeRunProcess(({ args }) => (args[0] === 'init' ? { writeStdout: 'Initialized empty Git repository\n' } : {}));
 
         await initRepository({ directory: DIRECTORY, runProcess, stdout, stderr });
 
-        assertEqual(`${ DIRECTORY }: git init --initial-branch=main`, describeCalls(runProcess).join('\n'));
+        assertEqual(
+            `${ DIRECTORY }: git init --initial-branch=main\n${ DIRECTORY }: git symbolic-ref HEAD refs/heads/main`,
+            describeCalls(runProcess).join('\n'),
+        );
         assertEqual('Initialized empty Git repository\n', stdout.chunks.join(''));
         assert(runProcess.calls[0].stderr === stderr, 'passes stderr');
     });

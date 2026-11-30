@@ -69,3 +69,20 @@ The Lockfile
 - Nothing checks it, and no project test reads it. Editing a vendored file is allowed (D54); `upgrade` merges the edit.
 
 Nothing reads a lockfile yet. `kixx-dev add` (S26) and `kixx-dev upgrade` (S50) add a reader and a verifier with their first callers.
+
+The `new` Flow
+--------------
+
+`lib/scaffold/create-project.js` (`createProject()`) is all of `kixx-dev new`; `commands/new.js` only wires the flags to it. In order:
+
+1. Resolve `<dir>`, derive the name, and check `--preset`, `--targets`, and `--repository`. Nothing is read from disk yet.
+2. `checkTargetDirectory()` (exit 11), then `checkGitReady()` from the nearest existing ancestor of `<dir>` (exit 12).
+3. Locate the payload and check `--theme` against `payload.listThemes()`.
+4. Prompt for the targets and the repository, only when there is no `--yes`, no `--json` (the runner passes `json` to the command), and `input.isTTY` is true. Otherwise print one line naming the defaults taken.
+5. Make the directory, `writeProject()`, `initRepository()`, and `commitAll()`. Any failure here removes what was written (the directory too, if `new` made it). A git step's `Error` becomes `GitFailedError` (exit 2); anything else is rethrown.
+6. `installDependencies()` unless `--no-install`: `InstallFailedError` (exit 13).
+7. With a repository, `addRemote()` and `pushMain()`: `PushFailedError` (exit 14).
+
+Errors 13 and 14 carry the success data as `data`. git's own stdout is dropped (the commit lists every file); its stderr and the installer's output go to the command's streams. `initRepository()` also runs `git symbolic-ref HEAD refs/heads/main`, because a git template holding a `HEAD` file makes `git init` ignore `--initial-branch`. The refusals are in `lib/scaffold/errors.js`; `DirectoryNotEmptyError` is beside its check in `write-project.js`.
+
+Tests: `test/lib/scaffold/create-project.test.js` drives every path with fakes. `test/commands/new-end-to-end.test.js` runs `kixx-dev.js new --yes --no-install --json` in a child process with real git and an isolated identity (`GIT_CONFIG_GLOBAL`, `GIT_CONFIG_NOSYSTEM`), on Node.js and on Deno with the installed permissions, then `check` and `render /` against the result. Real installs run only in CI.

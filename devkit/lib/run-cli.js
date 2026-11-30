@@ -266,13 +266,15 @@ async function runCommand(args) {
     // Under --json, stdout holds only the envelope, so everything a command
     // writes for a person, a prompt included, goes to stderr. A command
     // resolves a relative path from the command line against `cwd`, as the
-    // runner does.
+    // runner does. `json` tells a command that a script or an agent is
+    // reading, so it never prompts.
     const streams = {
         cwd,
         input: stdin,
         output: flags.json ? stderr : stdout,
         stdout: flags.json ? stderr : stdout,
         stderr,
+        json: flags.json,
     };
 
     // A placeholder's real options don't exist yet, so its arguments are not
