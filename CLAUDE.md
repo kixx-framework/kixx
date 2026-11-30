@@ -36,8 +36,9 @@ node run-linter.js test-app        # lint the integration suite
 - `test/kixx/import-hygiene.test.js` enforces the import rules above.
 - The plugin guide is `plugins/README.md`: manifests, lifecycle modules, generated registries, entry points, and the ports-and-adapters rules.
 - Files named `*.generated.js` and `example.env.secrets` are generated from the plugin manifests. Never edit one. Change a manifest, then regenerate: `node tools/generate-registries.js test/fixtures/project --core ../../../kixx`. A test fails on drift. A real project regenerates with `kixx-dev generate`; the fixture can't, because its core lives outside it. A generated JavaScript file turns lint off for itself.
-- `node tools/build-project.js <directory>` builds a project with no plugins from the skeleton (`devkit/templates/project/`) and core, and runs the generator. Build one under `tmp/` to try a change in a real project. It replaces a directory it built before and refuses any other directory that isn't empty.
+- `node tools/build-project.js <directory>` builds a project with no plugins from the skeleton (`devkit/templates/project/`), core, and the 2027 Theme (`themes/2027/`), with the same writer `kixx-dev new` uses (`devkit/lib/scaffold/write-project.js`), and runs the generator. Build one under `tmp/` to try a change in a real project. It replaces a directory it built before and refuses any other directory that isn't empty.
 - `node tools/build-test-app.js` builds the integration suite's test app into `test-app/build/` (git-ignored): the skeleton, core, and the test-only plugin in `test-app/integration-probe/`. Building it runs nothing. Never edit, lint, or commit the build.
+- `themes/` holds the starter themes; a theme's `pages/`, `templates/`, `static-assets/`, and `public/` are copied into new projects.
 - Every change must work on Node.js, Deno, and Cloudflare.
 - Vendored code (`kixx/vendor/`, `kixx/errors/`, `kixx/assertions/`, `devkit/lib/vendor/`) is never edited in place. It changes only by following `docs/vendored-code.md`.
 
@@ -79,6 +80,7 @@ Every kept devkit module's tests are in `devkit/test/`. What is left in `test-v6
 - No runtime dependencies. Use `node:` built-ins, or vendor the code into `devkit/lib/vendor/` by following `docs/vendored-code.md` (and never edit vendored code in place).
 - It must run on Node.js and Deno.
 - Keep `package.json` and `deno.json` in sync, including the version, which equals `kixx/plugin.json`'s. See `devkit/docs/packaging-and-runtimes.md`.
+- Before a pack or publish dry run, stage the payload with `node tools/stage-devkit-payload.js`; `devkit/payload/` is git-ignored and never committed. Pack with `npm pack ./devkit`, never `npm pack devkit`.
 - `node:child_process` is imported only by the modules listed in `devkit/test/import-hygiene.test.js`.
 
 **The project skeleton** is `devkit/templates/project/`: the hand-written files a new project is copied from. It is data to the devkit.
