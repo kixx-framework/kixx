@@ -125,10 +125,11 @@ and exits.
 With `--repository`, after the install it runs `git remote add origin <url>`
 and `git push -u origin main`. When `new` doesn't ask (see above), neither
 does the push: git won't ask for credentials and ssh won't ask for a
-passphrase or to trust a host, so a push that needs them fails. A URL's user name and password never appear in
-`new`'s output or `--json` data. If the push fails, the project, its commit,
-and the remote stay. `new` exits `14` (`PushFailed`) and says how to push by
-hand.
+passphrase or to trust a host, so a push that needs them fails. A URL's
+password, and the user name of an `http(s)` URL (often a token), never appear
+in `new`'s output or `--json` data: they show as `***`. If the push fails, the
+project, its commit, and the remote stay. `new` exits `14` (`PushFailed`) and
+says how to push by hand.
 
 ## Install
 
@@ -164,8 +165,8 @@ a repository, the push still to do.
 ```
 
 - `files` lists, sorted, every file `new` wrote.
-- `git.remote` is `null` without a repository, and has any password replaced
-  by `***`. `git.pushed` is `true` only when the push finished.
+- `git.remote` is `null` without a repository, and has its credentials
+  replaced by `***` as above. `git.pushed` is `true` only when the push finished.
 - `install.ran` is `true` only when the install finished. `install.command`
   is what ran, or what to run (`npm install` or `deno install`).
 

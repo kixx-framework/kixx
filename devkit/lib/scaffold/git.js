@@ -204,9 +204,14 @@ async function createNoPromptEnv({ directory, env, runProcess }) {
 }
 
 /**
- * A URL with any user name and password replaced by `***`, for messages
- * (SCAF-8). Text that isn't a URL, such as `git@github.com:me/site.git`,
- * holds no password and is returned as it is.
+ * A URL with its credentials replaced by `***`, for messages (SCAF-8).
+ *
+ * A password is always replaced. So is the user name of an http(s) URL,
+ * which is often a token (`https://ghp_...@github.com/...`). The user name
+ * of an ssh URL, such as `git` in `ssh://git@github.com/me/site.git`, is
+ * no secret and is kept, so the URL still works. Text that isn't a URL,
+ * such as `git@github.com:me/site.git`, holds no password and is returned
+ * as it is.
  * @param {string} url
  * @returns {string}
  */
@@ -219,12 +224,18 @@ export function redactUrl(url) {
         return url;
     }
 
-    if (!parsed.username && !parsed.password) {
+    const isHttp = parsed.protocol === 'http:' || parsed.protocol === 'https:';
+
+    if (!parsed.password && !(isHttp && parsed.username)) {
         return url;
     }
 
-    parsed.username = '***';
-    parsed.password = '';
+    if (isHttp) {
+        parsed.username = '***';
+        parsed.password = '';
+    } else {
+        parsed.password = '***';
+    }
 
     return parsed.href;
 }

@@ -285,9 +285,14 @@ describe('pushMain', ({ it }) => {
 });
 
 describe('redactUrl', ({ it }) => {
-    it('replaces a user name and password', () => {
+    it('replaces the user name and password of an http(s) URL', () => {
         assertEqual('https://***@github.com/a/b.git', redactUrl('https://me:token@github.com/a/b.git'));
         assertEqual('https://***@github.com/a/b.git', redactUrl('https://token@github.com/a/b.git'));
+    });
+
+    it('keeps the user name of an ssh URL, replacing only a password', () => {
+        assertEqual('ssh://git@github.com/a/b.git', redactUrl('ssh://git@github.com/a/b.git'));
+        assertEqual('ssh://git:***@github.com/a/b.git', redactUrl('ssh://git:secret@github.com/a/b.git'));
     });
 
     it('leaves a URL without credentials, and an scp-style address, as they are', () => {
