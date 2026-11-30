@@ -47,9 +47,15 @@ const MARKER_TEXT = 'Built by tools/lib/assemble-project.js. The next build repl
 export async function assembleProject(options) {
     const { targetDirectory, name, overlays = [], closureEntries = [] } = options ?? {};
 
-    await prepareTargetDirectory(targetDirectory);
+    if (typeof targetDirectory !== 'string' || !path.isAbsolute(targetDirectory)) {
+        throw new OperationalError('Can\'t build the project: the target directory must be an absolute path.');
+    }
 
+    // Before the target is touched, so a bad name never costs an earlier
+    // build.
     const projectName = name ?? deriveName(targetDirectory);
+
+    await prepareTargetDirectory(targetDirectory);
 
     // The marker goes in first, so the next build may replace a build that
     // failed part way.
@@ -208,10 +214,6 @@ export function readImportClosure(options) {
 // Leaves an empty directory at the target. The marker is the whole check: a
 // directory without it that holds anything is refused and left as it is.
 async function prepareTargetDirectory(targetDirectory) {
-    if (typeof targetDirectory !== 'string' || !path.isAbsolute(targetDirectory)) {
-        throw new OperationalError('Can\'t build the project: the target directory must be an absolute path.');
-    }
-
     let names;
 
     try {

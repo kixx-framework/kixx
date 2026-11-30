@@ -344,11 +344,17 @@ describe('assembleProject', ({ before, after, describe }) => {
             assertEqual('keep me\n', readBytes(targetDirectory, 'keep.txt').toString('utf8'));
         });
 
-        it('refuses a directory whose name isn\'t a project name', async () => {
-            const error = await catchAsyncError(() => assembleProject({ targetDirectory: path.join(temporaryDirectory, '2027') }));
+        it('refuses a directory whose name isn\'t a project name, before touching an earlier build there', async () => {
+            const targetDirectory = path.join(temporaryDirectory, '2027');
+            await fsp.mkdir(targetDirectory);
+            await fsp.writeFile(path.join(targetDirectory, MARKER_FILE_NAME), 'built\n');
+            await fsp.writeFile(path.join(targetDirectory, 'keep.txt'), 'keep me\n');
+
+            const error = await catchAsyncError(() => assembleProject({ targetDirectory }));
 
             assertEqual('OperationalError', error?.name);
             assertMatches('"2027"', error.message);
+            assertEqual('keep me\n', readBytes(targetDirectory, 'keep.txt').toString('utf8'));
         });
 
         it('refuses a target that is a file', async () => {
