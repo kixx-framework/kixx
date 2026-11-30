@@ -79,7 +79,7 @@ The `new` Flow
 2. `checkTargetDirectory()` (exit 11), then `checkGitReady()` from the nearest existing ancestor of `<dir>` (exit 12).
 3. Locate the payload and check `--theme` against `payload.listThemes()`.
 4. Prompt for the targets and the repository, only when there is no `--yes`, no `--json` (the runner passes `json` to the command), and `input.isTTY` is true. Otherwise print one line naming the defaults taken.
-5. Make the directory, `writeProject()`, `initRepository()`, and `commitAll()`. Any failure here removes what was written (the directory too, if `new` made it). A git step's `Error` becomes `GitFailedError` (exit 2); anything else is rethrown.
+5. Make the directory, `writeProject()`, `initRepository()`, and `commitAll()`. Any failure here removes what was written (the directory and its parents too, if `new` made them). A failed cleanup is reported beside the failure, never in its place. A git step's `Error` becomes `GitFailedError` (exit 2); anything else is rethrown.
 6. `installDependencies()` unless `--no-install`: `InstallFailedError` (exit 13).
 7. With a repository, `addRemote()` and `pushMain()`: `PushFailedError` (exit 14).
 

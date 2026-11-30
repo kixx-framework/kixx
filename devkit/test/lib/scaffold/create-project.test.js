@@ -427,6 +427,40 @@ describe('createProject: failures', ({ it }) => {
         assertEqual('ENOENT', (await catchAsyncError(() => fileSystem.stat(TARGET)))?.code);
     });
 
+    it('removes the parent directories it made too', async () => {
+        const directory = '/work/a/b/site';
+        const { args, fileSystem } = setUp({
+            files: { '/work/README.md': 'mine' },
+            args: { directory },
+            respond: failOn('git commit', { exitCode: 1 }),
+        });
+
+        const error = await catchAsyncError(() => createProject(args));
+
+        assertEqual('GitFailed', error?.code);
+        assertMatches('Nothing was kept', error.message);
+        assertEqual('ENOENT', (await catchAsyncError(() => fileSystem.stat('/work/a')))?.code);
+        assert(fileSystem.files.has('/work/README.md'), 'keeps what was there');
+    });
+
+    it('keeps the original failure when the cleanup fails, and says what to remove', async () => {
+        const memory = createMemoryFileSystem({ ...PAYLOAD_FILES, '/work/README.md': 'mine' });
+        const fileSystem = Object.assign(Object.create(memory), {
+            files: memory.files,
+            async remove() {
+                throw new Error('EBUSY');
+            },
+        });
+        const { args, stderr } = setUp({ fileSystem, respond: failOn('git commit', { exitCode: 1 }) });
+
+        const error = await catchAsyncError(() => createProject(args));
+
+        assertEqual('GitFailed', error?.code);
+        assertMatches('git commit -m', error.message);
+        assertMatches(`remove ${ TARGET } yourself`, error.message);
+        assertMatches('EBUSY', stderr.chunks.join(''));
+    });
+
     it('empties, and keeps, a directory that existed empty when git init fails', async () => {
         const fileSystem = createMemoryFileSystem(PAYLOAD_FILES);
         await fileSystem.makeDirectory(TARGET);

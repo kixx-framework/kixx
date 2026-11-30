@@ -119,8 +119,8 @@ run your app on Node.js or Deno. The targets choose only what you deploy to:
 
 `new` creates the repository with `main` as its branch and commits every file
 with the message `Create a Kixx project with kixx-dev new`. If writing or
-committing fails, it removes what it wrote (the directory too, if it made it)
-and exits.
+committing fails, it removes what it wrote (the directory and any parent
+directories too, if it made them) and exits.
 
 With `--repository`, after the install it runs `git remote add origin <url>`
 and `git push -u origin main`. When `new` doesn't ask (see above), neither

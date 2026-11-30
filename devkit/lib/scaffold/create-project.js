@@ -138,7 +138,8 @@ export async function createProject(args) {
     // 3-4. The prerequisites.
     await checkTargetDirectory(directory, { fileSystem });
 
-    const gitReady = await checkGitReady({ cwd: await findExistingAncestor(directory, fileSystem), runProcess });
+    const existingAncestor = await findExistingAncestor(directory, fileSystem);
+    const gitReady = await checkGitReady({ cwd: existingAncestor, runProcess });
 
     if (!gitReady.ready) {
         throw createGitNotReadyError(gitReady);
@@ -199,8 +200,9 @@ export async function createProject(args) {
     };
 
     // 7-8. Write and commit. Until the commit exists, a failure removes
-    // everything this wrote: the directory was absent or empty.
-    const existed = await isDirectory(directory, fileSystem);
+    // everything this wrote: the directory was absent or empty, and any
+    // parent directories made for it go too.
+    const existed = existingAncestor === directory;
 
     try {
         await fileSystem.makeDirectory(directory);
@@ -222,11 +224,22 @@ export async function createProject(args) {
         await initRepository({ directory, runProcess, stderr });
         result.git.commit = await commitAll({ directory, message: COMMIT_MESSAGE, runProcess, stderr });
     } catch (cause) {
-        await removeWritten({ directory, existed, fileSystem });
+        const removed = existed ? directory : firstMissingDirectory(existingAncestor, directory);
+
+        let kept = `Nothing was kept in ${ directory }.`;
+
+        // A failed cleanup is reported beside the failure, never in place
+        // of it.
+        try {
+            await removeWritten({ directory: removed, emptyOnly: existed, fileSystem });
+        } catch (cleanupError) {
+            kept = `Removing what it wrote failed too (${ cleanupError.message }), so remove ${ removed } yourself.`;
+            stderr.write(`${ wrapText(kept) }\n`);
+        }
 
         if (typeof cause?.step === 'string') {
             throw new GitFailedError(
-                `${ cause.message } Nothing was kept in ${ directory }. Fix git, then run kixx-dev new again.`,
+                `${ cause.message } ${ kept } Fix git, then run kixx-dev new again.`,
                 { cause },
             );
         }
@@ -385,8 +398,16 @@ async function isDirectory(filepath, fileSystem) {
     }
 }
 
-async function removeWritten({ directory, existed, fileSystem }) {
-    if (!existed) {
+// The directory just below `ancestor` on the way to `directory`: the first
+// one makeDirectory() made.
+function firstMissingDirectory(ancestor, directory) {
+    const [ first ] = path.relative(ancestor, directory).split(path.sep);
+
+    return path.join(ancestor, first);
+}
+
+async function removeWritten({ directory, emptyOnly, fileSystem }) {
+    if (!emptyOnly) {
         await fileSystem.remove(directory);
         return;
     }
