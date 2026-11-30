@@ -243,7 +243,7 @@ export async function createProject(args) {
         } catch (cause) {
             const pushStep = repository === null
                 ? ''
-                : ` Then add the repository and push: git remote add origin ${ redactUrl(repository) } && git push -u origin ${ BRANCH }`;
+                : ` Then add the repository and push: git remote add origin ${ quoteShellArgument(redactUrl(repository)) } && git push -u origin ${ BRANCH }`;
 
             throw new InstallFailedError(
                 `The project is written and committed in ${ directory }, but ${ cause.message } `
@@ -267,7 +267,7 @@ export async function createProject(args) {
             await pushMain({ directory, interactive, runProcess, stderr });
         } catch (cause) {
             const how = result.git.remote === null
-                ? `git remote add origin ${ redacted } && git push -u origin ${ BRANCH }`
+                ? `git remote add origin ${ quoteShellArgument(redacted) } && git push -u origin ${ BRANCH }`
                 : `git push -u origin ${ BRANCH }`;
 
             throw new PushFailedError(
@@ -283,7 +283,7 @@ export async function createProject(args) {
     }
 
     // 11. What to do next.
-    const steps = [ `cd ${ displayDirectory }` ];
+    const steps = [ `cd ${ quoteShellArgument(displayDirectory) }` ];
 
     if (!result.install.ran) {
         steps.push(installCommand);
@@ -294,6 +294,20 @@ export async function createProject(args) {
     output.write(`\nNext:\n${ steps.map((step) => `  ${ step }\n`).join('') }`);
 
     return result;
+}
+
+/**
+ * Quotes a value for a command the user pastes into a POSIX shell. A value
+ * of only safe characters is left as it is.
+ * @param {string} value
+ * @returns {string}
+ */
+export function quoteShellArgument(value) {
+    if (/^[\w@%+=:,./~-]+$/.test(value)) {
+        return value;
+    }
+
+    return `'${ value.replaceAll('\'', '\'\\\'\'') }'`;
 }
 
 function checkPreset(preset) {

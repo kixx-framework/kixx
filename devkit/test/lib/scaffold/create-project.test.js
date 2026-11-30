@@ -1,7 +1,7 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
 import { createDirectoryPayload } from '../../../lib/payload/directory-payload.js';
-import { COMMIT_MESSAGE, createProject } from '../../../lib/scaffold/create-project.js';
+import { COMMIT_MESSAGE, createProject, quoteShellArgument } from '../../../lib/scaffold/create-project.js';
 import captureOutput from '../../helpers/capture-output.js';
 import createFakeRunProcess from '../../helpers/fake-run-process.js';
 import createMemoryFileSystem from '../../helpers/memory-file-system.js';
@@ -166,6 +166,14 @@ describe('createProject: defaults', ({ it }) => {
         assertMatches('Next:\n  cd my-site\n  kixx-dev dev\n', text);
     });
 
+    it('quotes a directory with spaces in the next steps', async () => {
+        const { args, output } = setUp({ args: { directory: '/work/My Site', displayDirectory: 'My Site' } });
+
+        await createProject(args);
+
+        assertMatches('Next:\n  cd \'My Site\'\n', output.chunks.join(''));
+    });
+
     it('drops git\'s output and passes the installer\'s output to the given streams', async () => {
         const { args, runProcess, stdout, stderr } = setUp();
 
@@ -176,6 +184,17 @@ describe('createProject: defaults', ({ it }) => {
 
         assert(gitCalls.every((call) => call.stdout === undefined && call.stderr === stderr), 'git gets only stderr');
         assert(install.stdout === stdout && install.stderr === stderr, 'the install gets both');
+    });
+});
+
+describe('quoteShellArgument', ({ it }) => {
+    it('leaves safe text as it is, and single-quotes the rest', () => {
+        assertEqual('my-site', quoteShellArgument('my-site'));
+        assertEqual('../a/b_c.d', quoteShellArgument('../a/b_c.d'));
+        assertEqual('git@github.com:me/site.git', quoteShellArgument('git@github.com:me/site.git'));
+        assertEqual('\'My Site\'', quoteShellArgument('My Site'));
+        assertEqual('\'it\'\\\'\'s\'', quoteShellArgument('it\'s'));
+        assertEqual('\'a;b\'', quoteShellArgument('a;b'));
     });
 });
 
