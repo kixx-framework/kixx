@@ -38,7 +38,7 @@ The theme's JavaScript runs in the browser. A project's `eslint.config.js` lints
 Known Issues for S33
 --------------------
 
-S33 finishes the theme. Until then:
+S33 in the planning repository's ROADMAP finishes the theme, and owns the theme requirements THM-1 to THM-3 (THM-3 is the design-system docs). Until then:
 
 - **Hard-coded "Kixx" text.** The site header title (`Kixx`), `apple-mobile-web-app-title` (`Kixx`), the `site.webmanifest` names (`KixxSite`), and the footer's license line are fixed text, copied byte for byte from v6. They should come from the project's data.
 - **Admin-looking selectors.** `static-assets/stylesheets/lib/components.css` holds `.table-list*` and `.status-badge*`, which only the v6 Admin Panel used. They are left in place. The Admin Panel is self-contained (R7) and never imports theme assets, so S33 decides whether a public site needs them.

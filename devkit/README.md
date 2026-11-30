@@ -220,6 +220,16 @@ registries, and writes `kixx.lock.json`. See
 - The repository's import hygiene test (`test/kixx/import-hygiene.test.js`)
   checks its imports.
 
+### The payload
+
+`kixx-dev` carries the source of the Kixx version it belongs to: core,
+first-party plugins, starter themes, and the skeleton (CLI-4). `new` copies
+from it. From a checkout of this repository it reads them from the
+repository itself. A package carries them in `payload/`, which
+`node tools/stage-devkit-payload.js` stages before a pack or publish; it is
+git-ignored and never committed. See "The Payload" in
+[docs/packaging-and-runtimes.md](docs/packaging-and-runtimes.md).
+
 [commands-readme]: https://github.com/kixx-framework/kixx/blob/main/devkit/commands/README.md
 [test-readme]: https://github.com/kixx-framework/kixx/blob/main/devkit/test/README.md
 
