@@ -78,6 +78,7 @@ kixx/
 │   ├── generate-registries.js   # Writes a project's registries from its manifests
 │   ├── stage-devkit-payload.js  # Stages core, plugins, and themes into devkit/payload/ for a pack
 │   ├── set-version.js           # Writes the one Kixx version (kixx/plugin.json) to every copy
+│   ├── check-package-contents.js # Checks kixx-dev's packed files and size, for CI and releases
 │   └── lib/                     # The project assembly, the import walker, and the version copies
 ├── usage-docs/                  # Public docs (see usage-docs/README.md)
 ├── agents/plans/                # Structured implementation plans
