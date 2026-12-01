@@ -33,7 +33,8 @@ const SUCCESS_LINE = 'Success Dry run complete';
  * Parses what `deno publish --dry-run` writes to stderr (pinned to the format
  * of Deno 2.8 and 2.9; it isn't a documented interface). Resolves to
  * { name, version, files } where files are absolute paths. Throws when the
- * output lacks the file list or the success line.
+ * output lacks the file list or the success line, or the list holds a line
+ * that isn't a file.
  */
 export function parseDenoPublishDryRun(text) {
     const lines = text.replace(ANSI_ESCAPE, '').split(/\r?\n/);
@@ -48,12 +49,23 @@ export function parseDenoPublishDryRun(text) {
 
     const [ , name, version ] = SIMULATING_LINE.exec(lines[start].trim());
     const files = [];
+    const end = lines.findIndex((line, index) => index > start && line.trim() === SUCCESS_LINE);
 
-    for (const line of lines.slice(start + 1)) {
+    if (end === -1) {
+        throw new Error(`the deno publish output has no "${ SUCCESS_LINE }" line after its file list`);
+    }
+
+    // Every line between the two is a file, so no unexpected line can end
+    // the list early and hide the files after it from the checks.
+    for (const line of lines.slice(start + 1, end)) {
+        if (line.trim() === '') {
+            continue;
+        }
+
         const match = FILE_LINE.exec(line);
 
         if (!match) {
-            break;
+            throw new Error(`the deno publish file list has a line that names no file: ${ JSON.stringify(line) }`);
         }
         files.push(fileURLToPath(match[1]));
     }

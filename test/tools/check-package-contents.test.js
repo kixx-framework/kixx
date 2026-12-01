@@ -100,6 +100,38 @@ describe('check-package-contents', ({ describe }) => {
             assert(error, 'refused');
             assertMatches('Simulating publish', error.message);
         });
+
+        it('skips blank lines in the file list', () => {
+            const spaced = DRY_RUN.replace('(1.11KB)\n', '(1.11KB)\n\n');
+
+            assertEqual(JSON.stringify(parseDenoPublishDryRun(DRY_RUN)), JSON.stringify(parseDenoPublishDryRun(spaced)));
+        });
+
+        it('refuses a file list holding a line that names no file', () => {
+            let error;
+
+            try {
+                parseDenoPublishDryRun(DRY_RUN.replace('(1.11KB)\n', '(1.11KB)\nwarning: something\n'));
+            } catch (caught) {
+                error = caught;
+            }
+
+            assert(error, 'refused');
+            assertMatches('warning: something', error.message);
+        });
+
+        it('refuses a success line only before the file list', () => {
+            let error;
+
+            try {
+                parseDenoPublishDryRun(`Success Dry run complete\n${ DRY_RUN.replace('Success Dry run complete', '') }`);
+            } catch (caught) {
+                error = caught;
+            }
+
+            assert(error, 'refused');
+            assertMatches('after its file list', error.message);
+        });
     });
 
     describe('checkPackageContents()', ({ it }) => {
