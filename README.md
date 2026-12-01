@@ -75,6 +75,7 @@ kixx/
 ├── tools/                       # Scripts for working on this repo
 │   ├── build-project.js         # Builds a project with no plugins from the skeleton, core, and theme
 │   ├── build-test-app.js        # Builds the integration suite's test app into test-app/build/
+│   ├── check-package-contents.js # Checks a saved JSR dry run: required and payload files, no tests, JSR limits
 │   ├── generate-registries.js   # Writes a project's registries from its manifests
 │   ├── set-version.js           # Sets the one Kixx version in every manifest that holds it
 │   ├── stage-devkit-payload.js  # Stages core, plugins, and themes into devkit/payload/ for a pack

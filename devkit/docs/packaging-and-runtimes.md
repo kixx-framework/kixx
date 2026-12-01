@@ -69,15 +69,18 @@ The directory reader skips every file or directory whose name starts with `.`, a
 
 The index, `payload/index.json`, is `{ "payloadVersion": 1, "kixxVersion": "<version>", "files": { "<logical path>": "<sha256 hex>" } }`, with the file keys sorted, in 4-space JSON with a trailing newline. It lists every logical path, the skeleton's included. `sha256HexBytes()` in `lib/canonical-hash.js` computes the digests, and the project lockfile uses the same function.
 
-To check what ships, stage and then run both dry runs from the repository root (never publish; S17 publishes):
+To check what the JSR package ships, run from the repository root (it publishes nothing; agents never publish):
 
 ```
 node tools/stage-devkit-payload.js
-npm pack ./devkit --dry-run --json
-deno publish --dry-run --allow-dirty --config devkit/deno.json
+mkdir -p tmp
+NO_COLOR=1 deno publish --dry-run --allow-dirty --config devkit/deno.json 2> tmp/kixx-dev-jsr.txt
+node tools/check-package-contents.js tmp/kixx-dev-jsr.txt
 ```
 
-Pass `npm pack` a path that starts with `./`: `devkit` alone names a package on the npm registry. Both lists must hold `payload/index.json`, `payload/kixx/plugin.json`, `payload/themes/2027/...`, `templates/project/package.json`, and `templates/project/gitignore`. npm and JSR both publish a nested `package.json` and a file named `gitignore`, and neither publishes a `.gitignore`. JSR allows 20 MB per package and 4 MB per file.
+`check-package-contents` reads the dry run's file list and fails, naming each problem, when the package would miss `kixx-dev.js`, `cli.js`, `README.md`, `LICENSE`, `templates/project/package.json`, `templates/project/gitignore`, or any file the staged `payload/index.json` lists; would ship anything under `test/`; or would break JSR's limits (4 MB per file, 20 MB per package, a path under 155 characters, a file name under 95). CI runs the same check. It never runs `deno` itself, and its parser is pinned to the dry run's output format, which Deno doesn't document. JSR publishes a nested `package.json` and a file named `gitignore`, and never a `.gitignore`.
+
+The npm package is proven by installing it: CI packs `./devkit` and `./create-kixx`, installs the tarballs with no registry, and scaffolds a project through them. To see npm's file list, run `npm pack ./devkit --dry-run`. Pass `npm pack` a path that starts with `./`: `devkit` alone names a package on the npm registry.
 
 Node.js and Deno Differences
 ----------------------------
