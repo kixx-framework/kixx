@@ -34,7 +34,9 @@ The Two Manifests
 
 When you add a top-level file or directory that must ship, add it to both `package.json` `files` and `deno.json` `publish.include`.
 
-Core, plugins, and the CLI share one version. `test/conformance/versions.test.js` checks that `package.json`, `deno.json`, and core's `kixx/plugin.json` hold the same one, so bump all three together. It also checks that each devkit `devDependencies` version equals the root `package.json`'s: the devkit has no `node_modules/` of its own, and its runners resolve `kixx-test` and `kixx-linting` from the root's.
+Core, plugins, and the CLI share one version. Its source is core's `kixx/plugin.json`. Change it only with `node tools/set-version.js <version>` from the repository root: it writes the version into `kixx/plugin.json`, `devkit/package.json`, `devkit/deno.json`, `create-kixx/package.json` (its `version` and its exact `kixx-dev` pin), and each `plugins/<name>/plugin.json`, changing no other byte. It refuses anything but `MAJOR.MINOR.PATCH` with an optional prerelease (`7.0.0-alpha.1`), and writes nothing when it refuses. It never touches `OLDEST_SUPPORTED_PROJECT_VERSION` (`lib/project/project-version.js`), which `test/conformance/project-tooling.test.js` ties to core's version: when MAJOR.MINOR.PATCH changes it prints a note, and that decision is made by hand.
+
+`test/conformance/versions.test.js` fails when any of those manifests holds another version. It also checks that each devkit `devDependencies` version equals the root `package.json`'s: the devkit has no `node_modules/` of its own, and its runners resolve `kixx-test` and `kixx-linting` from the root's.
 
 The create-kixx Package
 -----------------------
