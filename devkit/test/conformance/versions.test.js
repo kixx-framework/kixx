@@ -45,8 +45,6 @@ describe('versions conformance with the repository', ({ it }) => {
 
             assertEqual(coreManifest.version, manifest.version, `plugins/${ name }/plugin.json version; ${ FIX }`);
         }
-
-        assert(names.length >= 0, `checked ${ names.length } plugin manifests (none is a pass)`);
     });
 
     // The devkit has no node_modules/ of its own, so its runners resolve
