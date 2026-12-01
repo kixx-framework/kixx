@@ -188,7 +188,7 @@ describe('check-release (OP3)', ({ after, before, describe, it }) => {
         }
     });
 
-    it('releases this repository\'s own version on its prerelease dist-tag', async () => {
+    it('releases this repository\'s own version on its dist-tag', async () => {
         const core = JSON.parse(await fsp.readFile(path.join(REPOSITORY_DIRECTORY, 'kixx', 'plugin.json'), 'utf8'));
         const executable = process.versions.deno ? 'node' : process.execPath;
         const result = spawnSync(executable, [ path.join(REPOSITORY_DIRECTORY, 'tools', 'check-release.js'), `v${ core.version }` ], {
@@ -197,6 +197,6 @@ describe('check-release (OP3)', ({ after, before, describe, it }) => {
         });
 
         assertEqual(0, result.status, result.stderr);
-        assertEqual(`version=${ core.version }\ndist_tag=alpha\n`, result.stdout);
+        assertEqual(`version=${ core.version }\ndist_tag=${ distTagFor(core.version) }\n`, result.stdout);
     });
 });
