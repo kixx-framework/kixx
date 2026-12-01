@@ -1,10 +1,16 @@
 import { isSemanticVersion, parseSemanticVersion } from './semantic-version.js';
 
 
+// `latest` would point every plain install at a prerelease. npm refuses a tag
+// that is a valid semver range, and `x` is the only lowercase word that is.
+const RESERVED_IDENTIFIERS = Object.freeze([ 'latest', 'x' ]);
+
 /**
  * The npm dist-tag a version publishes under: `latest` for a release, else
  * the first prerelease identifier (`alpha` for 7.0.0-alpha.1). Throws when
- * that identifier isn't letters only, because it names no sensible tag.
+ * that identifier isn't lowercase letters only, because it names no sensible
+ * tag, and when it is `latest` (a prerelease must never move it) or `x` (a
+ * semver range, which npm refuses as a tag).
  */
 export function distTagFor(version) {
     const { prerelease } = parseSemanticVersion(version);
@@ -15,9 +21,15 @@ export function distTagFor(version) {
 
     const [ identifier ] = prerelease;
 
-    if (!/^[A-Za-z]+$/.test(identifier)) {
+    if (!/^[a-z]+$/.test(identifier)) {
         throw new Error(
-            `${ version } has the prerelease identifier "${ identifier }", which names no dist-tag; start the prerelease with letters only, such as 7.0.0-alpha.1`,
+            `${ version } has the prerelease identifier "${ identifier }", which names no dist-tag; start the prerelease with lowercase letters only, such as 7.0.0-alpha.1`,
+        );
+    }
+
+    if (RESERVED_IDENTIFIERS.includes(identifier)) {
+        throw new Error(
+            `${ version } has the prerelease identifier "${ identifier }", which can't be a prerelease dist-tag; use another, such as 7.0.0-alpha.1`,
         );
     }
 

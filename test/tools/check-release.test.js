@@ -93,7 +93,16 @@ describe('check-release (OP3)', ({ after, before, describe, it }) => {
         });
 
         it('refuses a prerelease that names no dist-tag, and an invalid version', () => {
-            for (const value of [ '7.0.0-1', '7.0.0-alpha1', 'v7.0.0' ]) {
+            for (const value of [ '7.0.0-1', '7.0.0-alpha1', '7.0.0-Alpha.1', 'v7.0.0' ]) {
+                const error = catchError(() => distTagFor(value));
+
+                assert(error, `refuses ${ value }`);
+                assertMatches(value, error.message);
+            }
+        });
+
+        it('refuses latest and x, so a prerelease never moves latest or names a range', () => {
+            for (const value of [ '7.0.0-latest.1', '7.0.0-x.1', '7.0.0-X.1' ]) {
                 const error = catchError(() => distTagFor(value));
 
                 assert(error, `refuses ${ value }`);

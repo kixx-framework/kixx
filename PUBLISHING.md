@@ -30,8 +30,9 @@ version:
   recorded exception to "no runtime dependencies"; `kixx-dev` has none.
 - **Dist-tags.** npm publishes under the tag the version names: the first
   prerelease identifier (`alpha` for `7.0.0-alpha.1`), else `latest`. A
-  prerelease whose first identifier isn't letters only (`7.0.0-1`,
-  `7.0.0-alpha1`) is refused. Until 7.0.0 ships, every release is a
+  prerelease whose first identifier isn't lowercase letters only
+  (`7.0.0-1`, `7.0.0-alpha1`, `7.0.0-Beta.1`), or is `latest` or `x`, is
+  refused. Until 7.0.0 ships, every release is a
   prerelease and every doc uses `@alpha`; nobody moves `latest`, by hand or in
   the workflow, before then. JSR has no dist-tags: a prerelease is simply a
   version, and `jsr:@kixx/dev@^7.0.0-alpha` resolves the highest one.
