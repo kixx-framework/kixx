@@ -32,6 +32,7 @@ This mono-repo holds every part of the Kixx framework. The important directories
 ```
 kixx/
 ├── .github/workflows/ci.yml     # CI: lint, unit tests, the devkit, the skeleton project, local integration tests, and the packages
+├── .github/workflows/release.yml # Publishes a v<version> tag to npm and JSR after CI and the operator's approval
 ├── kixx/                        # Core, vendored into projects as kixx/
 │   ├── config/, context/, http-router/, hyperview/, logger/, ...   # Framework modules
 │   ├── content-compiler/        # Compiles content into objects and a Release manifest, and checks it
@@ -75,6 +76,7 @@ kixx/
 ├── tools/                       # Scripts for working on this repo
 │   ├── build-project.js         # Builds a project with no plugins from the skeleton, core, and theme
 │   ├── build-test-app.js        # Builds the integration suite's test app into test-app/build/
+│   ├── check-release.js         # Checks a release tag against every manifest and derives the npm dist-tag
 │   ├── check-package-contents.js # Checks a saved JSR dry run: required and payload files, no tests, JSR limits
 │   ├── generate-registries.js   # Writes a project's registries from its manifests
 │   ├── set-version.js           # Sets the one Kixx version in every manifest that holds it
