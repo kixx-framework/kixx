@@ -77,7 +77,8 @@ kixx/
 │   ├── build-test-app.js        # Builds the integration suite's test app into test-app/build/
 │   ├── generate-registries.js   # Writes a project's registries from its manifests
 │   ├── stage-devkit-payload.js  # Stages core, plugins, and themes into devkit/payload/ for a pack
-│   └── lib/                     # The project assembly and the import walker
+│   ├── set-version.js           # Writes the one Kixx version (kixx/plugin.json) to every copy
+│   └── lib/                     # The project assembly, the import walker, and the version copies
 ├── usage-docs/                  # Public docs (see usage-docs/README.md)
 ├── agents/plans/                # Structured implementation plans
 ├── run-tests.js                 # Unit test runner (`node run-tests.js [path]`)

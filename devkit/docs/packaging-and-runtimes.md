@@ -33,7 +33,7 @@ The Two Manifests
 
 When you add a top-level file or directory that must ship, add it to both `package.json` `files` and `deno.json` `publish.include`.
 
-Core, plugins, and the CLI share one version. `test/conformance/versions.test.js` checks that `package.json`, `deno.json`, and core's `kixx/plugin.json` hold the same one, so bump all three together. It also checks that each devkit `devDependencies` version equals the root `package.json`'s: the devkit has no `node_modules/` of its own, and its runners resolve `kixx-test` and `kixx-linting` from the root's.
+Core, plugins, and the CLI share one version. `test/conformance/versions.test.js` checks that `package.json`, `deno.json`, and core's `kixx/plugin.json` hold the same one. Don't edit a copy by hand: from the repository root, `node tools/set-version.js <version>` writes every copy (these two, core's, `create-kixx/package.json`, each plugin's, and the exact `jsr:@kixx/dev@<version>` specifiers in the docs), and the root suite's `test/versions.test.js` fails when one differs. It also checks that each devkit `devDependencies` version equals the root `package.json`'s: the devkit has no `node_modules/` of its own, and its runners resolve `kixx-test` and `kixx-linting` from the root's.
 
 The Payload
 -----------

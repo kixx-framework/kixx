@@ -41,7 +41,8 @@ describe('core manifest', ({ it }) => {
 
     it('is valid as core\'s manifest', () => {
         assertEqual('kixx', manifest.name);
-        assertEqual('7.0.0-alpha.0', manifest.version);
+        // test/versions.test.js checks it equals every copy.
+        assert(/^[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?$/.test(manifest.version), 'version is a semver string');
         assert(Object.isFrozen(manifest));
     });
 
