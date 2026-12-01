@@ -346,6 +346,7 @@ export default [
             'test/',
             'test-app/',
             'tools/',
+            'create-kixx/',
             'eslint.config.js',
             'run-linter.js',
             'run-tests.js',

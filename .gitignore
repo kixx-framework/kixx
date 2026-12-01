@@ -17,5 +17,8 @@ test-app/build/
 node_modules/
 package-lock.json
 
+# Packed tarballs; packs go outside the checkout or under tmp/
+*.tgz
+
 # The payload tools/stage-devkit-payload.js stages for a pack or publish
 devkit/payload/

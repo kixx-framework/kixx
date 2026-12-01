@@ -49,6 +49,7 @@ kixx/
 │   ├── fixtures/                # A small project that boots from generated registries
 │   ├── skeleton/                # Assembles the skeleton, core, and theme into a project, and the test app, and boots them
 │   ├── test-app/                # Unit tests for the integration runner and the probe
+│   ├── create-kixx/             # Tests of the create-kixx package
 │   └── tools/                   # Unit tests for tools/lib/
 ├── test-app/                    # Integration suite, run against a real target (see test-app/README.md)
 │   ├── run-tests.js             # Integration test runner (`node test-app/run-tests.js --local`)
@@ -68,6 +69,7 @@ kixx/
 │   ├── test/                    # Unit tests
 │   ├── run-tests.js             # Test runner (`node devkit/run-tests.js [path]`)
 │   └── run-linter.js            # Linter (`node devkit/run-linter.js <path>`)
+├── create-kixx/                 # The `create-kixx` package: `npm create kixx` runs `kixx-dev new`
 ├── reference-app/               # What remains of the v6 starter app: source material, not runnable
 ├── test-v6/                     # v6 tests not yet brought back; never run or linted
 ├── tools/                       # Scripts for working on this repo
@@ -80,7 +82,7 @@ kixx/
 ├── agents/plans/                # Structured implementation plans
 ├── run-tests.js                 # Unit test runner (`node run-tests.js [path]`)
 ├── run-linter.js                # Linter (`node run-linter.js [path]`)
-├── eslint.config.js             # Lint config for kixx/, plugins/, test/, test-app/, and tools/
+├── eslint.config.js             # Lint config for kixx/, plugins/, test/, test-app/, tools/, and create-kixx/
 ├── package.json                 # Private; dev dependencies only
 ├── vendored-code.json           # Version and digest of every vendored copy
 └── deno.json                    # Deno lint settings
