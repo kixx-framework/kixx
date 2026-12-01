@@ -88,6 +88,7 @@ kixx/
 ├── eslint.config.js             # Lint config for kixx/, plugins/, test/, test-app/, tools/, and create-kixx/
 ├── package.json                 # Private; dev dependencies only
 ├── vendored-code.json           # Version and digest of every vendored copy
+├── PUBLISHING.md                # How releases reach npm and JSR
 └── deno.json                    # Deno lint settings
 ```
 
@@ -125,6 +126,8 @@ The rest of the command tree (`add`, `publish`, `deploy`, and the others `kixx-d
 `devkit/templates/project/` is the project skeleton: every hand-written file of a new project with no plugins. It ships inside the devkit, and holds no core and no generated file.
 
 See [devkit/README.md](devkit/README.md) to install it.
+
+**Releasing.** Kixx ships as `kixx-dev` (npm), `@kixx/dev` (JSR), and `create-kixx` (npm) under one version, from a pushed `v<version>` tag. See [PUBLISHING.md](PUBLISHING.md).
 
 ---
 

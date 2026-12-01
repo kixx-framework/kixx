@@ -24,6 +24,7 @@ export const DOC_PATHS = [
     'usage-docs/README.md',
     'usage-docs/kixx-dev/new.md',
     'PUBLISHING.md',
+    'create-kixx/README.md',
 ];
 
 

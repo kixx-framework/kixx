@@ -21,7 +21,13 @@ Every option, prompt, and exit code is `kixx-dev new`'s own. See [the `kixx-dev 
 
 ## On Deno
 
-This package is for npm. On Deno, run `kixx-dev new` from JSR instead (`deno run -A jsr:@kixx/dev@<version> new my-site`). See [the kixx-dev README](https://github.com/kixx-framework/kixx/blob/main/devkit/README.md) for the exact command.
+This package is for npm. On Deno, run `kixx-dev new` from JSR instead. Kixx 7 is in prerelease, so name the exact version, which matches this package's:
+
+```
+deno run -A jsr:@kixx/dev@7.0.0-alpha.0 new my-site
+```
+
+See [the kixx-dev README](https://github.com/kixx-framework/kixx/blob/main/devkit/README.md).
 
 ## License
 

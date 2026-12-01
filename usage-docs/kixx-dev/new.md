@@ -29,6 +29,18 @@ pass.
 `new` runs anywhere. It needs no Kixx project, and it takes no trailing
 directory argument: `<dir>` is where the project goes.
 
+## Without installing
+
+```sh
+npm create kixx@alpha my-site -- --yes
+deno run -A jsr:@kixx/dev@7.0.0-alpha.0 new my-site
+```
+
+`npm create kixx` runs `kixx-dev new` from the `create-kixx` package, with the
+same options and exit codes. Options go after `--`. It runs on Node.js, so the
+project's dev dependencies install with npm. The Deno form names the exact
+version while Kixx 7 is in prerelease.
+
 ## Before you start
 
 `new` needs `git` 2.28 or later, with a commit identity. It checks both

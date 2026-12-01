@@ -6,7 +6,7 @@ Packaging and Runtimes
 - npm as `kixx-dev` (`package.json`), on Node.js 24+.
 - JSR as `@kixx/dev` (`deno.json`), on Deno 2.8+.
 
-Both install the `kixx-dev` executable from `kixx-dev.js`.
+Both install the `kixx-dev` executable from `kixx-dev.js`. A third package, npm's `create-kixx`, lives outside `devkit/` in the repository's `create-kixx/`. `npm create kixx` runs it, and it runs `kixx-dev new` in process by importing `kixx-dev/kixx-dev.js` from the exact same `kixx-dev` version. `package.json` has no `exports` field, so that path is importable; if you add one, export `./kixx-dev.js`. Releases are in the repository's `PUBLISHING.md`.
 
 Stand-alone Package
 -------------------
@@ -33,7 +33,9 @@ The Two Manifests
 
 When you add a top-level file or directory that must ship, add it to both `package.json` `files` and `deno.json` `publish.include`.
 
-Core, plugins, and the CLI share one version. `test/conformance/versions.test.js` checks that `package.json`, `deno.json`, and core's `kixx/plugin.json` hold the same one. Don't edit a copy by hand: from the repository root, `node tools/set-version.js <version>` writes every copy (these two, core's, `create-kixx/package.json`, each plugin's, and the exact `jsr:@kixx/dev@<version>` specifiers in the docs), and the root suite's `test/versions.test.js` fails when one differs. It also checks that each devkit `devDependencies` version equals the root `package.json`'s: the devkit has no `node_modules/` of its own, and its runners resolve `kixx-test` and `kixx-linting` from the root's.
+Core, plugins, and the CLI share one version. `test/conformance/versions.test.js` checks that `package.json`, `deno.json`, and core's `kixx/plugin.json` hold the same one. It also checks that each devkit `devDependencies` version equals the root `package.json`'s: the devkit has no `node_modules/` of its own, and its runners resolve `kixx-test` and `kixx-linting` from the root's.
+
+Don't edit a version copy by hand. From the repository root, `node tools/set-version.js <version>` writes every copy (these two, core's, `create-kixx/package.json`, each plugin's, and the exact `jsr:@kixx/dev@<version>` specifiers in the docs), and the root suite's `test/versions.test.js` fails when one differs.
 
 The Payload
 -----------
@@ -67,7 +69,7 @@ npm pack ./devkit --dry-run --json
 deno publish --dry-run --allow-dirty --config devkit/deno.json
 ```
 
-Pass `npm pack` a path that starts with `./`: `devkit` alone names a package on the npm registry. Both lists must hold `payload/index.json`, `payload/kixx/plugin.json`, `payload/themes/2027/...`, `templates/project/package.json`, and `templates/project/gitignore`. npm and JSR both publish a nested `package.json` and a file named `gitignore`, and neither publishes a `.gitignore`. JSR allows 20 MB per package and 4 MB per file.
+Pass `npm pack` a path that starts with `./`: `devkit` alone names a package on the npm registry. Both lists must hold `payload/index.json`, `payload/kixx/plugin.json`, `payload/themes/2027/...`, `templates/project/package.json`, and `templates/project/gitignore`. npm and JSR both publish a nested `package.json` and a file named `gitignore`, and neither publishes a `.gitignore`. JSR allows 20 MB per package and 4 MB per file. `tools/check-package-contents.js` fails at half of each: over 10 MB in total, or a file over 2 MB. The npm pack measured 362 files and 2,680,459 bytes unpacked at `7.0.0-alpha.0`, the largest file `lib/vendor/acorn/mod.js` at 234,658 bytes; the JSR package is the same files minus `package.json`.
 
 Node.js and Deno Differences
 ----------------------------

@@ -23,11 +23,15 @@ Kixx App
 `kixx-dev` (the Kixx CLI)
 -------------------------
 
-Install with `npm install -g kixx-dev` (Node.js 24+), or with Deno 2.8+:
+Install with `npm install -g kixx-dev@alpha` (Node.js 24+), or with Deno 2.8+:
 
 ```
-deno install -g -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev
+deno install -g -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev@7.0.0-alpha.0
 ```
+
+Kixx 7 is in prerelease: npm installs the `alpha` dist-tag, and JSR takes the
+exact version until 7.0.0. Or create a project without installing:
+`npm create kixx@alpha my-site` or `deno run -A jsr:@kixx/dev@7.0.0-alpha.0 new my-site`.
 
 Every command has `--help` and `--json`. See the
 [devkit README](../devkit/README.md) for what each Deno permission is for.

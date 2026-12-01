@@ -12,14 +12,18 @@ Install
 With Node.js 24 or later:
 
 ```
-npm install -g kixx-dev
+npm install -g kixx-dev@alpha
 ```
 
 Or with Deno 2.8 or later:
 
 ```
-deno install -g -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev
+deno install -g -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev@7.0.0-alpha.0
 ```
+
+Kixx 7 is in prerelease, so npm installs the `alpha` dist-tag and JSR takes
+the exact version: until a stable version exists, a bare `jsr:@kixx/dev`
+resolves only on Deno 2.9.6 or later. From 7.0.0 the suffix goes away.
 
 You also need `git` 2.28 or later installed, with a commit identity
 (`user.name` and `user.email`): `kixx-dev new` runs it to create a project's
@@ -72,9 +76,18 @@ Everything else in a project is read as data.
 Upgrade:
 
 ```
-npm install -g kixx-dev@latest
-deno install -g -f -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev
+npm install -g kixx-dev@alpha
+deno install -g -f -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev@<version>
 ```
+
+To create a project without installing anything:
+
+```
+npm create kixx@alpha my-site
+deno run -A jsr:@kixx/dev@7.0.0-alpha.0 new my-site
+```
+
+Options for `npm create` go after `--`: `npm create kixx@alpha my-site -- --yes`.
 
 Check the install with `kixx-dev --version`. Every command has `--help`, and
 `kixx-dev --help` lists them all.
@@ -230,6 +243,12 @@ repository itself. A package carries them in `payload/`, which
 git-ignored and never committed. See "The Payload" in
 [docs/packaging-and-runtimes.md](docs/packaging-and-runtimes.md).
 
+### Releasing
+
+Kixx publishes `kixx-dev`, `@kixx/dev`, and `create-kixx` from a pushed
+`v<version>` tag. See [PUBLISHING.md][publishing-doc].
+
+[publishing-doc]: https://github.com/kixx-framework/kixx/blob/main/PUBLISHING.md
 [commands-readme]: https://github.com/kixx-framework/kixx/blob/main/devkit/commands/README.md
 [test-readme]: https://github.com/kixx-framework/kixx/blob/main/devkit/test/README.md
 
