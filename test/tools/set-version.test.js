@@ -254,4 +254,21 @@ describe('set-version (OP1)', ({ after, before, describe, it }) => {
         assertMatches('more than one "version"', error.message);
         assertEqual(JSON.stringify(files), JSON.stringify(await readAll(directory, files)));
     });
+
+    // A read-only file can't stop root, so the case can't run as root.
+    it('names the manifests it already rewrote when a write fails', async () => {
+        if (process.getuid?.() === 0) {
+            return;
+        }
+
+        const { directory } = await makeMonorepo(parent);
+        await fsp.chmod(path.join(directory, 'devkit', 'deno.json'), 0o444);
+
+        const result = runScript(directory, [ '7.0.0-alpha.1' ]);
+
+        assertEqual(1, result.code);
+        assertMatches("can't write devkit/deno.json", result.stderr);
+        assertMatches('already rewritten: kixx/plugin.json, devkit/package.json.', result.stderr);
+        assert(!result.stderr.includes('no file was changed'), result.stderr);
+    });
 });

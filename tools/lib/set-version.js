@@ -8,7 +8,8 @@ import { getField, listVersionManifests, SOURCE_MANIFEST } from './version-manif
 /**
  * Sets the Kixx version in every manifest that holds it (OP1). Every edit is
  * computed and checked before any file is written, so a refusal (a thrown
- * Error) leaves the repository unchanged.
+ * Error) leaves the repository unchanged. Only a failed write can leave it
+ * half done: that Error's `written` lists the manifests already rewritten.
  *
  * Resolves to { oldVersion, newVersion, changes, coreVersionChanged }, where
  * changes lists { path, field, from } for each field rewritten, and
@@ -31,10 +32,18 @@ export async function setVersion({ repositoryDirectory, version }) {
     // listVersionManifests() lists core's manifest, the source, first.
     const oldVersion = edits.find((edit) => edit.manifest.path === SOURCE_MANIFEST).changes[0].from;
     const changes = [];
+    const written = [];
 
     for (const edit of edits) {
         if (edit.newText !== edit.text) {
-            await fsp.writeFile(edit.filepath, edit.newText);
+            try {
+                await fsp.writeFile(edit.filepath, edit.newText);
+            } catch (cause) {
+                const error = new Error(`can't write ${ edit.manifest.path }: ${ cause.message }`, { cause });
+                error.written = written;
+                throw error;
+            }
+            written.push(edit.manifest.path);
         }
 
         for (const change of edit.changes) {

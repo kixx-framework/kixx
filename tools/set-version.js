@@ -29,7 +29,16 @@ async function main() {
     try {
         result = await setVersion({ repositoryDirectory: REPOSITORY_DIRECTORY, version: args[0] });
     } catch (error) {
-        process.stderr.write(`set-version: ${ error.message }; no file was changed\n`);
+        const written = error.written ?? [];
+
+        if (written.length === 0) {
+            process.stderr.write(`set-version: ${ error.message }; no file was changed\n`);
+        } else {
+            process.stderr.write(
+                `set-version: ${ error.message }; already rewritten: ${ written.join(', ') }. `
+                + 'Fix the cause and run set-version again.\n',
+            );
+        }
         return 1;
     }
 
