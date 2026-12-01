@@ -27,6 +27,17 @@ describe('package manifests', ({ it }) => {
         assert(npmManifest.files?.includes('deno.json'), 'package.json files has deno.json');
     });
 
+    // create-kixx runs the CLI in process through `kixx-dev/cli`. JSR has
+    // no create-kixx, so its exports stay the bin alone.
+    it('export the CLI runner to npm only, and ship it on both registries', () => {
+        assertEqual('./cli.js', npmManifest.exports?.['./cli'], 'package.json exports["./cli"]');
+        assertEqual(1, Object.keys(npmManifest.exports ?? {}).length, 'package.json exports has one entry');
+        assertEqual('.', Object.keys(denoManifest.exports ?? {}).join(','), 'deno.json exports has only "."');
+        // kixx-dev.js imports cli.js, so both registries ship it.
+        assert(npmManifest.files?.includes('cli.js'), 'package.json files has cli.js');
+        assert(denoManifest.publish?.include?.includes('cli.js'), 'deno.json publish.include has cli.js');
+    });
+
     // CLI-4: the payload is git-ignored, staged by
     // tools/stage-devkit-payload.js. npm's `files` overrides the package's
     // .gitignore; JSR needs the negated exclude to publish a git-ignored path.

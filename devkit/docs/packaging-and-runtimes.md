@@ -6,12 +6,12 @@ Packaging and Runtimes
 - npm as `kixx-dev` (`package.json`), on Node.js 24+.
 - JSR as `@kixx/dev` (`deno.json`), on Deno 2.8+.
 
-Both install the `kixx-dev` executable from `kixx-dev.js`.
+Both install the `kixx-dev` executable from `kixx-dev.js`. A third package, `create-kixx`, lets `npm create kixx` run `kixx-dev new` (see "The create-kixx Package").
 
 Stand-alone Package
 -------------------
 
-- **No imports outside `devkit/`.** The published package contains only `devkit/`. `test/conformance/` is the one exception, and tests are never published. `test/import-hygiene.test.js` checks every static import of `kixx-dev.js`, `commands/`, and `lib/`: a relative one stays inside `devkit/`, and a bare one is a `node:` built-in.
+- **No imports outside `devkit/`.** The published package contains only `devkit/`. `test/conformance/` is the one exception, and tests are never published. `test/import-hygiene.test.js` checks every static import of the entry files (`kixx-dev.js` and `cli.js`), `commands/`, and `lib/`: a relative one stays inside `devkit/`, and a bare one is a `node:` built-in.
 - **Framework logic is loaded from the project at run time.** `lib/project/load-project-tooling.js` imports three modules of the project's own `kixx/` by file URL, and, only when `routes` or `render` asks, four more: the project's `virtual-hosts.js`, `node-registry.generated.js`, and `app/app.js`, and core's build step. It is the only module with a dynamic `import()`. See "Framework Logic Comes From the Project" in `docs/architecture.md`.
 - **No runtime dependencies.** Only `node:` built-ins and vendored code. `kixx-test` and `kixx-linting` are dev dependencies.
 - **Vendored code** lives in `lib/vendor/` (`acorn`, `kixx-assert`), unmodified, with its license. The version and digest of each copy are recorded in the repository's `vendored-code.json`, and upgrades follow `docs/vendored-code.md` at the repository root. The Kixx-written acorn wrapper is `lib/parse-javascript.js`. The linter skips `lib/vendor/`.
@@ -26,7 +26,8 @@ The Two Manifests
 - are named `kixx-dev` and `@kixx/dev`.
 - have the same `version`; `kixx-dev --version` reads it from `deno.json`, so npm's `files` lists `deno.json`.
 - map the executable to the entry point: `bin["kixx-dev"]` in `package.json` and `exports["."]` in `deno.json` are both `./kixx-dev.js`. The default export is what lets `deno run jsr:@kixx/dev` resolve.
-- list `kixx-dev.js` in the published files.
+- export the CLI runner to npm only: `package.json` `exports["./cli"]` is `./cli.js`, and `deno.json` `exports` has only `"."`. `cli.js` exports `main(argv)`, which runs the CLI against the process and resolves the exit code; `kixx-dev.js` is a shebang, a call to `main()`, and setting `process.exitCode`. Importing `kixx-dev.js` would run the CLI, so `create-kixx` imports `kixx-dev/cli` instead. `bin` is unaffected by `exports`.
+- list `kixx-dev.js` and `cli.js` in the published files.
 - declare no runtime dependencies (`dependencies` / `imports`).
 - leave `test/` out of the published files.
 - ship the staged `payload/` (see "The Payload").
@@ -34,6 +35,13 @@ The Two Manifests
 When you add a top-level file or directory that must ship, add it to both `package.json` `files` and `deno.json` `publish.include`.
 
 Core, plugins, and the CLI share one version. `test/conformance/versions.test.js` checks that `package.json`, `deno.json`, and core's `kixx/plugin.json` hold the same one, so bump all three together. It also checks that each devkit `devDependencies` version equals the root `package.json`'s: the devkit has no `node_modules/` of its own, and its runners resolve `kixx-test` and `kixx-linting` from the root's.
+
+The create-kixx Package
+-----------------------
+
+`create-kixx/` at the repository root is the npm package `npm create kixx` runs. Its bin, `create-kixx.js`, calls `kixx-dev/cli`'s `main()` with `new` prepended to its arguments, so it behaves exactly like `kixx-dev new` with the same arguments: help, `--json`, and exit codes included. Under `npm create`, flags go after `--`. On exit code 0 in text mode it prints the command that installs the `kixx-dev` of its own version (`install-hint.js`), because `new` ends with "Next: kixx-dev dev" and an `npm create` user doesn't have that command yet.
+
+It depends on `kixx-dev` at exactly its own version: the one recorded exception to "no runtime dependencies" (TECH-2), so `npm create` installs both in one step. `kixx-dev` itself stays dependency-free. It runs only on Node.js, because `npm create` launches its bin with Node. The root linter covers it, and its tests are in `test/conformance/create-kixx.test.js`, which may read outside `devkit/`.
 
 The Payload
 -----------
