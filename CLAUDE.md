@@ -79,9 +79,11 @@ Every kept devkit module's tests are in `devkit/test/`. What is left in `test-v6
 - This repository's root holds `kixx/plugin.json`, so from inside it `kixx-dev` finds the repository root as the project. Never run `kixx-dev generate` here outside a built project (`tmp/core-only`, for example): it would write five generated files at the repository root. Always pass the project directory.
 - No runtime dependencies. Use `node:` built-ins, or vendor the code into `devkit/lib/vendor/` by following `docs/vendored-code.md` (and never edit vendored code in place).
 - It must run on Node.js and Deno.
-- Keep `package.json` and `deno.json` in sync, including the version, which equals `kixx/plugin.json`'s. See `devkit/docs/packaging-and-runtimes.md`.
+- Keep `package.json` and `deno.json` in sync. The version equals `kixx/plugin.json`'s and is changed only with `node tools/set-version.js <version>`, which writes every manifest that holds it (`devkit/test/conformance/versions.test.js` fails on drift). It never changes `OLDEST_SUPPORTED_PROJECT_VERSION`; decide that by hand. See `devkit/docs/packaging-and-runtimes.md`.
 - Before a pack or publish dry run, stage the payload with `node tools/stage-devkit-payload.js`; `devkit/payload/` is git-ignored and never committed. Pack with `npm pack ./devkit`, never `npm pack devkit`.
 - `node:child_process` is imported only by the modules listed in `devkit/test/import-hygiene.test.js`.
+- Agents never publish or push tags: no `npm publish`, `npm dist-tag`, `npm trust`, or `deno publish` without `--dry-run`. `PUBLISHING.md` is the operator's runbook. The release workflow (`.github/workflows/release.yml`) calls `ci.yml` as its gate, so a new CI job is part of every release.
+- `create-kixx/` is the `npm create kixx` wrapper. It depends on `kixx-dev` at exactly the same version, is linted by the root linter, and is tested in `devkit/test/conformance/create-kixx.test.js`.
 
 **The project skeleton** is `devkit/templates/project/`: the hand-written files a new project is copied from. It is data to the devkit.
 

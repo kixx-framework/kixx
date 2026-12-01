@@ -53,7 +53,7 @@ The CLI never reads the `commands/` directory. Static imports keep every command
 How a Command Line Is Read
 --------------------------
 
-`kixx-dev.js` only passes `process.argv`, the working and home directories, the process streams, the registry, and the project tooling loader to `runCli()`, and sets `process.exitCode` to what it resolves. Everything else is in `lib/run-cli.js`, so tests run the whole contract in process with fake streams and a fake registry.
+`cli.js`'s `main(argv)` only passes the arguments, the working and home directories, the process streams, the registry, and the project tooling loader to `runCli()`; `kixx-dev.js` calls it with `process.argv` and sets `process.exitCode` to what it resolves (`create-kixx` calls it too, through `kixx-dev/cli`). Everything else is in `lib/run-cli.js`, so tests run the whole contract in process with fake streams and a fake registry.
 
 1. The **global flags** are taken off the command line, wherever they are: `--help` (`-h`), `--version` (`-v`), and `--json`. They work with or without a command. No command may declare `help`, `version`, `json`, `-h`, or `-v`.
 2. `--version` prints the version and stops.
@@ -203,7 +203,7 @@ constructor(args) {
 - `secrets`: the same merge for `secrets.json`. Only with `requiresProject`.
 - `tooling`: the frozen `{ tooling, createProjectFileSystem, createFileSystemContentSource, loadVirtualHosts, loadApplication }` loaded from the project. Only with `requiresTooling`.
 - `cwd`: the working directory the runner was given. Resolve every relative path from the command line (`--dotenv`, `--target`) against it, never against `process.cwd()`.
-- `input`: the stream a command reads answers from; default `process.stdin`. Prompt through `lib/prompt.js`, which refuses when it is not a TTY. Under `--json` a prompt writes to `output`, which is stderr. `kixx-dev.js` passes `process.stdin`; a runner given no `stdin` passes an empty stream that is not a TTY.
+- `input`: the stream a command reads answers from; default `process.stdin`. Prompt through `lib/prompt.js`, which refuses when it is not a TTY. Under `--json` a prompt writes to `output`, which is stderr. `cli.js` passes `process.stdin`; a runner given no `stdin` passes an empty stream that is not a TTY.
 - `output`: the stream for the command's human-readable text.
 - `stdout` and `stderr`: streams for a child process's output, used by the commands that run the app.
 - `json`: `true` when `--json` was given. A script or an agent is reading, so a command never prompts under it. Only `new` reads it.

@@ -2,7 +2,12 @@
 # devkit and runs its unit suite on Node.js and Deno, scaffolds a project with
 # kixx-dev new on Node.js and Deno to run its own tests and lint, and runs the
 # integration suite against a test app started on the runner, on Node.js and
-# on Deno, for every push to any branch and every pull request.
+# on Deno, checks what the JSR package would ship, and scaffolds a project
+# from the packed npm packages with no registry, on Node.js and Deno, for
+# every push to any branch and every pull request.
+#
+# The release workflow (release.yml) calls this workflow as its gate, so every
+# job here is part of what a release must pass.
 #
 # The integration suite's deployed targets are not run here: the operator
 # runs those.
@@ -22,6 +27,7 @@ on:
     branches:
       - '**'
   pull_request:
+  workflow_call:
 
 permissions:
   contents: read
@@ -292,3 +298,135 @@ jobs:
 
       - name: Run the integration suite on ${{ matrix.runtime }}
         run: ${{ matrix.command }}
+
+  # What the JSR package @kixx/dev would ship: stage the payload, save the
+  # publish dry run, and check it (tools/check-package-contents.js). The dry
+  # run needs --allow-dirty: the stage isn't committed, and a pull request
+  # checkout may be a merge commit. It publishes nothing. The npm packages are
+  # proven by packed-scaffold, which installs and runs them.
+  package:
+    name: Check the packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.8.x
+
+      # Staging and the check use only node: built-ins and devkit modules, so
+      # no npm install.
+      - name: Stage the payload
+        run: node tools/stage-devkit-payload.js
+
+      - name: Dry-run the JSR publish
+        run: |
+          if ! NO_COLOR=1 deno publish --dry-run --allow-dirty --config devkit/deno.json 2> "$RUNNER_TEMP/kixx-dev-jsr.txt"; then
+            cat "$RUNNER_TEMP/kixx-dev-jsr.txt"
+            exit 1
+          fi
+
+      - name: Check what the JSR package ships
+        run: node tools/check-package-contents.js "$RUNNER_TEMP/kixx-dev-jsr.txt"
+
+  # Packs kixx-dev and create-kixx, installs both tarballs with no registry,
+  # and scaffolds a project through them: through create-kixx on Node.js (as
+  # npm create runs it), and through the installed kixx-dev under the
+  # installed Deno permissions. Both run outside the checkout, so kixx-dev
+  # reads the payload packed beside it, not this repository's source. The
+  # project must hold this commit's core and pass its own tests and lint.
+  packed-scaffold:
+    name: Scaffold from the packed packages on ${{ matrix.runtime }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: Node.js
+            scaffold: '"$RUNNER_TEMP/install/node_modules/.bin/create-kixx" "$RUNNER_TEMP/site" --yes'
+          - runtime: Deno
+            scaffold: deno run -RWNE --allow-sys=homedir --allow-run "$RUNNER_TEMP/install/node_modules/kixx-dev/kixx-dev.js" new "$RUNNER_TEMP/site" --yes --targets node
+
+    steps:
+      - name: Check out the commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.8.x
+
+      # Runners have no git identity, and new refuses to start without one.
+      - name: Set a git identity
+        run: |
+          git config --global user.name "Kixx CI"
+          git config --global user.email "ci@kixx.invalid"
+
+      - name: Stage the payload and pack both packages
+        run: |
+          node tools/stage-devkit-payload.js
+          mkdir -p "$RUNNER_TEMP/packs"
+          npm pack ./devkit ./create-kixx --pack-destination "$RUNNER_TEMP/packs"
+
+      # --offline fails any registry fetch, so create-kixx's exact kixx-dev pin
+      # must be met by the kixx-dev tarball beside it.
+      - name: Install the tarballs with no registry
+        run: |
+          npm install --prefix "$RUNNER_TEMP/install" --offline --no-audit --no-fund "$RUNNER_TEMP"/packs/*.tgz
+          test ! -e "$RUNNER_TEMP/install/node_modules/create-kixx/node_modules/kixx-dev"
+          test -f "$RUNNER_TEMP/install/node_modules/kixx-dev/payload/index.json"
+
+      - name: Scaffold a project from the packed packages on ${{ matrix.runtime }}
+        run: |
+          set -o pipefail
+          ${{ matrix.scaffold }} | tee "$RUNNER_TEMP/scaffold.out"
+
+      # create-kixx ends a successful run with the command that installs the
+      # kixx-dev it ran (OP5).
+      - name: Check create-kixx printed the install hint
+        if: matrix.runtime == 'Node.js'
+        run: grep -F "npm install -g kixx-dev@$(jq -r .version devkit/package.json)" "$RUNNER_TEMP/scaffold.out"
+
+      # The reader skips dotfiles, and core holds none.
+      - name: Check the project's core came from the pack
+        run: |
+          test "$(jq -r .version "$RUNNER_TEMP/site/kixx/plugin.json")" = "$(jq -r .version devkit/package.json)"
+          diff -r kixx "$RUNNER_TEMP/site/kixx"
+
+      # node_modules/, package-lock.json, and deno.lock are ignored.
+      - name: Check the install left the working tree clean
+        working-directory: ${{ runner.temp }}/site
+        run: |
+          git status --porcelain
+          test -z "$(git status --porcelain)"
+
+      - name: Run the project's tests on Node.js
+        working-directory: ${{ runner.temp }}/site
+        run: node run-tests.js
+
+      - name: Run the project's tests on Deno
+        working-directory: ${{ runner.temp }}/site
+        run: deno run -A run-tests.js
+
+      - name: Lint the project
+        working-directory: ${{ runner.temp }}/site
+        run: node run-linter.js
+
+      - name: Check the project with the packed kixx-dev
+        run: node "$RUNNER_TEMP/install/node_modules/kixx-dev/kixx-dev.js" check "$RUNNER_TEMP/site"

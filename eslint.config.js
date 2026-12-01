@@ -343,6 +343,7 @@ export default [
         files: [
             'kixx/',
             'plugins/',
+            'create-kixx/',
             'test/',
             'test-app/',
             'tools/',

@@ -6,8 +6,12 @@
     "bin": {
         "kixx-dev": "./kixx-dev.js"
     },
+    "exports": {
+        "./cli": "./cli.js"
+    },
     "files": [
         "kixx-dev.js",
+        "cli.js",
         "commands/",
         "!commands/README.md",
         "lib/",

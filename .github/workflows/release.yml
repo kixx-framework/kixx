@@ -1,0 +1,160 @@
+# Publishes a Kixx release when the operator pushes a v<version> tag: @kixx/dev
+# to JSR, then kixx-dev and create-kixx to npm, all at the one Kixx version.
+# Only the operator pushes release tags; agents never do (PUBLISHING.md).
+#
+# It checks the tag against every manifest and that the tagged commit is on
+# main, runs the whole of ci.yml as its gate, and then waits for the
+# operator's approval in the `release` environment before publishing. npm
+# publishes under the dist-tag the version implies (alpha for 7.0.0-alpha.1,
+# latest for 7.0.0); this workflow never moves dist-tags.
+#
+# Both registries authenticate with GitHub OIDC (trusted publishing); no token
+# is stored. Each publish step skips when its registry already has the
+# version, so re-running after a partial failure completes the release.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+
+permissions:
+  contents: read
+
+# The called ci.yml computes its group from this workflow's name, so this
+# group must not start with it.
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check-tag:
+    name: Check the tag
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      dist_tag: ${{ steps.release.outputs.dist_tag }}
+
+    steps:
+      - name: Check out the tag with full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+
+      - name: Check the tag matches every manifest
+        id: release
+        run: node tools/check-release.js "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+      - name: Check the tagged commit is on main
+        run: |
+          if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main. Tag a commit of main."
+            exit 1
+          fi
+
+  ci:
+    name: CI
+    needs: check-tag
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  publish:
+    name: Publish
+    needs: [ check-tag, ci ]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # The operator approves here. npm's trusted publishers name this
+    # environment and release.yml.
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+
+    env:
+      VERSION: ${{ needs.check-tag.outputs.version }}
+      DIST_TAG: ${{ needs.check-tag.outputs.dist_tag }}
+
+    steps:
+      - name: Check out the tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      - name: Set up Deno
+        uses: denoland/setup-deno@22d081ff2d3a40755e97629de92e3bcbfa7cf2ed # v2.0.5
+        with:
+          deno-version: 2.8.x
+
+      # Check again here, so the bytes published are the bytes checked.
+      # Output goes under $RUNNER_TEMP, never into the checkout.
+      - name: Stage the payload and check what the JSR package ships
+        run: |
+          node tools/stage-devkit-payload.js
+          if ! NO_COLOR=1 deno publish --dry-run --allow-dirty --config devkit/deno.json 2> "$RUNNER_TEMP/kixx-dev-jsr.txt"; then
+            cat "$RUNNER_TEMP/kixx-dev-jsr.txt"
+            exit 1
+          fi
+          node tools/check-package-contents.js "$RUNNER_TEMP/kixx-dev-jsr.txt"
+
+      # Trusted publishing needs npm 11.5.1 or later.
+      - name: Ensure npm 11.5.1 or later
+        run: |
+          if [ "$(printf '%s\n' 11.5.1 "$(npm --version)" | sort -V | head -n 1)" != "11.5.1" ]; then
+            npm install -g npm@11
+          fi
+          npm --version
+
+      # JSR has no dist-tags; a prerelease is simply a version. The stage is
+      # git-ignored, so the tree is clean: a dirty tree means something
+      # unexpected wrote into the checkout, and publish refuses it.
+      - name: Publish @kixx/dev to JSR
+        run: |
+          meta="$RUNNER_TEMP/jsr-meta.json"
+          status="$(curl -sS -o "$meta" -w '%{http_code}' https://jsr.io/@kixx/dev/meta.json)"
+
+          if [ "$status" = "200" ] && jq -e --arg v "$VERSION" '.versions | has($v)' "$meta" > /dev/null; then
+            echo "JSR already has @kixx/dev@$VERSION; skipping."
+            exit 0
+          fi
+
+          # 404 means the package has no versions yet. Anything else is an
+          # unknown registry state, so stop rather than guess.
+          if [ "$status" != "200" ] && [ "$status" != "404" ]; then
+            echo "::error::Unexpected HTTP $status from jsr.io meta.json"
+            exit 1
+          fi
+
+          deno publish --config devkit/deno.json
+
+      - name: Publish kixx-dev to npm
+        run: |
+          if [ "$(npm view "kixx-dev@$VERSION" version 2> /dev/null)" = "$VERSION" ]; then
+            echo "npm already has kixx-dev@$VERSION; skipping."
+            exit 0
+          fi
+
+          npm publish ./devkit --tag "$DIST_TAG" --access public
+
+      # After kixx-dev: create-kixx depends on it at exactly this version.
+      - name: Publish create-kixx to npm
+        run: |
+          if [ "$(npm view "create-kixx@$VERSION" version 2> /dev/null)" = "$VERSION" ]; then
+            echo "npm already has create-kixx@$VERSION; skipping."
+            exit 0
+          fi
+
+          npm publish ./create-kixx --tag "$DIST_TAG" --access public

@@ -1,0 +1,37 @@
+{
+    "name": "create-kixx",
+    "version": "7.0.0-alpha.0",
+    "description": "Create a Kixx project with npm create kixx",
+    "type": "module",
+    "bin": {
+        "create-kixx": "./create-kixx.js"
+    },
+    "files": [
+        "create-kixx.js",
+        "install-hint.js",
+        "README.md",
+        "LICENSE"
+    ],
+    "engines": {
+        "node": ">=24"
+    },
+    "dependencies": {
+        "kixx-dev": "7.0.0-alpha.0"
+    },
+    "repository": {
+        "type": "git",
+        "url": "https://github.com/kixx-framework/kixx.git",
+        "directory": "create-kixx"
+    },
+    "keywords": [
+        "kixx",
+        "create",
+        "scaffold"
+    ],
+    "author": "Kris Walker (www.kriswalker.me)",
+    "license": "MIT",
+    "bugs": {
+        "url": "https://github.com/kixx-framework/kixx/issues"
+    },
+    "homepage": "https://www.kixx.dev"
+}

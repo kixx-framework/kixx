@@ -6,12 +6,12 @@ Packaging and Runtimes
 - npm as `kixx-dev` (`package.json`), on Node.js 24+.
 - JSR as `@kixx/dev` (`deno.json`), on Deno 2.8+.
 
-Both install the `kixx-dev` executable from `kixx-dev.js`.
+Both install the `kixx-dev` executable from `kixx-dev.js`. A third package, `create-kixx`, lets `npm create kixx` run `kixx-dev new` (see "The create-kixx Package").
 
 Stand-alone Package
 -------------------
 
-- **No imports outside `devkit/`.** The published package contains only `devkit/`. `test/conformance/` is the one exception, and tests are never published. `test/import-hygiene.test.js` checks every static import of `kixx-dev.js`, `commands/`, and `lib/`: a relative one stays inside `devkit/`, and a bare one is a `node:` built-in.
+- **No imports outside `devkit/`.** The published package contains only `devkit/`. `test/conformance/` is the one exception, and tests are never published. `test/import-hygiene.test.js` checks every static import of the entry files (`kixx-dev.js` and `cli.js`), `commands/`, and `lib/`: a relative one stays inside `devkit/`, and a bare one is a `node:` built-in.
 - **Framework logic is loaded from the project at run time.** `lib/project/load-project-tooling.js` imports three modules of the project's own `kixx/` by file URL, and, only when `routes` or `render` asks, four more: the project's `virtual-hosts.js`, `node-registry.generated.js`, and `app/app.js`, and core's build step. It is the only module with a dynamic `import()`. See "Framework Logic Comes From the Project" in `docs/architecture.md`.
 - **No runtime dependencies.** Only `node:` built-ins and vendored code. `kixx-test` and `kixx-linting` are dev dependencies.
 - **Vendored code** lives in `lib/vendor/` (`acorn`, `kixx-assert`), unmodified, with its license. The version and digest of each copy are recorded in the repository's `vendored-code.json`, and upgrades follow `docs/vendored-code.md` at the repository root. The Kixx-written acorn wrapper is `lib/parse-javascript.js`. The linter skips `lib/vendor/`.
@@ -26,14 +26,24 @@ The Two Manifests
 - are named `kixx-dev` and `@kixx/dev`.
 - have the same `version`; `kixx-dev --version` reads it from `deno.json`, so npm's `files` lists `deno.json`.
 - map the executable to the entry point: `bin["kixx-dev"]` in `package.json` and `exports["."]` in `deno.json` are both `./kixx-dev.js`. The default export is what lets `deno run jsr:@kixx/dev` resolve.
-- list `kixx-dev.js` in the published files.
+- export the CLI runner to npm only: `package.json` `exports["./cli"]` is `./cli.js`, and `deno.json` `exports` has only `"."`. `cli.js` exports `main(argv)`, which runs the CLI against the process and resolves the exit code; `kixx-dev.js` is a shebang, a call to `main()`, and setting `process.exitCode`. Importing `kixx-dev.js` would run the CLI, so `create-kixx` imports `kixx-dev/cli` instead. `bin` is unaffected by `exports`.
+- list `kixx-dev.js` and `cli.js` in the published files.
 - declare no runtime dependencies (`dependencies` / `imports`).
 - leave `test/` out of the published files.
 - ship the staged `payload/` (see "The Payload").
 
 When you add a top-level file or directory that must ship, add it to both `package.json` `files` and `deno.json` `publish.include`.
 
-Core, plugins, and the CLI share one version. `test/conformance/versions.test.js` checks that `package.json`, `deno.json`, and core's `kixx/plugin.json` hold the same one, so bump all three together. It also checks that each devkit `devDependencies` version equals the root `package.json`'s: the devkit has no `node_modules/` of its own, and its runners resolve `kixx-test` and `kixx-linting` from the root's.
+Core, plugins, and the CLI share one version. Its source is core's `kixx/plugin.json`. Change it only with `node tools/set-version.js <version>` from the repository root: it writes the version into `kixx/plugin.json`, `devkit/package.json`, `devkit/deno.json`, `create-kixx/package.json` (its `version` and its exact `kixx-dev` pin), and each `plugins/<name>/plugin.json`, changing no other byte. It refuses anything but `MAJOR.MINOR.PATCH` with an optional prerelease (`7.0.0-alpha.1`), and writes nothing when it refuses. It never touches `OLDEST_SUPPORTED_PROJECT_VERSION` (`lib/project/project-version.js`), which `test/conformance/project-tooling.test.js` ties to core's version: when MAJOR.MINOR.PATCH changes it prints a note, and that decision is made by hand.
+
+`test/conformance/versions.test.js` fails when any of those manifests holds another version. It also checks that each devkit `devDependencies` version equals the root `package.json`'s: the devkit has no `node_modules/` of its own, and its runners resolve `kixx-test` and `kixx-linting` from the root's.
+
+The create-kixx Package
+-----------------------
+
+`create-kixx/` at the repository root is the npm package `npm create kixx` runs. Its bin, `create-kixx.js`, calls `kixx-dev/cli`'s `main()` with `new` prepended to its arguments, so it behaves exactly like `kixx-dev new` with the same arguments: help, `--json`, and exit codes included. Under `npm create`, flags go after `--`. On exit code 0 in text mode it prints the command that installs the `kixx-dev` of its own version (`install-hint.js`), because `new` ends with "Next: kixx-dev dev" and an `npm create` user doesn't have that command yet.
+
+It depends on `kixx-dev` at exactly its own version: the one recorded exception to "no runtime dependencies" (TECH-2), so `npm create` installs both in one step. `kixx-dev` itself stays dependency-free. It runs only on Node.js, because `npm create` launches its bin with Node. The root linter covers it, and its tests are in `test/conformance/create-kixx.test.js`, which may read outside `devkit/`.
 
 The Payload
 -----------
@@ -48,7 +58,7 @@ The Payload
 A reader has `version` (core's, from `kixx/plugin.json`), `listFiles(prefix)` (sorted logical paths), `readFile(path)` (exact bytes as a `Uint8Array`), and `listThemes()`. `locatePayload()` in `lib/payload/locate-payload.js` finds it from the devkit's own `import.meta.url`, trying in order:
 
 1. **Source.** The devkit's parent directory holds `kixx/plugin.json`, `devkit/templates/project/`, and a `devkit/` whose real path is this devkit's: the monorepo. The roots are the monorepo's `kixx/`, `plugins/`, `themes/`, and `devkit/templates/project/`. The real-path check keeps an npm install (`node_modules/kixx-dev/`) from being taken for the monorepo. Source wins over a stale staged `payload/` in a checkout.
-2. **Packed on disk.** `payload/index.json` exists beside `lib/`: an npm install. The reader walks `payload/kixx/`, `payload/plugins/`, `payload/themes/`, and `templates/project/`, and doesn't read the index.
+2. **Packed on disk.** `payload/index.json` exists beside `lib/`: an npm install. The reader walks `payload/kixx/`, `payload/plugins/`, `payload/themes/`, and `templates/project/`, and doesn't read the index. CI's `packed-scaffold` job takes this branch on every push: it installs the packed tarballs outside the checkout and scaffolds from them.
 3. **Packed remote.** The devkit was loaded from an `https:` URL: JSR, which serves every published file at its path under `https://jsr.io/@kixx/dev/<version>/`. A URL can't be listed, so the reader fetches `payload/index.json`, then each file, and checks each one's SHA-256 against the index. `fetch` is injectable and needs only `-N`. Raw imports aren't used: `with { type: 'bytes' }` is unstable in Deno.
 
 Anything else is a packaging defect: `locatePayload()` throws an `Error` naming what it looked for, and the command exits 1.
@@ -59,15 +69,20 @@ The directory reader skips every file or directory whose name starts with `.`, a
 
 The index, `payload/index.json`, is `{ "payloadVersion": 1, "kixxVersion": "<version>", "files": { "<logical path>": "<sha256 hex>" } }`, with the file keys sorted, in 4-space JSON with a trailing newline. It lists every logical path, the skeleton's included. `sha256HexBytes()` in `lib/canonical-hash.js` computes the digests, and the project lockfile uses the same function.
 
-To check what ships, stage and then run both dry runs from the repository root (never publish; S17 publishes):
+Releases are published by the operator with the tag-triggered release workflow; the runbook is `PUBLISHING.md` at the repository root. Agents never publish.
+
+To check what the JSR package ships, run from the repository root (it publishes nothing):
 
 ```
 node tools/stage-devkit-payload.js
-npm pack ./devkit --dry-run --json
-deno publish --dry-run --allow-dirty --config devkit/deno.json
+mkdir -p tmp
+NO_COLOR=1 deno publish --dry-run --allow-dirty --config devkit/deno.json 2> tmp/kixx-dev-jsr.txt
+node tools/check-package-contents.js tmp/kixx-dev-jsr.txt
 ```
 
-Pass `npm pack` a path that starts with `./`: `devkit` alone names a package on the npm registry. Both lists must hold `payload/index.json`, `payload/kixx/plugin.json`, `payload/themes/2027/...`, `templates/project/package.json`, and `templates/project/gitignore`. npm and JSR both publish a nested `package.json` and a file named `gitignore`, and neither publishes a `.gitignore`. JSR allows 20 MB per package and 4 MB per file.
+`check-package-contents` reads the dry run's file list and fails, naming each problem, when the package would miss `kixx-dev.js`, `cli.js`, `README.md`, `LICENSE`, `templates/project/package.json`, `templates/project/gitignore`, or any file the staged `payload/index.json` lists; would ship anything under `test/`; or would break JSR's limits (4 MB per file, 20 MB per package, a path under 155 characters, a file name under 95). CI's `package` job runs the same sequence. It never runs `deno` itself, and its parser is pinned to the dry run's output format, which Deno doesn't document. JSR publishes a nested `package.json` and a file named `gitignore`, and never a `.gitignore`.
+
+The npm package is proven by installing it: CI's `packed-scaffold` job packs `./devkit` and `./create-kixx`, installs the tarballs with no registry, and scaffolds a project through them, through `create-kixx` on Node.js and through the installed `kixx-dev` on Deno; the project's `kixx/` must equal the repository's, and the project passes its own tests and lint. To see npm's file list, run `npm pack ./devkit --dry-run`. Pass `npm pack` a path that starts with `./`: `devkit` alone names a package on the npm registry.
 
 Node.js and Deno Differences
 ----------------------------

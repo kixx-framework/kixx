@@ -31,7 +31,8 @@ This mono-repo holds every part of the Kixx framework. The important directories
 
 ```
 kixx/
-├── .github/workflows/ci.yml     # CI: lint, unit tests, the devkit, the skeleton project, and local integration tests
+├── .github/workflows/ci.yml     # CI: lint, unit tests, the devkit, the skeleton project, local integration tests, and the packages
+├── .github/workflows/release.yml # Publishes a v<version> tag to npm and JSR after CI and the operator's approval
 ├── kixx/                        # Core, vendored into projects as kixx/
 │   ├── config/, context/, http-router/, hyperview/, logger/, ...   # Framework modules
 │   ├── content-compiler/        # Compiles content into objects and a Release manifest, and checks it
@@ -61,6 +62,7 @@ kixx/
 ├── docs/                        # Maintainer guides; start with doc-index.md
 ├── devkit/                      # The `kixx-dev` CLI, published as kixx-dev; stand-alone
 │   ├── kixx-dev.js              # CLI entry point
+│   ├── cli.js                   # main(argv), exported as kixx-dev/cli for create-kixx
 │   ├── commands/                # The command registry and thin command wrappers
 │   ├── lib/                     # The command runner and command logic; vendored code in lib/vendor/
 │   ├── templates/project/       # The project skeleton a new project is copied from
@@ -68,19 +70,24 @@ kixx/
 │   ├── test/                    # Unit tests
 │   ├── run-tests.js             # Test runner (`node devkit/run-tests.js [path]`)
 │   └── run-linter.js            # Linter (`node devkit/run-linter.js <path>`)
+├── create-kixx/                 # The `npm create kixx` wrapper; depends on kixx-dev at the same version
 ├── reference-app/               # What remains of the v6 starter app: source material, not runnable
 ├── test-v6/                     # v6 tests not yet brought back; never run or linted
 ├── tools/                       # Scripts for working on this repo
 │   ├── build-project.js         # Builds a project with no plugins from the skeleton, core, and theme
 │   ├── build-test-app.js        # Builds the integration suite's test app into test-app/build/
+│   ├── check-package-contents.js # Checks a saved JSR dry run: required and payload files, no tests, JSR limits
+│   ├── check-release.js         # Checks a release tag against every manifest and derives the npm dist-tag
 │   ├── generate-registries.js   # Writes a project's registries from its manifests
+│   ├── set-version.js           # Sets the one Kixx version in every manifest that holds it
 │   ├── stage-devkit-payload.js  # Stages core, plugins, and themes into devkit/payload/ for a pack
-│   └── lib/                     # The project assembly and the import walker
+│   └── lib/                     # The scripts' shared code
 ├── usage-docs/                  # Public docs (see usage-docs/README.md)
 ├── agents/plans/                # Structured implementation plans
 ├── run-tests.js                 # Unit test runner (`node run-tests.js [path]`)
 ├── run-linter.js                # Linter (`node run-linter.js [path]`)
-├── eslint.config.js             # Lint config for kixx/, plugins/, test/, test-app/, and tools/
+├── PUBLISHING.md                # The operator's release runbook; agents never publish
+├── eslint.config.js             # Lint config for kixx/, plugins/, create-kixx/, test/, test-app/, and tools/
 ├── package.json                 # Private; dev dependencies only
 ├── vendored-code.json           # Version and digest of every vendored copy
 └── deno.json                    # Deno lint settings
@@ -88,7 +95,7 @@ kixx/
 
 `reference-app/` is what remains of the v6 starter app. It is not maintained or runnable; it shrinks as code moves out of it, and is deleted at the end of the extraction. `test-v6/` holds the v6 tests (the v6 integration suites included) until each is brought back beside the code it covers.
 
-**Continuous Integration.** GitHub Actions runs `.github/workflows/ci.yml` on every push and pull request. It runs `node run-linter.js` on Node.js 24, and the unit suite with `node run-tests.js` on Node.js 24 and `deno run -A run-tests.js` on Deno 2.8. Its `skeleton` job scaffolds a project with `kixx-dev new`, once on Node.js (with `npm install`, both targets) and once on Deno (with `deno install` under the installed permissions, the Node.js target only). Each leg checks the working tree is clean after the install, runs the project's tests on Node.js and Deno and its lint, runs `kixx-dev check` and `kixx-dev render /` against it, and checks that its drift test fails on an edited generated file. `tools/build-project.js` builds the same project for local work under `tmp/`. Its `integration-local` job runs the integration suite in `test-app/` against a test app started on the runner with production settings (`test-app/run-local.js`), once on Node.js and once on Deno. The deployed integration targets aren't in CI: the operator runs those. Its `devkit-lint`, `devkit-test-node`, and `devkit-test-deno` jobs lint the devkit (`node devkit/run-linter.js devkit`) and run its unit suite on Node.js 24 and Deno 2.8 (`node devkit/run-tests.js`, `deno run -A devkit/run-tests.js`); they install only the root's dev dependencies.
+**Continuous Integration.** GitHub Actions runs `.github/workflows/ci.yml` on every push and pull request. It runs `node run-linter.js` on Node.js 24, and the unit suite with `node run-tests.js` on Node.js 24 and `deno run -A run-tests.js` on Deno 2.8. Its `skeleton` job scaffolds a project with `kixx-dev new`, once on Node.js (with `npm install`, both targets) and once on Deno (with `deno install` under the installed permissions, the Node.js target only). Each leg checks the working tree is clean after the install, runs the project's tests on Node.js and Deno and its lint, runs `kixx-dev check` and `kixx-dev render /` against it, and checks that its drift test fails on an edited generated file. `tools/build-project.js` builds the same project for local work under `tmp/`. Its `integration-local` job runs the integration suite in `test-app/` against a test app started on the runner with production settings (`test-app/run-local.js`), once on Node.js and once on Deno. The deployed integration targets aren't in CI: the operator runs those. Its `devkit-lint`, `devkit-test-node`, and `devkit-test-deno` jobs lint the devkit (`node devkit/run-linter.js devkit`) and run its unit suite on Node.js 24 and Deno 2.8 (`node devkit/run-tests.js`, `deno run -A devkit/run-tests.js`); they install only the root's dev dependencies. Its `package` job stages the payload and checks what the JSR package would ship (`tools/check-package-contents.js` on a saved `deno publish --dry-run`). Its `packed-scaffold` job packs `kixx-dev` and `create-kixx`, installs both tarballs with no registry, scaffolds a project through `create-kixx` on Node.js and through the installed `kixx-dev` on Deno, checks the project's `kixx/` equals the repository's, and runs the project's tests, lint, and `kixx-dev check`. The release workflow calls `ci.yml` as its gate, so a new job here is part of every release.
 
 Kixx Core
 ---------
@@ -119,7 +126,12 @@ The rest of the command tree (`add`, `publish`, `deploy`, and the others `kixx-d
 
 `devkit/templates/project/` is the project skeleton: every hand-written file of a new project with no plugins. It ships inside the devkit, and holds no core and no generated file.
 
-See [devkit/README.md](devkit/README.md) to install it.
+See [devkit/README.md](devkit/README.md) to install it, or create a project without installing it: `npm create kixx@alpha my-site`.
+
+Releases
+--------
+
+Core, plugins, `kixx-dev` (npm), `@kixx/dev` (JSR), and `create-kixx` (npm) ship as one version, published by the operator through `.github/workflows/release.yml`. [PUBLISHING.md](PUBLISHING.md) is the runbook.
 
 ---
 

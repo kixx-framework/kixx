@@ -7,6 +7,10 @@ import { assert, assertEqual, assertMatches } from '../lib/vendor/kixx-assert/mo
 
 const DEVKIT_DIRECTORY = fileURLToPath(new URL('../', import.meta.url));
 
+// The bin (kixx-dev.js) and the runner it calls, which create-kixx imports
+// as `kixx-dev/cli`.
+const ENTRY_FILES = [ 'cli.js', 'kixx-dev.js' ];
+
 // Vendored code is third-party, tests may spawn, and node_modules/ is not
 // ours. Paths are relative to devkit/, with forward slashes.
 const SKIPPED_DIRECTORIES = [ 'lib/vendor', 'node_modules', 'test' ];
@@ -64,18 +68,23 @@ describe('devkit import hygiene', ({ before, describe, it }) => {
     before(async () => {
         sourceFiles = await readSourceFiles(DEVKIT_DIRECTORY);
 
-        // What runs when someone runs the CLI: the entry point, the commands,
+        // What runs when someone runs the CLI: the entry files, the commands,
         // and lib/. The runners load test and lint tools, and the skeleton is
         // a project's code, not the devkit's.
         runtimeFiles = sourceFiles.filter(({ pathname }) => {
-            return pathname === 'kixx-dev.js' || pathname.startsWith('commands/') || pathname.startsWith('lib/');
+            return ENTRY_FILES.includes(pathname) || pathname.startsWith('commands/') || pathname.startsWith('lib/');
         });
     });
 
-    it('walks the entry point, the commands, and lib/', () => {
+    it('walks the entry files, the commands, and lib/', () => {
         const pathnames = sourceFiles.map(({ pathname }) => pathname);
+        const runtimePathnames = runtimeFiles.map(({ pathname }) => pathname);
 
-        assert(pathnames.includes('kixx-dev.js'), 'reads kixx-dev.js');
+        for (const entryFile of ENTRY_FILES) {
+            assert(pathnames.includes(entryFile), `reads ${ entryFile }`);
+            assert(runtimePathnames.includes(entryFile), `checks ${ entryFile }`);
+        }
+
         assert(pathnames.includes('commands/index.js'), 'reads commands/index.js');
         assert(pathnames.includes('lib/usage-error.js'), 'reads lib/usage-error.js');
         assert(!pathnames.some((pathname) => pathname.startsWith('lib/vendor/')), 'skips lib/vendor/');

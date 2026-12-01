@@ -7,13 +7,14 @@ Layers
 ------
 
 ```
-kixx-dev.js   hand argv, the process streams, the registry, and the tooling loader to runCli(); set the exit code
+kixx-dev.js   the bin: call main() from cli.js; set the exit code
+cli.js        main(argv): hand argv, the process streams, the registry, and the tooling loader to runCli(); exported as kixx-dev/cli
 lib/run-cli.js  dispatch, help, parse, find the project, load settings and tooling, run the command, map errors to exit codes
 commands/     wiring: parsed options + settings -> one library call -> output and returned data
 lib/          all real logic, grouped by subsystem
 ```
 
-`kixx-dev.js` is the only module that touches `process.stdout`, `process.stderr`, and `process.exitCode`. The runner, `lib/run-cli.js`, takes them as arguments, so tests run it in process. It owns dispatch, the single directory positional, finding the project, settings loading, the `--json` envelope, and error printing, with these modules:
+`cli.js` and `kixx-dev.js` are the only modules that touch the process: `cli.js` passes `process.stdout`, `process.stderr`, and `process.stdin` to the runner, and `kixx-dev.js` sets `process.exitCode`. `create-kixx` calls the same `main()` through the `kixx-dev/cli` export. The runner, `lib/run-cli.js`, takes them as arguments, so tests run it in process. It owns dispatch, the single directory positional, finding the project, settings loading, the `--json` envelope, and error printing, with these modules:
 
 | Module | Responsibility |
 |---|---|
