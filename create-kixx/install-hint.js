@@ -3,14 +3,19 @@
 // prints a JSON envelope that must stay the whole of stdout.
 const QUIET_FLAGS = [ '--json', '--help', '-h', '--version', '-v' ];
 
+// The string options of `new` (devkit/commands/new.js). Their value is never
+// a global flag, as in `--repository --json`. A conformance test keeps this
+// list equal to the command's.
+export const NEW_STRING_OPTIONS = Object.freeze([ '--preset', '--theme', '--targets', '--repository' ]);
+
 
 /**
  * The text create-kixx prints after `kixx-dev new` succeeds: the command
  * that installs the kixx-dev which just wrote the project, so the user can
  * run the "Next" step, `kixx-dev dev`.
  *
- * Arguments after a bare `--` are scanned too. kixx-dev reads them as
- * positionals, but staying silent then is harmless.
+ * Reads the command line the way kixx-dev's run-cli does: arguments after a
+ * bare `--` are positionals, and so is the value of a string option.
  *
  * @param {Object} options
  * @param {string[]} options.argv - The arguments create-kixx was given
@@ -23,9 +28,27 @@ export function installHint({ argv, exitCode, version }) {
         return null;
     }
 
-    if (argv.some((token) => QUIET_FLAGS.includes(token))) {
+    if (hasQuietFlag(argv)) {
         return null;
     }
 
     return `\nTo run kixx-dev dev, install the kixx-dev command:\n  npm install -g kixx-dev@${ version }\n`;
+}
+
+function hasQuietFlag(argv) {
+    for (let i = 0; i < argv.length; i += 1) {
+        const token = argv[i];
+
+        if (token === '--') {
+            return false;
+        }
+
+        if (NEW_STRING_OPTIONS.includes(token) && i + 1 < argv.length) {
+            i += 1;
+        } else if (QUIET_FLAGS.includes(token)) {
+            return true;
+        }
+    }
+
+    return false;
 }

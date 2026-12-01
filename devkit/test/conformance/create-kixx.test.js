@@ -10,7 +10,8 @@ import denoManifest from '../../deno.json' with { type: 'json' };
 // Conformance tests may read the rest of the repository. create-kixx lives
 // beside the devkit, at the repository root (OP2, RC1).
 import manifest from '../../../create-kixx/package.json' with { type: 'json' };
-import { installHint } from '../../../create-kixx/install-hint.js';
+import { installHint, NEW_STRING_OPTIONS } from '../../../create-kixx/install-hint.js';
+import NewCommand from '../../commands/new.js';
 
 
 const REPOSITORY_DIRECTORY = fileURLToPath(new URL('../../../', import.meta.url));
@@ -96,8 +97,38 @@ describe('installHint()', ({ it }) => {
         for (const flag of [ '--json', '--help', '-h', '--version', '-v' ]) {
             assertEqual(null, installHint({ argv: [ flag ], exitCode: 0, version }), flag);
             assertEqual(null, installHint({ argv: [ 'my-site', flag, '--yes' ], exitCode: 0, version }), `my-site ${ flag } --yes`);
-            assertEqual(null, installHint({ argv: [ 'my-site', '--', flag ], exitCode: 0, version }), `my-site -- ${ flag }`);
         }
+    });
+
+    // kixx-dev reads these as positionals or option values, so new runs in
+    // text mode and the hint must print.
+    it('reads flags as run-cli does: not after --, nor as a string option value', () => {
+        for (const flag of [ '--json', '--help', '-h', '--version', '-v' ]) {
+            const after = [ 'my-site', '--yes', '--', flag ];
+            const value = [ 'my-site', '--repository', flag ];
+
+            assert(isNonEmptyString(installHint({ argv: after, exitCode: 0, version })), after.join(' '));
+            assert(isNonEmptyString(installHint({ argv: value, exitCode: 0, version })), value.join(' '));
+        }
+
+        assertEqual(null, installHint({ argv: [ 'my-site', '--repository', 'url', '--json' ], exitCode: 0, version }));
+        assertEqual(null, installHint({ argv: [ 'my-site', '--json', '--repository' ], exitCode: 0, version }));
+    });
+
+    it('knows every string option of new', () => {
+        const tokens = [];
+
+        for (const [ name, option ] of Object.entries(NewCommand.options)) {
+            if (option.type === 'string') {
+                tokens.push(`--${ name }`);
+
+                if (option.short) {
+                    tokens.push(`-${ option.short }`);
+                }
+            }
+        }
+
+        assertEqual(JSON.stringify(tokens.sort()), JSON.stringify([ ...NEW_STRING_OPTIONS ].sort()));
     });
 
     it('prints nothing when new fails', () => {
