@@ -76,8 +76,8 @@ kixx/
 ├── tools/                       # Scripts for working on this repo
 │   ├── build-project.js         # Builds a project with no plugins from the skeleton, core, and theme
 │   ├── build-test-app.js        # Builds the integration suite's test app into test-app/build/
-│   ├── check-release.js         # Checks a release tag against every manifest and derives the npm dist-tag
 │   ├── check-package-contents.js # Checks a saved JSR dry run: required and payload files, no tests, JSR limits
+│   ├── check-release.js         # Checks a release tag against every manifest and derives the npm dist-tag
 │   ├── generate-registries.js   # Writes a project's registries from its manifests
 │   ├── set-version.js           # Sets the one Kixx version in every manifest that holds it
 │   ├── stage-devkit-payload.js  # Stages core, plugins, and themes into devkit/payload/ for a pack
@@ -86,6 +86,7 @@ kixx/
 ├── agents/plans/                # Structured implementation plans
 ├── run-tests.js                 # Unit test runner (`node run-tests.js [path]`)
 ├── run-linter.js                # Linter (`node run-linter.js [path]`)
+├── PUBLISHING.md                # The operator's release runbook; agents never publish
 ├── eslint.config.js             # Lint config for kixx/, plugins/, create-kixx/, test/, test-app/, and tools/
 ├── package.json                 # Private; dev dependencies only
 ├── vendored-code.json           # Version and digest of every vendored copy
@@ -125,7 +126,12 @@ The rest of the command tree (`add`, `publish`, `deploy`, and the others `kixx-d
 
 `devkit/templates/project/` is the project skeleton: every hand-written file of a new project with no plugins. It ships inside the devkit, and holds no core and no generated file.
 
-See [devkit/README.md](devkit/README.md) to install it.
+See [devkit/README.md](devkit/README.md) to install it, or create a project without installing it: `npm create kixx@alpha my-site`.
+
+Releases
+--------
+
+Core, plugins, `kixx-dev` (npm), `@kixx/dev` (JSR), and `create-kixx` (npm) ship as one version, published by the operator through `.github/workflows/release.yml`. [PUBLISHING.md](PUBLISHING.md) is the runbook.
 
 ---
 

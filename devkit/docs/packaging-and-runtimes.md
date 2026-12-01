@@ -69,7 +69,9 @@ The directory reader skips every file or directory whose name starts with `.`, a
 
 The index, `payload/index.json`, is `{ "payloadVersion": 1, "kixxVersion": "<version>", "files": { "<logical path>": "<sha256 hex>" } }`, with the file keys sorted, in 4-space JSON with a trailing newline. It lists every logical path, the skeleton's included. `sha256HexBytes()` in `lib/canonical-hash.js` computes the digests, and the project lockfile uses the same function.
 
-To check what the JSR package ships, run from the repository root (it publishes nothing; agents never publish):
+Releases are published by the operator with the tag-triggered release workflow; the runbook is `PUBLISHING.md` at the repository root. Agents never publish.
+
+To check what the JSR package ships, run from the repository root (it publishes nothing):
 
 ```
 node tools/stage-devkit-payload.js

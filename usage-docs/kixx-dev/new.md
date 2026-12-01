@@ -29,6 +29,48 @@ pass.
 `new` runs anywhere. It needs no Kixx project, and it takes no trailing
 directory argument: `<dir>` is where the project goes.
 
+## Without installing kixx-dev
+
+You can run `new` once without installing `kixx-dev`. While Kixx 7 is in
+prerelease:
+
+```sh
+npm create kixx@alpha my-site
+deno run -A jsr:@kixx/dev@^7.0.0-alpha new my-site
+```
+
+`npm create kixx` runs the `create-kixx` package, which runs `kixx-dev new`
+with the same arguments, from the `kixx-dev` of its own version: the same
+prompts, options, `--json` output, and exit codes. npm keeps options for
+itself unless they follow `--`:
+
+```sh
+npm create kixx@alpha my-site -- --yes --targets node
+```
+
+`deno run -A` grants the one run every permission. The installed command
+needs fewer; the [devkit README](../../devkit/README.md) lists them. Deno
+caches JSR's package metadata, so add `--reload` to pick up a newer
+prerelease.
+
+The "Next" step, `kixx-dev dev`, needs the installed command. On success,
+`create-kixx` ends with the command that installs the version it ran (not
+with `--json`, `--help`, or `--version`):
+
+```
+$ npm create kixx@alpha my-site -- --yes
+...
+Next:
+  cd my-site
+  kixx-dev dev
+
+To run kixx-dev dev, install the kixx-dev command:
+  npm install -g kixx-dev@7.0.0-alpha.1
+```
+
+`npm install -g kixx-dev@alpha`, or the Deno install in the devkit README,
+works too.
+
 ## Before you start
 
 `new` needs `git` 2.28 or later, with a commit identity. It checks both

@@ -9,17 +9,28 @@ instances, checks a project's content, lists its routes, and renders one of its 
 Install
 -------
 
-With Node.js 24 or later:
+Kixx 7 is in prerelease, so install the `alpha`. With Node.js 24 or later:
 
 ```
-npm install -g kixx-dev
+npm install -g kixx-dev@alpha
 ```
 
 Or with Deno 2.8 or later:
 
 ```
-deno install -g -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev
+deno install -g -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev@^7.0.0-alpha
 ```
+
+To create a project without installing `kixx-dev` first:
+
+```
+npm create kixx@alpha my-site
+deno run -A jsr:@kixx/dev@^7.0.0-alpha new my-site
+```
+
+Under `npm create`, options for `kixx-dev new` go after `--`
+(`npm create kixx@alpha my-site -- --yes`). Deno caches JSR's package
+metadata, so add `--reload` to pick up a newer prerelease.
 
 You also need `git` 2.28 or later installed, with a commit identity
 (`user.name` and `user.email`): `kixx-dev new` runs it to create a project's
@@ -72,8 +83,8 @@ Everything else in a project is read as data.
 Upgrade:
 
 ```
-npm install -g kixx-dev@latest
-deno install -g -f -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev
+npm install -g kixx-dev@alpha
+deno install -g -f --reload -n kixx-dev -RWNE --allow-sys=homedir --allow-run jsr:@kixx/dev@^7.0.0-alpha
 ```
 
 Check the install with `kixx-dev --version`. Every command has `--help`, and

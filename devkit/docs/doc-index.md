@@ -34,7 +34,7 @@ Operator errors (`UsageError`, printed without a stack, exit 2) versus defects (
 
 docs/packaging-and-runtimes.md
 
-Publishing to npm and JSR from one tree: the stand-alone and no-dependency rules, loading framework logic from the project at run time, what project code the CLI runs, vendored code, keeping `package.json` and `deno.json` in sync, the `kixx-dev/cli` export and the `create-kixx` package, the payload (core, plugins, themes, and the skeleton) and its reader, locator, staging tool, index, and dry-run checks, Node.js and Deno differences, Deno install permissions, and the injectable test seams (`output`, `fileSystem`, `fetch`, `now`).
+Publishing to npm and JSR from one tree: the stand-alone and no-dependency rules, loading framework logic from the project at run time, what project code the CLI runs, vendored code, keeping `package.json` and `deno.json` in sync, the `kixx-dev/cli` export and the `create-kixx` package, the one version and `tools/set-version.js`, the payload (core, plugins, themes, and the skeleton) and its reader, locator, staging tool, index, and dry-run checks, CI's packed-scaffold check, a pointer to the release runbook (`../PUBLISHING.md`), Node.js and Deno differences, Deno install permissions, and the injectable test seams (`output`, `fileSystem`, `fetch`, `now`).
 
 ### Scaffold and Lockfile
 
