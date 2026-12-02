@@ -54,7 +54,12 @@ The Release Workflow
    the bytes published are the bytes checked, ensures npm 11.5.1 or later, and
    then publishes in this order: `@kixx/dev` to JSR, `kixx-dev` to npm, and
    `create-kixx` to npm (after `kixx-dev`, which it depends on), each npm
-   package with `--tag <dist-tag>`.
+   package with `--tag <dist-tag>`. Between the JSR publish and the npm ones
+   it runs `node tools/check-published-payload.js <version>`, which fails
+   when JSR serves a payload file changed or not at all. JSR rewrites
+   published JavaScript, and only the published version shows it (issue
+   #194). If it fails, npm has nothing of this version: fix the cause and
+   release the next version.
 
 Both registries authenticate with GitHub OIDC (`id-token: write`, granted to
 `publish` only); no token is stored. Each publish step skips a version its
@@ -171,13 +176,22 @@ npm view create-kixx dist-tags
 curl -s https://jsr.io/@kixx/dev/meta.json
 ```
 
-The `alpha` dist-tag names the version, and JSR's `versions` holds it. Then,
-in a scratch directory:
+The `alpha` dist-tag names the version, and JSR's `versions` holds it. From a
+checkout of the tag, check the payload JSR serves (the workflow already did):
+
+```
+node tools/check-published-payload.js <version>
+```
+
+Then, in a scratch directory:
 
 ```
 npm create kixx@alpha my-site -- --yes
-deno run -A --reload jsr:@kixx/dev new my-site-deno --yes
+deno run -A --reload --min-dep-age=0 jsr:@kixx/dev@<version> new my-site-deno --yes
 ```
+
+Deno may refuse a version published too recently (its minimum dependency
+age); `--min-dep-age=0` turns that off for a check right after a release.
 
 The npm run ends with `npm install -g kixx-dev@<version>`. The Deno run is the
 JSR payload reader's real test: it fetches and verifies every payload file

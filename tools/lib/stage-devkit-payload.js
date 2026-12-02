@@ -1,8 +1,9 @@
 // Stages the payload kixx-dev carries (CLI-4, A5) into the devkit package:
-// core, plugins, and themes under devkit/payload/, and payload/index.json.
-// The skeleton ships in devkit/templates/project/ already, so only the
-// index names it. The files come from the devkit's own source reader, so
-// the package holds exactly what kixx-dev reads from the monorepo.
+// core, plugins, themes, and the skeleton under devkit/payload/, and
+// payload/index.json. Every staged file's name ends with the payload
+// suffix, so JSR publishes its bytes unchanged. The files come from the
+// devkit's own source reader, so the package holds exactly what kixx-dev
+// reads from the monorepo.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 
@@ -12,8 +13,8 @@ import { PAYLOAD_INDEX_PATH, packagePathFor, serializePayloadIndex } from '../..
 
 /**
  * Replaces `<devkitDirectory>/payload/` with the payload's core, plugins,
- * and themes, and writes `payload/index.json` listing every logical path,
- * the skeleton's included, with its SHA-256.
+ * themes, and skeleton, and writes `payload/index.json` listing every
+ * logical path with its SHA-256.
  *
  * @param {Object} options
  * @param {import('../../devkit/lib/payload/directory-payload.js').Payload} options.payload - Usually the source payload from locatePayload().
@@ -34,14 +35,12 @@ export async function stageDevkitPayload({ payload, devkitDirectory }) {
 
         digests[logicalPath] = sha256HexBytes(bytes);
 
-        if (!logicalPath.startsWith('skeleton/')) {
-            const packagePath = packagePathFor(logicalPath);
-            const destination = path.join(devkitDirectory, ...packagePath.split('/'));
+        const packagePath = packagePathFor(logicalPath);
+        const destination = path.join(devkitDirectory, ...packagePath.split('/'));
 
-            await fsp.mkdir(path.dirname(destination), { recursive: true });
-            await fsp.writeFile(destination, bytes);
-            stagedFiles.push(packagePath);
-        }
+        await fsp.mkdir(path.dirname(destination), { recursive: true });
+        await fsp.writeFile(destination, bytes);
+        stagedFiles.push(packagePath);
     }
 
     const indexText = serializePayloadIndex({ kixxVersion: payload.version, files: digests });

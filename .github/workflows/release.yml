@@ -1,5 +1,6 @@
 # Publishes a Kixx release when the operator pushes a v<version> tag: @kixx/dev
-# to JSR, then kixx-dev and create-kixx to npm, all at the one Kixx version.
+# to JSR, a check of the payload JSR then serves, then kixx-dev and
+# create-kixx to npm, all at the one Kixx version.
 # Only the operator pushes release tags; agents never do (PUBLISHING.md).
 #
 # It checks the tag against every manifest and that the tagged commit is on
@@ -139,6 +140,12 @@ jobs:
           fi
 
           deno publish --config devkit/deno.json
+
+      # JSR rewrites the JavaScript it publishes, and the dry run can't show
+      # it. Stop before npm if a payload file was changed. It also runs when
+      # the publish above was skipped.
+      - name: Check the payload JSR serves
+        run: node tools/check-published-payload.js "$VERSION"
 
       - name: Publish kixx-dev to npm
         run: |

@@ -25,10 +25,11 @@ const SOURCE_FILES = {
 function packedFiles(devkitDirectory, version = '7.1.0') {
     return {
         [`${ devkitDirectory }/payload/index.json`]: serializePayloadIndex({ kixxVersion: version, files: {} }),
-        [`${ devkitDirectory }/payload/kixx/plugin.json`]: `{ "version": "${ version }" }`,
-        [`${ devkitDirectory }/payload/kixx/packed.js`]: 'export {};\n',
-        [`${ devkitDirectory }/payload/themes/2027/pages/page.json`]: '{}',
-        [`${ devkitDirectory }/templates/project/package.json`]: '{}',
+        [`${ devkitDirectory }/payload/kixx/plugin.json.payload`]: `{ "version": "${ version }" }`,
+        [`${ devkitDirectory }/payload/kixx/packed.js.payload`]: 'export {};\n',
+        [`${ devkitDirectory }/payload/plugins/blog/plugin.json.payload`]: '{}',
+        [`${ devkitDirectory }/payload/themes/2027/pages/page.json.payload`]: '{}',
+        [`${ devkitDirectory }/payload/skeleton/package.json.payload`]: '{}',
         [`${ devkitDirectory }/lib/payload/locate-payload.js`]: '',
     };
 }
@@ -70,9 +71,30 @@ describe('locatePayload', ({ it }) => {
 
         assertEqual('7.1.0', payload.version);
         assertEqual(
-            JSON.stringify([ 'kixx/packed.js', 'kixx/plugin.json', 'skeleton/package.json', 'themes/2027/pages/page.json' ]),
+            JSON.stringify([
+                'kixx/packed.js',
+                'kixx/plugin.json',
+                'plugins/blog/plugin.json',
+                'skeleton/package.json',
+                'themes/2027/pages/page.json',
+            ]),
             JSON.stringify(await payload.listFiles()),
         );
+    });
+
+    it('refuses a staged file without the payload suffix', async () => {
+        const devkit = '/app/node_modules/kixx-dev';
+        const error = await catchAsyncError(() => locatePayload({
+            moduleUrl: moduleUrlIn(devkit),
+            fileSystem: createMemoryFileSystem({
+                ...packedFiles(devkit),
+                [`${ devkit }/payload/kixx/raw.js`]: 'export {};\n',
+            }),
+        }));
+
+        assertEqual('Error', error?.name);
+        assertMatches(`${ devkit }/payload/kixx/raw.js`, error.message);
+        assertMatches('.payload', error.message);
     });
 
     it('never takes an npm install for the monorepo, even beside a kixx package', async () => {
@@ -132,7 +154,7 @@ describe('locatePayload', ({ it }) => {
 
         await payload.readFile('kixx/plugin.json');
 
-        assertEqual('https://jsr.io/@kixx/dev/7.1.0/payload/kixx/plugin.json', requests[1]);
+        assertEqual('https://jsr.io/@kixx/dev/7.1.0/payload/kixx/plugin.json.payload', requests[1]);
     });
 
     it('throws naming what it looked for when there is no payload', async () => {

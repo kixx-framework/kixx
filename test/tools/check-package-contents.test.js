@@ -1,7 +1,7 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
 
-import { checkPackageContents, JSR_LIMITS, parseDenoPublishDryRun } from '../../tools/lib/package-contents.js';
+import { checkPackageContents, JSR_LIMITS, parseDenoPublishDryRun, REQUIRED_FILES } from '../../tools/lib/package-contents.js';
 
 
 // The shape of `deno publish --dry-run` on stderr, as Deno 2.9.8 writes it.
@@ -38,14 +38,20 @@ function makePackage() {
             'cli.js',
             'README.md',
             'LICENSE',
-            'templates/project/package.json',
-            'templates/project/gitignore',
-            'templates/project/test/generated-files.test.js',
             'payload/index.json',
-            'payload/kixx/plugin.json',
-            'payload/themes/2027/README.md',
+            'payload/kixx/plugin.json.payload',
+            'payload/themes/2027/README.md.payload',
+            'payload/skeleton/package.json.payload',
+            'payload/skeleton/gitignore.payload',
+            'payload/skeleton/test/generated-files.test.js.payload',
         ].map((path) => ({ path, size: 100 })),
-        payloadIndex: makeIndex([ 'kixx/plugin.json', 'themes/2027/README.md', 'skeleton/package.json', 'skeleton/gitignore' ]),
+        payloadIndex: makeIndex([
+            'kixx/plugin.json',
+            'themes/2027/README.md',
+            'skeleton/package.json',
+            'skeleton/gitignore',
+            'skeleton/test/generated-files.test.js',
+        ]),
     };
 }
 
@@ -136,16 +142,16 @@ describe('check-package-contents', ({ describe }) => {
 
     describe('checkPackageContents()', ({ it }) => {
 
-        it('passes a complete package (a skeleton test/ directory is not the package test/)', () => {
+        it('passes a complete package (a staged skeleton test is not a package test)', () => {
             assertEqual('[]', JSON.stringify(checkPackageContents(makePackage())));
         });
 
         it('names a missing payload file by its package path', () => {
             const { files, payloadIndex } = makePackage();
-            const problems = checkPackageContents({ files: without(files, 'payload/themes/2027/README.md'), payloadIndex });
+            const problems = checkPackageContents({ files: without(files, 'payload/themes/2027/README.md.payload'), payloadIndex });
 
             assertEqual(1, problems.length);
-            assertMatches('payload/themes/2027/README.md (payload themes/2027/README.md)', problems[0]);
+            assertMatches('payload/themes/2027/README.md.payload (payload themes/2027/README.md)', problems[0]);
         });
 
         it('names a missing skeleton file from the index by its package path', () => {
@@ -156,11 +162,35 @@ describe('check-package-contents', ({ describe }) => {
             });
 
             assertEqual(1, problems.length);
-            assertMatches('templates/project/app/app.js', problems[0]);
+            assertMatches('payload/skeleton/app/app.js.payload', problems[0]);
+        });
+
+        // JSR rewrites the import specifiers of published JavaScript, so a
+        // payload file ships only under its staged name.
+        it('refuses a file under payload/ that the index does not name', () => {
+            const { files, payloadIndex } = makePackage();
+
+            for (const path of [ 'payload/kixx/mod.js', 'payload/kixx/plugin.json', 'payload/stray.js.payload' ]) {
+                const problems = checkPackageContents({ files: [ ...files, { path, size: 10 } ], payloadIndex });
+
+                assertEqual(1, problems.length);
+                assertMatches(`${ path } is under payload/ but is not a staged file`, problems[0]);
+            }
+        });
+
+        it('refuses the skeleton source', () => {
+            const { files, payloadIndex } = makePackage();
+            const problems = checkPackageContents({
+                files: [ ...files, { path: 'templates/project/run-linter.js', size: 10 } ],
+                payloadIndex,
+            });
+
+            assertEqual(1, problems.length);
+            assertMatches('templates/project/run-linter.js is skeleton source', problems[0]);
         });
 
         it('names each missing required file', () => {
-            for (const required of [ 'kixx-dev.js', 'cli.js', 'README.md', 'LICENSE', 'templates/project/package.json', 'templates/project/gitignore' ]) {
+            for (const required of REQUIRED_FILES) {
                 const { files, payloadIndex } = makePackage();
                 const problems = checkPackageContents({ files: without(files, required), payloadIndex });
 

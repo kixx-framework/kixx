@@ -11,7 +11,6 @@
             "cli.js",
             "commands/",
             "lib/",
-            "templates/",
             "payload/",
             "README.md",
             "LICENSE"
