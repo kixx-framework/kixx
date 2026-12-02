@@ -1,7 +1,7 @@
 /**
  * Checks what the JSR package @kixx/dev would ship, from the saved stderr of
- * `deno publish --dry-run`: the required files, every staged payload file, no
- * tests, and JSR's size and path limits. Stage the payload first. It never
+ * `deno publish --dry-run`: the required files, every staged payload file and
+ * no other copy of one, no tests, and JSR's size and path limits. Stage the payload first. It never
  * runs deno itself.
  *
  * Usage: node tools/check-package-contents.js <deno-publish.txt>

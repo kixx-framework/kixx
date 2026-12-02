@@ -77,10 +77,11 @@ kixx/
 │   ├── build-project.js         # Builds a project with no plugins from the skeleton, core, and theme
 │   ├── build-test-app.js        # Builds the integration suite's test app into test-app/build/
 │   ├── check-package-contents.js # Checks a saved JSR dry run: required and payload files, no tests, JSR limits
+│   ├── check-published-payload.js # Checks JSR serves a published version's payload unchanged
 │   ├── check-release.js         # Checks a release tag against every manifest and derives the npm dist-tag
 │   ├── generate-registries.js   # Writes a project's registries from its manifests
 │   ├── set-version.js           # Sets the one Kixx version in every manifest that holds it
-│   ├── stage-devkit-payload.js  # Stages core, plugins, and themes into devkit/payload/ for a pack
+│   ├── stage-devkit-payload.js  # Stages core, plugins, themes, and the skeleton into devkit/payload/ for a pack
 │   └── lib/                     # The scripts' shared code
 ├── usage-docs/                  # Public docs (see usage-docs/README.md)
 ├── agents/plans/                # Structured implementation plans
@@ -124,7 +125,7 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 
 The rest of the command tree (`add`, `publish`, `deploy`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
 
-`devkit/templates/project/` is the project skeleton: every hand-written file of a new project with no plugins. It ships inside the devkit, and holds no core and no generated file.
+`devkit/templates/project/` is the project skeleton: every hand-written file of a new project with no plugins. It ships inside the devkit's payload, and holds no core and no generated file.
 
 See [devkit/README.md](devkit/README.md) to install it, or create a project without installing it: `npm create kixx@alpha my-site`.
 

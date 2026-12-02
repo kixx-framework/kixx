@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 
 import defaultFileSystem from '../file-system.js';
 import { createDirectoryPayload } from './directory-payload.js';
-import { PACKAGE_DIRECTORIES, PAYLOAD_INDEX_PATH } from './payload-index.js';
+import { PACKAGE_DIRECTORIES, PAYLOAD_FILE_SUFFIX, PAYLOAD_INDEX_PATH } from './payload-index.js';
 import { createUrlPayload } from './url-payload.js';
 
 // This module is lib/payload/locate-payload.js, so the devkit root is two
@@ -21,8 +21,9 @@ const DEVKIT_ROOT_FROM_MODULE = '../../';
  *    monorepo, even beside an installed `kixx` package. Source wins over a
  *    stale staged `payload/` in a checkout.
  * 2. Packed on disk: an npm install, or any file copy of the package, with
- *    `payload/index.json`. The directories are walked; the index isn't
- *    read, because the files on disk are the package's own.
+ *    `payload/index.json`. The directories are walked and the payload
+ *    suffix is taken off each file's name; the index isn't read, because
+ *    the files on disk are the package's own.
  * 3. Packed remote: kixx-dev loaded from an `https:` URL (JSR). The index
  *    is fetched, then each file, checked against its SHA-256.
  *
@@ -75,6 +76,7 @@ export async function locatePayload(options) {
 
         return createDirectoryPayload({
             fileSystem,
+            fileSuffix: PAYLOAD_FILE_SUFFIX,
             roots: {
                 kixx: inPackage(PACKAGE_DIRECTORIES.kixx),
                 plugins: inPackage(PACKAGE_DIRECTORIES.plugins),

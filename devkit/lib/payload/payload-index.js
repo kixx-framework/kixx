@@ -3,10 +3,10 @@
  *
  * A payload is addressed by logical POSIX paths under four roots: `kixx/`
  * (core), `plugins/<name>/`, `themes/<name>/`, and `skeleton/` (the project
- * skeleton). In a package, the first three are staged under `payload/` and
- * the skeleton is read from `templates/project/`, which ships anyway.
- * `payload/index.json` lists every logical path with the SHA-256 of its
- * bytes, for the https reader, which can't list a directory.
+ * skeleton). In a package, all four are staged under `payload/`, and every
+ * file's name ends with `PAYLOAD_FILE_SUFFIX`. `payload/index.json` lists
+ * every logical path with the SHA-256 of its bytes, for the https reader,
+ * which can't list a directory.
  * @module payload-index
  */
 
@@ -17,6 +17,14 @@ export const PAYLOAD_INDEX_VERSION = 1;
 export const PAYLOAD_INDEX_PATH = 'payload/index.json';
 
 /**
+ * Ends the name of every staged payload file. JSR rewrites the import
+ * specifiers of each JavaScript and TypeScript file it publishes, even
+ * inside comments, which changes the file's bytes. The suffix makes a
+ * payload file opaque to it.
+ */
+export const PAYLOAD_FILE_SUFFIX = '.payload';
+
+/**
  * Each logical root and the directory that holds it, relative to the
  * package root.
  */
@@ -24,13 +32,13 @@ export const PACKAGE_DIRECTORIES = Object.freeze({
     kixx: 'payload/kixx',
     plugins: 'payload/plugins',
     themes: 'payload/themes',
-    skeleton: 'templates/project',
+    skeleton: 'payload/skeleton',
 });
 
 /**
  * Maps a logical payload path to its path relative to the package root.
  * @param {string} logicalPath - For example `kixx/plugin.json` or `skeleton/package.json`.
- * @returns {string} For example `payload/kixx/plugin.json` or `templates/project/package.json`.
+ * @returns {string} For example `payload/kixx/plugin.json.payload` or `payload/skeleton/package.json.payload`.
  * @throws {Error} When the path is not under one of the four roots.
  */
 export function packagePathFor(logicalPath) {
@@ -41,7 +49,7 @@ export function packagePathFor(logicalPath) {
         throw new Error(`"${ logicalPath }" is not a payload path: it must start with kixx/, plugins/, themes/, or skeleton/`);
     }
 
-    return `${ PACKAGE_DIRECTORIES[root] }${ logicalPath.slice(slash) }`;
+    return `${ PACKAGE_DIRECTORIES[root] }${ logicalPath.slice(slash) }${ PAYLOAD_FILE_SUFFIX }`;
 }
 
 /**

@@ -66,12 +66,9 @@ describe('stageDevkitPayload (CLI-4)', ({ after, before, describe, it }) => {
 
             await writeTree(sourceDirectory, SOURCE_FILES);
 
-            // The package ships the skeleton, and an earlier stage left a
-            // file the source no longer has.
+            // An earlier stage left a file the source no longer has.
             await writeTree(devkitDirectory, {
-                'templates/project/package.json': SOURCE_FILES['devkit/templates/project/package.json'],
-                'templates/project/gitignore': SOURCE_FILES['devkit/templates/project/gitignore'],
-                'payload/kixx/removed.js': 'export {};\n',
+                'payload/kixx/removed.js.payload': 'export {};\n',
             });
 
             payload = await createDirectoryPayload({
@@ -86,27 +83,29 @@ describe('stageDevkitPayload (CLI-4)', ({ after, before, describe, it }) => {
             result = await stageDevkitPayload({ payload, devkitDirectory });
         });
 
-        it('writes core, plugins, and themes under payload/, and the index, replacing the earlier stage', () => {
+        it('writes every file under payload/ with the payload suffix, and the index, replacing the earlier stage', () => {
             const expected = [
                 'payload/index.json',
-                'payload/kixx/mod.js',
-                'payload/kixx/plugin.json',
-                'payload/plugins/blog/plugin.json',
-                'payload/themes/2027/README.md',
-                'payload/themes/2027/public/favicon.ico',
+                'payload/kixx/mod.js.payload',
+                'payload/kixx/plugin.json.payload',
+                'payload/plugins/blog/plugin.json.payload',
+                'payload/skeleton/gitignore.payload',
+                'payload/skeleton/package.json.payload',
+                'payload/themes/2027/README.md.payload',
+                'payload/themes/2027/public/favicon.ico.payload',
             ];
 
-            assertEqual(JSON.stringify(expected), JSON.stringify(listFiles(devkitDirectory).filter((name) => name.startsWith('payload/'))));
+            assertEqual(JSON.stringify(expected), JSON.stringify(listFiles(devkitDirectory)));
             assertEqual(JSON.stringify(expected), JSON.stringify(result.stagedFiles));
         });
 
         it('copies bytes exactly', async () => {
-            const bytes = await fsp.readFile(path.join(devkitDirectory, 'payload', 'themes', '2027', 'public', 'favicon.ico'));
+            const bytes = await fsp.readFile(path.join(devkitDirectory, 'payload', 'themes', '2027', 'public', 'favicon.ico.payload'));
 
             assertEqual('0,1,254,255', new Uint8Array(bytes).join(','));
         });
 
-        it('writes an index listing every logical path, the skeleton included, with its SHA-256', async () => {
+        it('writes an index listing every logical path with its SHA-256', async () => {
             const indexText = await fsp.readFile(path.join(devkitDirectory, 'payload', 'index.json'), 'utf8');
             const digests = {};
 
@@ -136,8 +135,7 @@ describe('stageDevkitPayload (CLI-4)', ({ after, before, describe, it }) => {
         const result = await stageDevkitPayload({ payload, devkitDirectory });
 
         const expected = (await payload.listFiles())
-            .filter((logicalPath) => !logicalPath.startsWith('skeleton/'))
-            .map((logicalPath) => `payload/${ logicalPath }`)
+            .map((logicalPath) => `payload/${ logicalPath }.payload`)
             .concat('payload/index.json')
             .sort();
 

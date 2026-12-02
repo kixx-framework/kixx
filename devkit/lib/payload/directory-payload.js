@@ -26,17 +26,22 @@ import defaultFileSystem from '../file-system.js';
  * exist, holds nothing. Everything else is read byte for byte. The project
  * lockfile reads a project's `kixx/` and `plugins/` the same way.
  *
+ * A staged copy names every file with a suffix (see `PAYLOAD_FILE_SUFFIX`
+ * in `payload-index.js`). Given `fileSuffix`, the reader takes it off each
+ * name, and refuses a file without it.
+ *
  * @param {Object} options
  * @param {Object} options.roots - Absolute directories.
  * @param {string} options.roots.kixx - Core.
  * @param {string} [options.roots.plugins] - Holds one directory per plugin.
  * @param {string} [options.roots.themes] - Holds one directory per theme.
  * @param {string} [options.roots.skeleton] - The project skeleton.
+ * @param {string} [options.fileSuffix] - What ends every file's name on disk. Defaults to none.
  * @param {import('../file-system.js').FileSystem} [options.fileSystem]
  * @returns {Promise<Payload>}
- * @throws {Error} When `kixx/plugin.json` is missing or has no version, or a root holds a symbolic link.
+ * @throws {Error} When `kixx/plugin.json` is missing or has no version, a root holds a symbolic link, or a file's name lacks `fileSuffix`.
  */
-export async function createDirectoryPayload({ roots, fileSystem = defaultFileSystem }) {
+export async function createDirectoryPayload({ roots, fileSuffix = '', fileSystem = defaultFileSystem }) {
     // Logical path to absolute path.
     const files = new Map();
 
@@ -46,7 +51,11 @@ export async function createDirectoryPayload({ roots, fileSystem = defaultFileSy
         }
 
         for (const [ name, filepath ] of await walkFiles(fileSystem, directory)) {
-            files.set(`${ logicalDirectory }/${ name }`, filepath);
+            if (!name.endsWith(fileSuffix)) {
+                throw new Error(`The kixx-dev payload can't hold ${ filepath }: its name doesn't end with "${ fileSuffix }"`);
+            }
+
+            files.set(`${ logicalDirectory }/${ name.slice(0, name.length - fileSuffix.length) }`, filepath);
         }
     };
 
@@ -56,7 +65,7 @@ export async function createDirectoryPayload({ roots, fileSystem = defaultFileSy
     for (const name of await listChildDirectories(fileSystem, roots.plugins)) {
         const directory = path.join(roots.plugins, name);
 
-        if (await fileSystem.isFile(path.join(directory, 'plugin.json'))) {
+        if (await fileSystem.isFile(path.join(directory, `plugin.json${ fileSuffix }`))) {
             await addTree(`plugins/${ name }`, directory);
         }
     }

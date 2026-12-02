@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
 
-import { packagePathFor } from '../../devkit/lib/payload/payload-index.js';
+import { PAYLOAD_INDEX_PATH, packagePathFor } from '../../devkit/lib/payload/payload-index.js';
 
 
 // Files the JSR package can't work without, relative to devkit/.
@@ -9,8 +9,9 @@ export const REQUIRED_FILES = Object.freeze([
     'cli.js',
     'README.md',
     'LICENSE',
-    'templates/project/package.json',
-    'templates/project/gitignore',
+    PAYLOAD_INDEX_PATH,
+    packagePathFor('skeleton/package.json'),
+    packagePathFor('skeleton/gitignore'),
 ]);
 
 // JSR's published limits (https://jsr.io/docs). Counted conservatively: in
@@ -82,6 +83,12 @@ export function parseDenoPublishDryRun(text) {
  * path relative to devkit/ in POSIX form; `payloadIndex` is the staged index
  * as parsePayloadIndex() returns it. Returns a list of problems, empty when
  * the package is good.
+ *
+ * JSR rewrites the import specifiers of every JavaScript and TypeScript file
+ * it publishes, and the dry run can't show the result. So a payload file
+ * ships only under the name packagePathFor() gives it, which JSR leaves
+ * alone: anything else under payload/, and the skeleton's source in
+ * templates/, is refused.
  */
 export function checkPackageContents({ files, payloadIndex }) {
     const problems = [];
@@ -93,8 +100,12 @@ export function checkPackageContents({ files, payloadIndex }) {
         }
     }
 
+    const staged = new Set([ PAYLOAD_INDEX_PATH ]);
+
     for (const logicalPath of Object.keys(payloadIndex.files).sort()) {
         const packagePath = packagePathFor(logicalPath);
+
+        staged.add(packagePath);
 
         if (!shipped.has(packagePath)) {
             problems.push(`${ packagePath } (payload ${ logicalPath }) is in the payload index but not shipped`);
@@ -108,6 +119,12 @@ export function checkPackageContents({ files, payloadIndex }) {
 
         if (path.startsWith('test/')) {
             problems.push(`${ path } is a test file and must not ship`);
+        }
+        if (path.startsWith('templates/')) {
+            problems.push(`${ path } is skeleton source and must not ship: JSR could rewrite it; the skeleton ships staged in payload/`);
+        }
+        if (path.startsWith('payload/') && !staged.has(path)) {
+            problems.push(`${ path } is under payload/ but is not a staged file of the payload index`);
         }
         if (size >= JSR_LIMITS.fileBytes) {
             problems.push(`${ path } is ${ size } bytes; JSR's limit is under ${ JSR_LIMITS.fileBytes }`);

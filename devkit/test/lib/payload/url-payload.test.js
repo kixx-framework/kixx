@@ -18,10 +18,10 @@ const PAYLOAD_FILES = {
 };
 
 const PACKAGE_FILES = {
-    'payload/kixx/plugin.json': PAYLOAD_FILES['kixx/plugin.json'],
-    'templates/project/package.json': PAYLOAD_FILES['skeleton/package.json'],
-    'payload/themes/2027/public/favicon.ico': PAYLOAD_FILES['themes/2027/public/favicon.ico'],
-    'payload/themes/2027/pages/my%20page.json': PAYLOAD_FILES['themes/2027/pages/my page.json'],
+    'payload/kixx/plugin.json.payload': PAYLOAD_FILES['kixx/plugin.json'],
+    'payload/skeleton/package.json.payload': PAYLOAD_FILES['skeleton/package.json'],
+    'payload/themes/2027/public/favicon.ico.payload': PAYLOAD_FILES['themes/2027/public/favicon.ico'],
+    'payload/themes/2027/pages/my%20page.json.payload': PAYLOAD_FILES['themes/2027/pages/my page.json'],
 };
 
 function makeIndexText(files = PAYLOAD_FILES) {
@@ -83,16 +83,16 @@ describe('createUrlPayload', ({ it }) => {
         assertEqual('{}', new TextDecoder().decode(await payload.readFile('skeleton/package.json')));
         assertEqual('{}', new TextDecoder().decode(await payload.readFile('themes/2027/pages/my page.json')));
 
-        assert(fakeFetch.requests.includes(`${ BASE_URL }payload/themes/2027/public/favicon.ico`), 'theme file URL');
-        assert(fakeFetch.requests.includes(`${ BASE_URL }templates/project/package.json`), 'skeleton file URL');
-        assert(fakeFetch.requests.includes(`${ BASE_URL }payload/themes/2027/pages/my%20page.json`), 'encoded URL');
+        assert(fakeFetch.requests.includes(`${ BASE_URL }payload/themes/2027/public/favicon.ico.payload`), 'theme file URL');
+        assert(fakeFetch.requests.includes(`${ BASE_URL }payload/skeleton/package.json.payload`), 'skeleton file URL');
+        assert(fakeFetch.requests.includes(`${ BASE_URL }payload/themes/2027/pages/my%20page.json.payload`), 'encoded URL');
     });
 
     it('throws naming the path when a file doesn\'t match its SHA-256', async () => {
         const fakeFetch = makeFetch({
             ...PACKAGE_FILES,
             'payload/index.json': encode(makeIndexText()),
-            'payload/kixx/plugin.json': encode('{ "version": "6.0.0" }'),
+            'payload/kixx/plugin.json.payload': encode('{ "version": "6.0.0" }'),
         });
         const payload = await createUrlPayload({ baseUrl: BASE_URL, fetch: fakeFetch });
 
@@ -105,7 +105,7 @@ describe('createUrlPayload', ({ it }) => {
 
     it('throws naming the path when a listed file answers 404', async () => {
         const packageFiles = { ...PACKAGE_FILES, 'payload/index.json': encode(makeIndexText()) };
-        delete packageFiles['payload/themes/2027/public/favicon.ico'];
+        delete packageFiles['payload/themes/2027/public/favicon.ico.payload'];
 
         const payload = await createUrlPayload({ baseUrl: BASE_URL, fetch: makeFetch(packageFiles) });
         const error = await catchAsyncError(() => payload.readFile('themes/2027/public/favicon.ico'));

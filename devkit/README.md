@@ -202,8 +202,8 @@ also takes `--skip <path>` (repeatable). See
 
 `templates/project/` holds the hand-written code and config of a new Kixx
 project with no plugins: the app, its entry points and configs for each
-target, its README, and its own test and lint setup. It ships in the
-package as data. The project writer (`lib/scaffold/write-project.js`, which
+target, its README, and its own test and lint setup. It is data: a package
+carries it in its payload. The project writer (`lib/scaffold/write-project.js`, which
 `kixx-dev new` calls) copies it into a new project, copies core in
 beside it as `kixx/`, lays in the theme's content, generates the
 registries, and writes `kixx.lock.json`. See
@@ -238,7 +238,8 @@ first-party plugins, starter themes, and the skeleton (CLI-4). `new` copies
 from it. From a checkout of this repository it reads them from the
 repository itself. A package carries them in `payload/`, which
 `node tools/stage-devkit-payload.js` stages before a pack or publish; it is
-git-ignored and never committed. See "The Payload" in
+git-ignored and never committed. Every staged file's name ends with
+`.payload`, so JSR publishes its bytes unchanged. See "The Payload" in
 [docs/packaging-and-runtimes.md](docs/packaging-and-runtimes.md).
 
 [commands-readme]: https://github.com/kixx-framework/kixx/blob/main/devkit/commands/README.md

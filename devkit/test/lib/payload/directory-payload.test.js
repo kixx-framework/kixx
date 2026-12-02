@@ -114,6 +114,53 @@ describe('createDirectoryPayload', ({ describe, it }) => {
         assertEqual(10, files.length);
     });
 
+    describe('with a file suffix, as a staged payload has', ({ it }) => {
+        const STAGED_ROOTS = {
+            kixx: '/pkg/payload/kixx',
+            plugins: '/pkg/payload/plugins',
+            themes: '/pkg/payload/themes',
+            skeleton: '/pkg/payload/skeleton',
+        };
+
+        const STAGED_FILES = {
+            '/pkg/payload/kixx/plugin.json.payload': CORE_MANIFEST,
+            '/pkg/payload/kixx/mod.js.payload': 'export {};\n',
+            '/pkg/payload/plugins/blog/plugin.json.payload': '{}',
+            '/pkg/payload/themes/2027/public/favicon.ico.payload': Uint8Array.from([ 0, 1, 254, 255 ]),
+            '/pkg/payload/skeleton/gitignore.payload': 'node_modules/\n',
+        };
+
+        it('takes the suffix off every name and reads the suffixed file', async () => {
+            const payload = await createDirectoryPayload({
+                roots: STAGED_ROOTS,
+                fileSuffix: '.payload',
+                fileSystem: createMemoryFileSystem(STAGED_FILES),
+            });
+
+            assertEqual('7.1.0', payload.version);
+            assertList([
+                'kixx/mod.js',
+                'kixx/plugin.json',
+                'plugins/blog/plugin.json',
+                'skeleton/gitignore',
+                'themes/2027/public/favicon.ico',
+            ], await payload.listFiles());
+            assertEqual('0,1,254,255', (await payload.readFile('themes/2027/public/favicon.ico')).join(','));
+        });
+
+        it('throws for a file without the suffix, naming it', async () => {
+            const error = await catchAsyncError(() => createDirectoryPayload({
+                roots: STAGED_ROOTS,
+                fileSuffix: '.payload',
+                fileSystem: createMemoryFileSystem({ ...STAGED_FILES, '/pkg/payload/kixx/raw.js': 'export {};\n' }),
+            }));
+
+            assertEqual('Error', error?.name);
+            assertMatches('/pkg/payload/kixx/raw.js', error.message);
+            assertMatches('".payload"', error.message);
+        });
+    });
+
     it('treats a missing plugins or themes directory as empty', async () => {
         const payload = await createDirectoryPayload({
             roots: ROOTS,

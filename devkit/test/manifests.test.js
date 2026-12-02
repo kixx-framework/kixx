@@ -47,6 +47,16 @@ describe('package manifests', ({ it }) => {
         assert(denoManifest.publish?.exclude?.includes('!payload/'), 'deno.json publish.exclude has !payload/');
     });
 
+    // JSR rewrites the import specifiers of published JavaScript, so the
+    // skeleton ships only as staged payload files, never from templates/.
+    it('leave the skeleton source out of both published file lists', () => {
+        assert(!npmManifest.files?.some((entry) => entry.startsWith('templates')), 'package.json files has no templates/');
+        assert(
+            !denoManifest.publish?.include?.some((entry) => entry.startsWith('templates')),
+            'deno.json publish.include has no templates/',
+        );
+    });
+
     // Third-party runtime code is vendored under lib/vendor/. Dev tools come
     // from package.json devDependencies on both runtimes.
     it('declare no runtime dependencies', () => {

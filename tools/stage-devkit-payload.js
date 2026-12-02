@@ -1,7 +1,8 @@
 /**
  * Stages the payload kixx-dev carries into the devkit package before a pack
- * or publish: core, plugins, and themes into devkit/payload/ (git-ignored),
- * and devkit/payload/index.json. It replaces any earlier stage.
+ * or publish: core, plugins, themes, and the skeleton into devkit/payload/
+ * (git-ignored), and devkit/payload/index.json. It replaces any earlier
+ * stage.
  *
  * Usage: node tools/stage-devkit-payload.js
  */
