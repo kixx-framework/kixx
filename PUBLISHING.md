@@ -123,8 +123,19 @@ point at `kixx-framework/kixx-devkit` and are unrelated.
 
 ### Bootstrap record
 
-Not done yet. After step 3, record the date and the output of both
-`npm view ... dist-tags` commands here.
+2026-12-02. Both names already held a `0.0.0-stage` placeholder under
+`latest`. The `--tag alpha` publish of `7.0.0-alpha.0` moved `latest` to it
+anyway:
+
+```
+$ npm view kixx-dev dist-tags
+{ latest: '7.0.0-alpha.0', alpha: '7.0.0-alpha.0' }
+$ npm view create-kixx dist-tags
+{ latest: '7.0.0-alpha.0', alpha: '7.0.0-alpha.0' }
+```
+
+Releases through the workflow publish with `--tag alpha` only, so `latest`
+stays on `7.0.0-alpha.0` until 7.0.0.
 
 Publishing a Release
 --------------------
