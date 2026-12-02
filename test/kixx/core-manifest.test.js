@@ -41,7 +41,9 @@ describe('core manifest', ({ it }) => {
 
     it('is valid as core\'s manifest', () => {
         assertEqual('kixx', manifest.name);
-        assertEqual('7.0.0-alpha.0', manifest.version);
+        // The exact version is set-version's to change; versions.test.js
+        // checks every manifest agrees with it.
+        assert(/^\d+\.\d+\.\d+(-[0-9A-Za-z.]+)?$/.test(manifest.version), manifest.version);
         assert(Object.isFrozen(manifest));
     });
 
