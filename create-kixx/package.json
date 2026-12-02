@@ -1,6 +1,6 @@
 {
     "name": "create-kixx",
-    "version": "7.0.0-alpha.1",
+    "version": "7.0.0-alpha.2",
     "description": "Create a Kixx project with npm create kixx",
     "type": "module",
     "bin": {
@@ -16,7 +16,7 @@
         "node": ">=24"
     },
     "dependencies": {
-        "kixx-dev": "7.0.0-alpha.1"
+        "kixx-dev": "7.0.0-alpha.2"
     },
     "repository": {
         "type": "git",
