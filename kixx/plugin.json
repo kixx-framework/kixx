@@ -1,6 +1,6 @@
 {
     "name": "kixx",
-    "version": "7.0.0-alpha.1",
+    "version": "7.0.0-alpha.2",
     "description": "Kixx core: routing, Hyperview, the content store, and the key/value store.",
     "services": [ "ContentAddressableStore", "ContentStore", "HyperviewService", "KeyValueStore" ],
     "lifecycle": [
