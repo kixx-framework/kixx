@@ -1,5 +1,6 @@
 import process from 'node:process';
 import { canConnect as defaultCanConnect } from '../../lib/devserver/app-process.js';
+import formatTable from '../../lib/format-table.js';
 import { TARGET_OPTION, createLocalLog } from '../../lib/local/command-support.js';
 import { listInstances, resolveInstancesDirectory } from '../../lib/local/instance-store.js';
 
@@ -78,15 +79,4 @@ export default class LocalListCommand {
 
 function yesNo(value) {
     return value ? 'yes' : 'no';
-}
-
-// Machine-shaped output, so it is not wrapped.
-function formatTable(rows) {
-    const widths = rows[0].map((_, column) => Math.max(...rows.map((row) => row[column].length)));
-
-    const lines = rows.map((row) => {
-        return row.map((cell, column) => cell.padEnd(widths[column])).join('  ').trimEnd();
-    });
-
-    return `${ lines.join('\n') }\n`;
 }

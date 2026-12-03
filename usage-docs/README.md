@@ -42,8 +42,8 @@ Every command has `--help` and `--json`. See the
   available in this version, `kixx-dev generate`, `--help`, `--json` and its
   output, and the exit codes.
 - [Configuration](kixx-dev/configuration.md) — how a project is found, the
-  supported project versions, the `.kixx` settings layers, and the project
-  files the CLI reads.
+  supported project versions, the `.kixx` settings layers and which of their
+  files go in git, and the project files the CLI reads.
 - [`kixx-dev new`](kixx-dev/new.md) — create a project: the skeleton, core,
   the 2027 Theme, and the lockfile, committed on `main`, with its dev
   dependencies installed. It needs `git` 2.28 or later.
@@ -57,3 +57,6 @@ Every command has `--help` and `--json`. See the
   without starting your app.
 - [`kixx-dev render`](kixx-dev/render.md) — print the HTML your working
   tree renders for one page.
+- [`kixx-dev env`](kixx-dev/env.md) — environments: the git branch and the
+  site origin of each, where they and the deploy key are recorded, and
+  `kixx-dev env list`.

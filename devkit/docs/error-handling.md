@@ -13,7 +13,7 @@ Throw `UsageError` (`lib/usage-error.js`) for anything the operator can fix: a b
 The runner (`lib/run-cli.js`) prints the message alone on stderr, wrapped at 80 columns, with no stack trace, and exits `2`. Under `--json` the message goes into the envelope instead. So the message is the whole user interface:
 
 - Say what was wrong and how to fix it.
-- Name the file and dotted key path the value belongs in (`app.environments.<environment>.publishingToken in .kixx/secrets.json`).
+- Name the file and dotted key path the value belongs in (`app.environments.<environment>.deployKey in .kixx/secrets.json`).
 - Name the next command to run when there is one.
 
 Subclass `UsageError` when callers need to branch on the case. `UnsupportedServerError` does this: it is a protocol failure, but the fix is an operator action (upgrade the deployment or target another one). A subclass's `code` is its class name, and it is what `--json` reports as `error.code`.

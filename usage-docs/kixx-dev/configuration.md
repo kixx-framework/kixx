@@ -87,14 +87,39 @@ project layer cancels the value from the home layer.
 - A file that exists but is not a JSON object is a usage error (exit `2`)
   that names the file.
 - Secret values go in `secrets.json`, never in `config.json` or any other
-  file git tracks. Never commit `secrets.json`: add `.kixx/secrets.json` to
-  your `.gitignore`.
+  file git tracks.
 
-**No command in this version reads a setting.** The files are loaded and
-checked for every command that needs a project, so a broken file is reported
-early. The commands that publish, deploy, and manage a site will read their
-origins and credentials from here; each one's page will list its keys when
-the command is built.
+The files are loaded and checked for every command that needs a project, so
+a broken file is reported early.
+
+### What goes in git
+
+**Commit your project's `.kixx/config.json`, and nothing else in `.kixx/`.**
+It records your environments, which your teammates and your CI jobs need.
+Everything else in the directory is a secret, or data `kixx-dev` writes for
+your machine alone. Put these two lines in your project's `.gitignore`:
+
+```
+.kixx/*
+!.kixx/config.json
+```
+
+The first ignores everything in `.kixx/`. The second takes `config.json`
+back out.
+
+### The settings
+
+| Key | File | What it is |
+| --- | --- | --- |
+| `app.environments.<env>.branch` | `config.json` | The git branch the environment deploys. `production` deploys `main` when none is recorded. |
+| `app.environments.<env>.origin` | `config.json` | The environment's site origin, such as `https://www.example.com`. |
+| `app.environments.<env>.deployKey` | `secrets.json` | The environment's deploy key. The `KIXX_DEPLOY_KEY` environment variable is read first, so CI needs no file. |
+
+`<env>` is an environment's name, such as `production`. See
+[env.md](env.md) for what an environment is, the rules for each value, and
+[`kixx-dev env list`](env.md#kixx-dev-env-list), which shows the branch and
+the site origin of each one. The commands that publish to a site read all
+three; they are not available in this version yet.
 
 `.kixx/` also holds data that `kixx-dev` writes. Local instances live in
 `<project>/.kixx/instances/` by default; see [local.md](local.md).

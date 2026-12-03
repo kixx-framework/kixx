@@ -59,13 +59,14 @@ So one `kixx-dev` works with every project version the gate allows, and what it 
 
 | Directory | Used by | Responsibility |
 |---|---|---|
-| `lib/` (root) | everything | The runner and its modules (above), `cloudflare-config.jsonc` loading, JSONC, `.env.<env>` parsing, terminal prompts, text wrapping, the `fileSystem` seam, `UsageError`, hashing, token generation, and JavaScript parsing over vendored `acorn` (`parse-javascript.js`) |
+| `lib/` (root) | everything | The runner and its modules (above), `cloudflare-config.jsonc` loading, JSONC, `.env.<env>` parsing, terminal prompts, text wrapping, aligned tables (`format-table.js`), the `fileSystem` seam, `UsageError`, hashing, token generation, and JavaScript parsing over vendored `acorn` (`parse-javascript.js`) |
 | `lib/admin/` | no command in this version | Admin API client, invite redemption, credential prompting, and environment resolution |
 | `lib/publishing/` | no command in this version | Capability negotiation, uploading a compilation's objects, Release creation, and build assignment over the Publishing API |
 | `lib/bundler/` | no command in this version | Crawls an app's static ES module graph and strips comments for upload, using `parse-javascript.js` |
 | `lib/cloudflare/` | no command in this version | Cloudflare API client, config validation, bindings, secrets parity, resource checks, Durable Object exports, and the Worker version and deploy pipelines |
 | `lib/content/` | `check`, the runner | The content check over the project's compiler (`check-content.js`), and the text formatter for the compiler's problems (`format-problems.js`) |
 | `lib/inspect/` | `routes`, `render` | The text formatter for a route table (`format-routes.js`), and the in-process boot, render, and shutdown of a project's app (`render-page.js`) |
+| `lib/environments/` | `env list` | The environment model. The rules for an environment's name, git branch, and site origin (`environment-name.js`); the resolver that turns a name into its branch, origin, and deploy key from the merged settings and the process environment, and the list `env list` prints (`resolve-environment.js`); and reading and writing the project's own `.kixx/config.json` alone, never the merged view (`project-settings.js`) |
 | `lib/git/` | no command in this version; `lib/scaffold/git.js` | What a publish asks of the project's git repository (`repository.js`): where `HEAD` is, whether the working tree is clean, whether a commit is on the environment's branch on `origin`, whether it contains another commit, and a commit's tree as bytes. It reads local refs first and fetches only when the clone cannot answer, in complete and shallow clones, and never changes the working tree, the index, or a local branch. Also the refusals (`errors.js`) and the environment for a git command that must not prompt (`no-prompt-env.js`) |
 | `lib/devserver/` | `dev`, `local` | Proxy server, app child process, and the restart rule: a changed path restarts the app when the project's own path classifier calls it code (`restart-rule.js`, `restart-trigger.js`) |
 | `lib/local/` | `local` | Local instance files: names, paths, generated dotenv pair, `instance.json`, credentials, listing, removal, and seeding an instance over HTTP |
@@ -81,6 +82,10 @@ Settings
 Commands read three inputs, all as data:
 
 - `.kixx/config.json` and `.kixx/secrets.json`: home layer (`~/.kixx/`) merged under the project layer (`<project>/.kixx/`), deeply frozen. A `null` in the project layer cancels an inherited value. Commands declare required keys with `requiredConfig` / `requiredSecrets`. They are loaded only for a command that declares `requiresProject`, after the project is found by its `kixx/plugin.json`; a project needs no `.kixx/` directory.
+  - The project's `.kixx/config.json` is tracked in git, and is the only file in `.kixx/` that is. It holds the environment map: `app.environments.<env>.branch` and `app.environments.<env>.origin`. `production` maps to `main` when no branch is recorded.
+  - A command resolves an environment with `resolveEnvironment()` and its deploy key with `resolveDeployKey()` (`lib/environments/resolve-environment.js`), never by reading the settings itself. The deploy key comes from the `KIXX_DEPLOY_KEY` environment variable, else `app.environments.<env>.deployKey` in the merged secrets. There is no command-line flag for it.
+  - A command that records a setting writes the project's file alone, through `lib/environments/project-settings.js`: the merged view includes the home layer, which a teammate and a CI checkout don't have.
+  - `development` is the local environment: it has no branch, no site origin, and no deploy key, and `resolveEnvironment()` refuses it.
 - `cloudflare-config.jsonc`: read by `lib/cloudflare-config-loader.js`. The runner does not load it, because no registered command reads it in this version. Most values are under `environments.<env>`, so the code that uses it validates what it uses at run time.
 - `.env.<env>` and `example.env.secrets`: read by the Cloudflare pipeline.
 

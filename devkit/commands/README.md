@@ -41,7 +41,7 @@ export default Object.freeze({
 });
 ```
 
-**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Ten work in this version (`new`, `generate`, `dev`, `check`, `routes`, `render`, and `local create`, `start`, `list`, and `destroy`). The other 22 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
+**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Eleven work in this version (`new`, `generate`, `dev`, `check`, `routes`, `render`, `env list`, and `local create`, `start`, `list`, and `destroy`). The other 21 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
 
 A one-word command lives at `commands/<name>.js`. A two-word command lives at `commands/<group>/<name>.js`.
 
@@ -233,6 +233,7 @@ What the working commands return:
 | `check` | `{ problemCount, problems, pages, unmatchedFiles }`: the content check's report. A failing check throws `ContentCheckFailedError`, which carries the same report as the failure envelope's `data` |
 | `routes` | `{ virtualHosts }`: exactly what the project's `describeVirtualHosts()` returned, so the schema is core's |
 | `render` | `{ pathname, baseTemplate, html }`; never the environment the app booted with |
+| `env list` | `{ environments: [ { name, branch, origin } ] }`: `production` first, then the rest by name, never `development`. `branch` and `origin` are as recorded, or `null`; `production` with no branch recorded shows `main`. Nothing else is reported: a new field would be permanent |
 
 **Signal failure only by throwing.** A command never picks an exit code and never returns one. Throw `UsageError` (from `lib/usage-error.js`) for anything the user can fix by changing arguments, settings, or the outside world. Any other error is treated as a defect. See `docs/error-handling.md`.
 
