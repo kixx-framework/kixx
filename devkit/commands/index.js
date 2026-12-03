@@ -1,5 +1,6 @@
 import CheckCommand from './check.js';
 import DevCommand from './dev.js';
+import EnvCreateCommand from './env/create.js';
 import EnvListCommand from './env/list.js';
 import GenerateCommand from './generate.js';
 import LocalCreateCommand from './local/create.js';
@@ -62,7 +63,7 @@ export default Object.freeze({
     'release assign': createPlaceholderCommand('Assign a release; emergency rollback'),
     'media upload': createPlaceholderCommand('Upload media to the site media bucket'),
 
-    'env create': createPlaceholderCommand('Create an environment and its branch'),
+    'env create': EnvCreateCommand,
     'env list': EnvListCommand,
     'cloudflare provision': createPlaceholderCommand('Provision resources, secrets, and custom domains'),
     'secrets set': createPlaceholderCommand('Set a Worker secret'),

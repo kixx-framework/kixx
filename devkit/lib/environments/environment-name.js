@@ -20,6 +20,11 @@ export const LOCAL_ENVIRONMENT = 'development';
 export const ENVIRONMENT_NAME_RULE = '1 to 32 lowercase letters, digits, and hyphens, starting with a letter '
     + 'and not ending with a hyphen';
 
+/** What a git branch name must be, in words, for a message. */
+export const BRANCH_NAME_RULE = 'letters, digits, ".", "_", "-", and "/", as git allows them in a branch name: '
+    + 'no "-", "/", or "." first, no "/" or "." last, no "..", no "//", and no part of the path that starts with '
+    + '"." or ends with ".lock"';
+
 /** What a site origin must be, in words, for a message. */
 export const ORIGIN_RULE = 'an absolute http: or https: URL with no user name, password, path, query, or fragment, '
     + 'such as https://www.example.com';
@@ -61,7 +66,9 @@ export function isBranchName(value) {
         && !/^[-/.]/.test(value)
         && !/(?:[/.]|\.lock)$/.test(value)
         && !value.includes('..')
-        && !value.includes('//');
+        && !value.includes('//')
+        // git refuses both in any part of the path, not only the last.
+        && value.split('/').every((part) => !part.startsWith('.') && !part.endsWith('.lock'));
 }
 
 /**

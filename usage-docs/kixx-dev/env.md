@@ -8,9 +8,13 @@ An environment is a named deployment of one git branch of your project.
 [`kixx-dev dev`](dev.md) runs on your machine. It has no branch and no site,
 and nothing is published to it.
 
+[`kixx-dev env create`](#kixx-dev-env-create) sets one up, and
+[`kixx-dev env list`](#kixx-dev-env-list) shows what you have.
+
 ## Where an environment is recorded
 
-In your project's `.kixx/config.json`, under `app.environments.<name>`:
+In your project's `.kixx/config.json`, under `app.environments.<name>`.
+`kixx-dev env create` writes it for you:
 
 ```json
 {
@@ -41,6 +45,10 @@ see [configuration.md](configuration.md#settings-the-two-kixx-layers).
 An environment name is 1 to 32 lowercase letters, digits, and hyphens. It
 starts with a letter and doesn't end with a hyphen: `production`, `staging`,
 `preview-2`.
+
+An environment also needs a section in your app's config files, and a
+`.env.<name>` file. See [`kixx-dev env create`](#kixx-dev-env-create), which
+writes all of it.
 
 The same keys in `~/.kixx/config.json` are merged under your project's, so a
 value recorded there shows up too. Record your project's environments in the
@@ -74,6 +82,155 @@ There is no command-line option for the key: an argument ends up in your
 shell history and in the process list.
 
 Never commit `.kixx/secrets.json`.
+
+## `kixx-dev env create`
+
+```sh
+kixx-dev env create [options] <name> [directory]
+```
+
+Sets up an environment in your project's files. It only writes files: it
+runs no git command, creates no branch, and contacts no site. The project is
+found from `directory`, or from the working directory when you pass none.
+
+| Option | What it does |
+| --- | --- |
+| `--branch <branch>` | The git branch the environment deploys. Default: the environment's name, or `main` for `production`. |
+| `--origin <url>` | The environment's site origin, such as `https://staging.example.com`. You can record it later. |
+
+`kixx-dev env create staging` does five things:
+
+1. **Records the environment** under `app.environments.staging` in your
+   project's `.kixx/config.json`: its branch, and its site origin when you
+   give one. The file is created when you have none, and every other key in
+   it is kept.
+2. **Adds `"staging": {}` to `node-config.jsonc`**, in `environments`. Your
+   app refuses to start in an environment its config file doesn't define.
+3. **Adds a `staging` block to `cloudflare-config.jsonc`**, when your project
+   has that file. The block names the environment's own Worker,
+   `<your app's name>-staging`, and its two KV namespaces. The namespace ids
+   are placeholders (`replace-with-...-id`) for you to fill in once the
+   namespaces exist.
+4. **Creates `.env.staging`** as a copy of `example.env`, for the
+   environment's non-secret variables.
+5. **Makes sure git ignores `.kixx/`, except `config.json`.** It adds
+   `.kixx/*` and `!.kixx/config.json` to `.gitignore` when either line is
+   missing, so a secret in `.kixx/secrets.json` can't be committed by
+   accident.
+
+The two config files are edited in place. Your comments and every other
+character of them stay as they are.
+
+Then it tells you what is left to do, as commands for you to run:
+
+```
+$ kixx-dev env create staging --origin https://staging.example.com
+Environment "staging": branch staging, site origin https://staging.example.com.
+
+  created    .kixx/config.json
+  updated    node-config.jsonc
+  updated    cloudflare-config.jsonc
+  created    .env.staging
+  updated    .gitignore
+
+Next:
+
+Commit the changes:
+    git add .kixx/config.json node-config.jsonc cloudflare-config.jsonc .env.staging .gitignore
+    git commit -m "Set up the staging environment"
+
+Create the "staging" branch, unless it exists, and push it:
+    git branch staging
+    git push -u origin staging
+
+Make a deploy key and its hash. Keep the key in the KIXX_DEPLOY_KEY environment
+variable, or at app.environments.staging.deployKey in .kixx/secrets.json, and
+set the hash as DEPLOY_KEY_HASH in the server's secrets:
+    kixx-dev deploy-key generate
+
+Note: Committing these changes gives the project a new code fingerprint. An
+environment that is already running then refuses content-only publishes from the
+new commit until its code is deployed again. On a Node.js or Deno host, that
+means pre-staging the content under a new build id and restarting the server
+with it.
+```
+
+Two environments may deploy the same branch:
+`kixx-dev env create deno-host --branch main` sets up a second site that
+deploys `main`, with its own origin, config sections, and `.env.deno-host`.
+
+### Run it again whenever you like
+
+`env create` adds what is missing and leaves alone what is there. Run it a
+second time and it reports every file `unchanged` and writes nothing.
+
+It never overwrites a recorded value. When the environment already has a
+branch or a site origin and you pass a different one, it stops, names the
+file and the key, and writes nothing. To change a recorded value, edit
+`.kixx/config.json`.
+
+So this is how you record the site origin of `production`, which every
+project already has:
+
+```sh
+kixx-dev env create production --origin https://www.example.com
+```
+
+### The note about the code fingerprint
+
+The files `env create` writes are part of your project's code, and so is
+`.kixx/config.json`. A commit that changes them has different code than the
+one your sites are running. A site only accepts a content-only publish from
+a commit with the code it runs, so after you commit, each running
+environment refuses content-only publishes from the new commit until its
+code is deployed again. On a Node.js or Deno host, deploy by pre-staging
+your content under a new build id and restarting the server with it.
+
+### When it stops
+
+Each of these exits `2` and writes nothing:
+
+- **The name.** A name that breaks the rule above. `development`, which
+  every project has already. And `constructor`: an app can't read a config
+  file with an environment of that name.
+- **A branch or an origin that isn't valid**, given as an option or already
+  recorded in `.kixx/config.json`. It doesn't repair a recorded value: edit
+  the file.
+- **A `.gitignore` line that ignores the whole directory**: `.kixx`,
+  `.kixx/`, `/.kixx`, or `/.kixx/`. That line hides `.kixx/config.json` from
+  git. Replace it with `.kixx/*` and `!.kixx/config.json`.
+- **A config file it can't edit safely**, such as one with no `environments`
+  object. It prints the block to add, so you can add it yourself.
+- **A Worker name over 63 characters.** Shorten the environment's name, or
+  the `name` in `cloudflare-config.jsonc`.
+
+### `--json`
+
+With `--json`, stdout holds one JSON object and the text above goes to
+stderr.
+
+| Field | Value |
+| --- | --- |
+| `data.name` | The environment's name. |
+| `data.branch` | The branch it deploys. |
+| `data.origin` | Its site origin, or `null` when none is recorded. |
+| `data.files` | One object for each file `env create` looked after, in the order above. A project with no `cloudflare-config.jsonc` has no entry for it. |
+| `data.files[].path` | The file's path from the project's root, such as `.kixx/config.json`. |
+| `data.files[].action` | `"created"`, `"updated"`, or `"unchanged"`. |
+| `data.nextSteps` | What is left to do. Each entry is an instruction that ends with a colon, then one or more lines that each hold one command, indented four spaces. |
+| `data.warnings` | Notes to read, such as the one about the code fingerprint. Empty when nothing changed. |
+
+New fields may be added. Fields are not removed or renamed.
+
+### Exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The environment is set up. |
+| `2` | One of the cases under "When it stops", or a settings file that is not a JSON object. |
+| `3` | Not inside a Kixx project, or the project's version is not supported. |
+
+See [commands.md](commands.md#exit-codes) for the whole table.
 
 ## `kixx-dev env list`
 

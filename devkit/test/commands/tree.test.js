@@ -29,7 +29,7 @@ const TREE = [
     [ 'deploy', false ],
     [ 'release list', false ], [ 'release assign', false ],
     [ 'media upload', false ],
-    [ 'env create', false ], [ 'env list', true ],
+    [ 'env create', true ], [ 'env list', true ],
     [ 'cloudflare provision', false ],
     [ 'secrets set', false ], [ 'secrets rotate', false ],
     [ 'deploy-key generate', false ], [ 'deploy-key rotate', false ],
@@ -93,9 +93,9 @@ async function readCommandSources() {
 
 describe('the command tree', ({ it }) => {
 
-    it('is the CLI-5 table and generate: 11 working commands and 21 placeholders', () => {
-        assertEqual(11, WORKING.length);
-        assertEqual(21, PLACEHOLDERS.length);
+    it('is the CLI-5 table and generate: 12 working commands and 20 placeholders', () => {
+        assertEqual(12, WORKING.length);
+        assertEqual(20, PLACEHOLDERS.length);
 
         assertEqual(
             TREE.map(([ name ]) => name).toSorted().join('\n'),
@@ -247,6 +247,7 @@ describe('the command tree', ({ it }) => {
                 [ 'check' ],
                 [ 'routes' ],
                 [ 'render', '/' ],
+                [ 'env', 'create', 'staging' ],
                 [ 'env', 'list' ],
             ];
 

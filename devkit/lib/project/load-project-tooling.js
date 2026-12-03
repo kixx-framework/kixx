@@ -59,6 +59,7 @@ export const REQUIRED_TOOLING_EXPORTS = Object.freeze([
     'readInstallation',
     'listPluginContentRoots',
     'createPathClassifier',
+    'parseJsonc',
 ]);
 
 

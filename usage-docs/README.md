@@ -58,5 +58,5 @@ Every command has `--help` and `--json`. See the
 - [`kixx-dev render`](kixx-dev/render.md) — print the HTML your working
   tree renders for one page.
 - [`kixx-dev env`](kixx-dev/env.md) — environments: the git branch and the
-  site origin of each, where they and the deploy key are recorded, and
-  `kixx-dev env list`.
+  site origin of each, where they and the deploy key are recorded,
+  `kixx-dev env create`, and `kixx-dev env list`.

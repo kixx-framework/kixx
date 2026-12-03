@@ -26,6 +26,7 @@ and both words of a two-word name go together, before the command's options:
 | `check` | Checks your content and lists every problem and every page. See [check.md](check.md). |
 | `routes` | Lists your project's routes without starting your app. See [routes.md](routes.md). |
 | `render` | Prints the HTML your working tree renders for one page. See [render.md](render.md). |
+| `env create` | Sets up an environment in your project's files: its git branch and site origin, its config sections, and its `.env` file. See [env.md](env.md). |
 | `env list` | Lists your environments, each with its git branch and its site origin. See [env.md](env.md). |
 
 ## Commands that are not available in this version
@@ -47,7 +48,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `release list` | Show the release history |
 | `release assign` | Assign a release; emergency rollback |
 | `media upload` | Upload media to the site media bucket |
-| `env create` | Create an environment and its branch |
 | `cloudflare provision` | Provision resources, secrets, and custom domains |
 | `secrets set` | Set a Worker secret |
 | `secrets rotate` | Rotate a Worker secret |

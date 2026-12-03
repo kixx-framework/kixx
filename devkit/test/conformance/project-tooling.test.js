@@ -32,6 +32,34 @@ const TOOLING_EXPORTS_CALLED = [
     'readInstallation', // lib/devserver/restart-rule.js
     'listPluginContentRoots', // lib/devserver/restart-rule.js
     'createPathClassifier', // lib/devserver/restart-rule.js
+    'parseJsonc', // lib/environments/create-environment.js
+];
+
+// The functions 7.0.0-alpha.2's kixx/tooling/mod.js exported. This list is
+// history: it never grows. Projects scaffolded from that version have no
+// way to take a new core export until `kixx-dev upgrade` exists, so a
+// command may require only what is listed here.
+const ALPHA_2_TOOLING_EXPORTS = [
+    'validatePluginManifest',
+    'validateAppManifest',
+    'resolveInstallation',
+    'renderRegistryFiles',
+    'readInstallation',
+    'renderProjectFiles',
+    'writeProjectFiles',
+    'listPluginContentRoots',
+    'compileProjectContent',
+    'parseJsonc',
+    'parseSecretsManifest',
+    'compileContent',
+    'serializeContentObject',
+    'describeVirtualHosts',
+    'classifyPath',
+    'createPathClassifier',
+    'computeCodeFingerprint',
+    'isValidCodeFingerprint',
+    'isValidGitObjectId',
+    'parseGitLsTree',
 ];
 
 
@@ -54,6 +82,17 @@ async function runKixxDev(argv) {
 
     return { code, stdout: stdout.chunks.join(''), stderr: stderr.chunks.join('') };
 }
+
+
+// Apart from the suite below, so it runs when the loader refuses the project.
+describe('the tooling exports the devkit requires', ({ it }) => {
+
+    it('are all exports of 7.0.0-alpha.2', () => {
+        for (const name of REQUIRED_TOOLING_EXPORTS) {
+            assert(ALPHA_2_TOOLING_EXPORTS.includes(name), `${ name }() was not exported by 7.0.0-alpha.2`);
+        }
+    });
+});
 
 
 // The devkit against this repository's core, as a project has it: a real
@@ -90,13 +129,6 @@ describe('project tooling conformance with core', ({ before, after, it }) => {
 
         assert(isFunction(loaded.createProjectFileSystem), 'createProjectFileSystem()');
         assert(isFunction(loaded.createFileSystemContentSource), 'createFileSystemContentSource()');
-    });
-
-    // Exported for the kept Cloudflare code, which S19 wires to a command.
-    // No command calls it yet, so the loader does not require it.
-    it('exports parseJsonc() and parseSecretsManifest() from the project\'s tooling', () => {
-        assert(isFunction(loaded.tooling.parseJsonc), 'parseJsonc()');
-        assert(isFunction(loaded.tooling.parseSecretsManifest), 'parseSecretsManifest()');
     });
 
     it('reads the skeleton\'s cloudflare-config.jsonc with the project\'s parser', async () => {

@@ -1,6 +1,7 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
 import {
+    BRANCH_NAME_RULE,
     ENVIRONMENT_NAME_RULE,
     LOCAL_ENVIRONMENT,
     ORIGIN_RULE,
@@ -79,6 +80,27 @@ describe('environments/environment-name', ({ describe }) => {
             for (const name of names) {
                 assertEqual(false, isBranchName(name), JSON.stringify(name));
             }
+        });
+
+        it('refuses a part of the path that starts with a dot, as git does', () => {
+            for (const name of [ 'a/.b', 'feature/.hidden/x', 'a/.b/c' ]) {
+                assertEqual(false, isBranchName(name), name);
+            }
+
+            assertEqual(true, isBranchName('a/b.c'));
+        });
+
+        it('refuses a part of the path that ends with .lock, as git does', () => {
+            for (const name of [ 'a.lock/b', 'feature/x.lock/y', '.lock/a' ]) {
+                assertEqual(false, isBranchName(name), name);
+            }
+
+            assertEqual(true, isBranchName('a.locked/b'));
+            assertEqual(true, isBranchName('lock/a'));
+        });
+
+        it('has its rule in words', () => {
+            assertMatches('letters, digits, ".", "_", "-", and "/"', BRANCH_NAME_RULE);
         });
     });
 

@@ -122,6 +122,7 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 - `kixx-dev check` - Check your content and list every problem and every page.
 - `kixx-dev routes` - List your routes without starting your app.
 - `kixx-dev render` - Print the HTML your working tree renders for one page.
+- `kixx-dev env create` - Set up an environment in your project's files: its git branch, site origin, config sections, and `.env` file.
 - `kixx-dev env list` - List your environments, each with its git branch and its site origin.
 
 The rest of the command tree (`add`, `publish`, `deploy`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.

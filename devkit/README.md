@@ -138,6 +138,9 @@ Commands
 - `kixx-dev routes` — list the project's routes, without starting the app.
 - `kixx-dev render <path>` — print the HTML the working tree renders for one
   page.
+- `kixx-dev env create <name>` — set up an environment in the project's
+  files: its git branch and site origin, its config sections, and its `.env`
+  file. It runs no git command.
 - `kixx-dev env list` — list the project's environments, each with the git
   branch it deploys and its site origin.
 
@@ -151,7 +154,6 @@ version, under their own heading. Each has `--help`, and running one exits
 - `publish`, `deploy`
 - `release list`, `release assign`
 - `media upload`
-- `env create`
 - `cloudflare provision`
 - `secrets set`, `secrets rotate`
 - `deploy-key generate`, `deploy-key rotate`
@@ -174,7 +176,8 @@ Documentation:
 - [check.md][check-doc]: the content check.
 - [routes.md][routes-doc]: the route table.
 - [render.md][render-doc]: rendering one page.
-- [env.md][env-doc]: environments, their settings, and `env list`.
+- [env.md][env-doc]: environments, their settings, `env create`, and
+  `env list`.
 
 <!-- Absolute links so they resolve on npmjs.com and jsr.io. -->
 [new-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/new.md
