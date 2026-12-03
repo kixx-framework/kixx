@@ -1,85 +1,115 @@
 /**
- * Formats a publish result without exposing credentials.
- * @param {Object} args - Output details
- * @param {Object} args.result - `publishContent()` result plus `buildId` and `assignmentId`
- * @param {string} args.environment - Application environment
- * @param {string} args.origin - Publishing API origin
- * @param {boolean} [args.verbose] - List every resource and its disposition
- * @returns {string} Terminal output ending in a newline
+ * The text `kixx-dev publish` prints when a publish, or its dry run, ends.
+ * @module publishing/render-publish-result
  */
-export function renderPublishResult(args) {
-    const { result, environment, origin, verbose } = args ?? {};
-    const { buildId, assignmentId } = result;
-    const totalCount = result.matchedCount + result.uploadedCount;
-    const uploadLabel = result.dryRun ? 'would upload' : 'uploaded';
-    const lines = [
-        `Environment: ${ environment }`,
-        `Origin:      ${ origin }`,
-        `BUILD_ID:    ${ buildId }`,
+
+import formatTable from '../format-table.js';
+import { wrapText } from '../text-wrap.js';
+
+
+const SHORT_ID_LENGTH = 12;
+
+/**
+ * Formats what a publish did, or what its dry run would do: the kind of
+ * publish and its build, the facts, the files no content rule matched, a
+ * recorded override, and what happens next. The result holds no credential,
+ * and this adds none.
+ * @param {Object} result - What `runPublish()` resolved
+ * @returns {string} Text for a terminal, ending in a newline
+ */
+export function renderPublishResult(result) {
+    const { dryRun, objects, unmatchedFiles, sourceRevision } = result;
+
+    const facts = [
+        [ 'Environment:', result.environment ],
+        [ 'Site origin:', result.origin ],
+        [ 'Branch:', result.branch ],
+        [ 'Commit:', `${ sourceRevision.slice(0, SHORT_ID_LENGTH) } (${ sourceRevision })` ],
     ];
 
-    // The assignment identity is the only value tying this output to an entry
-    // in the build's activation history.
-    if (assignmentId) {
-        lines.push(`Assignment:  ${ assignmentId }`);
+    // A dry run creates no Release.
+    if (!dryRun) {
+        facts.push([ 'Release:', result.releaseId ]);
     }
 
-    lines.push(
-        '',
-        `Resources: ${ totalCount } total; ${ result.matchedCount } matched; ` +
-            `${ result.uploadedCount } ${ uploadLabel }`,
-        '',
-        result.dryRun ? 'Resources that would upload:' : 'Uploaded resources:',
-    );
-    appendResources(lines, result.uploadedResources);
-    lines.push('', 'Files not matched by a publishing convention:');
-    appendValues(lines, result.unmatchedFiles);
+    facts.push([
+        'Objects:',
+        `${ objects.total } total; ${ objects.matched } already stored; ${ objects.uploaded } ${ dryRun ? 'to upload' : 'uploaded' }`,
+    ]);
 
-    if (verbose) {
-        lines.push('', 'All resources:');
-        appendAllResources(lines, result.resources);
+    // Fixed lines, made to be searched and copied: never wrapped.
+    const blocks = [
+        describeIntent(result),
+        formatTable(facts).trimEnd(),
+    ];
+
+    if (unmatchedFiles.length > 0) {
+        blocks.push([
+            `${ countOf(unmatchedFiles.length, 'file') } ${ unmatchedFiles.length === 1 ? 'matches' : 'match' } `
+            + 'no content rule (information, not a problem):',
+            ...unmatchedFiles.map((filepath) => `  ${ filepath }`),
+        ].join('\n'));
     }
 
-    lines.push('');
-    if (result.dryRun) {
-        lines.push('Dry run: unvalidated preview; no objects, Release, or build pointer were written.');
-    } else {
-        lines.push(`Release: ${ result.releaseId }`);
-        lines.push(`Objects: ${ result.objectCount }; ${ result.totalBytes } bytes`);
+    if (result.forced) {
+        blocks.push(wrapText(describeOverride(result)));
     }
-    lines.push('');
-    return lines.join('\n');
+
+    blocks.push(wrapText(describeOutcome(result)));
+
+    return `${ blocks.join('\n\n') }\n`;
 }
 
-function appendResources(lines, resources) {
-    if (resources.length === 0) {
-        lines.push('  (none)');
-        return;
+function describeIntent({ dryRun, intent, buildId }) {
+    if (intent === 'prestage') {
+        return dryRun ? `Dry run of a pre-stage of build "${ buildId }".` : `Pre-staged build "${ buildId }".`;
     }
-    for (const resource of resources) {
-        lines.push(`  ${ resource.type } ${ resource.pathname || '/' }`);
-    }
+
+    return `${ dryRun ? 'Dry run of a content-only' : 'Content-only' } publish to build "${ buildId }".`;
 }
 
-function appendValues(lines, values) {
-    if (values.length === 0) {
-        lines.push('  (none)');
-        return;
+// The result does not say whether the check failed or could not be made, so
+// neither does this.
+function describeOverride({ dryRun, forceReason }) {
+    if (dryRun) {
+        return '--force would override the check that this commit contains the commit the site is serving, and '
+            + `the override would be recorded with the publish. Reason: ${ forceReason }`;
     }
-    for (const value of values) {
-        lines.push(`  ${ value }`);
-    }
+
+    return '--force overrode the check that this commit contains the commit the site was serving. The '
+        + `override is recorded with the publish. Reason: ${ forceReason }`;
 }
 
-function appendAllResources(lines, resources) {
-    if (resources.length === 0) {
-        lines.push('  (none)');
-        return;
+function describeOutcome({ dryRun, intent, buildId, runningBuildId, unchanged }) {
+    // A dry run can't know whether the build already points at the
+    // Release: a Release has no id until the server creates it.
+    if (dryRun) {
+        return 'Every check passed. Nothing was written.';
     }
-    for (const resource of resources) {
-        lines.push(
-            `  ${ resource.disposition.padEnd(8) } ${ resource.type } ` +
-            `${ resource.pathname || '/' } ${ resource.hash } ${ resource.size } bytes`,
-        );
+
+    // A build nothing runs yet: the content waits for the server.
+    if (intent === 'prestage' && buildId !== runningBuildId) {
+        const next = `It goes live when the server starts with BUILD_ID=${ buildId }.`;
+
+        return unchanged
+            ? `Build "${ buildId }" already pointed at this Release, so the content was already staged. ${ next }`
+            : `The content is staged. ${ next }`;
     }
+
+    const running = intent === 'prestage' ? `Build "${ buildId }" is the build the server runs` : null;
+
+    // The write was still sent: it made this commit the live one.
+    if (unchanged) {
+        const pointed = running
+            ? `${ running }, and it already pointed at this Release`
+            : `Build "${ buildId }" already pointed at this Release`;
+
+        return `${ pointed }, so the site was already serving this content. The commit it is live from is now this one.`;
+    }
+
+    return running ? `${ running }, so the site is serving this content now.` : 'The site is serving this content now.';
+}
+
+function countOf(count, noun) {
+    return `${ count } ${ noun }${ count === 1 ? '' : 's' }`;
 }

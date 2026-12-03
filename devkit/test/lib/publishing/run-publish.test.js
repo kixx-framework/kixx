@@ -217,6 +217,17 @@ describe('publishing/run-publish', ({ describe }) => {
             ].join('\n'), scenario.progress.join('\n'));
         });
 
+        it('shortens a long Release id in the progress line, and nowhere else', async () => {
+            const releaseId = 'd'.repeat(64);
+            const scenario = makeScenario({ releaseId });
+
+            const result = await runPublish(scenario.args);
+
+            assertEqual('Assigning Release dddddddddddd to build "build-1".', scenario.progress.at(-1));
+            assertEqual(releaseId, result.releaseId);
+            assertEqual(releaseId, scenario.client.assignments[0].assignment.releaseId);
+        });
+
         it('says when there is nothing to upload', async () => {
             const scenario = makeScenario({ storedIds: [ 'hash-css', 'hash-page' ] });
 
@@ -704,7 +715,10 @@ describe('publishing/run-publish', ({ describe }) => {
                 'intent,releaseId,expectedAssignmentId,reason,sourceRevision,codeFingerprint',
                 Object.keys(scenario.client.assignments[0].assignment).join(','),
             );
-            assertMatches('--force was not needed', scenario.progress.join('\n'));
+            assertMatches(
+                '--force was not needed: the commit contains what the site is serving. No override is recorded.',
+                scenario.progress.join('\n'),
+            );
         });
 
         it('sends no override when there is no live commit to check', async () => {
@@ -718,7 +732,38 @@ describe('publishing/run-publish', ({ describe }) => {
 
             assertEqual(false, result.forced);
             assertEqual(false, Object.hasOwn(scenario.client.assignments[0].assignment, 'force'));
-            assertMatches('--force was not needed', scenario.progress.join('\n'));
+
+            // It can't say the commit contains the live one: there is none.
+            assertMatches(
+                '--force was not needed: the site records no live commit to compare this commit with. No override is recorded.',
+                scenario.progress.join('\n'),
+            );
+            assertNotMatches('the commit contains what the site is serving', scenario.progress.join('\n'));
+        });
+
+        it('says there was no live commit to compare with, whatever the reason there is none', async () => {
+            const cases = [
+                // The server runs no build.
+                { buildId: 'build-2', capabilities: { runningBuildId: null } },
+                // The running build has no Release yet.
+                { buildId: 'build-1', builds: {} },
+                // The running build records no live commit.
+                { builds: { 'build-1': makeBuild({ liveSourceRevision: null }) } },
+            ];
+
+            for (const options of cases) {
+                const scenario = makeScenario({ ...options, force: true, forceReason: 'first publish' });
+
+                // eslint-disable-next-line no-await-in-loop
+                const result = await runPublish(scenario.args);
+
+                assertEqual(0, scenario.git.calls.containsCommit.length);
+                assertEqual(false, result.forced);
+                assertEqual(null, result.forceReason);
+                assertEqual(false, Object.hasOwn(scenario.client.assignments[0].assignment, 'force'));
+                assertMatches('--force was not needed: the site records no live commit', scenario.progress.join('\n'));
+                assertNotMatches('the commit contains what the site is serving', scenario.progress.join('\n'));
+            }
         });
 
         it('overrides a commit that does not contain the live commit, and sends the reason', async () => {

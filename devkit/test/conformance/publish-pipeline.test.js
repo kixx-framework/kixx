@@ -4,12 +4,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches, isFunction, isString } from '../../lib/vendor/kixx-assert/mod.js';
+import PublishCommand from '../../commands/publish.js';
 import loadProjectTooling from '../../lib/project/load-project-tooling.js';
 import * as repository from '../../lib/git/repository.js';
 import { runProcess } from '../../lib/run-process.js';
 import PublishingAPIClient from '../../lib/publishing/publishing-api-client.js';
 import runPublish from '../../lib/publishing/run-publish.js';
 import { BUILD_ASSIGNMENT_PROTOCOL_VERSION } from '../../lib/publishing/negotiate-capabilities.js';
+import captureOutput from '../helpers/capture-output.js';
 import { createGitEnvironment, runGit } from '../helpers/real-git.js';
 import { buildProject, removeProject } from './built-project.js';
 // Conformance tests may read core. These are what a server built from this
@@ -249,6 +251,61 @@ describe('publish pipeline conformance with core', ({ before, after, it }) => {
         assertEqual(
             'GET /publishing-api/v1/\nGET /publishing-api/v1/builds/build-1\nPOST /publishing-api/v1/objects/status',
             server.calls.map(({ url, init }) => `${ init.method } ${ url.pathname }`).join('\n'),
+        );
+    }, TIMEOUT);
+
+    // The command over everything real but the server: its options and
+    // settings, the pipeline, the project's Kixx, and git.
+    it('runs as the publish command: the progress lines, then what was staged and what to do next', async () => {
+        const server = makeServer({ runningBuildId: null });
+        const output = captureOutput();
+
+        const command = new PublishCommand({
+            projectDirectory,
+            config: { app: { environments: { production: { origin: `${ ORIGIN }/` } } } },
+            secrets: { app: { environments: { production: { deployKey: 'not-a-real-deploy-key' } } } },
+            tooling: loaded,
+            output,
+            stderr: captureOutput(),
+            env: {},
+            git,
+            createClient: (options) => new PublishingAPIClient({ ...options, fetch: server }),
+        });
+
+        const result = await command.run({ 'environment': 'production', 'build-id': 'v7.0.0_rc.1' });
+        const total = compilation.objects.length;
+
+        assertEqual('prestage', result.intent);
+        assertEqual('v7.0.0_rc.1', result.buildId);
+        assertEqual(head, result.sourceRevision);
+        assertEqual(fingerprint, result.codeFingerprint);
+        assertEqual(1, server.bodiesOf('PUT', '/publishing-api/v1/builds/v7.0.0_rc.1').length);
+
+        assertEqual(
+            [
+                'Checking the git repository.',
+                'Compiling the content.',
+                'Checking that the commit is on the branch "main" of the git remote "origin".',
+                `Connecting to the "production" environment at ${ ORIGIN }.`,
+                'Checking the commit against what the site is serving.',
+                'Comparing the content with what the server stores.',
+                `Uploading ${ total } content objects and creating the Release.`,
+                `Assigning Release ${ RELEASE_ID.slice(0, 12) } to build "v7.0.0_rc.1".`,
+                '',
+                'Pre-staged build "v7.0.0_rc.1".',
+                '',
+                'Environment:  production',
+                `Site origin:  ${ ORIGIN }`,
+                'Branch:       main',
+                `Commit:       ${ head.slice(0, 12) } (${ head })`,
+                `Release:      ${ RELEASE_ID }`,
+                `Objects:      ${ total } total; 0 already stored; ${ total } uploaded`,
+                '',
+                'The content is staged. It goes live when the server starts with',
+                'BUILD_ID=v7.0.0_rc.1.',
+                '',
+            ].join('\n'),
+            output.chunks.join(''),
         );
     }, TIMEOUT);
 

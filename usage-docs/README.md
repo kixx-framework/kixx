@@ -62,3 +62,6 @@ Every command has `--help` and `--json`. See the
   `kixx-dev env create`, and `kixx-dev env list`.
 - [`kixx-dev deploy-key`](kixx-dev/deploy-key.md) — the deploy key and its
   hash: `kixx-dev deploy-key generate`, and where each of the two goes.
+- [`kixx-dev publish`](kixx-dev/publish.md) — publish your content to an
+  environment, or stage it for a build; every reason a publish is refused
+  and what to do; `--dry-run`, `--force`, use in CI, and undoing a publish.

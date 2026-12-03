@@ -42,15 +42,18 @@ The Deno permissions:
   instance directories. Reading also covers loading your project's own Kixx
   tooling from its `kixx/` directory and, for `kixx-dev routes` and
   `kixx-dev render`, your app's modules.
-- `-N` net: the local devserver, and later your application's Admin and
-  Publishing APIs and the Cloudflare API.
+- `-N` net: the local devserver, and your site's Publishing API, which
+  `kixx-dev publish` talks to. Later, your site's Admin API and the
+  Cloudflare API.
 - `-E` env: checking your shell for names that collide with an instance's
-  dotenv files, and the environment your app's process inherits.
+  dotenv files, the environment your app's process inherits, and the
+  `KIXX_DEPLOY_KEY` variable.
 - `--allow-sys=homedir`: find the `~/.kixx` settings layer.
 - `--allow-run`: three things only. `kixx-dev dev` and `kixx-dev local start`
   run your app's `node-server.js` in a child Deno process with `-A`, so this
-  grants it full access. `kixx-dev new` runs your local `git`, and
-  `deno install` to install a new project's dev dependencies.
+  grants it full access. `kixx-dev new` and `kixx-dev publish` run your
+  local `git`, and `new` runs `deno install` to install a new project's dev
+  dependencies.
 
 No FFI access is needed.
 
@@ -58,8 +61,9 @@ No FFI access is needed.
 
 - **The Kixx tooling, in its own process:** `kixx-dev generate`,
   `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, `kixx-dev dev`,
-  `kixx-dev local create`, and `kixx-dev local start` load the Kixx tooling
-  from your project's `kixx/` directory.
+  `kixx-dev local create`, `kixx-dev local start`, `kixx-dev env create`,
+  `kixx-dev deploy-key generate`, and `kixx-dev publish` load the Kixx
+  tooling from your project's `kixx/` directory.
 - **Your app's modules, in its own process:** two commands, and only these,
   import your `app/` code and your plugins. No entry point is imported.
   That code runs under the permissions `kixx-dev` itself was given. So on
@@ -145,6 +149,11 @@ Commands
   branch it deploys and its site origin.
 - `kixx-dev deploy-key generate` — make a new deploy key and its hash. The
   key is shown once and saved nowhere.
+- `kixx-dev publish -e <env>` — publish the content of the checked-out
+  commit to an environment's running site. With `--build-id <id>` it stages
+  the content for a build instead, which goes live when the server starts
+  with that `BUILD_ID`. It refuses a commit that isn't clean, pushed, and
+  up to date with what the site is serving.
 
 `kixx-dev --help` also lists the commands that are not available in this
 version, under their own heading. Each has `--help`, and running one exits
@@ -153,7 +162,7 @@ version, under their own heading. Each has `--help`, and running one exits
 - `add`, `remove`, `upgrade`
 - `agents sync`
 - `local seed`, `local publish`
-- `publish`, `deploy`
+- `deploy`
 - `release list`, `release assign`
 - `media upload`
 - `cloudflare provision`
@@ -182,6 +191,8 @@ Documentation:
   `env list`.
 - [deploy-key.md][deploy-key-doc]: the deploy key and its hash, and where
   each goes.
+- [publish.md][publish-doc]: publishing content, pre-staging a build, and
+  what to do when a publish is refused.
 
 <!-- Absolute links so they resolve on npmjs.com and jsr.io. -->
 [new-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/new.md
@@ -194,6 +205,7 @@ Documentation:
 [render-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/render.md
 [env-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/env.md
 [deploy-key-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/deploy-key.md
+[publish-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/publish.md
 
 Development
 -----------

@@ -3,14 +3,14 @@
  * one CLI version works across project versions (CLI-3).
  *
  * This is the only module of the devkit with a dynamic `import()`, and the
- * only way the devkit reaches code outside itself. It imports eight of the
+ * only way the devkit reaches code outside itself. It imports nine of the
  * project's modules and nothing else, and never an entry point.
  * `test/import-hygiene.test.js` pins both.
  *
  * Three are core's tooling, imported for every command that declares
  * `requiresTooling`: `kixx/tooling/mod.js` and two adapter modules.
  *
- * Five are imported only when a command asks, so a command that only reads
+ * Six are imported only when a command asks, so a command that only reads
  * content can't fail on app code, and no command pays for what it doesn't
  * use:
  *
@@ -21,6 +21,8 @@
  *   `render` calls it.
  * - `loadDeployKey()` imports core's `kixx/deploy-key/mod.js`.
  *   `deploy-key generate` calls it.
+ * - `loadBuildId()` imports core's `kixx/utils/build-id.js`. `publish` calls
+ *   it, and only when it is given `--build-id`.
  *
  * An error a project module throws while it loads is not wrapped: its stack
  * names the file and line.
@@ -53,6 +55,10 @@ const BUILD_APPLICATION_MODULE = 'kixx/adapters/node/server/lib/build-node-appli
 // tooling entry, and it is in every project this kixx-dev supports.
 const DEPLOY_KEY_MODULE = 'kixx/deploy-key/mod.js';
 
+// Loaded only when a command calls loadBuildId(). Also outside the tooling
+// entry, and in every project this kixx-dev supports.
+const BUILD_ID_MODULE = 'kixx/utils/build-id.js';
+
 /**
  * Every export of the project's `kixx/tooling/mod.js` the devkit calls. A
  * project whose tooling lacks one is refused before any command runs.
@@ -82,6 +88,7 @@ export const REQUIRED_TOOLING_EXPORTS = Object.freeze([
  * @property {function(): Promise<Array<Object>>} loadVirtualHosts - Imports the project's `virtual-hosts.js` and resolves its default export
  * @property {function(): Promise<Readonly<ProjectApplication>>} loadApplication - Imports the project's registry, its app, and core's build step
  * @property {function(): Promise<Readonly<{generateDeployKey: function(): Promise<{key: string, hash: string}>}>>} loadDeployKey - Imports core's deploy key module
+ * @property {function(): Promise<Readonly<{isValidBuildId: function(*): boolean}>>} loadBuildId - Imports core's build id module: the rule a server checks its own `BUILD_ID` with
  */
 
 /**
@@ -154,6 +161,14 @@ export default async function loadProjectTooling(projectDirectory, options) {
         return Object.freeze({ generateDeployKey: deployKeyModule.generateDeployKey });
     }
 
+    async function loadBuildId() {
+        const buildIdModule = await load(BUILD_ID_MODULE);
+
+        assertExport(buildIdModule, 'isValidBuildId', BUILD_ID_MODULE);
+
+        return Object.freeze({ isValidBuildId: buildIdModule.isValidBuildId });
+    }
+
     return Object.freeze({
         tooling,
         createProjectFileSystem: projectFileSystemModule.createProjectFileSystem,
@@ -161,6 +176,7 @@ export default async function loadProjectTooling(projectDirectory, options) {
         loadVirtualHosts,
         loadApplication,
         loadDeployKey,
+        loadBuildId,
     });
 }
 

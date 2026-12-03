@@ -16,6 +16,7 @@ import captureOutput from '../helpers/capture-output.js';
 import { GENERATED_FILE_NAMES, buildProject, readGeneratedFiles, removeProject } from './built-project.js';
 import denoManifest from '../../deno.json' with { type: 'json' };
 import coreManifest from '../../../kixx/plugin.json' with { type: 'json' };
+import { isValidBuildId } from '../../../kixx/utils/build-id.js';
 
 
 // Copying the skeleton and core, and importing core, takes longer than the
@@ -344,6 +345,33 @@ describe('project tooling conformance with core', ({ before, after, it }) => {
         assertEqual('key,hash', Object.keys(data).join(','));
         assert(typeof data.key === 'string' && data.key.length > 0, 'a key');
         assertMatches(/^[0-9a-f]{64}$/, data.hash);
+    }, TIMEOUT);
+
+    // The rule is core's: the server checks its own BUILD_ID with it at boot.
+    // The project needn't be a git repository, because this check comes first.
+    it('checks a --build-id with the project\'s own Kixx, before the settings are read', async () => {
+        const refused = [ '2026-12-02T10:00:00Z', 'a/b', '.a', 'a b' ];
+        const accepted = [ 'build-1', 'v7.0.0_rc.1' ];
+
+        for (const buildId of [ ...refused, ...accepted ]) {
+            // eslint-disable-next-line no-await-in-loop
+            const { code, stdout } = await runKixxDev([ 'publish', '-e', 'production', '--build-id', buildId, projectDirectory, '--json' ]);
+            const { error } = JSON.parse(stdout);
+
+            assertEqual(accepted.includes(buildId), isValidBuildId(buildId), `core's answer for ${ buildId }`);
+            assertEqual(2, code, buildId);
+            assertEqual('UsageError', error.code, buildId);
+
+            if (isValidBuildId(buildId)) {
+                // The id passed, so the command went on to the settings,
+                // and this project records no site origin.
+                assertMatches('No site origin is recorded for the "production" environment', error.message);
+            } else {
+                assertMatches('--build-id', error.message);
+                assertMatches(JSON.stringify(buildId), error.message);
+                assertMatches('letters, digits, "_", ".", and "-"', error.message);
+            }
+        }
     }, TIMEOUT);
 
     it('replaces a generated file that was edited or deleted', async () => {

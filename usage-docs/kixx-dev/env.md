@@ -56,9 +56,9 @@ project's file: a teammate doesn't have your home directory.
 
 ## The deploy key
 
-The commands that publish to an environment prove who they are with its
-deploy key. They are not available in this version yet; see
-[commands.md](commands.md). [`kixx-dev deploy-key generate`](deploy-key.md)
+The commands that publish to an environment, such as
+[`kixx-dev publish`](publish.md), prove who they are with its deploy key.
+[`kixx-dev deploy-key generate`](deploy-key.md)
 makes a key and the hash the server checks it against. A deploy key is a
 secret, so it never goes in `config.json`. `kixx-dev` looks for it in two
 places, in this order:

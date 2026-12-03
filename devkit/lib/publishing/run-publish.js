@@ -263,7 +263,9 @@ export default async function runPublish(args) {
 
     // A recorded override is a real one.
     if (force && !forced) {
-        onProgress('--force was not needed: the commit contains what the site is serving. No override is recorded.');
+        onProgress(liveSourceRevision === null
+            ? '--force was not needed: the site records no live commit to compare this commit with. No override is recorded.'
+            : '--force was not needed: the commit contains what the site is serving. No override is recorded.');
     }
 
     // 10. The target build's code.
@@ -348,7 +350,10 @@ export default async function runPublish(args) {
     // 15. Sent even when the build already points at this Release: the
     // server then moves no pointer, but makes this commit the live one,
     // which the next publish's "contains" check reads.
-    onProgress(`Assigning Release ${ releaseId } to build "${ target }".`);
+    //
+    // The line shows the short id, so it stays on one row of a terminal.
+    // The result, and every failure from here on, has all of it.
+    onProgress(`Assigning Release ${ short(releaseId) } to build "${ target }".`);
 
     const assignment = {
         intent,
