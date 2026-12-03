@@ -63,7 +63,7 @@ So one `kixx-dev` works with every project version the gate allows, and what it 
 |---|---|---|
 | `lib/` (root) | everything | The runner and its modules (above), `cloudflare-config.jsonc` loading, JSONC, `.env.<env>` parsing, terminal prompts, text wrapping, aligned tables (`format-table.js`), the `fileSystem` seam, `UsageError`, hashing, token generation, and JavaScript parsing over vendored `acorn` (`parse-javascript.js`) |
 | `lib/admin/` | no command in this version | Admin API client, invite redemption, credential prompting, and environment resolution |
-| `lib/publishing/` | no command in this version | Capability negotiation, uploading a compilation's objects, Release creation, and build assignment over the Publishing API |
+| `lib/publishing/` | no command in this version | The Publishing API client (`publishing-api-client.js`): discovery, object uploads, Releases, builds, and build assignment. Capability negotiation, uploading a compilation's objects, and turning a server's answer into the refusal a command throws (`translate-api-error.js`) |
 | `lib/bundler/` | no command in this version | Crawls an app's static ES module graph and strips comments for upload, using `parse-javascript.js` |
 | `lib/cloudflare/` | no command in this version | Cloudflare API client, config validation, bindings, secrets parity, resource checks, Durable Object exports, and the Worker version and deploy pipelines |
 | `lib/content/` | `check`, the runner | The content check over the project's compiler (`check-content.js`), and the text formatter for the compiler's problems (`format-problems.js`) |
@@ -121,12 +121,13 @@ The content contract comes from the project too. `lib/publishing/` holds no addr
 
 | What | Where it comes from | Devkit code that takes it as an argument |
 |---|---|---|
-| The content objects, with each one's `hash` and `size`, the Release manifest, and the report | `compileProjectContent()`, through the caller's `compile` function | `publishRelease()` and `publishContent()` |
+| The content objects, with each one's `hash` and `size`, the Release manifest, and the report | `compileProjectContent()`, through the caller's `compile` function | `publishContent()` |
 | The bytes of an object's upload | `serializeContentObject()` | `publishContent()` |
-| The content contract version and the addressing format the compiler writes | The project's Kixx (`CONTENT_CONTRACT_VERSION` and `ADDRESSING_FORMAT` from `kixx/tooling/mod.js`), passed as `expected: { contentContractVersion, addressingFormat }` | `negotiateCapabilities()`, and through it `publishContent()` and `assignRelease()` |
+| The content contract version and the addressing format the compiler writes | The project's Kixx (`CONTENT_CONTRACT_VERSION` and `ADDRESSING_FORMAT` from `kixx/tooling/mod.js`), passed as `expected: { contentContractVersion, addressingFormat }` | `negotiateCapabilities()`, and through it `publishContent()` |
 
 - `publishContent()` sends `compilation.release.manifest` as it is. A compilation with problems has no Release: it throws a `UsageError` that lists every problem, before any request.
 - `lib/publishing/negotiate-capabilities.js` pins one version, `BUILD_ASSIGNMENT_PROTOCOL_VERSION`, because it describes the requests the devkit's own client sends. It refuses, before any write, a server whose protocol, content contract, or addressing format differs. Bump the pin with the client when the server's protocol changes.
+- `lib/publishing/publishing-api-client.js` owns the wire format, and nothing above it knows HTTP. It checks the shape of a build write before sending it and infers nothing: the caller says whether a write is a `prestage` or a `publish`. It decides nothing about what an answer means to the user either. It throws one class, `PublishingApiError`, and `translateApiError()` turns the answers a user can act on into refusals (see `docs/error-handling.md`).
 - No command calls the publishing code in this version. Core's tooling entry already exports the contract version and the addressing format; the command that publishes adds them to `REQUIRED_TOOLING_EXPORTS` with its first call.
 - `test/conformance/publish-pipeline.test.js` compiles a real project's content with the project's compiler, runs `publishContent()` against a fake client, and checks that core's validator accepts the manifest sent and that every upload has the size the manifest gives it. It also checks the protocol pin against core's.
 

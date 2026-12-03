@@ -1,5 +1,8 @@
 import { describe } from 'kixx-test';
-import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
+import { assert, assertEqual, assertMatches, assertNotMatches } from '../../../lib/vendor/kixx-assert/mod.js';
+
+import { getExitCodeForError } from '../../../lib/exit-codes.js';
+import UsageError from '../../../lib/usage-error.js';
 
 import * as negotiateCapabilitiesModule from '../../../lib/publishing/negotiate-capabilities.js';
 import negotiateCapabilities, {
@@ -7,7 +10,7 @@ import negotiateCapabilities, {
 } from '../../../lib/publishing/negotiate-capabilities.js';
 
 
-// What the project's Kixx composes; the caller passes it in.
+// What the project's Kixx writes; the caller passes it in.
 const EXPECTED = Object.freeze({ contentContractVersion: 2, addressingFormat: 4 });
 
 
@@ -40,9 +43,9 @@ describe('publishing/negotiate-capabilities', ({ it }) => {
         const caught = await catchAsyncError(() => negotiateCapabilities(makeClient(), expected));
 
         assertEqual(5, accepted.addressingFormat);
-        assertMatches('Content contract: server reports 2; this client composes 3.', caught.message);
-        assertMatches('Addressing format: server reports 4; this client computes 5.', caught.message);
-        assertMatches('build assignment protocol 4 and addressing format 5,', caught.message);
+        assertMatches('- Content contract: the server reports 2, and this project\'s Kixx writes 3.', caught.message);
+        assertMatches('- Addressing format: the server reports 4, and this project\'s Kixx writes 5.', caught.message);
+        assertNotMatches('Build assignment protocol', caught.message);
     });
 
     it('requires the expected versions before any request', async () => {
@@ -75,7 +78,14 @@ describe('publishing/negotiate-capabilities', ({ it }) => {
         const caught = await catchAsyncError(() => negotiateCapabilities(client, EXPECTED));
 
         assertEqual('UnsupportedServerError', caught.name);
-        assertMatches('Content contract: server reports 1; this client composes 2.', caught.message);
+        assertEqual(
+            [
+                'The deployed app and this project don\'t agree on the Publishing API, so nothing was sent.',
+                '- Content contract: the server reports 1, and this project\'s Kixx writes 2.',
+                'Upgrade the deployed app\'s Kixx, or use the kixx-dev that matches it.',
+            ].join('\n'),
+            caught.message,
+        );
     });
 
     it('rejects a mismatched addressing format', async () => {
@@ -84,17 +94,18 @@ describe('publishing/negotiate-capabilities', ({ it }) => {
         const caught = await catchAsyncError(() => negotiateCapabilities(client, EXPECTED));
 
         assertEqual('UnsupportedServerError', caught.name);
-        assertMatches('Addressing format: server reports 3; this client computes 4.', caught.message);
+        assertMatches('- Addressing format: the server reports 3, and this project\'s Kixx writes 4.', caught.message);
+        assertNotMatches('Content contract', caught.message);
+        assertNotMatches('Build assignment protocol', caught.message);
     });
 
-    it('reports an absent assignment protocol version as the legacy protocol', async () => {
+    it('reports an absent assignment protocol version as none', async () => {
         const client = makeClient({ buildAssignmentProtocolVersion: undefined });
 
         const caught = await catchAsyncError(() => negotiateCapabilities(client, EXPECTED));
 
         assertEqual('UnsupportedServerError', caught.name);
-        assertMatches('server reports none, identifying the legacy protocol', caught.message);
-        assertMatches('this client writes 4 only.', caught.message);
+        assertMatches('- Build assignment protocol: the server reports none, and this kixx-dev speaks 4.', caught.message);
     });
 
     it('rejects an assignment protocol version this client does not speak', async () => {
@@ -103,7 +114,9 @@ describe('publishing/negotiate-capabilities', ({ it }) => {
         const caught = await catchAsyncError(() => negotiateCapabilities(client, EXPECTED));
 
         assertEqual('UnsupportedServerError', caught.name);
-        assertMatches('Build assignment protocol: server reports 3;', caught.message);
+        assertMatches('- Build assignment protocol: the server reports 3, and this kixx-dev speaks 4.', caught.message);
+        assertNotMatches('Content contract', caught.message);
+        assertNotMatches('Addressing format', caught.message);
     });
 
     it('reports every mismatch at once', async () => {
@@ -115,21 +128,44 @@ describe('publishing/negotiate-capabilities', ({ it }) => {
 
         const caught = await catchAsyncError(() => negotiateCapabilities(client, EXPECTED));
 
-        assertMatches('Content contract:', caught.message);
-        assertMatches('Addressing format:', caught.message);
-        assertMatches('Build assignment protocol:', caught.message);
+        assertEqual(
+            [
+                'The deployed app and this project don\'t agree on the Publishing API, so nothing was sent.',
+                '- Build assignment protocol: the server reports none, and this kixx-dev speaks 4.',
+                '- Content contract: the server reports 1, and this project\'s Kixx writes 2.',
+                '- Addressing format: the server reports 3, and this project\'s Kixx writes 4.',
+                'Upgrade the deployed app\'s Kixx, or use the kixx-dev that matches it.',
+            ].join('\n'),
+            caught.message,
+        );
     });
 
-    it('reports an incompatible server as operator instructions', async () => {
+    it('reports a server it can\'t publish to as a usage error that exits 2 and says what to do', async () => {
         const client = makeClient({ addressingFormat: 3 });
 
         const caught = await catchAsyncError(() => negotiateCapabilities(client, EXPECTED));
 
-        // The CLI prints UsageError without a stack, because the resolution is
-        // upgrading the deployment rather than debugging this tool.
-        assert(caught instanceof Error);
+        // Printed without a stack: the fix is the user's, not this tool's.
+        assert(caught instanceof UsageError);
         assertEqual('UnsupportedServerError', caught.code);
-        assertMatches('Upgrade the deployment', caught.message);
+        assertEqual(2, getExitCodeForError(caught));
+        assertMatches('Upgrade the deployed app\'s Kixx, or use the kixx-dev that matches it.', caught.message);
+    });
+
+    // The v6 text named a development server and commands this version
+    // doesn't have.
+    it('names no command and no development-only caveat', async () => {
+        const client = makeClient({
+            contentContractVersion: 1,
+            addressingFormat: 3,
+            buildAssignmentProtocolVersion: 2,
+        });
+
+        const { message } = await catchAsyncError(() => negotiateCapabilities(client, EXPECTED));
+
+        assertNotMatches(/development/i, message);
+        assertNotMatches(/legacy|v6|deployment/i, message);
+        assertNotMatches(/kixx-dev [a-z]/, message.replace('kixx-dev speaks', '').replace('kixx-dev that matches', ''));
     });
 
     it('propagates a discovery failure unchanged', async () => {

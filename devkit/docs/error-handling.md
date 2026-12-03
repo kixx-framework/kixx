@@ -84,13 +84,36 @@ Each API client throws its own error class, carrying protocol details as propert
 | Class | Module | Extra properties |
 |---|---|---|
 | `AdminApiError` | `lib/admin/admin-api-error.js` | `status`, `errors`, `method`, `url`, `attempts` |
-| `PublishingApiError` | `lib/publishing/publishing-api-error.js` | `status`, `errors`, `method`, `url`, `attempts` |
+| `PublishingApiError` | `lib/publishing/publishing-api-error.js` | `status`, `apiCode`, `errors`, `method`, `url`, `attempts`, `retryAfterSeconds` |
 | `CloudflareApiError` | `lib/cloudflare/cloudflare-api-error.js` | `status`, `errors`, `method`, `url`, `tokenStatus` |
 | `BundleError` | `lib/bundler/bundle-error.js` | `diagnostics` |
 
-`status` is `null` for a network failure. The Admin and Publishing modules export `create*ApiError()` factories that map a server JSON:API error `code` to a typed subclass (`ReleaseNotFoundError`, `MigrationConcurrencyError`, ...). Add a subclass and a map entry when a command needs to react to a new server code.
+`status` is `null` for a network failure. The Admin module exports a `createAdminApiError()` factory that maps a server JSON:API error `code` to a typed subclass (`MigrationConcurrencyError`, ...). Add a subclass and a map entry when a command needs to react to a new server code.
 
 All these classes set `name` and `code` to the class name. Branch with `error.name === 'CloudflareApiError'` or `error.code`; reserve `instanceof` for the `UsageError` check in `lib/exit-codes.js`, which must also match subclasses.
+
+### The Publishing API
+
+`PublishingApiError` has no subclass. Its `apiCode` is the server's own name for the failure, the `code` of the first error object in the response, or `null` when there is none. Its `retryAfterSeconds` is the response's `Retry-After`, or `null`. The client redacts the deploy key from the message and from `errors`, and never attaches a network failure's own error.
+
+On its own a `PublishingApiError` is a defect and exits `1`. `translateApiError(error, { environment, origin, buildId, deployKeySource })` (`lib/publishing/translate-api-error.js`) returns the refusal for an answer the user can act on, with the transport error as its `cause`, and returns every other error as it is. Code that calls the client passes what it catches through it:
+
+| Answer | Refusal | Exit |
+|---|---|---|
+| A network failure (`status` is `null`) | `ServerUnreachableError` | 2 |
+| `404` from discovery: no Publishing API at the origin | `ServerUnreachableError` | 2 |
+| `401` | `DeployKeyRejectedError`, which names where the key was read from, never the key | 2 |
+| `429` `TooManyFailedAttempts` | `UsageError`, which gives the wait | 2 |
+| `503`, after the retries | `ServerOverloadedError` | 2 |
+| `404` `BuildNotFound` | `BuildNotFoundError` | 21 |
+| `409` `BuildCodeUnknown` | `BuildCodeUnknownError` | 19 |
+| `409` `CodeFingerprintMismatch` | `CodeFingerprintMismatchError` | 18 |
+| `409` `BuildCodeMismatch` | `BuildCodeMismatchError` | 20 |
+| `412` | `BuildPointerConflictError` | 2 |
+
+Everything else stays a defect: a `422`, a `404` `ReleaseNotFound`, an unknown status, a malformed document. A command checks what it sends before it sends it, so none of these can be the user's to fix. Don't add a row for one.
+
+Each refusal's message states the fact and names the environment and its site origin. The caller adds the next step where it knows one. `getBuild()` is the one method that reads an answer itself: it resolves `null` for a `404` `BuildNotFound`, because a build that was never assigned is a state, not a failure.
 
 ### Cloudflare authentication
 
@@ -103,7 +126,8 @@ API clients retry only when repeating the request is safe:
 - Reads (`GET`) retry on 429, 5xx, and network failures.
 - Writes that are not idempotent retry on 429 only. A 5xx or network failure surfaces immediately, because the write may have landed (an Admin API migration batch).
 - Idempotent Publishing API writes (object `PUT`, Release `POST`) retry like reads: repeating them stores the same bytes or returns the same Release.
-- Publishing API build assignment never retries. Reconcile with `getBuild()` instead.
+- Publishing API build assignment never retries: a write that was applied, but whose answer was lost, fails its precondition when sent again. The client makes no read to find out. Running the same command again is safe, because an assignment that names the Release the build already serves moves nothing.
+- A Publishing API `429` whose code is `TooManyFailedAttempts` never retries, on any request. The server is counting requests with a wrong deploy key, so waiting and sending the same key again can't help, and each try counts.
 
 Keep this rule when adding a client or endpoint. Record the attempt count on the error.
 
@@ -117,7 +141,7 @@ Any `503` also sets the client's sticky `serverOverloaded` flag, which `publishC
 
 ### Partial success
 
-When a multi-step operation fails after creating durable remote state, the error must say what already exists so the operator can finish by hand. `lib/publishing/publish-release.js` throws `ReleaseAssignmentError` with the created Release id when build assignment fails, so the operator can assign it.
+When a multi-step operation fails after creating durable remote state, the error must say what already exists so the operator can finish by hand. `lib/publishing/publish-content.js` throws `PublishContentError` with the phase that failed and what was uploaded before it.
 
 Wrapping
 --------
