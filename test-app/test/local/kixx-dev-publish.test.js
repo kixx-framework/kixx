@@ -1,0 +1,414 @@
+/**
+ * The real `kixx-dev`, run as a child process the way a developer runs it,
+ * against a real server and a real git repository: set up the environment,
+ * pre-stage a build, and publish.
+ *
+ * The project is a copy of the built test app, made a git repository whose
+ * only remote is a bare repository in a temporary directory, so nothing here
+ * uses the network. The server runs that copy with production settings.
+ *
+ * The steps run in order and each needs what the one before left: the
+ * commits, the Releases, and what the build serves. A step is a block of its
+ * own, with at most two `kixx-dev` runs, because every block gets 10 seconds.
+ *
+ * The deploy key is a secret. It reaches `kixx-dev` in its environment only,
+ * and nothing here prints it or puts it in an assertion message.
+ */
+import fsp from 'node:fs/promises';
+import path from 'node:path';
+import process from 'node:process';
+import { fileURLToPath } from 'node:url';
+import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import { getRuntimeCommand } from '../../lib/server-process.js';
+import { describeOnTarget } from '../test-helpers/target.js';
+import { runCommand } from '../test-helpers/run-command.js';
+import {
+    copyBuild,
+    createServerEnvironment,
+    makeTemporaryDirectory,
+    removeDirectory,
+    report,
+    startLocalServer,
+} from '../test-helpers/local-server.js';
+
+
+const KIXX_DEV = fileURLToPath(new URL('../../../devkit/kixx-dev.js', import.meta.url));
+
+const API = '/publishing-api/v1';
+
+// Two `kixx-dev` runs and the git commands between them must end inside a
+// block's 10 seconds.
+const KIXX_DEV_TIMEOUT_MS = 4500;
+const GIT_TIMEOUT_MS = 3000;
+
+// Letters, digits, and hyphens only: a build id is one path segment.
+const RUN_ID = `${ Date.now() }-${ crypto.randomUUID() }`;
+
+// A build no server runs.
+const OTHER_BUILD_ID = `other-${ RUN_ID }`;
+
+const RELEASE_ID_PATTERN = /^[a-z2-7]{26}$/;
+const CODE_FINGERPRINT_PATTERN = /^kxfp1:[0-9a-f]{64}$/;
+
+
+describeOnTarget([ 'local' ], 'local: kixx-dev publish', ({ before, after, it }) => {
+    const runtime = getRuntimeCommand(process);
+
+    // What a message must never show.
+    const secrets = [];
+
+    // How long each `kixx-dev` run took, for the one line this file reports.
+    const durations = [];
+
+    const commits = {};
+    const releases = {};
+
+    let gitDirectory = null;
+    let projectDirectory = null;
+    let childEnvironment = null;
+    let server = null;
+
+    let lastRun = null;
+    let failedStep = null;
+
+    before(async () => {
+        gitDirectory = await makeTemporaryDirectory('git');
+        projectDirectory = await copyBuild();
+        childEnvironment = await createChildEnvironment(gitDirectory);
+
+        const remote = path.join(gitDirectory, 'origin.git');
+
+        await git([ 'init', '--quiet', '--bare', '--initial-branch=main', remote ], gitDirectory);
+        await git([ 'init', '--quiet', '--initial-branch=main' ]);
+        await git([ 'add', '-A' ]);
+        await git([ 'commit', '--quiet', '-m', 'Add the test app' ]);
+        await git([ 'remote', 'add', 'origin', remote ]);
+        await git([ 'push', '--quiet', '-u', 'origin', 'main' ]);
+    });
+
+    // Its data directory is outside the project, so the working tree stays
+    // clean while it runs.
+    before(async () => {
+        server = await startLocalServer({ projectDirectory });
+
+        secrets.push(server.deployKey.key);
+    });
+
+    after(async () => {
+        await server?.close();
+
+        if (projectDirectory) {
+            await removeDirectory(projectDirectory);
+        }
+
+        if (gitDirectory) {
+            await removeDirectory(gitDirectory);
+        }
+
+        if (durations.length > 0) {
+            const slowest = durations.reduce((a, b) => (b.milliseconds > a.milliseconds ? b : a));
+
+            report(`kixx-dev ran ${ durations.length } times; the slowest took ${ slowest.milliseconds } ms (${ slowest.command })`);
+        }
+    });
+
+    step('env create records the site origin, and the developer commits and pushes it', async () => {
+        const created = dataOf(await kixxDev([ 'env', 'create', 'production', '--origin', server.origin ]));
+
+        assertEqual('production', created.name);
+        assertEqual('main', created.branch);
+        assertEqual(server.origin, created.origin);
+
+        commits.c1 = await commitAll('Set up the production environment');
+        await push();
+    });
+
+    step('publish is refused while the running build has no Release (exit 21)', async () => {
+        const refused = refusalOf(await kixxDev([ 'publish', '-e', 'production' ]), 21, 'BuildNotFound');
+
+        assertEqual(server.buildId, refused.data?.buildId);
+        assertEqual(503, (await getPage('/about')).status);
+    });
+
+    step('a dry run of a pre-stage passes every check and writes nothing', async () => {
+        const dryRun = dataOf(await kixxDev([ 'publish', '-e', 'production', '--build-id', server.buildId, '--dry-run' ]));
+
+        assertEqual(true, dryRun.dryRun);
+        assertEqual('prestage', dryRun.intent);
+        assertEqual(server.buildId, dryRun.buildId);
+        assertEqual(commits.c1, dryRun.sourceRevision);
+        assertEqual(null, dryRun.releaseId);
+
+        assertEqual(404, await getBuildStatus(server.buildId));
+    });
+
+    step('a pre-stage of another build stores a Release and leaves the running build alone', async () => {
+        const staged = dataOf(await kixxDev([ 'publish', '-e', 'production', '--build-id', OTHER_BUILD_ID ]));
+
+        assertEqual('prestage', staged.intent);
+        assertEqual(OTHER_BUILD_ID, staged.buildId);
+        assertEqual(server.buildId, staged.runningBuildId);
+        assertMatches(RELEASE_ID_PATTERN, staged.releaseId);
+
+        // The dry run before it uploaded nothing.
+        assertEqual(0, staged.objects.matched);
+        assertEqual(staged.objects.total, staged.objects.uploaded);
+
+        releases.r1 = staged.releaseId;
+
+        assertEqual(commits.c1, (await readRelease(releases.r1)).provenance.sourceRevision);
+        assertEqual(404, await getBuildStatus(server.buildId));
+    });
+
+    step('a pre-stage of the running build from a later commit with other code puts the same Release live', async () => {
+        await appendToFile('virtual-hosts.js', `\n// A code change made by the integration suite: ${ RUN_ID }\n`);
+
+        commits.c2 = await commitAll('Change the code');
+        await push();
+
+        const staged = dataOf(await kixxDev([ 'publish', '-e', 'production', '--build-id', server.buildId ]));
+
+        assertEqual('prestage', staged.intent);
+        assertEqual(commits.c2, staged.sourceRevision);
+        // The content didn't change, so neither did the Release.
+        assertEqual(releases.r1, staged.releaseId);
+
+        assertEqual(200, (await getPage('/about')).status);
+
+        const build = await readBuild(server.buildId);
+
+        assertEqual(releases.r1, build.releaseId);
+        assertEqual(commits.c2, build.code?.revision);
+        assertEqual(commits.c2, build.liveSourceRevision);
+        assertMatches(CODE_FINGERPRINT_PATTERN, build.code?.fingerprint);
+        assertEqual(staged.codeFingerprint, build.code?.fingerprint);
+
+        // A Release keeps its first record.
+        assertEqual(commits.c1, (await readRelease(releases.r1)).provenance.sourceRevision);
+    });
+
+    // A step, as a test of its own. One that fails stops the ones after it,
+    // which could only fail for the same reason, and its error shows the
+    // step's last `kixx-dev` run.
+    function step(name, fn) {
+        it(name, async () => {
+            assert(failedStep === null, `Not run: it needs what the step "${ failedStep }" left, and that step failed`);
+
+            lastRun = null;
+
+            try {
+                await fn();
+            } catch (error) {
+                failedStep = name;
+
+                throw lastRun ? describeFailure(error, lastRun) : error;
+            }
+        });
+    }
+
+    // Runs `kixx-dev <args> --json <directory>` with the deploy key in its
+    // environment.
+    async function kixxDev(args, options = {}) {
+        const { directory = projectDirectory, deployKey = server.deployKey.key } = options;
+        const started = Date.now();
+
+        let result = null;
+        let failure = null;
+
+        try {
+            result = await runCommand({
+                command: runtime.command,
+                args: [ ...runtime.args, KIXX_DEV, ...args, '--json', directory ],
+                cwd: directory,
+                env: { ...childEnvironment, KIXX_DEPLOY_KEY: deployKey },
+                timeout: KIXX_DEV_TIMEOUT_MS,
+            });
+        } catch (error) {
+            failure = error;
+        }
+
+        // A run that was killed at its timeout: what it wrote says how far it
+        // got. The error is a new one with no cause, because the runner
+        // prints a cause with its `stdout` and `stderr` as they are.
+        if (failure) {
+            throw new Error(redact([
+                failure.message,
+                `stdout: ${ failure.stdout?.trim() || '(nothing)' }`,
+                `stderr: ${ failure.stderr?.trim() || '(nothing)' }`,
+            ].join('\n')));
+        }
+
+        durations.push({ command: args.join(' '), milliseconds: Date.now() - started });
+
+        let envelope = null;
+
+        try {
+            envelope = JSON.parse(result.stdout);
+        } catch {
+            // Not the one JSON object: describeRun() shows what it wrote.
+        }
+
+        lastRun = { args, envelope, ...result };
+
+        return lastRun;
+    }
+
+    // The data of a run that succeeded.
+    function dataOf(run) {
+        assertEqual(0, run.exitCode, 'the exit code');
+        assertEqual(true, run.envelope?.ok, 'the envelope\'s "ok"');
+        assert(run.envelope.data, 'the envelope has no data');
+
+        return run.envelope.data;
+    }
+
+    // The envelope of a run that was refused, with its `error` and `data`.
+    function refusalOf(run, exitCode, errorCode) {
+        assertEqual(exitCode, run.exitCode, 'the exit code');
+        assertEqual(false, run.envelope?.ok, 'the envelope\'s "ok"');
+        assertEqual(errorCode, run.envelope.error?.code, 'the envelope\'s error code');
+        assertEqual(exitCode, run.envelope.error?.exitCode, 'the envelope\'s exit code');
+
+        return run.envelope;
+    }
+
+    // The error of a failed step, with the step's last run: its exit code,
+    // its envelope, and what it printed. Never its environment.
+    function describeFailure(error, run) {
+        const described = new Error(`${ error.message }\n\nThe step's last kixx-dev run:\n${ describeRun(run) }`, { cause: error });
+
+        described.name = error.name;
+
+        return described;
+    }
+
+    function describeRun({ args, exitCode, stdout, stderr }) {
+        return redact([
+            `kixx-dev ${ args.join(' ') }`,
+            `exit code: ${ exitCode }`,
+            `stdout: ${ stdout.trim() || '(nothing)' }`,
+            `stderr: ${ stderr.trim() || '(nothing)' }`,
+        ].join('\n'));
+    }
+
+    // `kixx-dev` never prints a deploy key. Should it, the key still doesn't
+    // reach this suite's output.
+    function redact(text) {
+        return secrets.reduce((redacted, secret) => redacted.replaceAll(secret, '[a deploy key]'), text);
+    }
+
+    // Runs git in the project, or in another directory, and resolves what it
+    // printed.
+    async function git(args, directory = projectDirectory) {
+        const result = await runCommand({
+            command: 'git',
+            args,
+            cwd: directory,
+            env: childEnvironment,
+            timeout: GIT_TIMEOUT_MS,
+        });
+
+        assertEqual(0, result.exitCode, `git ${ args.join(' ') }: ${ result.stderr.trim() }`);
+
+        return result.stdout.trim();
+    }
+
+    // Commits everything in the working tree and resolves the commit's id.
+    async function commitAll(message) {
+        await git([ 'add', '-A' ]);
+        await git([ 'commit', '--quiet', '-m', message ]);
+
+        return await git([ 'rev-parse', 'HEAD' ]);
+    }
+
+    function push() {
+        return git([ 'push', '--quiet', 'origin', 'main' ]);
+    }
+
+    function appendToFile(pathname, text) {
+        return fsp.appendFile(path.join(projectDirectory, pathname), text);
+    }
+
+    async function getPage(pathname) {
+        const response = await server.fetch(pathname);
+
+        return { status: response.status, text: await response.text() };
+    }
+
+    async function getBuildStatus(buildId) {
+        const response = await server.fetch(buildPath(buildId));
+
+        await response.arrayBuffer();
+
+        return response.status;
+    }
+
+    async function readBuild(buildId) {
+        return (await readDocument(buildPath(buildId))).data.attributes;
+    }
+
+    async function readRelease(releaseId) {
+        return (await readDocument(`${ API }/releases/${ encodeURIComponent(releaseId) }`)).data.attributes;
+    }
+
+    async function readDocument(pathname) {
+        const response = await server.fetch(pathname);
+        const text = await response.text();
+
+        assertEqual(200, response.status, `GET ${ pathname }: ${ text.slice(0, 500) }`);
+
+        return JSON.parse(text);
+    }
+});
+
+
+function buildPath(buildId) {
+    return `${ API }/builds/${ encodeURIComponent(buildId) }`;
+}
+
+/**
+ * The environment of every child this file starts, `kixx-dev` and git alike:
+ * the runner's own, without the integration suite's variables (the target's
+ * deploy key among them), without a deploy key of the developer's, and
+ * without anything that points git at another repository.
+ *
+ * Git gets a commit identity (a CI runner has none), and no system or user
+ * config, so the result doesn't depend on the machine. The config it does get
+ * stops git tidying a repository in the background: that process could still
+ * be writing when the directories are removed.
+ *
+ * @param {string} directory - Where the two config files are written
+ * @returns {Promise<Object<string, string>>}
+ */
+async function createChildEnvironment(directory) {
+    const globalConfig = path.join(directory, 'gitconfig');
+    const systemConfig = path.join(directory, 'gitconfig-system');
+    const excludesFile = path.join(directory, 'gitignore');
+
+    await fsp.writeFile(systemConfig, '');
+    await fsp.writeFile(excludesFile, '');
+
+    await fsp.writeFile(globalConfig, [
+        '[gc]',
+        '\tauto = 0',
+        '[maintenance]',
+        '\tauto = false',
+        '[core]',
+        `\texcludesFile = ${ excludesFile }`,
+        '',
+    ].join('\n'));
+
+    const inherited = Object.entries(createServerEnvironment(process.env)).filter(([ name ]) => {
+        return !name.startsWith('GIT_') && name !== 'KIXX_DEPLOY_KEY';
+    });
+
+    return {
+        ...Object.fromEntries(inherited),
+        GIT_CONFIG_GLOBAL: globalConfig,
+        GIT_CONFIG_SYSTEM: systemConfig,
+        GIT_AUTHOR_NAME: 'Kixx Integration Suite',
+        GIT_AUTHOR_EMAIL: 'integration-suite@kixx.invalid',
+        GIT_COMMITTER_NAME: 'Kixx Integration Suite',
+        GIT_COMMITTER_EMAIL: 'integration-suite@kixx.invalid',
+    };
+}
