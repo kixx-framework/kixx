@@ -113,7 +113,7 @@ On its own a `PublishingApiError` is a defect and exits `1`. `translateApiError(
 
 Everything else stays a defect: a `422`, a `404` `ReleaseNotFound`, an unknown status, a malformed document. A command checks what it sends before it sends it, so none of these can be the user's to fix. Don't add a row for one.
 
-Each refusal's message states the fact and names the environment and its site origin. The caller adds the next step where it knows one. `getBuild()` is the one method that reads an answer itself: it resolves `null` for a `404` `BuildNotFound`, because a build that was never assigned is a state, not a failure.
+Each refusal's message states the fact and names the environment and its site origin. The caller adds the next step where it knows one. The publish pipeline makes the four build refusals (`18` to `21`) itself, from the build it read, before any write: the server answers one only when the build changed between that read and the write, and the pipeline then throws the same refusal with the same next step. `getBuild()` is the one method that reads an answer itself: it resolves `null` for a `404` `BuildNotFound`, because a build that was never assigned is a state, not a failure.
 
 ### Cloudflare authentication
 
@@ -137,11 +137,19 @@ The Publishing API client (`lib/publishing/publishing-api-client.js`) picks the 
 - A `503` without one backs off exponentially from 1 s, because the server is overloaded.
 - Other retries back off exponentially from 100 ms, with jitter.
 
-Any `503` also sets the client's sticky `serverOverloaded` flag, which `publishContent()` reads to upload one object at a time.
+Any `503` also sets the client's sticky `serverOverloaded` flag, which `storeContent()` (`lib/publishing/publish-content.js`) reads to upload one object at a time.
 
 ### Partial success
 
-When a multi-step operation fails after creating durable remote state, the error must say what already exists so the operator can finish by hand. `lib/publishing/publish-content.js` throws `PublishContentError` with the phase that failed and what was uploaded before it.
+When a multi-step operation fails after creating durable remote state, the error must say what already exists and how to finish. The publish pipeline (`lib/publishing/run-publish.js`) writes in three steps: the object uploads, the Release, and the build assignment. Every check comes before the first of them, so a refusal from a check leaves nothing behind. A failure after that adds a sentence to the refusal `translateApiError()` returned, with the same class and `cause`:
+
+- An upload or the Release fails: nothing was assigned, and the objects already uploaded are stored and safe.
+- The build write is refused: the Release's id, and that the Release and its objects are stored and safe. `data` holds `releaseId` and `buildId`. A `412` says someone else published while the command ran.
+- The build write gets no answer: the assignment may or may not have been applied. The pipeline makes no read to find out.
+
+In each case the fix is the same, and the message says so: run the same command again. Uploads and Releases are safe to repeat, and an assignment that names the Release a build already serves moves nothing. An answer `translateApiError()` doesn't know stays a defect, unchanged.
+
+`lib/publishing/publish-content.js` wraps nothing: it throws what the client threw, and the pipeline translates it.
 
 Wrapping
 --------

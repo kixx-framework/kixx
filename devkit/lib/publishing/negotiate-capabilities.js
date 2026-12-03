@@ -5,6 +5,7 @@
 
 import { assert, isPlainObject } from '../vendor/kixx-assert/mod.js';
 import UsageError from '../usage-error.js';
+import { UnsupportedProjectVersionError } from '../project/project-version.js';
 
 /**
  * The build assignment protocol this client speaks: the shape of the build
@@ -33,6 +34,26 @@ export class UnsupportedServerError extends UsageError {}
  * @property {number} contentContractVersion - The Release manifest contract the project's content compiler writes
  * @property {number} addressingFormat - The addressing format the project's content compiler hashes with
  */
+
+/**
+ * Reads the two contract values the project's own Kixx writes, for
+ * `negotiateCapabilities()`. The devkit holds neither.
+ *
+ * They are constants of the project's `kixx/tooling/mod.js`, so the loader
+ * can't require them as it requires functions: they are checked here, where
+ * they are first used.
+ * @param {Object} tooling - What the project tooling loader resolved; its `tooling` is the project's `kixx/tooling/mod.js`
+ * @returns {ExpectedContract}
+ * @throws {UnsupportedProjectVersionError} When the project's tooling lacks either constant
+ */
+export function readContentContract(tooling) {
+    const core = tooling?.tooling;
+
+    return {
+        contentContractVersion: readConstant(core, 'CONTENT_CONTRACT_VERSION'),
+        addressingFormat: readConstant(core, 'ADDRESSING_FORMAT'),
+    };
+}
 
 /**
  * Reads the server's capabilities and refuses a server this client can't
@@ -104,4 +125,17 @@ export default async function negotiateCapabilities(client, expected) {
 
 function describe(value) {
     return value === undefined ? 'none' : JSON.stringify(value);
+}
+
+function readConstant(core, name) {
+    const value = core?.[name];
+
+    if (!Number.isInteger(value)) {
+        throw new UnsupportedProjectVersionError(
+            `The project's kixx/tooling/mod.js does not export ${ name } as an integer, which this kixx-dev `
+            + 'needs to publish. Upgrade the project\'s Kixx, or install an older kixx-dev.',
+        );
+    }
+
+    return value;
 }

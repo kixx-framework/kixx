@@ -63,14 +63,14 @@ So one `kixx-dev` works with every project version the gate allows, and what it 
 |---|---|---|
 | `lib/` (root) | everything | The runner and its modules (above), `cloudflare-config.jsonc` loading, JSONC, `.env.<env>` parsing, terminal prompts, text wrapping, aligned tables (`format-table.js`), the `fileSystem` seam, `UsageError`, hashing, token generation, and JavaScript parsing over vendored `acorn` (`parse-javascript.js`) |
 | `lib/admin/` | no command in this version | Admin API client, invite redemption, credential prompting, and environment resolution |
-| `lib/publishing/` | no command in this version | The Publishing API client (`publishing-api-client.js`): discovery, object uploads, Releases, builds, and build assignment. Capability negotiation, uploading a compilation's objects, and turning a server's answer into the refusal a command throws (`translate-api-error.js`) |
+| `lib/publishing/` | no command in this version | The publish pipeline (`run-publish.js`): every check of a publish in order, then the uploads, the Release, and the build assignment. A commit's files and code fingerprint, read with the project's own Kixx (`commit-fingerprint.js`). The object diff, the uploads, and the Release (`publish-content.js`). The Publishing API client (`publishing-api-client.js`): discovery, object uploads, Releases, builds, and build assignment. Capability negotiation (`negotiate-capabilities.js`), and turning a server's answer into the refusal a command throws (`translate-api-error.js`) |
 | `lib/bundler/` | no command in this version | Crawls an app's static ES module graph and strips comments for upload, using `parse-javascript.js` |
 | `lib/cloudflare/` | no command in this version | Cloudflare API client, config validation, bindings, secrets parity, resource checks, Durable Object exports, and the Worker version and deploy pipelines |
-| `lib/content/` | `check`, the runner | The content check over the project's compiler (`check-content.js`), and the text formatter for the compiler's problems (`format-problems.js`) |
+| `lib/content/` | `check`, the runner, the publish pipeline | The content check over the project's compiler (`check-content.js`), which also builds its report from a compilation a caller already has (`buildCheckReport()`), and the text formatter for the compiler's problems (`format-problems.js`) |
 | `lib/inspect/` | `routes`, `render` | The text formatter for a route table (`format-routes.js`), and the in-process boot, render, and shutdown of a project's app (`render-page.js`) |
 | `lib/environments/` | `env create`, `env list` | The environment model. The rules for an environment's name, git branch, and site origin (`environment-name.js`); the resolver that turns a name into its branch, origin, and deploy key from the merged settings and the process environment, and the list `env list` prints (`resolve-environment.js`); reading and writing the project's own `.kixx/config.json` alone, never the merged view (`project-settings.js`); and `env create` (`create-environment.js`), which records an environment there, adds it to `node-config.jsonc` and `cloudflare-config.jsonc`, creates its `.env.<name>`, and adds the `.kixx/` ignore rule. It works out every file before it writes one, runs no git command, and never overwrites a recorded value |
 | `lib/jsonc/` | `env create` | `insertJsoncMember()` (`edit-jsonc.js`): adds one member to an object in JSONC text and keeps every comment and every other byte. It is a scanner over strings, comments, and punctuation, not a parser. The caller parses the text before and after with the project's own `parseJsonc()` and keeps the edit only when it added exactly that member |
-| `lib/git/` | no command in this version; `lib/scaffold/git.js` | What a publish asks of the project's git repository (`repository.js`): where `HEAD` is, whether the working tree is clean, whether a commit is on the environment's branch on `origin`, whether it contains another commit, and a commit's tree as bytes. It reads local refs first and fetches only when the clone cannot answer, in complete and shallow clones, and never changes the working tree, the index, or a local branch. Also the refusals (`errors.js`) and the environment for a git command that must not prompt (`no-prompt-env.js`) |
+| `lib/git/` | the publish pipeline; `lib/scaffold/git.js` | What a publish asks of the project's git repository (`repository.js`): where `HEAD` is, whether the working tree is clean, whether a commit is on the environment's branch on `origin`, whether it contains another commit, and a commit's tree as bytes. It reads local refs first and fetches only when the clone cannot answer, in complete and shallow clones, and never changes the working tree, the index, or a local branch. Also the refusals (`errors.js`) and the environment for a git command that must not prompt (`no-prompt-env.js`) |
 | `lib/devserver/` | `dev`, `local` | Proxy server, app child process, and the restart rule: a changed path restarts the app when the project's own path classifier calls it code (`restart-rule.js`, `restart-trigger.js`) |
 | `lib/local/` | `local` | Local instance files: names, paths, generated dotenv pair, `instance.json`, credentials, listing, removal, and seeding an instance over HTTP |
 | `lib/project/` | the runner | Project discovery, the version gate, and the tooling loader (above) |
@@ -101,6 +101,14 @@ Check, Then Act
 
 Pipelines that change remote state check every precondition before writing anything locally or remotely. `lib/cloudflare/create-worker-version.js` validates config, the Worker, the secret source, secret parity, resources, and Durable Object policy before it uploads. Keep new pipelines in that order, so a failed run leaves nothing half done.
 
+`lib/publishing/run-publish.js` is the publish pipeline, and its order is its design:
+
+1. Local checks, which cost nothing: the git repository, a clean working tree, the content compiles, every compiled file is in the commit, and the commit is on the environment's branch on the git remote `origin`.
+2. Reads of the server: capability negotiation (the first request), the commit of the live Release, the target build's code, the server's limits, and which objects it lacks.
+3. The writes: the uploads, the Release, and the build assignment.
+
+Nothing is asked of the server before step 1 passes, and nothing is written before step 2 passes. A dry run stops after step 2, so it throws what the real run would. Every collaborator is an argument (the project's tooling, the functions of `lib/git/repository.js`, and the client), so a unit test drives each path with stand-ins. See "Partial success" in `docs/error-handling.md` for a failure in step 3.
+
 Compatibility With the Kixx Library
 -----------------------------------
 
@@ -121,15 +129,20 @@ The content contract comes from the project too. `lib/publishing/` holds no addr
 
 | What | Where it comes from | Devkit code that takes it as an argument |
 |---|---|---|
-| The content objects, with each one's `hash` and `size`, the Release manifest, and the report | `compileProjectContent()`, through the caller's `compile` function | `publishContent()` |
-| The bytes of an object's upload | `serializeContentObject()` | `publishContent()` |
-| The content contract version and the addressing format the compiler writes | The project's Kixx (`CONTENT_CONTRACT_VERSION` and `ADDRESSING_FORMAT` from `kixx/tooling/mod.js`), passed as `expected: { contentContractVersion, addressingFormat }` | `negotiateCapabilities()`, and through it `publishContent()` |
+| The content objects, with each one's `hash` and `size`, the Release manifest, and the report | `compileProjectContent()` | `runPublish()`, and through it `compareContent()` and `storeContent()` |
+| The bytes of an object's upload | `serializeContentObject()` | `storeContent()` |
+| The content contract version and the addressing format the compiler writes | The project's Kixx (`CONTENT_CONTRACT_VERSION` and `ADDRESSING_FORMAT` from `kixx/tooling/mod.js`), read by `readContentContract()` and passed as `{ contentContractVersion, addressingFormat }` | `negotiateCapabilities()` |
+| A commit's files, from the bytes of `git ls-tree -r -z` | `parseGitLsTree()` | `readCommitCode()` in `lib/publishing/commit-fingerprint.js` |
+| A commit's code fingerprint | `computeCodeFingerprint()`, with the content roots of `readInstallation()` and `listPluginContentRoots()` | `readCommitCode()` |
+| Whether a value is a commit id | `isValidGitObjectId()` | `runPublish()`, for the live commit a server reports, before it becomes a git argument |
 
-- `publishContent()` sends `compilation.release.manifest` as it is. A compilation with problems has no Release: it throws a `UsageError` that lists every problem, before any request.
+- `storeContent()` sends `compilation.release.manifest` as it is. A compilation with problems has no Release: `runPublish()` throws `ContentCheckFailedError` with the report `check` builds, before any request.
+- The devkit holds no fingerprint format. It sends a fingerprint as the project's function returned it, and compares two only for equality.
+- The two contract values are constants, and the loader's `REQUIRED_TOOLING_EXPORTS` holds only functions. So `readContentContract()` checks them where they are first used, and a project that lacks one exits `3`.
 - `lib/publishing/negotiate-capabilities.js` pins one version, `BUILD_ASSIGNMENT_PROTOCOL_VERSION`, because it describes the requests the devkit's own client sends. It refuses, before any write, a server whose protocol, content contract, or addressing format differs. Bump the pin with the client when the server's protocol changes.
 - `lib/publishing/publishing-api-client.js` owns the wire format, and nothing above it knows HTTP. It checks the shape of a build write before sending it and infers nothing: the caller says whether a write is a `prestage` or a `publish`. It decides nothing about what an answer means to the user either. It throws one class, `PublishingApiError`, and `translateApiError()` turns the answers a user can act on into refusals (see `docs/error-handling.md`).
-- No command calls the publishing code in this version. Core's tooling entry already exports the contract version and the addressing format; the command that publishes adds them to `REQUIRED_TOOLING_EXPORTS` with its first call.
-- `test/conformance/publish-pipeline.test.js` compiles a real project's content with the project's compiler, runs `publishContent()` against a fake client, and checks that core's validator accepts the manifest sent and that every upload has the size the manifest gives it. It also checks the protocol pin against core's.
+- No command calls the publishing code in this version.
+- `test/conformance/publish-pipeline.test.js` runs `runPublish()` as a command would: in a real project that is a git repository with a bare `origin` on disk, with the project's own tooling, the real `lib/git/repository.js`, and the real client over a recording `fetch` with canned answers. It checks that the fingerprint equals what core computes for the same commit, that core's validators accept the manifest, the provenance, and the build write of both intents, that every upload has the size the manifest gives it, and that a content file git ignores is refused. It also checks the protocol pin against core's.
 
 The devkit keeps no port of a core module. Don't add one: take the function from the project's tooling as an argument, pass a stand-in in the unit test, and prove the real one in `test/conformance/`.
 

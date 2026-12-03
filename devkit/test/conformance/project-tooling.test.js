@@ -33,6 +33,10 @@ const TOOLING_EXPORTS_CALLED = [
     'listPluginContentRoots', // lib/devserver/restart-rule.js
     'createPathClassifier', // lib/devserver/restart-rule.js
     'parseJsonc', // lib/environments/create-environment.js
+    'serializeContentObject', // lib/publishing/run-publish.js
+    'parseGitLsTree', // lib/publishing/commit-fingerprint.js
+    'computeCodeFingerprint', // lib/publishing/commit-fingerprint.js
+    'isValidGitObjectId', // lib/publishing/run-publish.js
 ];
 
 // The functions 7.0.0-alpha.2's kixx/tooling/mod.js exported. This list is

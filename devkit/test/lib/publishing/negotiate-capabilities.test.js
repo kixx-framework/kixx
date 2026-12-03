@@ -7,6 +7,7 @@ import UsageError from '../../../lib/usage-error.js';
 import * as negotiateCapabilitiesModule from '../../../lib/publishing/negotiate-capabilities.js';
 import negotiateCapabilities, {
     BUILD_ASSIGNMENT_PROTOCOL_VERSION,
+    readContentContract,
 } from '../../../lib/publishing/negotiate-capabilities.js';
 
 
@@ -27,10 +28,37 @@ describe('publishing/negotiate-capabilities', ({ it }) => {
 
     it('pins only the protocol of the requests this client sends', () => {
         assertEqual(4, BUILD_ASSIGNMENT_PROTOCOL_VERSION);
+        // The one value among the exports. The content contract and the
+        // addressing format are read from the project.
         assertEqual(
-            'BUILD_ASSIGNMENT_PROTOCOL_VERSION,UnsupportedServerError,default',
+            'BUILD_ASSIGNMENT_PROTOCOL_VERSION,UnsupportedServerError,default,readContentContract',
             Object.keys(negotiateCapabilitiesModule).toSorted().join(','),
         );
+    });
+
+    it('reads the contract the project\'s Kixx writes from its tooling', () => {
+        const expected = readContentContract({
+            tooling: { CONTENT_CONTRACT_VERSION: 3, ADDRESSING_FORMAT: 5, compileProjectContent() {} },
+        });
+
+        assertEqual(JSON.stringify({ contentContractVersion: 3, addressingFormat: 5 }), JSON.stringify(expected));
+    });
+
+    it('refuses a project whose tooling lacks a contract constant, as an unsupported project version', () => {
+        for (const [ core, name ] of [
+            [ { ADDRESSING_FORMAT: 4 }, 'CONTENT_CONTRACT_VERSION' ],
+            [ { CONTENT_CONTRACT_VERSION: 2 }, 'ADDRESSING_FORMAT' ],
+            [ { CONTENT_CONTRACT_VERSION: '2', ADDRESSING_FORMAT: 4 }, 'CONTENT_CONTRACT_VERSION' ],
+            [ { CONTENT_CONTRACT_VERSION: 2, ADDRESSING_FORMAT: 4.5 }, 'ADDRESSING_FORMAT' ],
+            [ undefined, 'CONTENT_CONTRACT_VERSION' ],
+        ]) {
+            const caught = catchError(() => readContentContract({ tooling: core }));
+
+            assertEqual('UnsupportedProjectVersion', caught?.code, name);
+            assertEqual(3, getExitCodeForError(caught));
+            assertMatches(`kixx/tooling/mod.js does not export ${ name } as an integer`, caught.message);
+            assertMatches('Upgrade the project\'s Kixx', caught.message);
+        }
     });
 
     it('compares the server with the versions it is given', async () => {
@@ -209,6 +237,15 @@ function makeClient(overrides) {
 async function catchAsyncError(fn) {
     try {
         await fn();
+    } catch (error) {
+        return error;
+    }
+    return null;
+}
+
+function catchError(fn) {
+    try {
+        fn();
     } catch (error) {
         return error;
     }

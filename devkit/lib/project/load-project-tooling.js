@@ -67,6 +67,10 @@ export const REQUIRED_TOOLING_EXPORTS = Object.freeze([
     'listPluginContentRoots',
     'createPathClassifier',
     'parseJsonc',
+    'serializeContentObject',
+    'parseGitLsTree',
+    'computeCodeFingerprint',
+    'isValidGitObjectId',
 ]);
 
 

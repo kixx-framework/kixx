@@ -6,274 +6,317 @@ import {
     isString,
 } from '../../../lib/vendor/kixx-assert/mod.js';
 
-import publishContent from '../../../lib/publishing/publish-content.js';
+import { compareContent, storeContent } from '../../../lib/publishing/publish-content.js';
 
 
-// What the project's Kixx composes; the caller passes it in.
-const EXPECTED = Object.freeze({ contentContractVersion: 2, addressingFormat: 4 });
+describe('publishing/publish-content', ({ describe }) => {
 
+    describe('compareContent()', ({ it }) => {
+        it('reports which entries the server stores and which it lacks, with one status read', async () => {
+            const stored = makeResource('StaticAsset', 'same.css', 'same-hash');
+            const missing = makeResource('StaticAsset', 'new.css', 'new-hash', 'new body');
+            const client = makeClient({ storedIds: [ stored.hash ] });
 
-describe('publishing/publish-content', ({ it }) => {
-    it('creates a complete Release without uploading stored objects', async () => {
-        const objects = makeAllObjectTypes();
-        const client = makeClient({ storedIds: objects.map(({ hash }) => hash) });
-        const args = makeArgs(client, objects);
-
-        const result = await publishContent(args);
-
-        assertEqual(objects.length, result.matchedCount);
-        assertEqual(0, result.uploadedCount);
-        assertEqual(0, client.uploads.length);
-        assertEqual('release-1', result.releaseId);
-        assertEqual(objects.length, result.objectCount);
-        assertEqual('templates/README.md', result.unmatchedFiles.join(','));
-
-        // The manifest is the compiler's, sent as it is.
-        assert(client.releases[0].manifest === args.compilation.release.manifest, 'sends release.manifest');
-        assertEqual(1, client.releases.length);
-        assertEqual('revision', client.releases[0].provenance.sourceRevision);
-    });
-
-    it('rejects unsupported servers before status or writes', async () => {
-        for (const capabilities of [
-            makeCapabilities({ contentContractVersion: 1 }),
-            makeCapabilities({ addressingFormat: 3 }),
-            makeCapabilities({ buildAssignmentProtocolVersion: undefined }),
-        ]) {
-            const client = makeClient({ capabilities });
-            const caught = await catchAsyncError(() => {
-                return publishContent(makeArgs(client, [
-                    makeResource('StaticAsset', 'site.css', 'hash'),
-                ]));
+            const diff = await compareContent({
+                client,
+                compilation: makeCompilation([ stored, missing ]),
+                limits: makeLimits(),
             });
 
-            assertEqual('discovery', caught.phase);
-            assertMatches('don\'t agree on the Publishing API', caught.message);
-            assertEqual(0, client.statusChecks.length);
+            assertEqual(2, diff.total);
+            assertEqual(1, diff.matched);
+            assertEqual(1, diff.uploaded);
+            assertEqual(
+                JSON.stringify([ { type: 'StaticAsset', pathname: 'new.css', hash: 'new-hash', size: 8 } ]),
+                JSON.stringify(diff.uploadedResources),
+            );
+            assert(diff.pending[0] === missing, 'keeps the compiler\'s object for the upload');
+
+            assertEqual(1, client.statusChecks.length);
+            assertEqual('same-hash,new-hash', client.statusChecks[0].objectIds.join(','));
+            assertEqual(100, client.statusChecks[0].limits.maxObjectStatusIds);
             assertEqual(0, client.uploads.length);
             assertEqual(0, client.releases.length);
-        }
-    });
-
-    it('compares the server with the versions it is given', async () => {
-        const client = makeClient({ capabilities: makeCapabilities({ contentContractVersion: 3, addressingFormat: 5 }) });
-
-        const result = await publishContent({
-            ...makeArgs(client, [ makeResource('StaticAsset', 'site.css', 'hash') ]),
-            expected: { contentContractVersion: 3, addressingFormat: 5 },
         });
 
-        assertEqual(true, result.created);
-    });
+        it('counts two entries that share one object as two', async () => {
+            const client = makeClient();
 
-    it('refuses a compilation with problems before any request', async () => {
-        const client = makeClient();
-        const args = makeArgs(client, [ makeResource('StaticAsset', 'site.css', 'hash') ]);
+            const diff = await compareContent({
+                client,
+                compilation: makeCompilation([
+                    makeResource('StaticAsset', 'a.css', 'shared-hash'),
+                    makeResource('StaticAsset', 'b.css', 'shared-hash'),
+                    makeResource('StaticAsset', 'c.css', 'other-hash'),
+                ]),
+                limits: makeLimits(),
+            });
 
-        args.compilation.release = null;
-        args.compilation.report.problems = [
-            { code: 'template-syntax', filepath: 'pages/about/page.html', message: 'Unclosed block' },
-            { code: 'invalid-release', filepath: '', message: 'Too many entries' },
-        ];
-
-        const caught = await catchAsyncError(() => publishContent(args));
-
-        assertEqual('UsageError', caught.name);
-        assertEqual([
-            'The content has problems:',
-            '- pages/about/page.html: Unclosed block',
-            '- Too many entries',
-            'Nothing was published.',
-        ].join('\n'), caught.message);
-        assertEqual(0, client.discoveryCount);
-        assertEqual(0, client.statusChecks.length);
-        assertEqual(0, client.uploads.length);
-        assertEqual(0, client.releases.length);
-    });
-
-    it('requires the compilation, the serializer, and the expected versions', async () => {
-        const client = makeClient();
-        const args = makeArgs(client, [ makeResource('StaticAsset', 'site.css', 'hash') ]);
-
-        for (const name of [ 'compilation', 'serializeContentObject', 'expected' ]) {
-            const caught = await catchAsyncError(() => publishContent({ ...args, [name]: undefined }));
-
-            assertEqual('AssertionError', caught?.name, name);
-        }
-
-        assertEqual(0, client.discoveryCount);
-    });
-
-    it('uploads only missing objects, with the bytes the serializer returns', async () => {
-        const matched = makeResource('StaticAsset', 'same.css', 'same-hash', 'same');
-        const structured = makeResource('PageMetadata', '/', 'metadata-hash', { z: 2, a: 1 });
-        const client = makeClient({ storedIds: [ matched.hash ] });
-        const serialized = [];
-
-        const result = await publishContent({
-            ...makeArgs(client, [ matched, structured ]),
-            serializeContentObject(object) {
-                serialized.push(object);
-                return `bytes of ${ object.hash }`;
-            },
+            assertEqual(3, diff.total);
+            assertEqual(0, diff.matched);
+            assertEqual(3, diff.uploaded);
+            assertEqual('a.css,b.css,c.css', diff.uploadedResources.map(({ pathname }) => pathname).join(','));
         });
 
-        assertEqual(1, result.matchedCount);
-        assertEqual(1, result.uploadedCount);
-        assertEqual(1, result.completedUploadCount);
-        assertEqual(1, serialized.length);
-        assert(serialized[0] === structured, 'serializes the object itself');
-        assertEqual('metadata-hash', client.uploads[0].objectId);
-        assertEqual('bytes of metadata-hash', client.uploads[0].payload);
-    });
+        it('refuses a Release with more entries than the server takes, before any request', async () => {
+            const client = makeClient();
 
-    it('uploads an object two resources share once', async () => {
-        const client = makeClient();
+            const caught = await catchAsyncError(() => compareContent({
+                client,
+                compilation: makeCompilation([
+                    makeResource('StaticAsset', 'a.css', 'a-hash'),
+                    makeResource('StaticAsset', 'b.css', 'b-hash'),
+                    makeResource('StaticAsset', 'c.css', 'c-hash'),
+                ]),
+                limits: makeLimits({ maxManifestEntries: 2 }),
+            }));
 
-        const result = await publishContent(makeArgs(client, [
-            makeResource('StaticAsset', 'a.css', 'shared-hash'),
-            makeResource('StaticAsset', 'b.css', 'shared-hash'),
-            makeResource('StaticAsset', 'c.css', 'other-hash'),
-        ]));
-
-        assertEqual('shared-hash,other-hash', client.uploads.map(({ objectId }) => objectId).join(','));
-        assertEqual(3, result.uploadedCount);
-        assertEqual(2, result.completedUploadCount);
-    });
-
-    it('performs discovery and object status only during a dry run', async () => {
-        const stored = makeResource('StaticAsset', 'same.css', 'same-hash');
-        const missing = makeResource('StaticAsset', 'new.css', 'new-hash');
-        const client = makeClient({ storedIds: [ stored.hash ] });
-
-        const result = await publishContent({
-            ...makeArgs(client, [ stored, missing ]),
-            dryRun: true,
+            assertEqual('UsageError', caught?.name);
+            assertEqual('UsageError', caught.code);
+            assertEqual(
+                'The content compiles to 3 objects, and the server takes at most 2 in one Release.\nNothing was published.',
+                caught.message,
+            );
+            assertEqual(0, client.statusChecks.length);
         });
 
-        assert(result.dryRun);
-        assertEqual(1, result.matchedCount);
-        assertEqual(1, result.uploadedCount);
-        assertEqual(1, client.discoveryCount);
-        assertEqual(1, client.statusChecks.length);
-        assertEqual(0, client.uploads.length);
-        assertEqual(0, client.releases.length);
-    });
+        it('refuses every oversized object, stored or not, before any request', async () => {
+            const resources = [
+                makeResource('StaticAsset', 'small.css', 'small-hash', 'ok'),
+                makeResource('StaticAsset', 'large-a.css', 'large-a-hash', 'éé'),
+                makeResource('StaticAsset', 'large-b.css', 'large-b-hash', 'ééé'),
+            ];
+            resources[1].sourceFiles = [ 'static-assets/large-a.css' ];
+            resources[2].sourceFiles = [ 'public/large-b.css', 'public/large-b.part.css' ];
 
-    it('rejects every oversized object before starting uploads', async () => {
-        const capabilities = makeCapabilities();
-        capabilities.limits.maxObjectBytes = 3;
-        const resources = [
-            makeResource('StaticAsset', 'small.css', 'small-hash', 'ok'),
-            makeResource('StaticAsset', 'large-a.css', 'large-hash', 'éé'),
-            makeResource('StaticAsset', 'large-b.css', 'large-hash', 'éé'),
-        ];
-        resources[1].sourceFiles = [ 'static-assets/large-a.css' ];
-        resources[2].sourceFiles = [ 'public/large-b.css' ];
-        const client = makeClient({ capabilities });
+            const client = makeClient({ storedIds: [ 'large-a-hash' ] });
 
-        const caught = await catchAsyncError(() => {
-            return publishContent(makeArgs(client, resources));
+            const caught = await catchAsyncError(() => compareContent({
+                client,
+                compilation: makeCompilation(resources),
+                limits: makeLimits({ maxObjectBytes: 3 }),
+            }));
+
+            assertEqual('UsageError', caught?.name);
+            assertEqual([
+                'Content objects exceed the server limit of 3 bytes:',
+                '- StaticAsset "large-a.css": 4 bytes; sources: static-assets/large-a.css',
+                '- StaticAsset "large-b.css": 6 bytes; sources: public/large-b.css, public/large-b.part.css',
+                'Nothing was published.',
+            ].join('\n'), caught.message);
+            assertEqual(0, client.statusChecks.length);
         });
 
-        assertEqual('UsageError', caught.name);
-        assertMatches('server limit of 3 bytes', caught.message);
-        assertMatches('large-a.css": 4 bytes; sources: static-assets/large-a.css', caught.message);
-        assertMatches('large-b.css": 4 bytes; sources: public/large-b.css', caught.message);
-        assertMatches('Nothing was published.', caught.message);
-        assertEqual(1, client.statusChecks.length);
-        assertEqual(0, client.uploads.length);
-        assertEqual(0, client.releases.length);
-    });
+        it('requires the client, the compilation, and every limit', async () => {
+            const client = makeClient();
+            const args = { client, compilation: makeCompilation([]), limits: makeLimits() };
 
-    it('waits for in-flight uploads and prevents Release creation after failure', async () => {
-        const resources = [
-            makeResource('StaticAsset', 'one.css', 'one-hash'),
-            makeResource('StaticAsset', 'two.css', 'two-hash'),
-        ];
-        const client = makeClient({ failUploadId: 'one-hash', uploadDelay: 2 });
+            for (const name of [ 'client', 'compilation', 'limits' ]) {
+                const caught = await catchAsyncError(() => compareContent({ ...args, [name]: undefined }));
 
-        const caught = await catchAsyncError(() => publishContent(makeArgs(client, resources)));
+                assertEqual('AssertionError', caught?.name, name);
+            }
 
-        assertEqual('PublishContentError', caught.name);
-        assertEqual('upload', caught.phase);
-        assertMatches('No Release was created', caught.message);
-        assertMatches('unreferenced, inert', caught.message);
-        assertEqual(0, client.releases.length);
-        assertEqual(0, client.activeUploads);
-    });
+            for (const name of [ 'maxObjectBytes', 'maxObjectStatusIds', 'maxManifestEntries' ]) {
+                const caught = await catchAsyncError(() => {
+                    return compareContent({ ...args, limits: makeLimits({ [name]: undefined }) });
+                });
 
-    it('limits object upload concurrency to six requests', async () => {
-        const resources = Array.from({ length: 17 }, (_value, index) => {
-            return makeResource('StaticAsset', `asset-${ index }.css`, `hash-${ index }`);
+                assertEqual('AssertionError', caught?.name, name);
+                assertMatches(`limits.${ name }`, caught.message);
+            }
+
+            assertEqual(0, client.statusChecks.length);
         });
-        const client = makeClient({ uploadDelay: 2 });
 
-        await publishContent(makeArgs(client, resources));
+        it('lets the client\'s error through as it is', async () => {
+            const failure = new Error('status failed');
+            const client = makeClient();
 
-        assertEqual(6, client.maxActiveUploads);
+            client.getObjectStatus = async () => {
+                throw failure;
+            };
+
+            const caught = await catchAsyncError(() => compareContent({
+                client,
+                compilation: makeCompilation([ makeResource('StaticAsset', 'a.css', 'a-hash') ]),
+                limits: makeLimits(),
+            }));
+
+            assert(caught === failure, 'the same error');
+        });
     });
 
-    it('drops to one upload at a time after the server reports an overload', async () => {
-        const resources = Array.from({ length: 20 }, (_value, index) => {
-            return makeResource('StaticAsset', `asset-${ index }.css`, `hash-${ index }`);
+    describe('storeContent()', ({ it }) => {
+        it('creates the Release without an upload when the server stores every object', async () => {
+            const objects = makeAllObjectTypes();
+            const client = makeClient({ storedIds: objects.map(({ hash }) => hash) });
+            const compilation = makeCompilation(objects);
+            const provenance = { sourceRevision: 'revision', client: 'kixx-dev', intendedForBuildId: 'build-1' };
+
+            const release = await store(client, compilation, { provenance });
+
+            assertEqual(0, client.uploads.length);
+            assertEqual(1, client.releases.length);
+
+            // The manifest is the compiler's, sent as it is.
+            assert(client.releases[0].manifest === compilation.release.manifest, 'sends release.manifest');
+            assert(client.releases[0].provenance === provenance, 'sends the provenance');
+            assertEqual('release-1', release.releaseId);
+            assertEqual(objects.length, release.objectCount);
         });
-        const client = makeClient({ uploadDelay: 2, overloadAfterFirstUpload: true });
 
-        const result = await publishContent(makeArgs(client, resources));
+        it('uploads only missing objects, with the bytes the serializer returns', async () => {
+            const matched = makeResource('StaticAsset', 'same.css', 'same-hash', 'same');
+            const structured = makeResource('PageMetadata', '/', 'metadata-hash', { z: 2, a: 1 });
+            const client = makeClient({ storedIds: [ matched.hash ] });
+            const serialized = [];
 
-        const uploadedIds = client.uploads.map(({ objectId }) => objectId);
-        assertEqual(20, uploadedIds.length);
-        assertEqual(20, new Set(uploadedIds).size);
-        assertEqual(6, client.maxActiveUploads);
+            await store(client, makeCompilation([ matched, structured ]), {
+                serializeContentObject(object) {
+                    serialized.push(object);
+                    return `bytes of ${ object.hash }`;
+                },
+            });
 
-        // Once the uploads in flight at the overload have drained, only one
-        // upload is ever active.
-        const drainedStarts = client.overloadedStarts.filter(({ preOverloadActive }) => preOverloadActive === 0);
-        assert(drainedStarts.length >= 13, `expected at least 13 serial uploads, got ${ drainedStarts.length }`);
-        for (const { active } of drainedStarts) {
-            assertEqual(1, active);
-        }
-
-        assertEqual(1, client.releases.length);
-        assertEqual(true, result.created);
-    });
-
-    it('uploads one at a time when the server is already overloaded', async () => {
-        const resources = Array.from({ length: 10 }, (_value, index) => {
-            return makeResource('StaticAsset', `asset-${ index }.css`, `hash-${ index }`);
+            assertEqual(1, serialized.length);
+            assert(serialized[0] === structured, 'serializes the object itself');
+            assertEqual(1, client.uploads.length);
+            assertEqual('metadata-hash', client.uploads[0].objectId);
+            assertEqual('bytes of metadata-hash', client.uploads[0].payload);
+            assertEqual(26_214_400, client.uploads[0].limits.maxObjectBytes);
+            assertEqual(1, client.releases.length);
         });
-        const client = makeClient({ uploadDelay: 1, serverOverloaded: true });
 
-        await publishContent(makeArgs(client, resources));
+        it('uploads an object two entries share once', async () => {
+            const client = makeClient();
 
-        assertEqual(10, client.uploads.length);
-        assertEqual(1, client.maxActiveUploads);
-    });
+            await store(client, makeCompilation([
+                makeResource('StaticAsset', 'a.css', 'shared-hash'),
+                makeResource('StaticAsset', 'b.css', 'shared-hash'),
+                makeResource('StaticAsset', 'c.css', 'other-hash'),
+            ]));
 
-    it('reports an upload failure after the drop as an upload phase error', async () => {
-        const resources = Array.from({ length: 5 }, (_value, index) => {
-            return makeResource('StaticAsset', `asset-${ index }.css`, `hash-${ index }`);
+            assertEqual('shared-hash,other-hash', client.uploads.map(({ objectId }) => objectId).join(','));
         });
-        const client = makeClient({ serverOverloaded: true, failUploadId: 'hash-2' });
 
-        const caught = await catchAsyncError(() => publishContent(makeArgs(client, resources)));
+        it('waits for the uploads in flight, creates no Release, and throws the client\'s own error after a failure', async () => {
+            const resources = [
+                makeResource('StaticAsset', 'one.css', 'one-hash'),
+                makeResource('StaticAsset', 'two.css', 'two-hash'),
+            ];
+            const client = makeClient({ failUploadId: 'one-hash', uploadDelay: 2 });
 
-        assertEqual('PublishContentError', caught.name);
-        assertEqual('upload', caught.phase);
-        assertEqual(3, client.uploads.length);
-        assertEqual(0, client.releases.length);
+            const caught = await catchAsyncError(() => store(client, makeCompilation(resources)));
+
+            assert(caught === client.uploadFailure, 'the client\'s error, not a wrapper');
+            assertEqual(0, client.releases.length);
+            assertEqual(0, client.activeUploads);
+        });
+
+        it('limits object upload concurrency to six requests', async () => {
+            const resources = Array.from({ length: 17 }, (_value, index) => {
+                return makeResource('StaticAsset', `asset-${ index }.css`, `hash-${ index }`);
+            });
+            const client = makeClient({ uploadDelay: 2 });
+
+            await store(client, makeCompilation(resources));
+
+            assertEqual(17, client.uploads.length);
+            assertEqual(6, client.maxActiveUploads);
+        });
+
+        it('drops to one upload at a time after the server reports an overload', async () => {
+            const resources = Array.from({ length: 20 }, (_value, index) => {
+                return makeResource('StaticAsset', `asset-${ index }.css`, `hash-${ index }`);
+            });
+            const client = makeClient({ uploadDelay: 2, overloadAfterFirstUpload: true });
+
+            await store(client, makeCompilation(resources));
+
+            const uploadedIds = client.uploads.map(({ objectId }) => objectId);
+            assertEqual(20, uploadedIds.length);
+            assertEqual(20, new Set(uploadedIds).size);
+            assertEqual(6, client.maxActiveUploads);
+
+            // Once the uploads in flight at the overload have drained, only one
+            // upload is ever active.
+            const drainedStarts = client.overloadedStarts.filter(({ preOverloadActive }) => preOverloadActive === 0);
+            assert(drainedStarts.length >= 13, `expected at least 13 serial uploads, got ${ drainedStarts.length }`);
+            for (const { active } of drainedStarts) {
+                assertEqual(1, active);
+            }
+
+            assertEqual(1, client.releases.length);
+        });
+
+        it('uploads one at a time when the server is already overloaded', async () => {
+            const resources = Array.from({ length: 10 }, (_value, index) => {
+                return makeResource('StaticAsset', `asset-${ index }.css`, `hash-${ index }`);
+            });
+            const client = makeClient({ uploadDelay: 1, serverOverloaded: true });
+
+            await store(client, makeCompilation(resources));
+
+            assertEqual(10, client.uploads.length);
+            assertEqual(1, client.maxActiveUploads);
+        });
+
+        it('stops at an upload failure after the drop', async () => {
+            const resources = Array.from({ length: 5 }, (_value, index) => {
+                return makeResource('StaticAsset', `asset-${ index }.css`, `hash-${ index }`);
+            });
+            const client = makeClient({ serverOverloaded: true, failUploadId: 'hash-2' });
+
+            const caught = await catchAsyncError(() => store(client, makeCompilation(resources)));
+
+            assert(caught === client.uploadFailure, 'the client\'s error');
+            assertEqual(3, client.uploads.length);
+            assertEqual(0, client.releases.length);
+        });
+
+        it('requires the compilation\'s Release, the diff, the serializer, and the limits', async () => {
+            const client = makeClient();
+            const compilation = makeCompilation([ makeResource('StaticAsset', 'a.css', 'a-hash') ]);
+            const args = {
+                client,
+                compilation,
+                diff: await compareContent({ client, compilation, limits: makeLimits() }),
+                serializeContentObject: (object) => `bytes of ${ object.hash }`,
+                limits: makeLimits(),
+            };
+
+            for (const name of [ 'client', 'compilation', 'diff', 'serializeContentObject', 'limits' ]) {
+                const caught = await catchAsyncError(() => storeContent({ ...args, [name]: undefined }));
+
+                assertEqual('AssertionError', caught?.name, name);
+            }
+
+            // A compilation with problems has no Release.
+            const caught = await catchAsyncError(() => {
+                return storeContent({ ...args, compilation: { ...compilation, release: null } });
+            });
+
+            assertEqual('AssertionError', caught?.name);
+            assertEqual(0, client.uploads.length);
+            assertEqual(0, client.releases.length);
+        });
     });
 });
 
-function makeArgs(client, objects) {
-    return {
+// The two calls, as a publish makes them.
+async function store(client, compilation, options) {
+    const limits = makeLimits();
+    const diff = await compareContent({ client, compilation, limits });
+
+    return await storeContent({
         client,
-        compilation: makeCompilation(objects),
+        compilation,
+        diff,
         serializeContentObject: (object) => `bytes of ${ object.hash }`,
-        expected: EXPECTED,
-        provenance: { sourceRevision: 'revision' },
-    };
+        limits,
+        ...options,
+    });
 }
 
 // Shaped like what compileProjectContent() resolves. The manifest is opaque
@@ -313,24 +356,18 @@ function makeResource(type, pathname, hash, payload = 'payload') {
     };
 }
 
-function makeCapabilities(overrides) {
+// The `limits` of a discovery document.
+function makeLimits(overrides) {
     return {
-        runningBuildId: 'production',
-        contentContractVersion: 2,
-        addressingFormat: 4,
-        buildAssignmentProtocolVersion: 4,
-        limits: {
-            maxObjectBytes: 26_214_400,
-            maxObjectStatusIds: 100,
-            maxManifestEntries: 10_000,
-        },
+        maxObjectBytes: 26_214_400,
+        maxObjectStatusIds: 100,
+        maxManifestEntries: 10_000,
         ...overrides,
     };
 }
 
 function makeClient(options) {
     const {
-        capabilities = makeCapabilities(),
         storedIds = [],
         failUploadId = null,
         uploadDelay = 0,
@@ -339,22 +376,17 @@ function makeClient(options) {
     } = options ?? {};
 
     return {
-        capabilities,
         storedIds: new Set(storedIds),
-        discoveryCount: 0,
         statusChecks: [],
         uploads: [],
         releases: [],
         activeUploads: 0,
         maxActiveUploads: 0,
+        uploadFailure: new Error(`Upload failed for ${ failUploadId }`),
         // Undefined by default, like a client without the getter.
         serverOverloaded,
         overloadedStarts: [],
         preOverloadActive: 0,
-        async discover() {
-            this.discoveryCount += 1;
-            return this.capabilities;
-        },
         async getObjectStatus(objectIds, limits) {
             this.statusChecks.push({ objectIds, limits });
             return objectIds
@@ -389,7 +421,7 @@ function makeClient(options) {
             }
 
             if (objectId === failUploadId) {
-                throw new Error(`Upload failed for ${ objectId }`);
+                throw this.uploadFailure;
             }
 
             return { objectId, size: 1, created: true };
