@@ -45,12 +45,14 @@ The same loader can also load the project's app, but only when a command asks. T
 - `loadVirtualHosts()` imports `virtual-hosts.js` and resolves the virtual host specifications. `routes` passes them to the project's `describeVirtualHosts()`. Nothing is booted.
 - `loadApplication()` imports `node-registry.generated.js`, `app/app.js`, and core's `kixx/adapters/node/server/lib/build-node-application.js`, and resolves `{ registry, app, buildNodeApplication }`. `render` boots the app with it, in the CLI's process, without listening.
 
+A third lazy function reaches a core module that is not part of the tooling entry: `loadDeployKey()` imports `kixx/deploy-key/mod.js` and resolves `{ generateDeployKey }`, for `deploy-key generate`. A core function the tooling entry doesn't export is reached this way, because a project can't take a new tooling export before it is upgraded.
+
 So the CLI runs project code in three ways: the app as a child process (`dev`, `local start`), the project's tooling in process (every `requiresTooling` command), and the app's own modules in process (`routes`, `render`). A command that only reads content, such as `check` or `generate`, never loads app code. Nor does the CLI's own process under `dev` and `local start`: they take only the path classifier from the tooling, and read the manifests as data.
 
 So one `kixx-dev` works with every project version the gate allows, and what it generates or compiles is what that project's Kixx would. `kixx-dev generate` is the first command built this way: it calls the project's `writeProjectFiles()`.
 
 - A project is supported when its `kixx/plugin.json` version has the major version of `OLDEST_SUPPORTED_PROJECT_VERSION` and is at least that version. The gate reads the manifest as data and runs before anything is imported.
-- The loader is the only module with a dynamic `import()`. It imports seven project modules: the three tooling modules, and the four the two lazy functions name. It never imports an entry point. `test/import-hygiene.test.js` pins the list.
+- The loader is the only module with a dynamic `import()`. It imports eight project modules: the three tooling modules, and the five the three lazy functions name. It never imports an entry point. `test/import-hygiene.test.js` pins the list.
 - Classes loaded from a project are not devkit classes. Match an error project code throws by `error.name`, never with `instanceof`.
 - `test/conformance/project-tooling.test.js` builds a real project from the skeleton and this repository's core and runs `generate` against it.
 

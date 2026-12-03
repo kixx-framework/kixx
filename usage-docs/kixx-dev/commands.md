@@ -28,6 +28,7 @@ and both words of a two-word name go together, before the command's options:
 | `render` | Prints the HTML your working tree renders for one page. See [render.md](render.md). |
 | `env create` | Sets up an environment in your project's files: its git branch and site origin, its config sections, and its `.env` file. See [env.md](env.md). |
 | `env list` | Lists your environments, each with its git branch and its site origin. See [env.md](env.md). |
+| `deploy-key generate` | Makes a new deploy key and its hash, and shows the key once. See [deploy-key.md](deploy-key.md). |
 
 ## Commands that are not available in this version
 
@@ -51,7 +52,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `cloudflare provision` | Provision resources, secrets, and custom domains |
 | `secrets set` | Set a Worker secret |
 | `secrets rotate` | Rotate a Worker secret |
-| `deploy-key generate` | Generate the deploy key |
 | `deploy-key rotate` | Rotate the deploy key |
 | `admin invite` | Invite an admin, with the deploy key |
 | `admin reset` | Reset an admin, with the deploy key |

@@ -143,6 +143,8 @@ Commands
   file. It runs no git command.
 - `kixx-dev env list` — list the project's environments, each with the git
   branch it deploys and its site origin.
+- `kixx-dev deploy-key generate` — make a new deploy key and its hash. The
+  key is shown once and saved nowhere.
 
 `kixx-dev --help` also lists the commands that are not available in this
 version, under their own heading. Each has `--help`, and running one exits
@@ -156,7 +158,7 @@ version, under their own heading. Each has `--help`, and running one exits
 - `media upload`
 - `cloudflare provision`
 - `secrets set`, `secrets rotate`
-- `deploy-key generate`, `deploy-key rotate`
+- `deploy-key rotate`
 - `admin invite`, `admin reset`, `admin migrations`, `admin jobs`
 
 The Kixx 6 command names (`kixx dev start`, the `app` commands, the
@@ -178,6 +180,8 @@ Documentation:
 - [render.md][render-doc]: rendering one page.
 - [env.md][env-doc]: environments, their settings, `env create`, and
   `env list`.
+- [deploy-key.md][deploy-key-doc]: the deploy key and its hash, and where
+  each goes.
 
 <!-- Absolute links so they resolve on npmjs.com and jsr.io. -->
 [new-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/new.md
@@ -189,6 +193,7 @@ Documentation:
 [routes-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/routes.md
 [render-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/render.md
 [env-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/env.md
+[deploy-key-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/deploy-key.md
 
 Development
 -----------

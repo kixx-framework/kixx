@@ -41,7 +41,7 @@ export default Object.freeze({
 });
 ```
 
-**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Twelve work in this version (`new`, `generate`, `dev`, `check`, `routes`, `render`, `env create`, `env list`, and `local create`, `start`, `list`, and `destroy`). The other 20 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
+**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Thirteen work in this version (`new`, `generate`, `dev`, `check`, `routes`, `render`, `env create`, `env list`, `deploy-key generate`, and `local create`, `start`, `list`, and `destroy`). The other 19 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
 
 A one-word command lives at `commands/<name>.js`. A two-word command lives at `commands/<group>/<name>.js`.
 
@@ -83,6 +83,7 @@ A command that sets `static requiresProject = true` runs inside a Kixx project. 
        createFileSystemContentSource,
        loadVirtualHosts,
        loadApplication,
+       loadDeployKey,
    } = this.#tooling;
    ```
 
@@ -92,16 +93,18 @@ A command that sets `static requiresProject = true` runs inside a Kixx project. 
 
    A missing module, or a tooling module without an export the devkit calls (`REQUIRED_TOOLING_EXPORTS`), exits 3 and names it. When you call a tooling export for the first time, add its name to that list and to `test/conformance/project-tooling.test.js`.
 
-   The last two are async functions that load the project's app. Neither imports anything until a command calls it, so a command that only reads content never loads app code and can't fail on it:
+   The last three are async functions that load more of the project. None imports anything until a command calls it, so a command that only reads content never loads app code and can't fail on it, and no command pays for a module it doesn't use:
 
    - `loadVirtualHosts()` imports the project's `virtual-hosts.js`, which imports its routes modules, and resolves the default export: the Array of virtual host specifications. Nothing is booted. It is for `routes`.
    - `loadApplication()` imports `node-registry.generated.js`, `app/app.js`, and core's `kixx/adapters/node/server/lib/build-node-application.js`, and resolves a frozen `{ registry, app, buildNodeApplication }`. `registry` and `app` are the module namespaces, as the project's `node-server.js` passes them. It is for `render`.
+
+   - `loadDeployKey()` imports core's `kixx/deploy-key/mod.js` and resolves a frozen `{ generateDeployKey }`. It is for `deploy-key generate`. The module is not part of the tooling entry; a project without it, or without the function, exits 3.
 
    A missing `virtual-hosts.js` or `app/app.js` is a `UsageError` (exit 2) that names the file. A missing `node-registry.generated.js` is a `UsageError` that says to run `kixx-dev generate`. A missing `build-node-application.js`, or one without `buildNodeApplication()`, exits 3 like the other core modules. An error a project module throws while it loads is not wrapped: it exits 1 with its stack, which names the file and line.
 
 This is how one `kixx-dev` works across project versions: framework logic comes from the project, never from a copy in the devkit. Three rules follow.
 
-- **The loader is the only module with a dynamic `import()`**, and it imports only those seven modules: the tooling entry and the two adapter modules for every `requiresTooling` command, and the four the two lazy functions name. Never an entry point, and never a plugin by name. `test/import-hygiene.test.js` pins the list, and checks that nothing else in the devkit imports from outside it.
+- **The loader is the only module with a dynamic `import()`**, and it imports only those eight modules: the tooling entry and the two adapter modules for every `requiresTooling` command, and the five the three lazy functions name. Never an entry point, and never a plugin by name. `test/import-hygiene.test.js` pins the list, and checks that nothing else in the devkit imports from outside it.
 - **Never use `instanceof` on something project code made or threw.** Its classes come from the project's copy of Kixx, so they are never a devkit class. Match an error by `error.name`, and check a value by its shape.
 - **A command takes `tooling` as a constructor argument and never imports core.** Its unit test passes a fake.
 
@@ -180,7 +183,7 @@ Each check runs before construction. A missing value is a usage error naming the
 
 **`requiresProject`**: `true` for a command that runs inside a project. The runner finds the project, checks its version, loads the settings, accepts the trailing `[directory]`, and passes `projectDirectory`, `config`, and `secrets`. See "Finding the Project".
 
-**`requiresTooling`**: `true` for a command that calls the project's own Kixx code (`generate` runs the generator; `check` runs the content compiler; `routes` describes the route table; `dev` and `local start` classify changed paths; `local create` parses `example.env.secrets`; `env create` parses the two config files). It implies `requiresProject`, and the runner also passes `tooling`.
+**`requiresTooling`**: `true` for a command that calls the project's own Kixx code (`generate` runs the generator; `check` runs the content compiler; `routes` describes the route table; `dev` and `local start` classify changed paths; `local create` parses `example.env.secrets`; `env create` parses the two config files; `deploy-key generate` makes the key). It implies `requiresProject`, and the runner also passes `tooling`.
 
 A command with neither runs anywhere. It is given its streams and `cwd`, and nothing else.
 
@@ -201,12 +204,12 @@ constructor(args) {
 - `projectDirectory`: the project root, an absolute path. Only with `requiresProject`.
 - `config`: the deeply frozen merge of `~/.kixx/config.json` and `<project>/.kixx/config.json`, project layer last. Only with `requiresProject`.
 - `secrets`: the same merge for `secrets.json`. Only with `requiresProject`.
-- `tooling`: the frozen `{ tooling, createProjectFileSystem, createFileSystemContentSource, loadVirtualHosts, loadApplication }` loaded from the project. Only with `requiresTooling`.
+- `tooling`: the frozen `{ tooling, createProjectFileSystem, createFileSystemContentSource, loadVirtualHosts, loadApplication, loadDeployKey }` loaded from the project. Only with `requiresTooling`.
 - `cwd`: the working directory the runner was given. Resolve every relative path from the command line (`--dotenv`, `--target`) against it, never against `process.cwd()`.
 - `input`: the stream a command reads answers from; default `process.stdin`. Prompt through `lib/prompt.js`, which refuses when it is not a TTY. Under `--json` a prompt writes to `output`, which is stderr. `cli.js` passes `process.stdin`; a runner given no `stdin` passes an empty stream that is not a TTY.
 - `output`: the stream for the command's human-readable text.
 - `stdout` and `stderr`: streams for a child process's output, used by the commands that run the app.
-- `json`: `true` when `--json` was given. A script or an agent is reading, so a command never prompts under it. Only `new` reads it.
+- `json`: `true` when `--json` was given. A script or an agent is reading, so a command never prompts under it. Only `new` and `deploy-key generate` read it.
 
 The runner passes nothing else. A command also accepts any collaborator it wants a test to replace (API client factories, `fileSystem`, `now`). Default `cwd` to `process.cwd()`, and `input`, `output`, `stdout`, and `stderr` to the process streams, so a test can construct the command with only what it cares about; the runner always passes all of them, so nothing it constructs falls back to those defaults. A command which needs none of this can omit the constructor.
 
@@ -218,7 +221,7 @@ async run(options, positionals) {}
 
 `options` is the parsed flag values. `positionals` is an object keyed by declared positional name (`{}` when the command declares none).
 
-**Return data, not text.** `run()` resolves a plain, JSON-serializable object, which becomes the envelope's `data`, or `undefined`, which becomes `{}`. Never return a secret value. Anything else is a defect and exits 1.
+**Return data, not text.** `run()` resolves a plain, JSON-serializable object, which becomes the envelope's `data`, or `undefined`, which becomes `{}`. Never return a secret value. `deploy-key generate` is the one exception, because showing a new key once is its job: under `--json` the envelope is the only place the key appears. Anything else is a defect and exits 1.
 
 What the working commands return:
 
@@ -234,6 +237,7 @@ What the working commands return:
 | `routes` | `{ virtualHosts }`: exactly what the project's `describeVirtualHosts()` returned, so the schema is core's |
 | `render` | `{ pathname, baseTemplate, html }`; never the environment the app booted with |
 | `env create` | `{ name, branch, origin, files: [ { path, action } ], nextSteps: [ string ], warnings: [ string ] }`. `origin` is `null` when none is recorded. `files` holds each file the command looked after, by its path from the project root, with `action` one of `created`, `updated`, or `unchanged`. A step is an instruction that ends with a colon, then one or more command lines indented four spaces. `warnings` holds the code fingerprint note when a file changed |
+| `deploy-key generate` | `{ key, hash }`: the new deploy key and its SHA-256 as 64 lowercase hex characters. The one command whose `data` holds a secret. Under `--json` it writes nothing else |
 | `env list` | `{ environments: [ { name, branch, origin } ] }`: `production` first, then the rest by name, never `development`. `branch` and `origin` are as recorded, or `null`; `production` with no branch recorded shows `main`. Nothing else is reported: a new field would be permanent |
 
 **Signal failure only by throwing.** A command never picks an exit code and never returns one. Throw `UsageError` (from `lib/usage-error.js`) for anything the user can fix by changing arguments, settings, or the outside world. Any other error is treated as a defect. See `docs/error-handling.md`.

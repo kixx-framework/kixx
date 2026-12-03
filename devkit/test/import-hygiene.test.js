@@ -25,9 +25,9 @@ const SUBPROCESS_MODULES = [ 'lib/devserver/app-process.js', 'lib/run-process.js
 
 const CHILD_PROCESS_SPECIFIER = /['"`](?:node:)?child_process['"`]/;
 
-// The one module that loads code at run time: the project's own tooling
-// and, for two commands, its app (CLI-3). It is the only way the devkit
-// reaches code outside itself.
+// The one module that loads code at run time: the project's own tooling,
+// for two commands its app, and for one core's deploy key module (CLI-3).
+// It is the only way the devkit reaches code outside itself.
 const DYNAMIC_IMPORT_MODULES = [ 'lib/project/load-project-tooling.js' ];
 
 // What that module may import from a project, as paths from the project
@@ -37,14 +37,16 @@ const DYNAMIC_IMPORT_MODULES = [ 'lib/project/load-project-tooling.js' ];
 // `requiresTooling`: kixx/tooling/mod.js and the two adapter modules under
 // kixx/adapters/node/tooling/ and kixx/adapters/node/content-compiler/.
 //
-// Four are loaded lazily, only when a command asks: virtual-hosts.js by
-// `routes` (loadVirtualHosts()); and node-registry.generated.js, app/app.js,
-// and core's build-node-application.js by `render` (loadApplication()).
+// Five are loaded lazily, only when a command asks: virtual-hosts.js by
+// `routes` (loadVirtualHosts()); node-registry.generated.js, app/app.js,
+// and core's build-node-application.js by `render` (loadApplication()); and
+// core's kixx/deploy-key/mod.js by `deploy-key generate` (loadDeployKey()).
 const PROJECT_MODULES = [
     'app/app.js',
     'kixx/adapters/node/content-compiler/lib/file-system-content-source.js',
     'kixx/adapters/node/server/lib/build-node-application.js',
     'kixx/adapters/node/tooling/lib/project-file-system.js',
+    'kixx/deploy-key/mod.js',
     'kixx/tooling/mod.js',
     'node-registry.generated.js',
     'virtual-hosts.js',
@@ -109,7 +111,7 @@ describe('devkit import hygiene', ({ before, describe, it }) => {
         assertEqual(DYNAMIC_IMPORT_MODULES.join(','), findDynamicImportModules(runtimeFiles).join(','));
     });
 
-    it('loads only the seven pinned modules from a project: three of core\'s tooling, and four lazily for routes and render', () => {
+    it('loads only the eight pinned modules from a project: three of core\'s tooling, and five lazily for the commands that ask', () => {
         const [ loader ] = runtimeFiles.filter(({ pathname }) => DYNAMIC_IMPORT_MODULES.includes(pathname));
 
         assertEqual(PROJECT_MODULES.join(','), findProjectModuleLiterals(loader.source).join(','));

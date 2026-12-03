@@ -60,3 +60,5 @@ Every command has `--help` and `--json`. See the
 - [`kixx-dev env`](kixx-dev/env.md) — environments: the git branch and the
   site origin of each, where they and the deploy key are recorded,
   `kixx-dev env create`, and `kixx-dev env list`.
+- [`kixx-dev deploy-key`](kixx-dev/deploy-key.md) — the deploy key and its
+  hash: `kixx-dev deploy-key generate`, and where each of the two goes.

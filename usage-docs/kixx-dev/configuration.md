@@ -53,6 +53,11 @@ it does anything else in the project.
   files are code, to decide when to restart your app.
 - `kixx-dev local create` reads `example.env.secrets` with your project's
   parser.
+- `kixx-dev env create` reads `node-config.jsonc` and
+  `cloudflare-config.jsonc` with your project's parser, before and after it
+  adds an environment to them.
+- `kixx-dev deploy-key generate` makes the key with your project's deploy
+  key code, so it is a key your site accepts.
 
 That is why one `kixx-dev` works with every supported project version, and
 why what it writes is what your project's Kixx expects.

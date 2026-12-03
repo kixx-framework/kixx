@@ -330,6 +330,18 @@ describe('project tooling conformance with core', ({ before, after, it }) => {
         assert(isFunction(application.buildNodeApplication), 'buildNodeApplication()');
     }, TIMEOUT);
 
+    // What a key and its hash must be is for core's own tests to prove.
+    it('makes a deploy key and its hash with the project\'s own Kixx', async () => {
+        const { code, stdout } = await runKixxDev([ 'deploy-key', 'generate', projectDirectory, '--json' ]);
+        const { ok, data } = JSON.parse(stdout);
+
+        assertEqual(0, code);
+        assertEqual(true, ok);
+        assertEqual('key,hash', Object.keys(data).join(','));
+        assert(typeof data.key === 'string' && data.key.length > 0, 'a key');
+        assertMatches(/^[0-9a-f]{64}$/, data.hash);
+    }, TIMEOUT);
+
     it('replaces a generated file that was edited or deleted', async () => {
         const routesFile = path.join(projectDirectory, 'routes.generated.js');
         const expected = await fsp.readFile(routesFile, 'utf8');
