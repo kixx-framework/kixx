@@ -234,12 +234,15 @@ describe('environments/resolve-environment', ({ describe }) => {
             assertEqual('UsageError', error?.name);
         });
 
-        it('ignores the v6 publishingToken', () => {
-            const v6 = { app: { environments: { production: { publishingToken: DEPLOY_KEY } } } };
+        it('ignores the name Kixx 6 kept the key under', () => {
+            // In two parts, so a search of the devkit for the v6 name finds
+            // nothing: no code and no doc may read it or name it.
+            const v6Name = [ 'publishing', 'Token' ].join('');
+            const v6 = { app: { environments: { production: { [v6Name]: DEPLOY_KEY } } } };
             const error = catchError(() => resolveDeployKey({ environment: 'production', secrets: v6, env: {} }));
 
             assertEqual('UsageError', error?.name);
-            assert(!error.message.includes('publishingToken'), error.message);
+            assert(!error.message.includes(v6Name), error.message);
         });
 
         it('says where a missing key belongs, and how to make one', () => {

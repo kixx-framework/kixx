@@ -489,8 +489,9 @@ describe('publishing/publishing-api-client', ({ it }) => {
         assertEqual(1, caught.attempts);
 
         // translateApiError() writes the instructions: it knows the environment.
+        // Kixx 6 called the key a publishing token, and named that setting here.
         assertNotMatches('secrets.json', caught.message);
-        assertNotMatches('publishingToken', caught.message);
+        assertNotMatches(/token/i, caught.message);
     });
 
     it('attempts a 429 TooManyFailedAttempts once, and carries the wait in seconds', async () => {
