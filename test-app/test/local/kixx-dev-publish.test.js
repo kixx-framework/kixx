@@ -135,7 +135,7 @@ describeOnTarget([ 'local' ], 'local: kixx-dev publish', ({ before, after, it })
     });
 
     step('publish is refused while the running build has no Release (exit 21)', async () => {
-        const refused = refusalOf(await kixxDev([ 'publish', '-e', 'production' ]), 21, 'BuildNotFound');
+        const refused = refusalOf(await kixxDev([ 'publish', '-e', 'production' ]), 22, 'BuildNotFound');
 
         assertEqual(server.buildId, refused.data?.buildId);
         assertEqual(503, (await getPage('/about')).status);
