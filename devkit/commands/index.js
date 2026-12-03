@@ -10,6 +10,8 @@ import LocalListCommand from './local/list.js';
 import LocalStartCommand from './local/start.js';
 import NewCommand from './new.js';
 import PublishCommand from './publish.js';
+import ReleaseAssignCommand from './release/assign.js';
+import ReleaseListCommand from './release/list.js';
 import RenderCommand from './render.js';
 import RoutesCommand from './routes.js';
 import createPlaceholderCommand from '../lib/placeholder-command.js';
@@ -61,8 +63,8 @@ export default Object.freeze({
 
     'publish': PublishCommand,
     'deploy': createPlaceholderCommand('Cloudflare: bundle, pre-stage, deploy'),
-    'release list': createPlaceholderCommand('Show the release history'),
-    'release assign': createPlaceholderCommand('Assign a release; emergency rollback'),
+    'release list': ReleaseListCommand,
+    'release assign': ReleaseAssignCommand,
     'media upload': createPlaceholderCommand('Upload media to the site media bucket'),
 
     'env create': EnvCreateCommand,

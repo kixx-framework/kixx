@@ -921,17 +921,27 @@ Ship new server code with no content change.
 
 ### 4. Rollback
 
-1. `GET /releases` or `GET /builds/:buildId/activations` to find the Release
-   to restore and the commit it was published from.
-2. `GET /builds/:buildId` for its current JSON `assignmentId`.
+Point a build back at a Release it served before.
+
+1. `GET /builds/:buildId` for its current JSON `assignmentId` and its `code`.
+2. `GET /builds/:buildId/activations` to find the newest Activation whose
+   `toReleaseId` is the Release to restore. Its `sourceRevision` is the
+   commit that Release was last made live with on this build.
 3. `PUT /builds/:buildId` with `intent: "publish"`, `reason: "rollback"`, the
    earlier `releaseId`, JSON `expectedAssignmentId: "<observed-assignment-id>"`,
-   that commit as `sourceRevision`, and its code fingerprint as
+   that commit as `sourceRevision`, and the build's own `code.fingerprint` as
    `codeFingerprint`. A rollback goes backwards, so the client skips its
    ancestry check.
 
-A rollback past a code deploy is refused with `409 CodeFingerprintMismatch`,
-and `force` doesn't change that: redeploy the older code instead (workflow 2).
+The Activation is the record that the Release already passed this build's
+fingerprint gate, so nothing is fingerprinted again. Take the commit from the
+Activation, not from the Release's `provenance`: a Release keeps the commit it
+was first published from, which can be older than the build's code.
+
+Send the build's own fingerprint only for a Release that build has served.
+The server can't check that for you. A Release the build never served was
+written for other code: a rollback can't go back past a code deploy, and
+`force` doesn't change that. Redeploy the older code instead (workflow 2).
 
 On `412 BuildPointerConflict`, stop and investigate: something else moved the
 pointer, and a blind retry would overwrite that change.

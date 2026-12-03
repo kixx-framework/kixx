@@ -24,21 +24,20 @@ import {
     isFunction,
     isNonEmptyString,
     isObjectNotNull,
-    isPlainObject,
 } from '../vendor/kixx-assert/mod.js';
 import { ContentCheckFailedError, buildCheckReport } from '../content/check-content.js';
 import { LiveCommitNotContainedError, WorkingTreeDirtyError } from '../git/errors.js';
+import {
+    createBuildCodeMismatchError,
+    createBuildCodeUnknownError,
+    createBuildNotFoundError,
+    createCodeFingerprintMismatchError,
+    describeAssignmentFailure,
+    extendRefusal,
+} from './build-refusals.js';
 import { readCommitCode } from './commit-fingerprint.js';
 import negotiateCapabilities, { readContentContract } from './negotiate-capabilities.js';
 import { compareContent, storeContent } from './publish-content.js';
-import {
-    BuildCodeMismatchError,
-    BuildCodeUnknownError,
-    BuildNotFoundError,
-    BuildPointerConflictError,
-    CodeFingerprintMismatchError,
-    ServerUnreachableError,
-} from './refusals.js';
 import translateApiError from './translate-api-error.js';
 
 
@@ -447,69 +446,6 @@ function isSameCode(code, head, fingerprint) {
     return code.revision === head && code.fingerprint === fingerprint;
 }
 
-// The four refusals about a build's code. Each is thrown from a check
-// before any write, and again when the server answers it to the build
-// write: `stored` then says what that run left behind.
-
-function createBuildNotFoundError({ site, environment, buildId, cause, stored = '', releaseId }) {
-    return new BuildNotFoundError(
-        `Build "${ buildId }" has no Release assigned yet in ${ site }, so content can't be published to it. `
-        + `Pre-stage it first with "kixx-dev publish -e ${ environment } --build-id ${ buildId }".${ stored }`,
-        { cause, data: withReleaseId({ buildId }, releaseId) },
-    );
-}
-
-function createBuildCodeUnknownError({ site, environment, buildId, cause, stored = '', releaseId }) {
-    return new BuildCodeUnknownError(
-        `Build "${ buildId }" has no code recorded in ${ site }, so the server can't tell whether this commit's `
-        + 'code is the code it runs. Pre-stage the build to record this commit\'s code: '
-        + `"kixx-dev publish -e ${ environment } --build-id ${ buildId }".${ stored }`,
-        { cause, data: withReleaseId({ buildId }, releaseId) },
-    );
-}
-
-function createCodeFingerprintMismatchError({ site, environment, buildId, fingerprint, code, cause, stored = '', releaseId }) {
-    return new CodeFingerprintMismatchError(
-        `This commit changes code: its code differs from the code of build "${ buildId }" in ${ site }. `
-        + 'Content goes live only on the code it was written for, so this commit\'s code must be deployed '
-        + 'first. On a Node.js or Deno host, pre-stage a new build with '
-        + `"kixx-dev publish -e ${ environment } --build-id <new id>", then restart the server with `
-        + `BUILD_ID=<new id>.${ stored }`,
-        {
-            cause,
-            data: withReleaseId({
-                buildId,
-                buildFingerprint: code?.fingerprint ?? null,
-                commitFingerprint: fingerprint,
-                buildRevision: code?.revision ?? null,
-            }, releaseId),
-        },
-    );
-}
-
-function createBuildCodeMismatchError({ site, buildId, head, code, cause, stored = '', releaseId }) {
-    const buildRevision = code?.revision ?? null;
-
-    let difference = '';
-
-    if (isNonEmptyString(buildRevision) && buildRevision !== head) {
-        difference = `: it was staged from the commit ${ short(buildRevision) }, and this commit is ${ short(head) }`;
-    } else if (buildRevision === head) {
-        difference = ': it was staged from this commit, with another code fingerprint';
-    }
-
-    return new BuildCodeMismatchError(
-        `Build "${ buildId }" already names other code in ${ site }${ difference }. A build id names the code of `
-        + 'one commit. Choose a new build id, or, to publish content to the build the server runs, run the '
-        + `command without --build-id.${ stored }`,
-        { cause, data: withReleaseId({ buildId, buildRevision, head }, releaseId) },
-    );
-}
-
-function withReleaseId(data, releaseId) {
-    return isNonEmptyString(releaseId) ? { ...data, releaseId } : data;
-}
-
 // An upload or the Release failed. Whatever was uploaded stays stored, and
 // no build points at it.
 function describeStoreFailure(error, buildId) {
@@ -518,73 +454,6 @@ function describeStoreFailure(error, buildId) {
         `Nothing was assigned to build "${ buildId }". The content objects already uploaded are stored and `
         + 'safe: run the same command again to finish.',
     );
-}
-
-// The build write failed, after the objects and the Release were stored.
-function describeAssignmentFailure(error, details) {
-    const { site, buildId, releaseId, translate } = details;
-
-    if (error?.name !== 'PublishingApiError') {
-        return error;
-    }
-
-    const stored = ` Release ${ releaseId } and its content objects are stored and safe.`;
-    const data = { releaseId, buildId };
-
-    // The request got no answer, so the write may have been applied. No
-    // read is made to find out: a second run is safe, and it reports what
-    // is live.
-    if (error.status === null) {
-        return new ServerUnreachableError(
-            `The request that assigns Release ${ releaseId } to build "${ buildId }" got no answer from ${ site }, `
-            + 'so the assignment may or may not have been applied. Running the same command again is safe, and '
-            + 'reports what is live.',
-            { cause: error, data },
-        );
-    }
-
-    const translated = translate(error, buildId);
-    const race = { ...details, cause: error, stored };
-
-    switch (translated.code) {
-        // Someone else published between this run's read and its write.
-        case BuildPointerConflictError.name:
-            return new BuildPointerConflictError(
-                `Someone else published to build "${ buildId }" in ${ site } while this command ran, so nothing `
-                + `was assigned.${ stored } Run the same command again: it reads what is live now, and checks `
-                + 'this commit against it.',
-                { cause: error, data },
-            );
-
-        // The build changed after it was read: the same refusals as the checks.
-        case BuildNotFoundError.code:
-            return createBuildNotFoundError(race);
-        case BuildCodeUnknownError.code:
-            return createBuildCodeUnknownError(race);
-        case CodeFingerprintMismatchError.code:
-            return createCodeFingerprintMismatchError(race);
-        case BuildCodeMismatchError.code:
-            return createBuildCodeMismatchError(race);
-
-        default:
-            return extendRefusal(translated, `Nothing was assigned to build "${ buildId }".${ stored }`);
-    }
-}
-
-// Adds a sentence to a refusal, as the same class with the same cause. A
-// defect is returned as it is.
-function extendRefusal(error, sentence) {
-    if (!(error instanceof UsageError)) {
-        return error;
-    }
-
-    const options = { cause: error.cause };
-
-    if (isPlainObject(error.data)) {
-        options.data = error.data;
-    }
-
-    return new error.constructor(`${ error.message } ${ sentence }`, options);
 }
 
 function short(objectId) {

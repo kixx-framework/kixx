@@ -30,6 +30,8 @@ and both words of a two-word name go together, before the command's options:
 | `env list` | Lists your environments, each with its git branch and its site origin. See [env.md](env.md). |
 | `deploy-key generate` | Makes a new deploy key and its hash, and shows the key once. See [deploy-key.md](deploy-key.md). |
 | `publish` | Publishes your content to an environment's running site, or stages it for a build. See [publish.md](publish.md). |
+| `release list` | Shows what has been published to an environment and what its site is serving. See [release.md](release.md). |
+| `release assign` | Emergency rollback: points the running site back at a Release it served before. See [release.md](release.md). |
 
 ## Commands that are not available in this version
 
@@ -46,8 +48,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `local seed` | Create the root admin of a local instance |
 | `local publish` | Publish content to a local instance |
 | `deploy` | Cloudflare: bundle, pre-stage, deploy |
-| `release list` | Show the release history |
-| `release assign` | Assign a release; emergency rollback |
 | `media upload` | Upload media to the site media bucket |
 | `cloudflare provision` | Provision resources, secrets, and custom domains |
 | `secrets set` | Set a Worker secret |
@@ -96,7 +96,7 @@ wrote /home/you/my-site/example.env.secrets
 ## Where a command runs
 
 `generate`, `dev`, `check`, `routes`, `render`, `publish`, and the `local`,
-`env`, and `deploy-key` commands need a Kixx project. (`new` doesn't: it runs anywhere, and its `<dir>` is where
+`env`, `deploy-key`, and `release` commands need a Kixx project. (`new` doesn't: it runs anywhere, and its `<dir>` is where
 the project goes.) Run them anywhere inside your project, or pass a directory in the project as the last
 argument:
 
@@ -175,6 +175,7 @@ may carry more fields beside the three above:
 A failure may also carry `data` beside `error`, when the command has a result
 to return anyway. A failed content check does: see [check.md](check.md#--json).
 So does a publish that is refused: see [publish.md](publish.md#--json).
+So does a rollback that is refused: see [release.md](release.md#--json).
 
 New fields may be added to these objects. Fields are not removed or renamed.
 

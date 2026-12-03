@@ -113,7 +113,7 @@ On its own a `PublishingApiError` is a defect and exits `1`. `translateApiError(
 
 Everything else stays a defect: a `422`, a `404` `ReleaseNotFound`, an unknown status, a malformed document. A command checks what it sends before it sends it, so none of these can be the user's to fix. Don't add a row for one.
 
-Each refusal's message states the fact and names the environment and its site origin. The caller adds the next step where it knows one. The publish pipeline makes the four build refusals (`18` to `21`) itself, from the build it read, before any write: the server answers one only when the build changed between that read and the write, and the pipeline then throws the same refusal with the same next step. `getBuild()` is the one method that reads an answer itself: it resolves `null` for a `404` `BuildNotFound`, because a build that was never assigned is a state, not a failure.
+Each refusal's message states the fact and names the environment and its site origin. The caller adds the next step where it knows one. The publish pipeline makes the four build refusals (`18` to `21`) itself, from the build it read, before any write: the server answers one only when the build changed between that read and the write, and the pipeline then throws the same refusal with the same next step. The rollback pipeline (`lib/publishing/run-rollback.js`) does the same for the two a rollback can meet, `21` and `19`. Both make them with the functions of `lib/publishing/build-refusals.js`, which hold the words of each refusal once: pass `rollback: true` for a rollback, which has no commit of its own to speak of. `getBuild()` is the one method that reads an answer itself: it resolves `null` for a `404` `BuildNotFound`, because a build that was never assigned is a state, not a failure.
 
 ### Cloudflare authentication
 
@@ -150,6 +150,8 @@ When a multi-step operation fails after creating durable remote state, the error
 In each case the fix is the same, and the message says so: run the same command again. Uploads and Releases are safe to repeat, and an assignment that names the Release a build already serves moves nothing. An answer `translateApiError()` doesn't know stays a defect, unchanged.
 
 `lib/publishing/publish-content.js` wraps nothing: it throws what the client threw, and the pipeline translates it.
+
+A rollback makes one write, the build assignment, and stores nothing before it. `describeAssignmentFailure()` in `lib/publishing/build-refusals.js` describes a failed build write for both pipelines, so the two can't drift apart. For a rollback it leaves out the sentence about what is stored, and its `412` says to run `kixx-dev release list` and decide again: a publish re-checks its commit against what is live when it runs again, but a rollback was a person's decision, made on what was live then. A build write with no answer reads the same for both, and a second run of a rollback is as safe: when the first one landed, the second finds the Release already live and writes nothing.
 
 Wrapping
 --------

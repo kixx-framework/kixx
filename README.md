@@ -126,8 +126,10 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 - `kixx-dev env list` - List your environments, each with its git branch and its site origin.
 - `kixx-dev deploy-key generate` - Make a new deploy key and its hash.
 - `kixx-dev publish` - Publish your content to an environment's running site, or stage it for a build.
+- `kixx-dev release list` - Show what has been published to an environment and what its site is serving.
+- `kixx-dev release assign` - Emergency rollback: point the running site back at a Release it served before.
 
-The rest of the command tree (`add`, `deploy`, `release list`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
+The rest of the command tree (`add`, `deploy`, `media upload`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
 
 `devkit/templates/project/` is the project skeleton: every hand-written file of a new project with no plugins. It ships inside the devkit's payload, and holds no core and no generated file.
 

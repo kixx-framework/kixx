@@ -27,7 +27,7 @@ const TREE = [
     [ 'check', true ], [ 'routes', true ], [ 'render', true ],
     [ 'publish', true ],
     [ 'deploy', false ],
-    [ 'release list', false ], [ 'release assign', false ],
+    [ 'release list', true ], [ 'release assign', true ],
     [ 'media upload', false ],
     [ 'env create', true ], [ 'env list', true ],
     [ 'cloudflare provision', false ],
@@ -93,9 +93,9 @@ async function readCommandSources() {
 
 describe('the command tree', ({ it }) => {
 
-    it('is the CLI-5 table and generate: 14 working commands and 18 placeholders', () => {
-        assertEqual(14, WORKING.length);
-        assertEqual(18, PLACEHOLDERS.length);
+    it('is the CLI-5 table and generate: 16 working commands and 16 placeholders', () => {
+        assertEqual(16, WORKING.length);
+        assertEqual(16, PLACEHOLDERS.length);
 
         assertEqual(
             TREE.map(([ name ]) => name).toSorted().join('\n'),
@@ -145,12 +145,19 @@ describe('the command tree', ({ it }) => {
 
     it('splits a group\'s help the same way, and leaves out an empty heading', async () => {
         const local = await run([ 'local', '--help' ], os.tmpdir());
+        const secrets = await run([ 'secrets', '--help' ], os.tmpdir());
         const release = await run([ 'release', '--help' ], os.tmpdir());
 
         assertMatches(/\nCommands:\n(?: .*\n)* {2}local create {2}/, local.stdout);
         assertMatches(/\nNot available in this version:\n(?: .*\n)* {2}local seed {2}/, local.stdout);
-        assertMatches(/\nNot available in this version:\n(?: .*\n)* {2}release list {2}/, release.stdout);
-        assert(!release.stdout.includes('Commands:'), 'an empty "Commands:" heading');
+
+        // A group with nothing built yet.
+        assertMatches(/\nNot available in this version:\n(?: .*\n)* {2}secrets set {2}/, secrets.stdout);
+        assert(!secrets.stdout.includes('Commands:'), 'an empty "Commands:" heading');
+
+        // A group with every command built.
+        assertMatches(/\nCommands:\n(?: .*\n)* {2}release assign {2}/, release.stdout);
+        assert(!release.stdout.includes('Not available in this version'), 'an empty "Not available" heading');
     });
 
     it('lists a group\'s commands in the group\'s help', async () => {
@@ -251,6 +258,8 @@ describe('the command tree', ({ it }) => {
                 [ 'env', 'list' ],
                 [ 'deploy-key', 'generate' ],
                 [ 'publish', '-e', 'production' ],
+                [ 'release', 'list', '-e', 'production' ],
+                [ 'release', 'assign', 'a-release-id', '-e', 'production' ],
             ];
 
             for (const argv of commandLines) {

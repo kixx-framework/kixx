@@ -43,7 +43,8 @@ The Deno permissions:
   tooling from its `kixx/` directory and, for `kixx-dev routes` and
   `kixx-dev render`, your app's modules.
 - `-N` net: the local devserver, and your site's Publishing API, which
-  `kixx-dev publish` talks to. Later, your site's Admin API and the
+  `kixx-dev publish`, `kixx-dev release list`, and
+  `kixx-dev release assign` talk to. Later, your site's Admin API and the
   Cloudflare API.
 - `-E` env: checking your shell for names that collide with an instance's
   dotenv files, the environment your app's process inherits, and the
@@ -62,7 +63,8 @@ No FFI access is needed.
 - **The Kixx tooling, in its own process:** `kixx-dev generate`,
   `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, `kixx-dev dev`,
   `kixx-dev local create`, `kixx-dev local start`, `kixx-dev env create`,
-  `kixx-dev deploy-key generate`, and `kixx-dev publish` load the Kixx
+  `kixx-dev deploy-key generate`, `kixx-dev publish`,
+  `kixx-dev release list`, and `kixx-dev release assign` load the Kixx
   tooling from your project's `kixx/` directory.
 - **Your app's modules, in its own process:** two commands, and only these,
   import your `app/` code and your plugins. No entry point is imported.
@@ -154,6 +156,11 @@ Commands
   the content for a build instead, which goes live when the server starts
   with that `BUILD_ID`. It refuses a commit that isn't clean, pushed, and
   up to date with what the site is serving.
+- `kixx-dev release list -e <env>` — show what has been published to an
+  environment and what its site is serving.
+- `kixx-dev release assign <release-id> -e <env>` — emergency rollback:
+  point the running site back at a Release it served before. It changes
+  nothing in git.
 
 `kixx-dev --help` also lists the commands that are not available in this
 version, under their own heading. Each has `--help`, and running one exits
@@ -163,7 +170,6 @@ version, under their own heading. Each has `--help`, and running one exits
 - `agents sync`
 - `local seed`, `local publish`
 - `deploy`
-- `release list`, `release assign`
 - `media upload`
 - `cloudflare provision`
 - `secrets set`, `secrets rotate`
@@ -193,6 +199,8 @@ Documentation:
   each goes.
 - [publish.md][publish-doc]: publishing content, pre-staging a build, and
   what to do when a publish is refused.
+- [release.md][release-doc]: the release history, and the emergency
+  rollback.
 
 <!-- Absolute links so they resolve on npmjs.com and jsr.io. -->
 [new-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/new.md
@@ -206,6 +214,7 @@ Documentation:
 [env-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/env.md
 [deploy-key-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/deploy-key.md
 [publish-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/publish.md
+[release-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/release.md
 
 Development
 -----------

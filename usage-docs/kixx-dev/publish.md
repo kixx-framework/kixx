@@ -72,7 +72,7 @@ Connecting to the "production" environment at https://www.example.com.
 Checking the commit against what the site is serving.
 Comparing the content with what the server stores.
 Uploading 2 content objects and creating the Release.
-Assigning Release 5d0c4b7a9e21 to build "v12".
+Assigning Release kq3vhm5zj2wd to build "v12".
 
 Content-only publish to build "v12".
 
@@ -80,7 +80,7 @@ Environment:  production
 Site origin:  https://www.example.com
 Branch:       main
 Commit:       1f3a9c0b7d2e (1f3a9c0b7d2e4f5a6b7c8d9e0f1a2b3c4d5e6f70)
-Release:      5d0c4b7a9e2183f6a0d7c5b4e3f2a1908c7d6e5f4a3b2c1d0e9f8a7b6c5de1a7
+Release:      kq3vhm5zj2wd7xnb4tcy6r2aoe
 Objects:      41 total; 39 already stored; 2 uploaded
 
 The site is serving this content now.
