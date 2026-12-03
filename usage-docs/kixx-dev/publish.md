@@ -72,7 +72,7 @@ Connecting to the "production" environment at https://www.example.com.
 Checking the commit against what the site is serving.
 Comparing the content with what the server stores.
 Uploading 2 content objects and creating the Release.
-Assigning Release kq3vhm5zj2wd to build "v12".
+Assigning Release kq3vhm5zj2wd7xnb4tcy6r2aoe to build "v12".
 
 Content-only publish to build "v12".
 

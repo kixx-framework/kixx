@@ -37,9 +37,9 @@ const TIMEOUT = { timeout: 60000 };
 const ORIGIN = 'https://www.example.com';
 const ENVIRONMENT = Object.freeze({ name: 'production', branch: 'main', origin: ORIGIN });
 
-// Made up: the server computes a Release's id, and the pipeline only passes
-// it on.
-const RELEASE_ID = 'd'.repeat(64);
+// Made up, in the shape of a real id (26 characters of lowercase base32):
+// the server computes a Release's id, and the pipeline only passes it on.
+const RELEASE_ID = 'kq3vhm5zj2wd7xnb4tcy6r2aoe';
 const ASSIGNMENT_ID = '0b0a7a3e-2a53-4a41-9d0f-5f3c7a1d2e4b';
 const NEXT_ASSIGNMENT_ID = '7c1f6a0d-93f8-4b7e-8a26-1d0e5b9c3f42';
 
@@ -290,7 +290,7 @@ describe('publish pipeline conformance with core', ({ before, after, it }) => {
                 'Checking the commit against what the site is serving.',
                 'Comparing the content with what the server stores.',
                 `Uploading ${ total } content objects and creating the Release.`,
-                `Assigning Release ${ RELEASE_ID.slice(0, 12) } to build "v7.0.0_rc.1".`,
+                `Assigning Release ${ RELEASE_ID } to build "v7.0.0_rc.1".`,
                 '',
                 'Pre-staged build "v7.0.0_rc.1".',
                 '',

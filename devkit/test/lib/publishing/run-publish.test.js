@@ -217,13 +217,14 @@ describe('publishing/run-publish', ({ describe }) => {
             ].join('\n'), scenario.progress.join('\n'));
         });
 
-        it('shortens a long Release id in the progress line, and nowhere else', async () => {
-            const releaseId = 'd'.repeat(64);
+        it('shows the whole Release id in the progress line', async () => {
+            // The shape of a real id: 26 characters of lowercase base32.
+            const releaseId = 'kq3vhm5zj2wd7xnb4tcy6r2aoe';
             const scenario = makeScenario({ releaseId });
 
             const result = await runPublish(scenario.args);
 
-            assertEqual('Assigning Release dddddddddddd to build "build-1".', scenario.progress.at(-1));
+            assertEqual(`Assigning Release ${ releaseId } to build "build-1".`, scenario.progress.at(-1));
             assertEqual(releaseId, result.releaseId);
             assertEqual(releaseId, scenario.client.assignments[0].assignment.releaseId);
         });

@@ -350,9 +350,9 @@ export default async function runPublish(args) {
     // server then moves no pointer, but makes this commit the live one,
     // which the next publish's "contains" check reads.
     //
-    // The line shows the short id, so it stays on one row of a terminal.
-    // The result, and every failure from here on, has all of it.
-    onProgress(`Assigning Release ${ short(releaseId) } to build "${ target }".`);
+    // The line shows the whole id (26 characters), so it can be copied
+    // when the write fails.
+    onProgress(`Assigning Release ${ releaseId } to build "${ target }".`);
 
     const assignment = {
         intent,
