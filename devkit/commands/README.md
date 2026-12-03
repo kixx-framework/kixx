@@ -94,6 +94,8 @@ A command that sets `static requiresProject = true` runs inside a Kixx project. 
 
    A missing module, or a tooling module without an export the devkit calls (`REQUIRED_TOOLING_EXPORTS`), exits 3 and names it. When you call a tooling export for the first time, add its name to that list and to `test/conformance/project-tooling.test.js`.
 
+   **Require only what 7.0.0-alpha.2 exported.** Projects scaffolded from that version exist, and one can't take a new core export until `kixx-dev upgrade` is built. So the list holds only functions that version's tooling entry exported, and the same conformance test fails when it holds another. Reach a core function the entry didn't export through a lazy function over its own module, as `loadDeployKey()` and `loadBuildId()` do, and only when that version has the module. `REQUIRED_TOOLING_EXPORTS` holds only functions: read a constant off `tooling` where it is used, and throw `UnsupportedProjectVersionError` when it is missing, as `readContentContract()` in `lib/publishing/negotiate-capabilities.js` does.
+
    The last four are async functions that load more of the project. None imports anything until a command calls it, so a command that only reads content never loads app code and can't fail on it, and no command pays for a module it doesn't use:
 
    - `loadVirtualHosts()` imports the project's `virtual-hosts.js`, which imports its routes modules, and resolves the default export: the Array of virtual host specifications. Nothing is booted. It is for `routes`.
@@ -407,4 +409,4 @@ Shared logic belongs in `lib/`, not in a command module. A command should read a
 
 Modules under `devkit/` never import from outside `devkit/` (the package is published stand-alone). At run time the only way out is the tooling loader. The one exception in tests is `test/conformance/`, which may read the repository's core.
 
-When you try a command by hand, pass a project directory, such as one built with `node tools/build-project.js tmp/core-only`. This repository's root holds `kixx/plugin.json`, so from inside the repository, outside a built project, `kixx-dev` finds the repository root as the project. Never run `kixx-dev generate` there: it would write five generated files at the repository root.
+When you try a command by hand, pass a project directory, such as one built with `node tools/build-project.js tmp/core-only`. This repository's root holds `kixx/plugin.json`, so from inside the repository, outside a built project, `kixx-dev` finds the repository root as the project. Never run a command that writes project files there: `kixx-dev generate` would write five generated files at the repository root, and `kixx-dev env create` edits the project it finds.

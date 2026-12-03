@@ -96,9 +96,10 @@ wrote /home/you/my-site/example.env.secrets
 ## Where a command runs
 
 `generate`, `dev`, `check`, `routes`, `render`, `publish`, and the `local`,
-`env`, `deploy-key`, and `release` commands need a Kixx project. (`new` doesn't: it runs anywhere, and its `<dir>` is where
-the project goes.) Run them anywhere inside your project, or pass a directory in the project as the last
-argument:
+`env`, `deploy-key`, and `release` commands need a Kixx project. (`new`
+doesn't: it runs anywhere, and its `<dir>` is where the project goes.) Run
+them anywhere inside your project, or pass a directory in the project as
+the last argument:
 
 ```sh
 kixx-dev dev ../my-site
@@ -288,6 +289,21 @@ The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an
 invalid manifest. Check `error.exitCode` to tell the kind of failure, and
 `error.code` to tell which one.
+
+`publish`, `release list`, and `release assign` give five of their exit `2`
+failures a code of their own, because a script handles each one differently:
+
+| `error.code` | What happened |
+| --- | --- |
+| `GitFetchFailedError` | git could not fetch from the git remote `origin`. Worth trying again. |
+| `ServerUnreachableError` | The site could not be reached. Worth trying again. |
+| `ServerOverloadedError` | The site stayed overloaded. Worth trying again later. |
+| `DeployKeyRejectedError` | The site refused the deploy key. Trying again with the same key can't help. |
+| `BuildPointerConflictError` | Someone else published while the command ran. |
+
+See [publish.md](publish.md#when-a-publish-is-refused) and
+[release.md](release.md#when-a-rollback-is-refused) for what to do about
+each.
 
 Codes from `10` up each name one refusal, and later versions add more. No code is
 `126` or higher, because shells use those.

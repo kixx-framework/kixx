@@ -2,9 +2,12 @@ Kixx Devkit
 ===========
 
 The `kixx-dev` command: local development, build, and deployment tools for Kixx
-applications. In this version it creates a project, regenerates a project's generated files, runs
-the app locally with restarts after code changes, manages throwaway local
-instances, checks a project's content, lists its routes, and renders one of its pages.
+applications. In this version it creates a project, regenerates a project's
+generated files, runs the app locally with restarts after code changes,
+manages throwaway local instances, checks a project's content, lists its
+routes, and renders one of its pages. It also sets up environments, makes
+deploy keys, publishes content to a running Node.js or Deno site, shows a
+site's release history, and rolls a site back.
 
 Install
 -------
@@ -32,9 +35,10 @@ Under `npm create`, options for `kixx-dev new` go after `--`
 (`npm create kixx@alpha my-site -- --yes`). Deno caches JSR's package
 metadata, so add `--reload` to pick up a newer prerelease.
 
-You also need `git` 2.28 or later installed, with a commit identity
-(`user.name` and `user.email`): `kixx-dev new` runs it to create a project's
-repository and initial commit.
+You also need `git` 2.28 or later installed. `kixx-dev new` runs it to create
+a project's repository and initial commit, which needs a commit identity
+(`user.name` and `user.email`). `kixx-dev publish` runs it to check the
+commit it publishes, and needs no identity.
 
 The Deno permissions:
 
@@ -107,9 +111,10 @@ not inside a Kixx project or an unsupported project version, `4` a command
 that is not available in this version, `10` a content check that found
 problems, `11` to `14` the refusals of `kixx-dev new` (a directory that
 isn't empty, git not ready, a failed install, a failed push), and `15` to
-`21` the refusals of a publish (a working tree with changes, a commit that
-isn't pushed or doesn't contain the live one, and code that differs from the
-build's). `kixx-dev --help --json` returns the table, and
+`21` the refusals of a publish or a rollback (a working tree with changes, a
+commit that isn't pushed or doesn't contain the live one, code that differs
+from the build's, and a build with no code or no Release recorded).
+`kixx-dev --help --json` returns the table, and
 [commands.md][commands-doc] documents it.
 
 Run a command anywhere inside your project. A Kixx project is the nearest

@@ -14,7 +14,9 @@ Kixx App
   pass before it becomes a Release, declaring a template helper, and
   collisions with plugin content.
 - [Publishing API](kixx-app/publishing-api.md) — publish and roll back site
-  content as immutable Releases assigned to builds.
+  content as immutable Releases assigned to builds. It is the HTTP API that
+  [`kixx-dev publish`](kixx-dev/publish.md) and
+  [`kixx-dev release`](kixx-dev/release.md) speak for you.
 - [Admin API](kixx-app/admin-api.md) — data migrations, background jobs,
   and admin invites.
 - [Administrative Data API](kixx-app/admin-data-api.md) — version-checked

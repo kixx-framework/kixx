@@ -61,7 +61,7 @@ So one `kixx-dev` works with every project version the gate allows, and what it 
 
 | Directory | Used by | Responsibility |
 |---|---|---|
-| `lib/` (root) | everything | The runner and its modules (above), `cloudflare-config.jsonc` loading, JSONC, `.env.<env>` parsing, terminal prompts, text wrapping, aligned tables (`format-table.js`), the `fileSystem` seam, `UsageError`, hashing, token generation, and JavaScript parsing over vendored `acorn` (`parse-javascript.js`) |
+| `lib/` (root) | everything | The runner and its modules (above), `cloudflare-config.jsonc` loading, `.env.<env>` parsing, terminal prompts, text wrapping, aligned tables (`format-table.js`), the `fileSystem` seam, running a child process and capturing its output as text or bytes (`run-process.js`), `UsageError`, hashing, token generation, and JavaScript parsing over vendored `acorn` (`parse-javascript.js`) |
 | `lib/admin/` | no command in this version | Admin API client, invite redemption, credential prompting, and environment resolution |
 | `lib/publishing/` | `publish`, `release list`, `release assign` | The publish pipeline (`run-publish.js`): every check of a publish in order, then the uploads, the Release, and the build assignment. The text `publish` prints when it ends (`render-publish-result.js`). A commit's files and code fingerprint, read with the project's own Kixx (`commit-fingerprint.js`). The object diff, the uploads, and the Release (`publish-content.js`). The history `release list` reads and prints (`list-history.js`). The rollback behind `release assign`, its search of a build's history, and its text (`run-rollback.js`). What a build write is refused for, and what a failed one leaves behind, for both pipelines (`build-refusals.js`). The Publishing API client (`publishing-api-client.js`): discovery, object uploads, Releases, builds, and build assignment. Capability negotiation (`negotiate-capabilities.js`), and turning a server's answer into the refusal a command throws (`translate-api-error.js`) |
 | `lib/bundler/` | no command in this version | Crawls an app's static ES module graph and strips comments for upload, using `parse-javascript.js` |
@@ -76,7 +76,7 @@ So one `kixx-dev` works with every project version the gate allows, and what it 
 | `lib/project/` | the runner | Project discovery, the version gate, and the tooling loader (above) |
 | `lib/scaffold/` | `new`; `tools/` | The flow of `new` (`create-project.js`) and its refusals (`errors.js`), the project writer and name rule (`write-project.js`, `project-name.js`), and git and the package installer (`git.js`, `install-dependencies.js`); see `docs/scaffold-and-lockfile.md` |
 | `lib/lockfile/` | the project writer | `kixx.lock.json`: computing and serializing it |
-| `lib/payload/` | no command in this version (`new` next) | The payload kixx-dev carries: core, plugins, themes, and the skeleton, read from the monorepo, an npm install, or JSR (`locate-payload.js`); see "The Payload" in `docs/packaging-and-runtimes.md` |
+| `lib/payload/` | `new`, through `lib/scaffold/`; `lib/lockfile/` | The payload kixx-dev carries: core, plugins, themes, and the skeleton, read from the monorepo, an npm install, or JSR (`locate-payload.js`); see "The Payload" in `docs/packaging-and-runtimes.md` |
 | `lib/vendor/` | — | Unmodified third-party code; not linted |
 
 Settings
@@ -90,7 +90,7 @@ Commands read three inputs, all as data:
   - A command that records a setting writes the project's file alone, through `lib/environments/project-settings.js`: the merged view includes the home layer, which a teammate and a CI checkout don't have.
   - `development` is the local environment: it has no branch, no site origin, and no deploy key, and `resolveEnvironment()` refuses it.
 - `cloudflare-config.jsonc`: read by `lib/cloudflare-config-loader.js`. The runner does not load it, because no registered command reads its values in this version. Most values are under `environments.<env>`, so the code that uses it validates what it uses at run time. `env create` reads it and `node-config.jsonc` as text, to add an environment's block to each (`lib/environments/create-environment.js`).
-- `.env.<env>` and `example.env.secrets`: read by the Cloudflare pipeline.
+- `.env.<env>` and `example.env.secrets`: read by the Cloudflare pipeline. `local create` reads `example.env.secrets` and `example.env`, and `env create` copies `example.env` to a new environment's `.env.<name>`.
 
 The registry holds the whole command tree. The commands that are not built yet are placeholders, registered from the factory with no module. The v6 `admin`, `app`, and `cloudflare` command modules, and `local seed` and `local publish`, are removed; their logic stays in `lib/` for the commands that replace them.
 

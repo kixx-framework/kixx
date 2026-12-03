@@ -88,9 +88,10 @@ the hash of each presented key with it in constant time. Boot fails when
 `DEPLOY_KEY_HASH` is set but isn't 64 lowercase hex characters. The error
 names the secret, never its value.
 
-To make a key by hand, generate 32 random bytes as hex after `kxdk_`, keep the
-key where your publishing client reads it, and set `DEPLOY_KEY_HASH` to its
-SHA-256:
+[`kixx-dev deploy-key generate`](../kixx-dev/deploy-key.md) makes a key and
+its hash. To make a key by hand, generate 32 random bytes as hex after
+`kxdk_`, keep the key where your publishing client reads it, and set
+`DEPLOY_KEY_HASH` to its SHA-256:
 
 ```bash
 node --input-type=module -e "
@@ -873,6 +874,17 @@ deleted.
 Every write below runs from a clean working tree on a commit pushed to the
 environment's branch; the client checks that, since the server can't. Compute
 fingerprints with `kixx/code-fingerprint/` from the commit's tree.
+
+`kixx-dev` runs three of these for you:
+
+| Workflow | Command |
+| --- | --- |
+| 1. Content-only publish | [`kixx-dev publish -e <env>`](../kixx-dev/publish.md) |
+| 2. Pre-staging, up to the deploy, and the bootstrap | [`kixx-dev publish -e <env> --build-id <id>`](../kixx-dev/publish.md#stage-content-for-a-build---build-id) |
+| 4. Rollback | [`kixx-dev release assign <release-id> -e <env>`](../kixx-dev/release.md#kixx-dev-release-assign) |
+
+On a Node.js or Deno host, the deploy that ends workflow 2 is a restart of
+the server with the new `BUILD_ID`.
 
 ### 1. Content-only publish
 
