@@ -53,6 +53,8 @@ const NEXT_BUILD_ID = `other2-${ RUN_ID }`;
 // What the edited about page shows.
 const EDIT_MARKER = `edited-${ RUN_ID }`;
 
+const RUNTIME = process.versions.deno ? `Deno ${ process.versions.deno }` : `Node.js ${ process.versions.node }`;
+
 const RELEASE_ID_PATTERN = /^[a-z2-7]{26}$/;
 const CODE_FINGERPRINT_PATTERN = /^kxfp1:[0-9a-f]{64}$/;
 
@@ -114,7 +116,10 @@ describeOnTarget([ 'local' ], 'local: kixx-dev publish', ({ before, after, it })
         if (durations.length > 0) {
             const slowest = durations.reduce((a, b) => (b.milliseconds > a.milliseconds ? b : a));
 
-            report(`kixx-dev ran ${ durations.length } times; the slowest took ${ slowest.milliseconds } ms (${ slowest.command })`);
+            report(
+                `[local: kixx-dev publish] on ${ RUNTIME }: kixx-dev ran ${ durations.length } times, and the slowest run `
+                + `took ${ slowest.milliseconds } ms (${ slowest.command })`,
+            );
         }
     });
 
@@ -422,7 +427,10 @@ describeOnTarget([ 'local' ], 'local: kixx-dev publish', ({ before, after, it })
             ].join('\n')));
         }
 
-        durations.push({ command: args.join(' '), milliseconds: Date.now() - started });
+        durations.push({
+            command: args.join(' ').replaceAll(RUN_ID, '<run id>').replaceAll(server.buildId, '<running build>'),
+            milliseconds: Date.now() - started,
+        });
 
         let envelope = null;
 
