@@ -28,7 +28,7 @@ JSDoc conventions: supported tags, documenting the public contract, no JSDoc on 
 
 docs/error-handling.md
 
-Operator errors (`UsageError`, printed without a stack, exit 2) versus defects (printed in full, exit 1); subclasses with their own exit code (`ProjectNotFoundError`, `UnsupportedProjectVersionError`, `CommandNotAvailableError`); errors from the project's own Kixx code; assertions and turning them into config errors at the boundary; the Admin, Publishing, Cloudflare, and bundle error classes and their typed subclasses; Cloudflare auth guidance; retry rules for reads and writes; reporting partial success; and wrapping with `cause`.
+Operator errors (`UsageError`, printed without a stack, exit 2) versus defects (printed in full, exit 1); subclasses with their own exit code (`ProjectNotFoundError`, `UnsupportedProjectVersionError`, `CommandNotAvailableError`, and the seven refusals of a publish); errors from the project's own Kixx code; assertions and turning them into config errors at the boundary; the Admin, Publishing, Cloudflare, and bundle error classes and their typed subclasses; Cloudflare auth guidance; retry rules for reads and writes; reporting partial success; and wrapping with `cause`.
 
 ### Packaging and Runtimes
 

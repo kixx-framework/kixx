@@ -274,6 +274,13 @@ Each number means the same thing for every command.
 | `12` | `GitNotReady` | git is not installed, or has no commit identity. |
 | `13` | `InstallFailed` | The project was written and committed, but installing its dev dependencies failed. |
 | `14` | `PushFailed` | The project was written and committed, but pushing it to the repository failed. |
+| `15` | `WorkingTreeDirty` | The working tree differs from the commit: uncommitted, untracked, or git-ignored files would be published. |
+| `16` | `CommitNotPushed` | The commit is not on the environment's branch on origin. |
+| `17` | `LiveCommitNotContained` | The commit does not contain the commit of the environment's live Release. |
+| `18` | `CodeFingerprintMismatch` | The commit's code differs from the build's code. |
+| `19` | `BuildCodeUnknown` | The build has no code recorded. |
+| `20` | `BuildCodeMismatch` | The build id already names other code. |
+| `21` | `BuildNotFound` | The build has no Release assigned yet. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an

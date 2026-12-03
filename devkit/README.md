@@ -99,9 +99,12 @@ Exit codes mean the same thing for every command: `0` success, `1` an
 unexpected error, `2` a mistake you can fix (bad arguments or settings), `3`
 not inside a Kixx project or an unsupported project version, `4` a command
 that is not available in this version, `10` a content check that found
-problems, and `11` to `14` the refusals of `kixx-dev new` (a directory that
-isn't empty, git not ready, a failed install, a failed push). `kixx-dev --help --json` returns the
-table, and [commands.md][commands-doc] documents it.
+problems, `11` to `14` the refusals of `kixx-dev new` (a directory that
+isn't empty, git not ready, a failed install, a failed push), and `15` to
+`21` the refusals of a publish (a working tree with changes, a commit that
+isn't pushed or doesn't contain the live one, and code that differs from the
+build's). `kixx-dev --help --json` returns the table, and
+[commands.md][commands-doc] documents it.
 
 Run a command anywhere inside your project. A Kixx project is the nearest
 directory, at or above where you are, that holds `kixx/plugin.json`. You can

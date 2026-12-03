@@ -26,6 +26,17 @@ A subclass that needs its own exit code declares `static code` equal to a name i
 | `UnsupportedProjectVersionError` | `lib/project/project-version.js` | `UnsupportedProjectVersion` | 3 |
 | `CommandNotAvailableError` | `lib/placeholder-command.js` | `CommandNotAvailable` | 4 |
 | `ContentCheckFailedError` | `lib/content/check-content.js` | `ContentCheckFailed` | 10 |
+| `WorkingTreeDirtyError` | `lib/git/errors.js` | `WorkingTreeDirty` | 15 |
+| `CommitNotPushedError` | `lib/git/errors.js` | `CommitNotPushed` | 16 |
+| `LiveCommitNotContainedError` | `lib/git/errors.js` | `LiveCommitNotContained` | 17 |
+| `CodeFingerprintMismatchError` | `lib/publishing/refusals.js` | `CodeFingerprintMismatch` | 18 |
+| `BuildCodeUnknownError` | `lib/publishing/refusals.js` | `BuildCodeUnknown` | 19 |
+| `BuildCodeMismatchError` | `lib/publishing/refusals.js` | `BuildCodeMismatch` | 20 |
+| `BuildNotFoundError` | `lib/publishing/refusals.js` | `BuildNotFound` | 21 |
+
+The last seven are what a publish refuses. The two modules that hold them are the exception to "beside the code that throws it": several modules throw each one. Their classes take `(message, { cause, data })` and expose a plain-object `data`.
+
+Those two modules also hold five plain subclasses, which exit `2` with their class name as `code`: `GitFetchFailedError` (`lib/git/errors.js`), and `DeployKeyRejectedError`, `ServerUnreachableError`, `ServerOverloadedError`, and `BuildPointerConflictError` (`lib/publishing/refusals.js`). A script handles each differently: a failed fetch, an unreachable server, and an overloaded one are worth trying again, a rejected key needs the right key, and a pointer conflict means someone else published. Every other exit `2` failure of a publish is a plain `UsageError`. An `error.code` is a stable interface, so add a class only when a script would handle the failure differently.
 
 `PageNotFoundError` (`lib/inspect/render-page.js`) is a plain subclass: it exits `2`, and its `code` is its class name. `render` throws it when the project's renderer throws an error named `NotFoundError`.
 

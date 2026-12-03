@@ -327,6 +327,13 @@ Each number means one thing for every command. The table lives in `lib/exit-code
 | 12 | `GitNotReady` | git is not installed, or has no commit identity. |
 | 13 | `InstallFailed` | The project was written and committed, but installing its dev dependencies failed. |
 | 14 | `PushFailed` | The project was written and committed, but pushing it to the repository failed. |
+| 15 | `WorkingTreeDirty` | The working tree differs from the commit: uncommitted, untracked, or git-ignored files would be published. |
+| 16 | `CommitNotPushed` | The commit is not on the environment's branch on origin. |
+| 17 | `LiveCommitNotContained` | The commit does not contain the commit of the environment's live Release. |
+| 18 | `CodeFingerprintMismatch` | The commit's code differs from the build's code. |
+| 19 | `BuildCodeUnknown` | The build has no code recorded. |
+| 20 | `BuildCodeMismatch` | The build id already names other code. |
+| 21 | `BuildNotFound` | The build has no Release assigned yet. |
 
 Codes 10 and up are for named refusals, which later commands add as rows of this table. Every code stays below 126, where shells' own codes start.
 
