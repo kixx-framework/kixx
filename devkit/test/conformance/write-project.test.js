@@ -25,6 +25,8 @@ const GENERATED_FILE_NAMES = [
     'routes.generated.js',
 ];
 
+const SETTINGS_FILE = '.kixx/config.json';
+
 // Runs the real registry, in process, with the real loader.
 async function runKixxDev(argv) {
     const stdout = captureOutput();
@@ -88,17 +90,33 @@ describe('writeProject with the source payload', ({ before, after, describe }) =
             assertEqual(listFiles(projectDirectory).join('\n'), files.join('\n'));
         });
 
-        it('writes the skeleton, core, the theme, the secrets file, the generated files, and the lockfile', async () => {
+        it('writes the skeleton, core, the theme, the secrets file, the settings file, the generated files, and the lockfile', async () => {
             const skeletonCount = (await payload.listFiles('skeleton/')).length;
             const coreCount = (await payload.listFiles('kixx/')).length;
             const themeCount = (await payload.listFiles('themes/2027/')).filter((name) => name !== 'themes/2027/README.md').length;
 
-            assertEqual(skeletonCount + coreCount + themeCount + 1 + GENERATED_FILE_NAMES.length + 1, files.length);
+            assertEqual(skeletonCount + coreCount + themeCount + 2 + GENERATED_FILE_NAMES.length + 1, files.length);
 
-            for (const name of [ '.gitignore', 'README.md', '.env.development.secrets', 'kixx.lock.json', ...GENERATED_FILE_NAMES ]) {
+            for (const name of [ '.gitignore', 'README.md', '.env.development.secrets', SETTINGS_FILE, 'kixx.lock.json', ...GENERATED_FILE_NAMES ]) {
                 assert(files.includes(name), `${ name } was written`);
             }
         });
+
+        it('writes .kixx/config.json, which maps production to main (GIT-2)', async () => {
+            const settings = JSON.parse(await fsp.readFile(path.join(projectDirectory, SETTINGS_FILE), 'utf8'));
+
+            assertEqual('{"app":{"environments":{"production":{"branch":"main"}}}}', JSON.stringify(settings));
+        });
+
+        it('lists production on main with kixx-dev env list', async () => {
+            const { code, stdout, stderr } = await runKixxDev([ 'env', 'list', projectDirectory, '--json' ]);
+
+            assertEqual(0, code, stderr);
+            assertEqual(
+                JSON.stringify([ { name: 'production', branch: 'main', origin: null } ]),
+                JSON.stringify(JSON.parse(stdout).data.environments),
+            );
+        }, TIMEOUT);
 
         it('substitutes the project name', async () => {
             const read = (name) => fsp.readFile(path.join(projectDirectory, name), 'utf8');
@@ -165,6 +183,11 @@ describe('writeProject with the source payload', ({ before, after, describe }) =
             assertFalsy(fs.existsSync(path.join(projectDirectory, 'cloudflare-config.jsonc')));
         });
 
+        it('has the settings file', () => {
+            assert(files.includes(SETTINGS_FILE));
+            assert(fs.existsSync(path.join(projectDirectory, SETTINGS_FILE)));
+        });
+
         it('still generates both targets\' registries', () => {
             for (const name of GENERATED_FILE_NAMES) {
                 assert(files.includes(name), `${ name } was written`);
@@ -176,5 +199,79 @@ describe('writeProject with the source payload', ({ before, after, describe }) =
 
             assertEqual(0, code, stderr);
         }, TIMEOUT);
+    });
+
+    // A new project already records production on main and ignores the rest
+    // of .kixx/, so the first `env create production --origin` has only the
+    // origin to add, and the `.env` file to make.
+    describe('then kixx-dev env create production --origin', ({ before, it }) => {
+        const UNTOUCHED_FILE_NAMES = [ '.gitignore', 'node-config.jsonc', 'cloudflare-config.jsonc' ];
+
+        let projectDirectory;
+        let original;
+        let created;
+
+        const read = (name) => fsp.readFile(path.join(projectDirectory, name), 'utf8');
+
+        before(async () => {
+            projectDirectory = path.join(temporaryDirectory, 'with-origin');
+            await fsp.mkdir(projectDirectory);
+
+            await writeProject({
+                payload,
+                targetDirectory: projectDirectory,
+                name: 'with-origin',
+                targets: { cloudflare: true },
+                theme: '2027',
+            });
+
+            original = new Map();
+
+            for (const name of [ SETTINGS_FILE, ...UNTOUCHED_FILE_NAMES ]) {
+                // eslint-disable-next-line no-await-in-loop
+                original.set(name, await read(name));
+            }
+
+            created = await runKixxDev([ 'env', 'create', 'production', '--origin', 'https://www.example.com', projectDirectory, '--json' ]);
+        }, TIMEOUT);
+
+        it('reports the settings file updated, .env.production created, and the rest unchanged', () => {
+            assertEqual(0, created.code, created.stderr);
+
+            assertEqual(
+                [
+                    '.kixx/config.json updated',
+                    'node-config.jsonc unchanged',
+                    'cloudflare-config.jsonc unchanged',
+                    '.env.production created',
+                    '.gitignore unchanged',
+                ].join('\n'),
+                JSON.parse(created.stdout).data.files.map(({ path: pathname, action }) => `${ pathname } ${ action }`).join('\n'),
+            );
+        });
+
+        it('adds the origin member to .kixx/config.json and changes no other byte', async () => {
+            const branchLine = '                "branch": "main"\n';
+
+            assertEqual(1, original.get(SETTINGS_FILE).split(branchLine).length - 1);
+            assertEqual(
+                original.get(SETTINGS_FILE).replace(
+                    branchLine,
+                    '                "branch": "main",\n                "origin": "https://www.example.com"\n',
+                ),
+                await read(SETTINGS_FILE),
+            );
+        });
+
+        it('leaves .gitignore and the config files byte for byte', async () => {
+            for (const name of UNTOUCHED_FILE_NAMES) {
+                // eslint-disable-next-line no-await-in-loop
+                assertEqual(original.get(name), await read(name), name);
+            }
+        });
+
+        it('creates .env.production as a copy of example.env', async () => {
+            assertEqual(await read('example.env'), await read('.env.production'));
+        });
     });
 });

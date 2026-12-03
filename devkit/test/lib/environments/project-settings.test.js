@@ -2,7 +2,12 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
-import { readProjectSettings, writeProjectSettings } from '../../../lib/environments/project-settings.js';
+import {
+    PROJECT_SETTINGS_PATH,
+    readProjectSettings,
+    serializeProjectSettings,
+    writeProjectSettings,
+} from '../../../lib/environments/project-settings.js';
 import { loadConfiguration } from '../../../lib/config-loader.js';
 import createMemoryFileSystem from '../../helpers/memory-file-system.js';
 import { withTemporaryDirectory } from '../../helpers/temporary-project.js';
@@ -144,6 +149,38 @@ describe('environments/project-settings', ({ describe }) => {
                 assertEqual('AssertionError', error?.name);
                 assertEqual(0, fileSystem.files.size);
             }
+        });
+    });
+
+    describe('serializeProjectSettings()', ({ it }) => {
+        it('returns the text writeProjectSettings() writes', async () => {
+            const fileSystem = createMemoryFileSystem();
+            const data = { app: { environments: { production: { branch: 'main' } } } };
+
+            await writeProjectSettings({ projectDirectory: PROJECT, data, fileSystem });
+
+            assertEqual(fileSystem.files.get(FILEPATH), serializeProjectSettings(data));
+            assertEqual('{}\n', serializeProjectSettings({}));
+        });
+
+        it('requires a plain object', () => {
+            for (const data of [ undefined, null, [], 'text' ]) {
+                let error = null;
+
+                try {
+                    serializeProjectSettings(data);
+                } catch (cause) {
+                    error = cause;
+                }
+
+                assertEqual('AssertionError', error?.name);
+            }
+        });
+    });
+
+    describe('PROJECT_SETTINGS_PATH', ({ it }) => {
+        it('is the file\'s path from the project root', () => {
+            assertEqual(FILEPATH, `${ PROJECT }/${ PROJECT_SETTINGS_PATH }`);
         });
     });
 });

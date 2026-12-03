@@ -114,8 +114,10 @@ your machine alone. These two lines in your project's `.gitignore` do it:
 ```
 
 The first ignores everything in `.kixx/`. The second takes `config.json`
-back out. [`kixx-dev env create`](env.md#kixx-dev-env-create) adds them when
-they are missing.
+back out. A project made with `kixx-dev new` has both lines, and a
+committed `.kixx/config.json` that maps `production` to `main`. In an older
+project, [`kixx-dev env create`](env.md#kixx-dev-env-create) adds the lines
+when they are missing.
 
 ### The settings
 

@@ -12,7 +12,13 @@ import UsageError from '../usage-error.js';
 import { assert, assertNonEmptyString, isPlainObject } from '../vendor/kixx-assert/mod.js';
 
 
-const SETTINGS_PATHNAME = path.join('.kixx', 'config.json');
+/**
+ * The settings file's path from the project root, with POSIX separators.
+ * @type {string}
+ */
+export const PROJECT_SETTINGS_PATH = '.kixx/config.json';
+
+const SETTINGS_PATHNAME = path.join(...PROJECT_SETTINGS_PATH.split('/'));
 
 
 /**
@@ -57,9 +63,20 @@ export async function readProjectSettings(args) {
 }
 
 /**
- * Writes the project's settings file as 4-space JSON with a final newline,
- * creating `.kixx/` when it is missing. Every writer goes through here, so a
- * new project's file and one a command rewrites are the same bytes.
+ * The settings file's text: 4-space JSON with a final newline. Every writer
+ * uses it, so a new project's file and one a command rewrites are the same
+ * bytes.
+ * @param {Object} data - The whole file's contents
+ * @returns {string}
+ */
+export function serializeProjectSettings(data) {
+    assert(isPlainObject(data), 'serializeProjectSettings() requires data to be a plain object');
+
+    return `${ JSON.stringify(data, null, 4) }\n`;
+}
+
+/**
+ * Writes the project's settings file, creating `.kixx/` when it is missing.
  * @param {Object} args
  * @param {string} args.projectDirectory - The project root
  * @param {Object} args.data - The whole file's contents
@@ -74,7 +91,7 @@ export async function writeProjectSettings(args) {
 
     const filepath = path.join(projectDirectory, SETTINGS_PATHNAME);
 
-    await fileSystem.writeFile(filepath, `${ JSON.stringify(data, null, 4) }\n`);
+    await fileSystem.writeFile(filepath, serializeProjectSettings(data));
 
     return filepath;
 }

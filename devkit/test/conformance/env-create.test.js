@@ -19,6 +19,10 @@ const TIMEOUT = { timeout: 20000 };
 
 const CONFIG_FILE_NAMES = Object.freeze([ 'node-config.jsonc', 'cloudflare-config.jsonc' ]);
 
+// The end of a new project's .gitignore, which a project scaffolded from
+// 7.0.0-alpha.2 lacks.
+const IGNORE_RULE_PATTERN = /\n# Kixx settings[^\n]*\n\.kixx\/\*\n!\.kixx\/config\.json\n$/;
+
 // Runs the real registry, in process, with the real loader.
 async function runKixxDev(argv) {
     const stdout = captureOutput();
@@ -79,15 +83,22 @@ async function readProjectFiles(directory, names) {
 
 
 // `kixx-dev env create` against a real project, whose own parser and config
-// reader say what the edited files hold.
+// reader say what the edited files hold. The project is as 7.0.0-alpha.2
+// scaffolded one: no .kixx/config.json, and no ignore rule for .kixx/.
+// conformance/write-project.test.js runs the command on a new project.
 describe('env create against a built project', ({ before, after, it }) => {
     let projectDirectory;
+    let skeletonGitignore;
     let original;
     let edited;
     let created;
 
     before(async () => {
         projectDirectory = await buildProject();
+
+        skeletonGitignore = await fsp.readFile(path.join(projectDirectory, '.gitignore'), 'utf8');
+        await fsp.writeFile(path.join(projectDirectory, '.gitignore'), skeletonGitignore.replace(IGNORE_RULE_PATTERN, ''));
+
         original = await readProjectFiles(projectDirectory, CONFIG_FILE_NAMES);
 
         created = await runKixxDev([ 'env', 'create', 'staging', '--origin', 'https://staging.example.com', projectDirectory, '--json' ]);
@@ -121,6 +132,13 @@ describe('env create against a built project', ({ before, after, it }) => {
             await fsp.readFile(path.join(projectDirectory, '.env.staging'), 'utf8'),
         );
         assertMatches(/\n\.kixx\/\*\n!\.kixx\/config\.json\n$/, await fsp.readFile(path.join(projectDirectory, '.gitignore'), 'utf8'));
+    });
+
+    // The skeleton's lines and the ones `env create` appends must not drift:
+    // a new project then reports its .gitignore unchanged.
+    it('gives the project the .gitignore a new project has', async () => {
+        assertMatches(IGNORE_RULE_PATTERN, skeletonGitignore);
+        assertEqual(skeletonGitignore, await fsp.readFile(path.join(projectDirectory, '.gitignore'), 'utf8'));
     });
 
     it('adds one block to each config file, as the project\'s parser reads them', () => {

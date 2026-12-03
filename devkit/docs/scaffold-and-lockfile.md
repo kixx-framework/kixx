@@ -14,9 +14,10 @@ The Writer
 2. Copies core to `kixx/`. The `core` preset installs no plugins.
 3. Copies the theme's `pages/`, `templates/`, `static-assets/`, and `public/` to the project root. The rest of a theme, such as its README, stays behind (THM-2).
 4. Writes an empty `.env.development.secrets`, which the skeleton's `.gitignore` ignores (SCAF-8).
-5. Runs `overlays(targetDirectory)`, if given. The test-app builder adds its plugin, its Cloudflare config, its `/about` page, and the probe's imports there.
-6. Generates the registries, the routes, and `example.env.secrets` with the new project's own tooling: `loadProjectTooling(targetDirectory)`, then `tooling.writeProjectFiles()`, as `kixx-dev generate` does.
-7. Writes `kixx.lock.json`, last, so it hashes what is on disk, overlays included.
+5. Writes `.kixx/config.json`, which maps `production` to `main` (GIT-2), with the serializer `lib/environments/project-settings.js` uses, so `kixx-dev env create` later changes only the member it adds. The writer makes this file itself because the payload reader skips every name that starts with a dot. The skeleton's `.gitignore` ignores everything else in `.kixx/` (`.kixx/*`, then `!.kixx/config.json`), with the same lines `env create` adds to an older project.
+6. Runs `overlays(targetDirectory)`, if given. The test-app builder adds its plugin, its Cloudflare config, its `/about` page, and the probe's imports there.
+7. Generates the registries, the routes, and `example.env.secrets` with the new project's own tooling: `loadProjectTooling(targetDirectory)`, then `tooling.writeProjectFiles()`, as `kixx-dev generate` does.
+8. Writes `kixx.lock.json`, last, so it hashes what is on disk, overlays included.
 
 It resolves `{ files }`, the sorted POSIX paths it wrote itself; an overlay's files aren't listed.
 

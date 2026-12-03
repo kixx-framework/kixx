@@ -242,8 +242,8 @@ project with no plugins: the app, its entry points and configs for each
 target, its README, and its own test and lint setup. It is data: a package
 carries it in its payload. The project writer (`lib/scaffold/write-project.js`, which
 `kixx-dev new` calls) copies it into a new project, copies core in
-beside it as `kixx/`, lays in the theme's content, generates the
-registries, and writes `kixx.lock.json`. See
+beside it as `kixx/`, lays in the theme's content, writes
+`.kixx/config.json`, generates the registries, and writes `kixx.lock.json`. See
 [docs/scaffold-and-lockfile.md](docs/scaffold-and-lockfile.md).
 
 - Its files import core as `./kixx/...`, which exists only once a project is
@@ -255,7 +255,12 @@ registries, and writes `kixx.lock.json`. See
   top-level scripts) and browser code (`pages/`, `static-assets/`,
   `templates/`) with separate globals, and skips `public/`.
 - `gitignore` is written into the project as `.gitignore`. It is the only
-  file that is renamed.
+  file that is renamed. It ignores everything in `.kixx/` except
+  `config.json`, with the same lines `kixx-dev env create` adds to an older
+  project.
+- It can't hold a file whose name starts with a dot: the payload reader
+  skips those. The writer makes `.env.development.secrets` and
+  `.kixx/config.json` itself.
 - Four files carry the project name, and the writer replaces each token,
   which must occur exactly once: `# kixx-app` in `README.md`,
   `"name": "kixx-app"` in `node-config.jsonc` and `cloudflare-config.jsonc`,

@@ -15,7 +15,7 @@ Targets:
   3. node - Node.js only, without the Cloudflare entry point and config
 Targets [both]:
 GitHub repository URL (optional):
-Wrote 262 files to /home/you/my-site, and committed them on main.
+Wrote 263 files to /home/you/my-site, and committed them on main.
 ...
 Next:
   cd my-site
@@ -141,9 +141,9 @@ run your app on Node.js or Deno. The targets choose only what you deploy to:
 - The app skeleton: `app/`, `virtual-hosts.js`, the entry points and configs
   for your targets, `example.env`, `package.json`, `.gitignore`, the test and
   lint setup (`run-tests.js`, `run-linter.js`, `eslint.config.js`, `test/`),
-  and a `README.md` covering how to run, test, check, and later deploy and
-  publish the project. Your project's name replaces `kixx-app` in the
-  configs, the virtual host, and the README.
+  and a `README.md` covering how to run, test, check, and publish the
+  project. Your project's name replaces `kixx-app` in the configs, the
+  virtual host, and the README.
 - Kixx core, vendored at `kixx/`.
 - The 2027 Theme's `pages/`, `templates/`, `static-assets/`, and `public/`.
   They are yours to change.
@@ -156,6 +156,13 @@ run your app on Node.js or Deno. The targets choose only what you deploy to:
   [lockfile schema](../../devkit/docs/scaffold-and-lockfile.md#the-lockfile).
 - An empty `.env.development.secrets` for your development secrets. It is
   git-ignored. No secret is written to a tracked file.
+- `.kixx/config.json`, which records that your `production` environment
+  deploys the `main` branch. It is committed, so your teammates and your CI
+  jobs have it. `.gitignore` ignores everything else in `.kixx/`: secrets
+  (`.kixx/secrets.json`), local instances, and state files. See
+  [env.md](env.md) for environments, and
+  [configuration.md](configuration.md#what-goes-in-git) for what goes in
+  git.
 
 ## Git
 
@@ -199,7 +206,7 @@ a repository, the push still to do.
     "theme": "2027",
     "targets": "both",
     "kixxVersion": "7.0.0-alpha.0",
-    "files": [ ".env.development.secrets", ".gitignore", "README.md", "..." ],
+    "files": [ ".env.development.secrets", ".gitignore", ".kixx/config.json", "README.md", "..." ],
     "lockfile": "kixx.lock.json",
     "git": { "branch": "main", "commit": "<sha>", "remote": "git@github.com:you/my-site.git", "pushed": true },
     "install": { "ran": true, "command": "npm install" }

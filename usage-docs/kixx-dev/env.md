@@ -14,7 +14,8 @@ and nothing is published to it.
 ## Where an environment is recorded
 
 In your project's `.kixx/config.json`, under `app.environments.<name>`.
-`kixx-dev env create` writes it for you:
+A project made with `kixx-dev new` starts with `production` on `main`, and
+`kixx-dev env create` writes the rest for you:
 
 ```json
 {
@@ -118,7 +119,7 @@ found from `directory`, or from the working directory when you pass none.
 5. **Makes sure git ignores `.kixx/`, except `config.json`.** It adds
    `.kixx/*` and `!.kixx/config.json` to `.gitignore` when either line is
    missing, so a secret in `.kixx/secrets.json` can't be committed by
-   accident.
+   accident. A project made with `kixx-dev new` has both lines already.
 
 The two config files are edited in place. Your comments and every other
 character of them stay as they are.
@@ -129,16 +130,16 @@ Then it tells you what is left to do, as commands for you to run:
 $ kixx-dev env create staging --origin https://staging.example.com
 Environment "staging": branch staging, site origin https://staging.example.com.
 
-  created    .kixx/config.json
+  updated    .kixx/config.json
   updated    node-config.jsonc
   updated    cloudflare-config.jsonc
   created    .env.staging
-  updated    .gitignore
+  unchanged  .gitignore
 
 Next:
 
 Commit the changes:
-    git add .kixx/config.json node-config.jsonc cloudflare-config.jsonc .env.staging .gitignore
+    git add .kixx/config.json node-config.jsonc cloudflare-config.jsonc .env.staging
     git commit -m "Set up the staging environment"
 
 Create the "staging" branch, unless it exists, and push it:

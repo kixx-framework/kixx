@@ -33,12 +33,12 @@ Every command takes `-t`, `--target <dir>`, the directory holding
 `<project>/.kixx/instances/`. A
 relative `--target` resolves against the working directory.
 
-`kixx-dev local` never writes a `.gitignore`. Add the instances directory to yours,
-for example:
-
-```
-.kixx/instances/
-```
+`kixx-dev local` never writes a `.gitignore`. A project made with
+`kixx-dev new` already ignores everything in `.kixx/` except `config.json`,
+so the default needs nothing. In an older project, run
+[`kixx-dev env create`](env.md#kixx-dev-env-create), which adds the two
+lines. For a custom `--target` inside the project, add its `instances/`
+directory to your `.gitignore` yourself.
 
 Keep a custom `--target` in a directory whose name starts with `.`, or outside
 the project, so `kixx-dev local start`'s file watcher ignores the instance's data files.

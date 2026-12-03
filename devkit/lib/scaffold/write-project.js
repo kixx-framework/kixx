@@ -1,5 +1,7 @@
 import path from 'node:path';
 
+import { PROJECT_SETTINGS_PATH, serializeProjectSettings } from '../environments/project-settings.js';
+import { DEFAULT_ENVIRONMENT, DEFAULT_ENVIRONMENT_BRANCH } from '../environments/resolve-environment.js';
 import defaultFileSystem from '../file-system.js';
 import { LOCKFILE_NAME, createLockfile, serializeLockfile } from '../lockfile/lockfile.js';
 import defaultLoadProjectTooling from '../project/load-project-tooling.js';
@@ -31,6 +33,12 @@ const THEME_CONTENT_DIRECTORIES = Object.freeze([ 'pages', 'templates', 'static-
 // Empty and git-ignored: development secrets go here, never in a tracked
 // file (SCAF-8).
 const DEVELOPMENT_SECRETS_FILE = '.env.development.secrets';
+
+// What a new project's `.kixx/config.json` records: production deploys main
+// (GIT-2). The file is tracked; git ignores the rest of `.kixx/` (CLI-9).
+const PROJECT_SETTINGS = Object.freeze({
+    app: { environments: { [DEFAULT_ENVIRONMENT]: { branch: DEFAULT_ENVIRONMENT_BRANCH } } },
+});
 
 /**
  * Each substituted skeleton file and its replacements (A-SUBST). Each
@@ -102,9 +110,10 @@ export async function checkTargetDirectory(directory, options) {
  * In order: the skeleton for the chosen targets, with its names substituted
  * and `gitignore` written as `.gitignore`; core at `kixx/`; the theme's
  * content directories at the project root; an empty
- * `.env.development.secrets`; the `overlays` callback; the generated files,
- * by the new project's own tooling (A-GEN); and `kixx.lock.json`, last, so
- * it hashes what is on disk, overlays included.
+ * `.env.development.secrets`; `.kixx/config.json`, which maps `production`
+ * to `main`; the `overlays` callback; the generated files, by the new
+ * project's own tooling (A-GEN); and `kixx.lock.json`, last, so it hashes
+ * what is on disk, overlays included.
  *
  * @param {Object} options
  * @param {import('../payload/directory-payload.js').Payload} options.payload
@@ -188,19 +197,23 @@ export async function writeProject(options) {
     // 4. An empty development secrets file.
     await write(DEVELOPMENT_SECRETS_FILE, new Uint8Array(0));
 
-    // 5. The caller's own files.
+    // 5. The project's settings. The payload reader skips every name that
+    // starts with a dot, so the file can't come from the skeleton.
+    await write(PROJECT_SETTINGS_PATH, new TextEncoder().encode(serializeProjectSettings(PROJECT_SETTINGS)));
+
+    // 6. The caller's own files.
     if (overlays) {
         await overlays(targetDirectory);
     }
 
-    // 6. The generated files, by the project's own generator, as
+    // 7. The generated files, by the project's own generator, as
     // `kixx-dev generate` writes them.
     const { tooling, createProjectFileSystem } = await loadProjectTooling(targetDirectory);
     const generated = await tooling.writeProjectFiles({ fileSystem: createProjectFileSystem(targetDirectory) });
 
     written.push(...generated);
 
-    // 7. The lockfile, over what is on disk now.
+    // 8. The lockfile, over what is on disk now.
     const lockfile = await createLockfile({ directory: targetDirectory, fileSystem });
     await write(LOCKFILE_NAME, new TextEncoder().encode(serializeLockfile(lockfile)));
 
