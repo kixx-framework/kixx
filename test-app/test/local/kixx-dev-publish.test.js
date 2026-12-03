@@ -1,7 +1,7 @@
 /**
  * The real `kixx-dev`, run as a child process the way a developer runs it,
  * against a real server and a real git repository: set up the environment,
- * pre-stage a build, publish, meet a refusal, list the history, and roll
+ * pre-stage a build, publish, meet each refusal, list the history, and roll
  * back.
  *
  * The project is a copy of the built test app, made a git repository whose
@@ -20,6 +20,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 import { assert, assertEqual, assertFalsy, assertMatches } from 'kixx-assert';
+import { generateDeployKey } from '../../../kixx/deploy-key/mod.js';
 import { getRuntimeCommand } from '../../lib/server-process.js';
 import { describeOnTarget } from '../test-helpers/target.js';
 import { runCommand } from '../test-helpers/run-command.js';
@@ -45,8 +46,9 @@ const GIT_TIMEOUT_MS = 3000;
 // Letters, digits, and hyphens only: a build id is one path segment.
 const RUN_ID = `${ Date.now() }-${ crypto.randomUUID() }`;
 
-// A build no server runs.
+// Two builds no server runs.
 const OTHER_BUILD_ID = `other-${ RUN_ID }`;
+const NEXT_BUILD_ID = `other2-${ RUN_ID }`;
 
 // What the edited about page shows.
 const EDIT_MARKER = `edited-${ RUN_ID }`;
@@ -293,6 +295,80 @@ describeOnTarget([ 'local' ], 'local: kixx-dev publish', ({ before, after, it })
 
         assertMatches(EDIT_MARKER, (await getPage('/about')).text);
         assertEqual(commits.c4, (await readBuild(server.buildId)).liveSourceRevision);
+    });
+
+    step('publish from a clone that is behind the live commit is refused (exit 17)', async () => {
+        const cloneDirectory = path.join(gitDirectory, 'second-clone');
+
+        await git([ 'clone', '--quiet', path.join(gitDirectory, 'origin.git'), cloneDirectory ], gitDirectory);
+        await git([ 'checkout', '--quiet', '--detach', commits.c2 ], cloneDirectory);
+
+        const refused = refusalOf(
+            await kixxDev([ 'publish', '-e', 'production' ], { directory: cloneDirectory }),
+            17,
+            'LiveCommitNotContained',
+        );
+
+        assertEqual(commits.c4, refused.data?.liveSourceRevision);
+        assertEqual(commits.c2, refused.data?.head);
+    });
+
+    step('a commit with other code is refused for the running build (exit 18), and pre-staged for the next', async () => {
+        await appendToFile('virtual-hosts.js', `// A second code change made by the integration suite: ${ RUN_ID }\n`);
+        await appendToFile('pages/about/page.html', `<p>second-${ EDIT_MARKER }</p>\n`);
+
+        commits.c5 = await commitAll('Change the code and the about page');
+        await push();
+
+        const refused = refusalOf(await kixxDev([ 'publish', '-e', 'production' ]), 18, 'CodeFingerprintMismatch');
+
+        assertEqual(server.buildId, refused.data?.buildId);
+        assertEqual(commits.c2, refused.data?.buildRevision);
+
+        const staged = dataOf(await kixxDev([ 'publish', '-e', 'production', '--build-id', NEXT_BUILD_ID ]));
+
+        assertEqual('prestage', staged.intent);
+        assertEqual(NEXT_BUILD_ID, staged.buildId);
+        assertEqual(commits.c5, staged.sourceRevision);
+        assertMatches(RELEASE_ID_PATTERN, staged.releaseId);
+        assert(staged.releaseId !== releases.r1 && staged.releaseId !== releases.r2, 'the edit made no new Release');
+
+        releases.r3 = staged.releaseId;
+
+        // The running build serves what it served.
+        assertEqual(releases.r2, (await readBuild(server.buildId)).releaseId);
+    });
+
+    step('release assign refuses a Release the running build never served, and writes nothing', async () => {
+        const before = await readBuild(server.buildId);
+
+        const refused = refusalOf(await kixxDev([ 'release', 'assign', releases.r3, '-e', 'production' ]), 2, 'UsageError');
+
+        assertMatches(`Build "${ server.buildId }"`, refused.error.message);
+        assertMatches('has never served', refused.error.message);
+
+        const after = await readBuild(server.buildId);
+
+        assertEqual(releases.r2, after.releaseId);
+        assertEqual(before.assignmentId, after.assignmentId);
+        assertEqual(before.liveSourceRevision, after.liveSourceRevision);
+    });
+
+    step('a wrong deploy key is refused, and kixx-dev prints it nowhere', async () => {
+        const wrong = await generateDeployKey();
+
+        secrets.push(wrong.key);
+
+        const run = await kixxDev([ 'publish', '-e', 'production' ], { deployKey: wrong.key });
+
+        // Each with a message of its own, which shows nothing the run wrote.
+        assertFalsy(run.stdout.includes(wrong.key), 'kixx-dev wrote the deploy key to stdout');
+        assertFalsy(run.stderr.includes(wrong.key), 'kixx-dev wrote the deploy key to stderr');
+
+        const refused = refusalOf(run, 2, 'DeployKeyRejectedError');
+
+        // It says where the key was read from.
+        assertMatches('KIXX_DEPLOY_KEY', refused.error.message);
     });
 
     // A step, as a test of its own. One that fails stops the ones after it,
