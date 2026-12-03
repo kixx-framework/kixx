@@ -97,6 +97,53 @@ describe('runProcess', ({ it }) => {
         assertEqual('', stdout.chunks.join(''));
     });
 
+    it('captures stdout as its exact bytes when asked, across chunks', async () => {
+        // 0xff and a lone 0xc3 are not UTF-8: decoding would replace them.
+        const spawn = makeFakeSpawn((child) => {
+            child.stdout.write(Uint8Array.of(0x61, 0xff, 0x00));
+            child.stdout.end(Uint8Array.of(0xc3, 0x0a));
+            child.stderr.end();
+            child.emit('close', 0, null);
+        });
+        const stdout = captureOutput();
+
+        const result = await runProcess({ command: 'git', cwd: '/', captureStdoutBytes: true, stdout, spawn });
+
+        assertEqual(0, result.exitCode);
+        assertEqual('', result.stdoutText);
+        assertEqual('Uint8Array', Object.getPrototypeOf(result.stdoutBytes).constructor.name);
+        assertEqual('97,255,0,195,10', Array.from(result.stdoutBytes).join(','));
+        assertEqual('', stdout.chunks.join(''));
+    });
+
+    it('captures no bytes as an empty array', async () => {
+        const spawn = makeFakeSpawn(exitWith(1));
+
+        const result = await runProcess({ command: 'git', cwd: '/', captureStdoutBytes: true, spawn });
+
+        assertEqual(1, result.exitCode);
+        assertEqual(0, result.stdoutBytes.length);
+    });
+
+    it('adds no bytes to the result unless asked', async () => {
+        const spawn = makeFakeSpawn(exitWith(0, { stdout: 'abc\n' }));
+
+        const result = await runProcess({ command: 'git', cwd: '/', captureStdout: true, spawn });
+
+        assert(!Object.hasOwn(result, 'stdoutBytes'), 'no stdoutBytes key');
+    });
+
+    it('still streams stderr as text while capturing bytes', async () => {
+        const spawn = makeFakeSpawn(exitWith(128, { stdout: 'abc', stderr: 'fatal: no\n' }));
+        const stderr = captureOutput();
+
+        const result = await runProcess({ command: 'git', cwd: '/', captureStdoutBytes: true, stderr, spawn });
+
+        assertEqual(128, result.exitCode);
+        assertEqual('fatal: no\n', stderr.chunks.join(''));
+        assertEqual('abc', new TextDecoder().decode(result.stdoutBytes));
+    });
+
     it('drops output when no stream is given', async () => {
         const spawn = makeFakeSpawn(exitWith(0, { stdout: 'dropped\n', stderr: 'dropped\n' }));
 
@@ -160,6 +207,15 @@ describe('runProcess', ({ it }) => {
 
         assertEqual(0, result.exitCode);
         assert(result.stdoutText.startsWith('git version '), result.stdoutText);
+    });
+
+    it('runs a real program and captures its output as bytes', async () => {
+        const result = await runProcess({ command: 'git', args: [ '--version' ], cwd: '.', captureStdoutBytes: true });
+
+        assertEqual(0, result.exitCode);
+        assertEqual('', result.stdoutText);
+        assert(result.stdoutBytes instanceof Uint8Array, 'a Uint8Array');
+        assert(new TextDecoder().decode(result.stdoutBytes).startsWith('git version '), 'git\'s version');
     });
 
     it('resolves notFound for a real program that does not exist', async () => {

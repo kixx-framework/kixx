@@ -16,10 +16,11 @@ const ENTRY_FILES = [ 'cli.js', 'kixx-dev.js' ];
 const SKIPPED_DIRECTORIES = [ 'lib/vendor', 'node_modules', 'test' ];
 
 // The CLI's Deno permissions include --allow-run for three things only: the
-// app child process (CLI-10), and git and the package installer, which
-// `kixx-dev new` runs through lib/run-process.js (SCAF-6, R8). Every module
-// that can start a process is listed here, so a new one is a deliberate
-// change.
+// app child process (CLI-10), git, and the package installer. git and the
+// installer run through lib/run-process.js: `kixx-dev new` runs both
+// (SCAF-6, R8), and lib/git/ runs git to inspect a project's repository
+// (CLI-10). Every module that can start a process is listed here, so a new
+// one is a deliberate change.
 const SUBPROCESS_MODULES = [ 'lib/devserver/app-process.js', 'lib/run-process.js' ];
 
 const CHILD_PROCESS_SPECIFIER = /['"`](?:node:)?child_process['"`]/;
