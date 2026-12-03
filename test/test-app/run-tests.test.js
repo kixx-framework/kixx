@@ -40,6 +40,22 @@ describe('test-app/run-tests.js', ({ it }) => {
         assertEqual(1, code);
         assertMatches('No test files found under', stderr);
     }, { timeout: TIMEOUT });
+
+    // With the whole suite skipped, the runner fails only after it has
+    // resolved its target: an unknown option, or no base URL, fails first.
+    it('takes --deno as a named target', async () => {
+        const { code, stderr } = await runRunner([ '--deno', '--skip', INTEGRATION_TEST_ROOT ]);
+
+        assertEqual(1, code);
+        assertMatches('No test files found under', stderr);
+    }, { timeout: TIMEOUT });
+
+    it('refuses two target options, and names --deno among them', async () => {
+        const { code, stderr } = await runRunner([ '--deno', '--nodejs' ]);
+
+        assertEqual(1, code);
+        assertMatches('--base-url, --local, --cloudflare, --nodejs, or --deno', stderr);
+    }, { timeout: TIMEOUT });
 });
 
 

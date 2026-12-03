@@ -14,6 +14,8 @@ const ENVIRONMENT_PATH = '/integration-probe/environment';
 const ADAPTER_OF_TARGET = {
     local: 'node',
     nodejs: 'node',
+    // Deno runs the Node.js adapters.
+    deno: 'node',
     cloudflare: 'cloudflare',
 };
 

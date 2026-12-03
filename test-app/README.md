@@ -4,7 +4,7 @@ The integration suite checks Kixx code against the real systems under it: Cloudf
 
 It is apart from the unit suite. `run-tests.js` at the repository root never collects this directory. CI runs it in a job of its own, against a test app started on the runner. What belongs in each suite is in the Testing Guide, `test/README.md`.
 
-> **Status:** The suite checks that the test app is up with production settings, serves its pages from a published Release, takes a publish, and guards its Publishing API with the deploy key (`test/all-targets/`), and runs all six probe suites inside it (`test/probe/`). On the local target it also starts servers of its own to check what only a process can show: signals, exit codes, boot failures, a restart, and development mode (`test/local/`). The tests run against the local target, on Node.js and on Deno, in CI and with `run-local.js`. No test app is deployed yet, so the `cloudflare` and `nodejs` targets have never been run: the Cloudflare-only tests (`test/cloudflare/`) are written, and checked against the fakes in the unit suite, but have never met the platform. The unit suite boots the built test app on the Node.js adapters and as a Worker against fakes (`test/skeleton/test-app.test.js`), and the unit tests of the runner, `run-local.js`'s logic, the helpers, the probe, and the plugin are in `test/test-app/`.
+> **Status:** The suite checks that the test app is up with production settings, serves its pages from a published Release, takes a publish, refuses and records build writes as protocol 4 says, and guards its Publishing API with the deploy key (`test/all-targets/`), and runs all six probe suites inside it (`test/probe/`). On the local target it also starts servers of its own to check what only a process can show: signals, exit codes, boot failures, a restart, and development mode (`test/local/`). The tests run against the local target, on Node.js and on Deno, in CI and with `run-local.js`. No test app is deployed yet, so the `cloudflare`, `nodejs`, and `deno` targets have never been run, and won't be until the operator runs them: the Cloudflare-only tests (`test/cloudflare/`) are written, and checked against the fakes in the unit suite, but have never met the platform. The unit suite boots the built test app on the Node.js adapters and as a Worker against fakes (`test/skeleton/test-app.test.js`), and the unit tests of the runner, `run-local.js`'s logic, the helpers, the probe, and the plugin are in `test/test-app/`.
 
 ```
 test-app/
@@ -28,7 +28,7 @@ test-app/
     ├── cloudflare/               # Platform checks; Cloudflare target only
     └── test-helpers/
         ├── target.js             # getBaseUrl(), getDeployKey(), getTarget(), describeOnTarget(), fetchWithDeployKey()
-        ├── publish.js            # publishContent(): a publish over HTTP
+        ├── publish.js            # publishContent(), stageRelease(): a publish over HTTP
         └── local-server.js       # startLocalServer(): a test app of a test's own, on a free port
 ```
 
@@ -130,11 +130,12 @@ From the repository root:
 node test-app/run-tests.js --local             # http://localhost:2026/
 node test-app/run-tests.js --cloudflare        # https://kixx-test-app.kixx.workers.dev/
 node test-app/run-tests.js --nodejs            # https://nodejs.kixx-testing.dev/
+node test-app/run-tests.js --deno              # https://deno.kixx-testing.dev/
 node test-app/run-tests.js --base-url <url>    # any other target
 deno run -A test-app/run-tests.js --local      # the same runner on Deno
 ```
 
-Use one target option, or none and set `INTEGRATION_TESTS_BASE_URL` yourself. The URLs of the named targets are carried over from v6. Each is confirmed when a test app is first deployed to it.
+Use one target option, or none and set `INTEGRATION_TESTS_BASE_URL` yourself. `--nodejs` and `--deno` are the test app on a host, run by Node.js and by Deno. The `cloudflare` and `nodejs` URLs are carried over from v6, and the `deno` URL is a placeholder that follows them. The operator confirms each when a test app is first deployed to it.
 
 The runner works from any directory, for example `node kixx/test-app/run-tests.js --local` from the directory above the repository. Pathname arguments resolve from where you are.
 
@@ -154,7 +155,7 @@ node test-app/run-tests.js --local --skip test-app/test/some-file.test.js
 | Variable | Use |
 |---|---|
 | `INTEGRATION_TESTS_BASE_URL` | Required. The target's base URL, an absolute `http:` or `https:` URL. A target option sets it. |
-| `INTEGRATION_TESTS_TARGET` | Set by the runner to `local`, `cloudflare`, or `nodejs` when a named target is used. Otherwise the runner clears it. |
+| `INTEGRATION_TESTS_TARGET` | Set by the runner to `local`, `cloudflare`, `nodejs`, or `deno` when a named target is used. Otherwise the runner clears it. |
 | `INTEGRATION_TESTS_RATE_LIMIT` | Optional. Set to `1` to run the deploy key's rate-limit test on a target other than `local`, where it always runs. See "What the Suite Covers". |
 | `INTEGRATION_TESTS_DEPLOY_KEY` | The target's deploy key, for tests that call a protected route such as the probe. `run-local.js` sets it. For any other target, set it yourself. |
 
@@ -164,17 +165,20 @@ Tests read these through `test/test-helpers/target.js`:
 
 - `getBaseUrl()` returns the base URL without a trailing slash.
 - `getDeployKey()` returns the key, or `null` when none is set.
-- `getTarget()` returns `local`, `cloudflare`, or `nodejs`, or `null` for a target given by URL.
+- `getTarget()` returns `local`, `cloudflare`, `nodejs`, or `deno`, or `null` for a target given by URL.
 - `fetchWithDeployKey(pathname, init)` sends a request to the target with the key as a bearer token. It follows no redirect, and an error from it names only the method and the path.
 
 `test/test-helpers/local-server.js` is for the tests in `test/local/`. `startLocalServer(options)` starts a test app on a free port with the runtime the runner runs on, and resolves once it answers. By default it runs the build in `production` with a deploy key, a build id, and a data directory of its own. The server it resolves has `origin`, `fetch(pathname, init)` (with its deploy key), `signal(name)`, `exited`, `exitWithin(milliseconds)`, and `close()`, which stops it and removes its data directory. Call `close()` in a `finally`. `copyBuild()` copies the build for a test that edits a file: nothing writes into `test-app/build/`. Whatever a test leaves running is killed when the runner exits.
 
 `test/test-helpers/publish.js` publishes content to a target through its Publishing API: `publishContent({ baseUrl, deployKey, files, pluginContentRoots, templateHelpers })` compiles the files, uploads the objects the store lacks, creates the Release, and assigns it to the build the target runs. The first assignment pre-stages the build with a made-up commit and code fingerprint; later ones are content-only publishes. The unit suite uses the same helper against a project booted on `127.0.0.1` (`test/skeleton/`).
 
-Integration tests use three more functions from that file, which take the target and the key from the environment:
+**The helper keeps a live commit it finds.** A publish to a build that exists names the commit the build already serves (its `liveSourceRevision`, or the commit of its code), unless the caller passes a `sourceRevision`. Only a build the helper stages itself gets the made-up commit. So a run against a host the operator published to with `kixx-dev` leaves the live commit where it was, and the operator's next `kixx-dev publish` still passes its "contains the live commit" check. `chooseSourceRevision()` is the choice.
+
+Integration tests use four more functions from that file, which take the target and the key from the environment:
 
 - `ensurePublished()` publishes the test app's content once for the run. Call it in a `before`. Every test file shares the one publish, so no file depends on another having run first.
 - `publishTestAppContent(extraFiles, target)` publishes the test app's content with extra files and assigns that Release. `target` (`{ baseUrl, deployKey }`) names a server the test started itself.
+- `stageRelease(extraFiles, target)` stores a Release of the test app's content with extra files and assigns it to no build, so the running build serves what it served. A test that writes to builds of its own assigns it.
 - `readTestAppContent()` reads the test app's content: the theme's (`themes/2027/`), the `/about` page (`test-app/pages/`), and the plugin's page, at the paths they have in the built test app.
 
 Every Release a test assigns holds the theme's files, so the theme's pages render whichever test published last.
@@ -186,6 +190,7 @@ Every Release a test assigns holds the theme's files, so the theme's pages rende
 | `test/all-targets/boot.test.js` | Every | The app is up in `production`, and its test routes are behind the deploy key. |
 | `test/all-targets/pages.test.js` | Every | Pages through the base template, the fingerprinted stylesheet and its cache policy, a public file, a 404, a `HEAD`, and a new page from a second Release with no restart. |
 | `test/all-targets/publishing-api.test.js` | Every | Discovery at protocol 4, an upload, a Release, an assignment, and the Activation in the build's history. |
+| `test/all-targets/publish-gates.test.js` | Every | The build writes protocol 4 refuses and records, on build ids of the run's own: a content-only publish to a build never assigned (404 `BuildNotFound`); a pre-stage that sets the build's code and live commit; a publish that repeats the build's Release, which moves the live commit and writes no Activation; another code fingerprint, with and without `force` (409 `CodeFingerprintMismatch`); a forced publish and a rollback, each recorded on its Activation; a pre-stage with other code (409 `BuildCodeMismatch`); a stale `expectedAssignmentId` (412 `BuildPointerConflict`). |
 | `test/all-targets/deploy-key.test.js` | Every | A missing and a wrong key are refused with 401, and the right key passes. The rate limit: the 21st failure from one address gets 429 with `Retry-After`, and the right key still passes. |
 | `test/probe/*.test.js` | Every | The six conformance suites, inside the target. |
 | `test/local/server-shell.test.js` | `local` | A server process boots and answers; exits 0 on `SIGTERM`, at once with nothing in flight, and within 2 seconds of the response when a request was in flight on a keep-alive connection; drops a request and exits 0 on `SIGINT`; exits 1 when its port is taken; answers 500 and exits 1 after an unexpected error. |
@@ -199,7 +204,9 @@ Every Release a test assigns holds the theme's files, so the theme's pages rende
 
 **The `local` tests start their own servers.** They don't use the server `run-local.js` started. Each starts the built test app (`test-app/build/`), or a copy of it in a temporary directory when it edits a file, on a free port, with its own data directory and deploy key, on the runtime the runner runs on: a Node.js run tests Node.js servers and a Deno run tests Deno servers. They register nothing on any other target. They need the build, which `run-local.js` makes; before a bare `run-tests.js --local`, run `node tools/build-test-app.js`. The drain test prints the time it measured from the held response to the exit.
 
-**A rerun against the same running target passes.** A publish of content the store holds uploads nothing and assigns the same Release. The publishing test adds a file unique to the run, so each run makes a new Release. The pages test assigns the test app's content back before it looks for its extra page, and leaves the Release with the extra page assigned.
+**A rerun against the same running target passes.** A publish of content the store holds uploads nothing and assigns the same Release. The publishing test adds a file unique to the run, so each run makes a new Release. The pages test assigns the test app's content back before it looks for its extra page, and leaves the Release with the extra page assigned. The gate tests never write to the running build.
+
+**What the gate tests leave behind.** Each run makes two build ids of its own, `gates-<time>-<random id>-1` and `-2`. The first is never assigned. The second keeps its build pointer and three Activations, and one Release with an extra page stays in the store. Nothing runs those builds, and nothing here removes them: the content store has no delete. On a deployed target they add up by one pointer a run until the operator clears the store.
 
 **The rate-limit test** makes 21 wrong-key requests from an address it makes up and sends in `X-Forwarded-For`. The local target trusts that header (`TRUST_PROXY=true`), so the test limits no other test and no rerun. Cloudflare sets the client address itself, so there the test would limit your own address for wrong-key requests for up to 15 minutes. It runs on `local` always, and on any other target only with `INTEGRATION_TESTS_RATE_LIMIT=1`. Run it last.
 

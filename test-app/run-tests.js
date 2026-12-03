@@ -11,7 +11,8 @@
  * never collects this suite.
  *
  * Usage: node test-app/run-tests.js [--skip <path>]
- *     [--base-url <url> | --local | --cloudflare | --nodejs] [pathname ...]
+ *     [--base-url <url> | --local | --cloudflare | --nodejs | --deno]
+ *     [pathname ...]
  */
 import process from 'node:process';
 import util from 'node:util';
@@ -24,7 +25,7 @@ import { isNonEmptyString } from 'kixx-assert';
 
 
 const USAGE = 'Usage: node test-app/run-tests.js [--skip <path>] ' +
-    '[--base-url <url> | --local | --cloudflare | --nodejs] [pathname ...]';
+    '[--base-url <url> | --local | --cloudflare | --nodejs | --deno] [pathname ...]';
 
 const ROOT_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 
@@ -46,15 +47,19 @@ const TARGET_OPTION_NAMES = [
     'local',
     'cloudflare',
     'nodejs',
+    'deno',
 ];
 
-// These URLs are carried over from v6. Each one is confirmed when a test app
-// is first deployed to that target. The local target is the test app running
-// on this machine with production settings, not in development mode.
+// The cloudflare and nodejs URLs are carried over from v6. The deno URL is
+// a placeholder that follows the nodejs one. The operator confirms each one
+// when a test app is first deployed to that target. The local target is the
+// test app running on this machine with production settings, not in
+// development mode.
 const NAMED_TARGET_BASE_URLS = new Map([
     [ 'local', 'http://localhost:2026/' ],
     [ 'cloudflare', 'https://kixx-test-app.kixx.workers.dev/' ],
     [ 'nodejs', 'https://nodejs.kixx-testing.dev/' ],
+    [ 'deno', 'https://deno.kixx-testing.dev/' ],
 ]);
 
 
@@ -223,6 +228,7 @@ function parseCommandLineArguments() {
                 local: { type: 'boolean' },
                 cloudflare: { type: 'boolean' },
                 nodejs: { type: 'boolean' },
+                deno: { type: 'boolean' },
             },
         });
     } catch (cause) {
@@ -274,7 +280,7 @@ function assertTargetOptionsDoNotConflict(suppliedOptions) {
     if (suppliedOptions.size > 1) {
         throw new CommandLineError(
             'Only one base URL option may be used: ' +
-                '--base-url, --local, --cloudflare, or --nodejs.',
+                '--base-url, --local, --cloudflare, --nodejs, or --deno.',
             true,
         );
     }
