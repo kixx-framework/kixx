@@ -1,7 +1,8 @@
 /**
  * The real `kixx-dev`, run as a child process the way a developer runs it,
  * against a real server and a real git repository: set up the environment,
- * pre-stage a build, and publish.
+ * pre-stage a build, publish, meet a refusal, list the history, and roll
+ * back.
  *
  * The project is a copy of the built test app, made a git repository whose
  * only remote is a bare repository in a temporary directory, so nothing here
@@ -18,7 +19,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
 import { fileURLToPath } from 'node:url';
-import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import { assert, assertEqual, assertFalsy, assertMatches } from 'kixx-assert';
 import { getRuntimeCommand } from '../../lib/server-process.js';
 import { describeOnTarget } from '../test-helpers/target.js';
 import { runCommand } from '../test-helpers/run-command.js';
@@ -46,6 +47,9 @@ const RUN_ID = `${ Date.now() }-${ crypto.randomUUID() }`;
 
 // A build no server runs.
 const OTHER_BUILD_ID = `other-${ RUN_ID }`;
+
+// What the edited about page shows.
+const EDIT_MARKER = `edited-${ RUN_ID }`;
 
 const RELEASE_ID_PATTERN = /^[a-z2-7]{26}$/;
 const CODE_FINGERPRINT_PATTERN = /^kxfp1:[0-9a-f]{64}$/;
@@ -185,6 +189,110 @@ describeOnTarget([ 'local' ], 'local: kixx-dev publish', ({ before, after, it })
 
         // A Release keeps its first record.
         assertEqual(commits.c1, (await readRelease(releases.r1)).provenance.sourceRevision);
+    });
+
+    step('a content-only publish puts an edited page live, with no restart', async () => {
+        await appendToFile('pages/about/page.html', `<p>${ EDIT_MARKER }</p>\n`);
+
+        commits.c3 = await commitAll('Edit the about page');
+        await push();
+
+        const published = dataOf(await kixxDev([ 'publish', '-e', 'production' ]));
+
+        assertEqual('publish', published.intent);
+        assertEqual(server.buildId, published.buildId);
+        assertEqual(commits.c3, published.sourceRevision);
+        assertMatches(RELEASE_ID_PATTERN, published.releaseId);
+        assert(published.releaseId !== releases.r1, 'the edit made no new Release');
+
+        releases.r2 = published.releaseId;
+
+        const page = await getPage('/about');
+
+        assertEqual(200, page.status);
+        assertMatches(EDIT_MARKER, page.text);
+    });
+
+    step('publish refuses an untracked file (exit 15), then a commit that is not pushed (exit 16)', async () => {
+        const untracked = path.join(projectDirectory, 'untracked.txt');
+
+        await fsp.writeFile(untracked, 'In no commit.\n');
+
+        const dirty = refusalOf(await kixxDev([ 'publish', '-e', 'production' ]), 15, 'WorkingTreeDirty');
+
+        assertEqual('?? untracked.txt', (dirty.data?.entries ?? []).map((entry) => `${ entry.status } ${ entry.path }`).join(', '));
+
+        await fsp.rm(untracked);
+        await git([ 'commit', '--quiet', '--allow-empty', '-m', 'Change nothing' ]);
+
+        commits.c4 = await git([ 'rev-parse', 'HEAD' ]);
+
+        const unpushed = refusalOf(await kixxDev([ 'publish', '-e', 'production' ]), 16, 'CommitNotPushed');
+
+        assertEqual(commits.c4, unpushed.data?.head);
+        assertEqual('main', unpushed.data?.branch);
+        assertEqual('not-contained', unpushed.data?.reason);
+
+        await push();
+    });
+
+    step('release list shows both Releases, the live one, and the two Activations of the build', async () => {
+        const history = dataOf(await kixxDev([ 'release', 'list', '-e', 'production' ]));
+
+        assertEqual(server.buildId, history.runningBuildId);
+        assertEqual(releases.r2, history.liveReleaseId);
+        assertEqual(commits.c3, history.liveSourceRevision);
+
+        // Newest first, each with the commit it was first published from.
+        assertEqual(
+            `${ releases.r2 } from ${ commits.c3 } (live), ${ releases.r1 } from ${ commits.c1 }`,
+            history.releases.map(({ releaseId, sourceRevision, live }) => {
+                return `${ releaseId } from ${ sourceRevision }${ live ? ' (live)' : '' }`;
+            }).join(', '),
+        );
+
+        // Newest first, each with the commit the build went live from.
+        assertEqual(
+            `to ${ releases.r2 } at ${ commits.c3 }, to ${ releases.r1 } at ${ commits.c2 }`,
+            history.activations.map(({ toReleaseId, sourceRevision }) => `to ${ toReleaseId } at ${ sourceRevision }`).join(', '),
+        );
+    });
+
+    // The Release was first recorded at one commit, and the build went live
+    // with it from a later commit with other code. The rollback names the
+    // later one: the commit this build served the Release from.
+    step('release assign rolls the build back to a Release it served, at the commit it served it from', async () => {
+        const rolledBack = dataOf(await kixxDev([ 'release', 'assign', releases.r1, '-e', 'production' ]));
+
+        assertEqual(server.buildId, rolledBack.buildId);
+        assertEqual(releases.r1, rolledBack.releaseId);
+        assertEqual(releases.r2, rolledBack.previousReleaseId);
+        assertEqual(false, rolledBack.unchanged);
+        assertEqual(commits.c2, rolledBack.sourceRevision);
+        assertMatches('git is ahead of the site', rolledBack.warning);
+
+        const page = await getPage('/about');
+
+        assertEqual(200, page.status);
+        assertMatches('<h1>About</h1>', page.text);
+        assertFalsy(page.text.includes(EDIT_MARKER), 'the page still shows the edit');
+
+        const [ newest ] = await readActivations(server.buildId);
+
+        assertEqual('rollback', newest.reason);
+        assertEqual(releases.r1, newest.toReleaseId);
+        assertEqual(commits.c2, newest.sourceRevision);
+    });
+
+    step('the next publish from the branch puts the newer content back, as the rollback warned', async () => {
+        const published = dataOf(await kixxDev([ 'publish', '-e', 'production' ]));
+
+        assertEqual('publish', published.intent);
+        assertEqual(commits.c4, published.sourceRevision);
+        assertEqual(releases.r2, published.releaseId);
+
+        assertMatches(EDIT_MARKER, (await getPage('/about')).text);
+        assertEqual(commits.c4, (await readBuild(server.buildId)).liveSourceRevision);
     });
 
     // A step, as a test of its own. One that fails stops the ones after it,
@@ -345,6 +453,11 @@ describeOnTarget([ 'local' ], 'local: kixx-dev publish', ({ before, after, it })
 
     async function readBuild(buildId) {
         return (await readDocument(buildPath(buildId))).data.attributes;
+    }
+
+    // The build's Activations, newest first. One page holds them all.
+    async function readActivations(buildId) {
+        return (await readDocument(`${ buildPath(buildId) }/activations`)).data.map(({ attributes }) => attributes);
     }
 
     async function readRelease(releaseId) {
