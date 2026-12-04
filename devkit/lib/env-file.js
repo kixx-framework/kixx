@@ -58,12 +58,14 @@ export async function readEnvFile(args) {
  * @param {string} filepath - Path named in error messages
  * @param {Object} [options]
  * @param {string[]} [options.reservedNames=['BUILD_ID']] - Names the file may not declare
+ * @param {boolean} [options.quiet=false] - Quote nothing from the file in an error, for a
+ *     file that holds secrets: errors name the file and the line number only
  * @returns {Object<string, string>} Names to unquoted values
  * @throws {UsageError} When a line is malformed, has an invalid or duplicate
  *     name, or declares a reserved name
  */
 export function parseEnvFile(text, filepath, options) {
-    const { reservedNames = DEFAULT_RESERVED_NAMES } = options ?? {};
+    const { reservedNames = DEFAULT_RESERVED_NAMES, quiet = false } = options ?? {};
     const values = Object.create(null);
     const lineNumbers = new Map();
     const lines = text.split(/\r\n|\n/);
@@ -84,20 +86,24 @@ export function parseEnvFile(text, filepath, options) {
         const name = line.slice(0, separatorIndex).trim();
         const rawValue = line.slice(separatorIndex + 1).trim();
 
+        // A quiet error quotes no name: a line of a secrets file may be a
+        // pasted value that holds an "=".
+        const theName = quiet ? 'The name' : `"${ name }"`;
+        const location = `on line ${ lineNumber } in ${ filepath }`;
+
         if (!NAME_PATTERN.test(name)) {
-            throw new UsageError(`Invalid name "${ name }" on line ${ lineNumber } in ${ filepath }`);
+            throw new UsageError(quiet
+                ? `Invalid name ${ location }: a name holds only letters, digits, and "_", and does not start with a digit`
+                : `Invalid name "${ name }" ${ location }`);
         }
 
         if (reservedNames.includes(name)) {
-            throw new UsageError(
-                `"${ name }" on line ${ lineNumber } in ${ filepath } is reserved; the deploy tool generates it`,
-            );
+            throw new UsageError(`${ theName } ${ location } is reserved; the deploy tool generates it`);
         }
 
         if (lineNumbers.has(name)) {
-            throw new UsageError(
-                `Duplicate name "${ name }" on lines ${ lineNumbers.get(name) } and ${ lineNumber } in ${ filepath }`,
-            );
+            const duplicate = quiet ? 'Duplicate name' : `Duplicate name "${ name }"`;
+            throw new UsageError(`${ duplicate } on lines ${ lineNumbers.get(name) } and ${ lineNumber } in ${ filepath }`);
         }
 
         lineNumbers.set(name, lineNumber);

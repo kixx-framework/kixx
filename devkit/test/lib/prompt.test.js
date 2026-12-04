@@ -5,7 +5,7 @@ import { assert, assertEqual } from '../../lib/vendor/kixx-assert/mod.js';
 
 import * as prompt from '../../lib/prompt.js';
 
-const { promptForChoice, promptForOptionalValue, promptForValue, promptForValueTwice } = prompt;
+const { promptForChoice, promptForOptionalValue, promptForSecretTwice, promptForValue, promptForValueTwice } = prompt;
 
 const ENV_VAR = 'KIXX_TEST_PROMPT_VALUE';
 
@@ -14,7 +14,7 @@ describe('prompt', ({ it }) => {
 
     it('exports no confirmation prompt', () => {
         assertEqual(
-            'promptForChoice,promptForOptionalValue,promptForValue,promptForValueTwice',
+            'promptForChoice,promptForOptionalValue,promptForSecretTwice,promptForValue,promptForValueTwice',
             Object.keys(prompt).sort().join(','),
         );
     });
@@ -315,6 +315,69 @@ describe('promptForOptionalValue', ({ it }) => {
         assertEqual('UsageError', caught.name);
     });
 });
+
+describe('promptForSecretTwice()', ({ it }) => {
+    const ask = (input) => promptForSecretTwice({ label: 'Value of API_KEY for production', input, output: input.output });
+
+    it('asks twice, masked, and returns the value untrimmed', async () => {
+        const input = makeTerminal({ isTTY: true });
+        const promise = ask(input);
+
+        await typeLines(input, [ '  s3cret value ', '  s3cret value ' ]);
+
+        assertEqual('  s3cret value ', await promise);
+        assert(input.written().includes('Value of API_KEY for production: '), input.written());
+        assert(input.written().includes('Confirm value of API_KEY for production: '), input.written());
+        assert(!input.written().includes('s3cret'), 'the output holds the secret');
+    });
+
+    it('reads no environment variable', async () => {
+        const input = makeTerminal({ isTTY: false });
+        const caught = await catchAsyncError(() => promptForSecretTwice({
+            label: 'Value',
+            input,
+            output: input.output,
+            env: { [ENV_VAR]: 'from-env' },
+        }));
+
+        assertEqual('UsageError', caught?.name);
+        assertEqual('', input.written());
+    });
+
+    it('refuses entries that differ, quoting neither', async () => {
+        const input = makeTerminal({ isTTY: true });
+        const promise = ask(input);
+
+        await typeLines(input, [ 'first-secret', 'second-secret' ]);
+
+        const caught = await catchAsyncError(() => promise);
+
+        assertEqual('UsageError', caught?.name);
+        assert(caught.message.includes('did not match'), caught.message);
+        assert(!caught.message.includes('secret-'), caught.message);
+    });
+
+    it('refuses on EOF instead of hanging', async () => {
+        const input = makeTerminal({ isTTY: true });
+        const promise = ask(input);
+
+        input.end();
+
+        assertEqual('UsageError', (await catchAsyncError(() => promise))?.name);
+    });
+});
+
+// Writes each line only after the prompt before it has been written, as a
+// person at a terminal would.
+async function typeLines(input, lines) {
+    for (const line of lines) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => {
+            setTimeout(resolve, 5);
+        });
+        input.write(`${ line }\n`);
+    }
+}
 
 function makeTerminal(options) {
     const { isTTY } = options ?? {};
