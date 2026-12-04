@@ -205,19 +205,13 @@ describe('env create against a built project', ({ before, after, it }) => {
         );
     });
 
-    // Why `env create constructor` is refused. When this fails, core reads
-    // such a file, and the refusal in lib/environments/create-environment.js
-    // can go.
-    it('cannot name an environment constructor, because core\'s readConfig() refuses the whole file', () => {
-        let error = null;
+    // Core's readConfig() reads an environment named constructor. The
+    // refusal in lib/environments/create-environment.js stays anyway: a
+    // project on 7.0.0-alpha.2 keeps a core that refuses such a file.
+    it('reads an environment named constructor with core\'s readConfig()', () => {
+        const config = { name: 'my-site', environments: { production: { A: 2 }, constructor: { A: 1 } } };
 
-        try {
-            readConfig({ name: 'my-site', environments: { production: {}, constructor: {} } }, 'production');
-        } catch (cause) {
-            error = cause;
-        }
-
-        assertEqual('OperationalError', error?.name);
-        assertEqual('Config must contain an environments object', error.message);
+        assertEqual(1, readConfig(config, 'constructor').env.A);
+        assertEqual(2, readConfig(config, 'production').env.A);
     });
 });

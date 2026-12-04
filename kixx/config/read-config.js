@@ -2,7 +2,6 @@ import {
     assert,
     assertFunction,
     assertNonEmptyString,
-    isPlainObject,
     isUndefined,
 } from '../assertions/mod.js';
 import { OperationalError } from '../errors/mod.js';
@@ -39,10 +38,10 @@ export function readConfig(config, environment, options) {
     // Defaults come from generated code, so a wrong type is a bug, not a
     // mistake in the project's config.
     if (!isUndefined(defaults)) {
-        assert(isPlainObject(defaults), 'readConfig: options.defaults must be a plain object');
+        assert(isRecord(defaults), 'readConfig: options.defaults must be a plain object');
     }
 
-    if (!isPlainObject(config)) {
+    if (!isRecord(config)) {
         throw new OperationalError(
             'Config must be a plain object',
             {},
@@ -50,7 +49,7 @@ export function readConfig(config, environment, options) {
         );
     }
 
-    if (!isPlainObject(config.environments)) {
+    if (!isRecord(config.environments)) {
         throw new OperationalError(
             'Config must contain an environments object',
             {},
@@ -60,7 +59,7 @@ export function readConfig(config, environment, options) {
 
     const hasSelectedEnvironment = Object.hasOwn(config.environments, environment);
     const selectedEnvironment = config.environments[environment];
-    if (!hasSelectedEnvironment || !isPlainObject(selectedEnvironment)) {
+    if (!hasSelectedEnvironment || !isRecord(selectedEnvironment)) {
         throw new OperationalError(
             `Config does not define the "${ environment }" environment`,
             {},
@@ -83,4 +82,17 @@ export function readConfig(config, environment, options) {
     }
 
     return deepFreeze(resolvedConfig);
+}
+
+// A record is a plain data object: not an array, and made by an object literal,
+// JSON.parse(), or Object.create(null). The prototype is checked rather than
+// `value.constructor`, so an own key named `constructor` (an environment, for
+// example) can't make an object look like a class instance.
+function isRecord(value) {
+    if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+        return false;
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
 }

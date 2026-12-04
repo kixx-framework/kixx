@@ -2,7 +2,7 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe } from 'kixx-test';
-import { assert, assertEqual, assertMatches } from '../../lib/vendor/kixx-assert/mod.js';
+import { assert, assertEqual, assertMatches, assertNotMatches } from '../../lib/vendor/kixx-assert/mod.js';
 import runCli from '../../lib/run-cli.js';
 import UsageError from '../../lib/usage-error.js';
 import { WorkingTreeDirtyError } from '../../lib/git/errors.js';
@@ -427,6 +427,28 @@ describe('runCli()', ({ describe }) => {
                 assertEqual('blue', Build.calls[0].args.config.color);
                 assertEqual(1, Build.calls[0].args.config.size);
                 assertEqual('home-token', Build.calls[0].args.secrets.token);
+            });
+        });
+
+        it('never shows the text of a malformed secrets file', async () => {
+            await withProject(async ({ project, run: runInProject }) => {
+                const sentinel = `kxdk_sentinel${ Math.random().toString(16).slice(2) }`;
+                const filepath = path.join(project, '.kixx', 'secrets.json');
+
+                await fsp.mkdir(path.join(project, '.kixx'));
+                await fsp.writeFile(filepath, `{ "app": { "deployKey": ${ sentinel } } }`);
+
+                const Build = makeCommand(null, PROJECT);
+                const { code, stdout, stderr } = await runInProject([ 'build', '--json' ], { build: Build });
+                const envelope = parseEnvelope(stdout);
+
+                assertEqual(2, code);
+                assertEqual(0, Build.calls.length);
+                assertEqual(2, envelope.error.exitCode);
+                assertMatches(filepath, envelope.error.message);
+                assertMatches('not valid JSON', envelope.error.message);
+                assertNotMatches(sentinel, stdout);
+                assertNotMatches(sentinel, stderr);
             });
         });
 

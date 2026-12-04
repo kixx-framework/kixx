@@ -232,6 +232,58 @@ describe('readConfig', ({ describe }) => {
         });
     });
 
+    describe('objects with a constructor key', ({ it }) => {
+        it('selects an environment named constructor', () => {
+            const config = { environments: { production: { B: 2 }, constructor: { A: 1 } } };
+
+            assertEqual(1, readConfig(config, 'constructor').env.A);
+            assertEqual(2, readConfig(config, 'production').env.B);
+        });
+
+        it('reads an environment and defaults that hold a constructor key', () => {
+            const config = { environments: { production: { constructor: 'own' } } };
+            const defaults = { constructor: 'default', other: 1 };
+
+            const result = readConfig(config, 'production', { defaults });
+
+            assertEqual('own', result.env.constructor);
+            assertEqual(1, result.env.other);
+        });
+
+        it('treats a null-prototype object as a record', () => {
+            const environments = Object.create(null);
+            environments.production = { A: 1 };
+            const config = Object.create(null);
+            config.environments = environments;
+
+            assertEqual(1, readConfig(config, 'production').env.A);
+        });
+
+        it('refuses a class instance as the config', () => {
+            class Config {
+                constructor() {
+                    this.environments = { production: {} };
+                }
+            }
+
+            const caught = catchError(() => readConfig(new Config(), 'production'));
+
+            assert(caught, 'expected an error to be thrown');
+            assertEqual('OperationalError', caught.name);
+            assertMatches('Config must be a plain object', caught.message);
+        });
+
+        it('refuses a non-object config', () => {
+            for (const config of [ null, 'config', 1 ]) {
+                const caught = catchError(() => readConfig(config, 'production'));
+
+                assert(caught, 'expected an error to be thrown');
+                assertEqual('OperationalError', caught.name);
+                assertMatches('Config must be a plain object', caught.message);
+            }
+        });
+    });
+
     describe('validation', ({ it }) => {
         it('throws an AssertionError when defaults is not a plain object', () => {
             for (const defaults of [ [], 'defaults', null, 1, () => {} ]) {
@@ -287,6 +339,17 @@ describe('readConfig', ({ describe }) => {
         });
 
         it('throws an OperationalError when the selected environment is inherited', () => {
+            for (const environment of [ 'toString', 'constructor', '__proto__' ]) {
+                const caught = catchError(() => readConfig(makeConfig(), environment));
+
+                assert(caught, 'expected an error to be thrown');
+                assertEqual('OperationalError', caught.name);
+                assertEqual('OPERATIONAL_ERROR', caught.code);
+                assertMatches(`"${ environment }" environment`, caught.message);
+            }
+        });
+
+        it('throws an OperationalError when environments inherits from another object', () => {
             const environments = Object.create({
                 preview: {
                     database: {
@@ -300,7 +363,7 @@ describe('readConfig', ({ describe }) => {
             assert(caught, 'expected an error to be thrown');
             assertEqual('OperationalError', caught.name);
             assertEqual('OPERATIONAL_ERROR', caught.code);
-            assertMatches('"preview" environment', caught.message);
+            assertMatches('Config must contain an environments object', caught.message);
         });
 
         it('throws an OperationalError when the selected environment is not a plain object', () => {

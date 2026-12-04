@@ -3,7 +3,6 @@ import path from 'node:path';
 import {
     assertNonEmptyString,
     isObjectNotNull,
-    isPlainObject,
     isUndefined,
 } from './vendor/kixx-assert/mod.js';
 import UsageError from './usage-error.js';
@@ -53,8 +52,8 @@ export async function loadConfiguration(args) {
     const configFilepaths = buildFilepaths(CONFIG_FILE_NAME, homeDirectory, projectDirectory);
     const secretsFilepaths = buildFilepaths(SECRETS_FILE_NAME, homeDirectory, projectDirectory);
 
-    const config = await mergeFileLayers(configFilepaths);
-    const secrets = await mergeFileLayers(secretsFilepaths);
+    const config = await mergeFileLayers(configFilepaths, { isSecretsFile: false });
+    const secrets = await mergeFileLayers(secretsFilepaths, { isSecretsFile: true });
 
     return {
         config: deepFreeze(config),
@@ -95,12 +94,12 @@ function buildFilepaths(filename, homeDirectory, projectDirectory) {
     return directories.map((directory) => path.join(directory, CONFIG_DIRECTORY_NAME, filename));
 }
 
-async function mergeFileLayers(filepaths) {
+async function mergeFileLayers(filepaths, options) {
     let merged = {};
 
     // Ordered home first, so each later layer overrides the ones before it.
     for (const filepath of filepaths) {
-        const layer = await readJsonObject(filepath);
+        const layer = await readJsonObject(filepath, options);
 
         if (layer) {
             merged = mergeDeep(merged, layer);
@@ -110,7 +109,7 @@ async function mergeFileLayers(filepaths) {
     return merged;
 }
 
-async function readJsonObject(filepath) {
+async function readJsonObject(filepath, { isSecretsFile }) {
     let text;
 
     try {
@@ -131,12 +130,19 @@ async function readJsonObject(filepath) {
     try {
         data = JSON.parse(text);
     } catch (cause) {
-        // JSON.parse reports the line and column of the offending token, which
-        // is the most useful part of the message for a hand-edited file.
+        // JSON.parse quotes the text around the offending token, which for a
+        // secrets file may be a token or a key. So a secrets file's error
+        // names the file only, and keeps no cause.
+        if (isSecretsFile) {
+            throw new UsageError(`Unable to parse ${ filepath }: the file is not valid JSON`);
+        }
+
+        // For a config file, the line and column of the offending token are
+        // the most useful part of the message.
         throw new UsageError(`Unable to parse JSON in ${ filepath }: ${ cause.message }`, { cause });
     }
 
-    if (!isPlainObject(data)) {
+    if (!isRecord(data)) {
         throw new UsageError(`Expected a JSON object at the top level of ${ filepath }`);
     }
 
@@ -148,17 +154,38 @@ async function readJsonObject(filepath) {
 // replaced outright: a project overriding a list means "use these instead",
 // and there would be no way to express removal under concatenation.
 function mergeDeep(base, override) {
-    const result = Object.assign({}, base);
+    const result = {};
 
-    for (const [ key, value ] of Object.entries(override)) {
-        if (isPlainObject(value) && isPlainObject(result[key])) {
-            result[key] = mergeDeep(result[key], value);
-        } else {
-            result[key] = value;
+    for (const source of [ base, override ]) {
+        for (const [ key, value ] of Object.entries(source)) {
+            // JSON.parse() makes "__proto__" an own key; assigning it would
+            // change the merged object's prototype. Core's deepMerge() skips
+            // it too.
+            if (key === '__proto__') {
+                continue;
+            }
+
+            if (isRecord(value) && isRecord(result[key])) {
+                result[key] = mergeDeep(result[key], value);
+            } else {
+                result[key] = value;
+            }
         }
     }
 
     return result;
+}
+
+// Not kixx-assert's isPlainObject(): it reads `value.constructor`, so an own
+// "constructor" key (which may name an environment) makes it false. A record
+// is a non-array object whose prototype is Object.prototype or null.
+function isRecord(value) {
+    if (!isObjectNotNull(value) || Array.isArray(value)) {
+        return false;
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
 }
 
 // Object.freeze() is shallow, so nested settings would otherwise stay mutable.
@@ -178,7 +205,7 @@ function getValueAtPath(source, keyPath) {
     let current = source;
 
     for (const key of keyPath.split('.')) {
-        if (!isPlainObject(current)) {
+        if (!isRecord(current) || !Object.hasOwn(current, key)) {
             return undefined;
         }
 

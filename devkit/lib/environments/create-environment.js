@@ -38,10 +38,11 @@ const GITIGNORE_PATHNAME = '.gitignore';
 // A workers.dev subdomain allows no more.
 const MAX_WORKER_NAME_LENGTH = 63;
 
-// The app's config reader (core's readConfig()) takes an "environments"
-// object that has this key for something other than a plain object, and
-// then refuses every environment. A block under this name would stop the
-// app, so the name is refused here although the name rule allows it.
+// The config reader of 7.0.0-alpha.2's core (readConfig()) takes an
+// "environments" object that has this key for something other than a plain
+// object, and then refuses every environment. Later cores read it, but a
+// project keeps its old core until `kixx-dev upgrade` exists, so the name is
+// refused here although the name rule allows it. The refusal can go then.
 const UNREADABLE_ENVIRONMENT_NAME = 'constructor';
 
 const WORKER_NAME_TOKEN = '<worker>';
