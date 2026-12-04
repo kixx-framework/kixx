@@ -113,7 +113,8 @@ problems, `11` to `14` the refusals of `kixx-dev new` (a directory that
 isn't empty, git not ready, a failed install, a failed push), and `15` to
 `21` the refusals of a publish or a rollback (a working tree with changes, a
 commit that isn't pushed or doesn't contain the live one, code that differs
-from the build's, and a build with no code or no Release recorded).
+from the build's, and a build with no code or no Release recorded), and `22`
+a secret change refused because the Worker isn't serving its newest version.
 `kixx-dev --help --json` returns the table, and
 [commands.md][commands-doc] documents it.
 

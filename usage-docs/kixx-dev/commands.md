@@ -284,6 +284,7 @@ Each number means the same thing for every command.
 | `19` | `BuildCodeUnknown` | The build has no code recorded. |
 | `20` | `BuildCodeMismatch` | The build id already names other code. |
 | `21` | `BuildNotFound` | The build has no Release assigned yet. |
+| `22` | `WorkerVersionNotDeployed` | The Worker's newest version is not the one it serves, so a secret change would put that version live. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an

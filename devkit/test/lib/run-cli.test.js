@@ -7,6 +7,7 @@ import runCli from '../../lib/run-cli.js';
 import UsageError from '../../lib/usage-error.js';
 import { WorkingTreeDirtyError } from '../../lib/git/errors.js';
 import { BuildPointerConflictError } from '../../lib/publishing/refusals.js';
+import { WorkerVersionNotDeployedError } from '../../lib/cloudflare/errors.js';
 import createPlaceholderCommand from '../../lib/placeholder-command.js';
 import loadProjectTooling from '../../lib/project/load-project-tooling.js';
 import captureOutput from '../helpers/capture-output.js';
@@ -806,6 +807,22 @@ describe('runCli()', ({ describe }) => {
             assertEqual('', stderr);
         });
 
+        it('exits 22 with the data of a WorkerVersionNotDeployedError', async () => {
+            const data = { worker: 'my-site', latestVersionId: 'v2', servedVersionIds: [ 'v1' ] };
+
+            const Secrets = makeCommand(() => {
+                throw new WorkerVersionNotDeployedError('Deploy the newest version first.', { data });
+            });
+
+            const { code, stdout } = await run([ 'secrets', '--json' ], { secrets: Secrets });
+            const envelope = parseEnvelope(stdout);
+
+            assertEqual(22, code);
+            assertEqual('WorkerVersionNotDeployed', envelope.error.code);
+            assertEqual(22, envelope.error.exitCode);
+            assertEqual(JSON.stringify(data), JSON.stringify(envelope.data));
+        });
+
         it('adds the data of a plain refusal to a failure envelope, with exit 2', async () => {
             const Publish = makeCommand(() => {
                 throw new BuildPointerConflictError('Someone else published.', { data: { releaseId: 'abc' } });
@@ -1182,13 +1199,13 @@ describe('runCli()', ({ describe }) => {
             assertEqual('true,true,false', data.commands.map(({ available }) => available).join(','));
             assertEqual('Build the thing', data.commands[0].description);
             assertEqual(
-                '0,1,2,3,3,4,10,11,12,13,14,15,16,17,18,19,20,21',
+                '0,1,2,3,3,4,10,11,12,13,14,15,16,17,18,19,20,21,22',
                 data.exitCodes.map(({ code: exitCode }) => exitCode).join(','),
             );
             assertEqual(
                 'WorkingTreeDirty,CommitNotPushed,LiveCommitNotContained,CodeFingerprintMismatch,'
-                + 'BuildCodeUnknown,BuildCodeMismatch,BuildNotFound',
-                data.exitCodes.slice(-7).map(({ name }) => name).join(','),
+                + 'BuildCodeUnknown,BuildCodeMismatch,BuildNotFound,WorkerVersionNotDeployed',
+                data.exitCodes.slice(-8).map(({ name }) => name).join(','),
             );
             assert(data.exitCodes.every(({ meaning }) => meaning.length > 0), 'every code has a meaning');
         });

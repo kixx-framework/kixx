@@ -347,6 +347,7 @@ Each number means one thing for every command. The table lives in `lib/exit-code
 | 19 | `BuildCodeUnknown` | The build has no code recorded. |
 | 20 | `BuildCodeMismatch` | The build id already names other code. |
 | 21 | `BuildNotFound` | The build has no Release assigned yet. |
+| 22 | `WorkerVersionNotDeployed` | The Worker's newest version is not the one it serves, so a secret change would put that version live. |
 
 Codes 10 and up are for named refusals, which later commands add as rows of this table. Every code stays below 126, where shells' own codes start.
 
