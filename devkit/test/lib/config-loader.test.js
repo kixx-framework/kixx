@@ -61,13 +61,13 @@ describe('ConfigLoader', ({ it }) => {
                 }) ],
                 [ path.join(homeDirectory, '.kixx', 'secrets.json'), JSON.stringify({
                     cloudflare: {
-                        accountId: 'home-account',
+                        label: 'home-label',
                         apiToken: 'home-token',
                     },
                 }) ],
                 [ path.join(projectDirectory, '.kixx', 'secrets.json'), JSON.stringify({
                     cloudflare: {
-                        accountId: 'project-account',
+                        label: 'project-label',
                     },
                 }) ],
             ]);
@@ -83,7 +83,7 @@ describe('ConfigLoader', ({ it }) => {
             assertEqual(false, result.config.enabled);
             assertEqual(1, result.config.list.length);
             assertEqual('project', result.config.list[0]);
-            assertEqual('project-account', result.secrets.cloudflare.accountId);
+            assertEqual('project-label', result.secrets.cloudflare.label);
             assertEqual('home-token', result.secrets.cloudflare.apiToken);
 
             assertEqual(2, result.configFilepaths.length);

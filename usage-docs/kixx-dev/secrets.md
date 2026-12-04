@@ -26,8 +26,11 @@ the Workers permission listed there.
 One of three places, never an argument and never an environment variable:
 
 1. **`--dotenv <file>`**: the `NAME=value` line of that file. A relative path
-   is read from the directory you run the command in. The usual file is the
-   environment's git-ignored `.env.<env>.secrets`:
+   is read from the directory you run the command in, not from the project
+   directory you may pass as the last argument. The usual file is the
+   environment's git-ignored `.env.<env>.secrets`, so run this from your
+   project's root, as the commands `kixx-dev cloudflare provision` prints
+   assume:
 
    ```sh
    kixx-dev secrets rotate -e production API_KEY --dotenv .env.production.secrets

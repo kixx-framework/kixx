@@ -306,5 +306,16 @@ See [publish.md](publish.md#when-a-publish-is-refused) and
 [release.md](release.md#when-a-rollback-is-refused) for what to do about
 each.
 
+`cloudflare provision`, `secrets set`, and `secrets rotate` give two of
+their exit `2` failures a code of their own. Both are worth trying again,
+and running the command again is safe:
+
+| `error.code` | What happened |
+| --- | --- |
+| `CloudflareUnreachableError` | Cloudflare could not be reached, after the retries. |
+| `CloudflareRateLimitedError` | Cloudflare's rate limit was reached. Wait about five minutes. `data.retryAfterSeconds` holds the wait Cloudflare named, or `null`. |
+
+See [cloudflare.md](cloudflare.md#exit-codes).
+
 Codes from `10` up each name one refusal, and later versions add more. No code is
 `126` or higher, because shells use those.

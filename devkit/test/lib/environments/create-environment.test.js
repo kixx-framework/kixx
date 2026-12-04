@@ -226,9 +226,10 @@ describe('environments/create-environment createEnvironment()', ({ describe }) =
                     'Create the "staging" branch, unless it exists, and push it:\n'
                     + '    git branch staging\n'
                     + '    git push -u origin staging',
-                    'Make a deploy key and its hash. Keep the key in the KIXX_DEPLOY_KEY environment variable, or at '
-                    + 'app.environments.staging.deployKey in .kixx/secrets.json, and set the hash as DEPLOY_KEY_HASH in '
-                    + 'the server\'s secrets:\n'
+                    'Keep the environment\'s deploy key in the KIXX_DEPLOY_KEY environment variable, or at '
+                    + 'app.environments.staging.deployKey in .kixx/secrets.json. On Cloudflare, provisioning makes one '
+                    + 'there when you have none, and sets its hash as the Worker\'s DEPLOY_KEY_HASH secret. On a '
+                    + 'Node.js or Deno host, make one and set the hash as DEPLOY_KEY_HASH in the server\'s secrets:\n'
                     + '    kixx-dev deploy-key generate',
                     'Record the site origin, once the environment has one:\n'
                     + '    kixx-dev env create staging --origin <url>',

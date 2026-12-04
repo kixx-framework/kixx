@@ -427,10 +427,11 @@ count for new admin password hashes. Shipped: 50000.
 
 The Worker does not read dotenv files. The `kixx-dev` CLI builds Worker
 versions from these inputs in the app directory.
-[`kixx-dev cloudflare provision`](../kixx-dev/cloudflare.md) works in this
-version; `kixx-dev deploy` and the other Cloudflare commands are not
-available yet (see the [command list](../kixx-dev/commands.md)), and this
-section describes what they will read:
+[`kixx-dev cloudflare provision`](../kixx-dev/cloudflare.md) and
+[`kixx-dev secrets`](../kixx-dev/secrets.md) work in this version.
+`kixx-dev deploy` is not available yet (see the
+[command list](../kixx-dev/commands.md)). Apart from what it says about
+those two commands, this section describes what a deploy will read:
 
 ```text
 cloudflare-config.jsonc

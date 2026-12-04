@@ -118,7 +118,7 @@ describe('devkit import hygiene', ({ before, describe, it }) => {
         assertEqual(DYNAMIC_IMPORT_MODULES.join(','), findDynamicImportModules(runtimeFiles).join(','));
     });
 
-    it('loads only the nine pinned modules from a project: three of core\'s tooling, and six lazily for the commands that ask', () => {
+    it('loads only the eleven pinned modules from a project: three of core\'s tooling, and eight lazily for the commands that ask', () => {
         const [ loader ] = runtimeFiles.filter(({ pathname }) => DYNAMIC_IMPORT_MODULES.includes(pathname));
 
         assertEqual(PROJECT_MODULES.join(','), findProjectModuleLiterals(loader.source).join(','));

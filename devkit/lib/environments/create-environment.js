@@ -486,12 +486,18 @@ function listNextSteps({ name, branch, origin, changed, cloudflare }) {
         ]));
     }
 
-    steps.push(formatStep(
-        `Make a deploy key and its hash. Keep the key in the ${ DEPLOY_KEY_VARIABLE } environment variable, or at `
-        + `app.environments.${ name }.deployKey in .kixx/secrets.json, and set the hash as DEPLOY_KEY_HASH in the `
-        + 'server\'s secrets',
-        [ 'kixx-dev deploy-key generate' ],
-    ));
+    // On Cloudflare, provisioning makes the key when there is none and sets
+    // its hash, so the hash step is only a Node.js or Deno host's.
+    const deployKeyStep = cloudflare
+        ? `Keep the environment's deploy key in the ${ DEPLOY_KEY_VARIABLE } environment variable, or at `
+            + `app.environments.${ name }.deployKey in .kixx/secrets.json. On Cloudflare, provisioning makes one `
+            + 'there when you have none, and sets its hash as the Worker\'s DEPLOY_KEY_HASH secret. On a Node.js or '
+            + 'Deno host, make one and set the hash as DEPLOY_KEY_HASH in the server\'s secrets'
+        : `Make a deploy key and its hash. Keep the key in the ${ DEPLOY_KEY_VARIABLE } environment variable, or at `
+            + `app.environments.${ name }.deployKey in .kixx/secrets.json, and set the hash as DEPLOY_KEY_HASH in the `
+            + 'server\'s secrets';
+
+    steps.push(formatStep(deployKeyStep, [ 'kixx-dev deploy-key generate' ]));
 
     if (origin === null) {
         steps.push(formatStep('Record the site origin, once the environment has one', [

@@ -122,7 +122,7 @@ Each refusal's message states the fact and names the environment and its site or
 
 ### Cloudflare authentication
 
-`toCloudflareAuthUsageError(error, { secretsFilepaths, tokenSource, accountIdSource })` (`lib/cloudflare/cloudflare-auth-guidance.js`) turns a `CloudflareApiError` with a `tokenStatus` into a `UsageError` telling the operator whether the token is invalid or lacks a permission, where the token and the account id came from (`resolveCloudflareCredentials()` in `lib/cloudflare/cloudflare-credentials.js` reports both), and every permission the token needs. It never holds the token. The runner does not call it: a command that talks to Cloudflare passes its errors through it.
+`toCloudflareAuthUsageError(error, { secretsFilepaths, tokenSource, accountIdSource })` (`lib/cloudflare/cloudflare-auth-guidance.js`) turns a `CloudflareApiError` with a `tokenStatus` into a `UsageError` telling the operator whether the token is invalid or lacks a permission, where the token and the account id came from (`resolveCloudflareCredentials()` in `lib/cloudflare/cloudflare-credentials.js` reports both), and every permission the token needs. It never holds the token. Every command that talks to Cloudflare (`cloudflare provision`, `secrets set`, `secrets rotate`) passes its errors through it.
 
 ### Retries
 
