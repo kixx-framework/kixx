@@ -80,6 +80,46 @@ describe('test-app/test/test-helpers/run-command.js', ({ before, after, it }) =>
         assertFalsy(util.inspect(result).includes(SECRET));
     });
 
+    it('gives the child the input given on stdin, and returns none of it', async () => {
+        const script = 'let text = ""; process.stdin.setEncoding("utf8"); '
+            + 'process.stdin.on("data", (chunk) => { text += chunk; }); '
+            + 'process.stdin.on("end", () => { console.log(text === process.env.RUN_COMMAND_SECRET + "\\n"); });';
+
+        const result = await run(script, { input: `${ SECRET }\n` });
+
+        assertEqual('true\n', result.stdout);
+        assertFalsy(util.inspect(result).includes(SECRET));
+    });
+
+    it('gives the child an empty stdin that is not a terminal when no input is given', async () => {
+        const script = 'let length = 0; process.stdin.on("data", (chunk) => { length += chunk.length; }); '
+            + 'process.stdin.on("end", () => { console.log(Boolean(process.stdin.isTTY), length); });';
+
+        const result = await run(script);
+
+        assertEqual('false 0\n', result.stdout);
+    });
+
+    it('resolves when the child exits without reading its input', async () => {
+        const result = await run('process.exit(4);', { input: 'x'.repeat(1024 * 1024) });
+
+        assertEqual(4, result.exitCode);
+    });
+
+    it('refuses input that is not a string, and shows no value in the message', () => {
+        let error = null;
+
+        try {
+            runCommand({ command: process.execPath, cwd: directory, env: {}, input: [ SECRET ] });
+        } catch (caught) {
+            error = caught;
+        }
+
+        assert(error, 'expected a throw');
+        assertMatches('input must be a string', error.message);
+        assertFalsy(error.message.includes(SECRET));
+    });
+
     it('gives the child nothing but the environment given', async () => {
         const result = await run('console.log(typeof process.env.RUN_COMMAND_SECRET);', { env: { PATH: process.env.PATH ?? '' } });
 
