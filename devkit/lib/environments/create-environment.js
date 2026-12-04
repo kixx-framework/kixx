@@ -26,6 +26,7 @@ import {
     normalizeOrigin,
 } from './environment-name.js';
 import { readProjectSettings, writeProjectSettings } from './project-settings.js';
+import { planGitignore } from './gitignore.js';
 import { DEFAULT_ENVIRONMENT, DEFAULT_ENVIRONMENT_BRANCH, DEPLOY_KEY_VARIABLE } from './resolve-environment.js';
 
 
@@ -33,7 +34,6 @@ const SETTINGS_PATHNAME = '.kixx/config.json';
 const NODE_CONFIG_PATHNAME = 'node-config.jsonc';
 const CLOUDFLARE_CONFIG_PATHNAME = 'cloudflare-config.jsonc';
 const EXAMPLE_DOTENV_PATHNAME = 'example.env';
-const GITIGNORE_PATHNAME = '.gitignore';
 
 // A workers.dev subdomain allows no more.
 const MAX_WORKER_NAME_LENGTH = 63;
@@ -70,13 +70,6 @@ export const CLOUDFLARE_ENVIRONMENT_BLOCK = `{
         }
     }
 }`;
-
-const GITIGNORE_LINES = Object.freeze([ '.kixx/*', '!.kixx/config.json' ]);
-const GITIGNORE_COMMENT = '# Kixx settings. Only .kixx/config.json is committed.';
-
-// Each ignores the whole directory, and git never looks inside an ignored
-// directory, so no later line can bring config.json back.
-const WHOLE_DIRECTORY_IGNORES = Object.freeze([ '.kixx', '.kixx/', '/.kixx', '/.kixx/' ]);
 
 // Every file this command writes is tracked, and the code fingerprint
 // covers each one.
@@ -472,46 +465,6 @@ async function planDotenv(project) {
 
 // .kixx/ holds secrets and local data beside the one tracked file, so git
 // must ignore everything in it but config.json.
-async function planGitignore(project) {
-    const filepath = path.join(project.projectDirectory, GITIGNORE_PATHNAME);
-    const text = await readTextFile(project.fileSystem, filepath);
-
-    // git ignores spaces at the end of a pattern.
-    const lines = (text ?? '').split(/\r?\n/).map((line) => line.trimEnd());
-    const wholeDirectory = lines.find((line) => WHOLE_DIRECTORY_IGNORES.includes(line));
-
-    if (wholeDirectory) {
-        throw new UsageError(
-            `${ filepath } ignores the whole .kixx directory with the line "${ wholeDirectory }", which hides `
-            + `${ SETTINGS_PATHNAME } from git, and the environment is recorded there. Replace that line with `
-            + 'these two, then run the command again:\n\n'
-            + `${ indentLines(GITIGNORE_LINES.join('\n')) }\n`,
-        );
-    }
-
-    if (GITIGNORE_LINES.every((line) => lines.includes(line))) {
-        return { path: GITIGNORE_PATHNAME, action: 'unchanged' };
-    }
-
-    const lineEnding = text?.includes('\r\n') ? '\r\n' : '\n';
-    const block = [ GITIGNORE_COMMENT, ...GITIGNORE_LINES, '' ].join(lineEnding);
-
-    let next = block;
-
-    if (isNonEmptyString(text)) {
-        // A blank line sets the block apart from what the file holds.
-        next = text + (text.endsWith('\n') ? '' : lineEnding) + lineEnding + block;
-    }
-
-    return {
-        path: GITIGNORE_PATHNAME,
-        action: text === null ? 'created' : 'updated',
-        async write() {
-            await project.fileSystem.writeFile(filepath, next);
-        },
-    };
-}
-
 // Commands to copy. This module runs none of them.
 function listNextSteps({ name, branch, origin, changed }) {
     const steps = [];

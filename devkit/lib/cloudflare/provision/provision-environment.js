@@ -6,7 +6,9 @@
  *
  * - A. Local facts and checks, with no request.
  * - B. Cloudflare reads.
- * - C. The last refusals and decisions, still with no write.
+ * - C. The last refusals and decisions, still with no write. The secret
+ *   values are read last, so nobody types one into a run that refuses.
+ * - D. The deploy key save, only when a key is generated.
  * - E. Cloudflare writes.
  * - F. Project files.
  * - G. The result.
@@ -25,6 +27,7 @@ import { CLOUDFLARE_CONFIG_FILE_NAME } from '../../cloudflare-config-loader.js';
 import { editCloudflareConfig } from './cloudflare-config-edit.js';
 import { createKVNamespaces, decideKVNamespaces, listKVNamespaceIdChanges } from './kv-namespaces.js';
 import { reportDurableObjects } from './durable-objects.js';
+import { planWorker, readWorker, saveDeployKey, writeWorker } from './worker.js';
 
 
 // Stands in for every id while the edit is planned: the real ones are not
@@ -40,6 +43,9 @@ const STAND_IN_ID = '0'.repeat(32);
  * @param {Object} args.secrets - The merged `.kixx/secrets.json`
  * @param {string[]} [args.secretsFilepaths] - The secrets files, home layer first, for auth guidance
  * @param {Object<string, string>} args.env - The process environment
+ * @param {NodeJS.ReadableStream} args.input - Where a secret prompt reads
+ * @param {NodeJS.WritableStream} args.output - Where a secret prompt writes
+ * @param {boolean} [args.json=false] - The run is `--json`, so nothing may prompt
  * @param {(options: { accountId: string, apiToken: string }) => Object} [args.createClient]
  * @param {import('../../file-system.js').FileSystem} [args.fileSystem]
  * @returns {Promise<Object>} What was created, adopted, and verified, and the files changed
@@ -54,6 +60,9 @@ export async function provisionEnvironment(args) {
         secrets,
         secretsFilepaths = [],
         env,
+        input,
+        output,
+        json = false,
         createClient = (options) => new CloudflareAPIClient(options),
         fileSystem = defaultFileSystem,
     } = args ?? {};
@@ -73,7 +82,7 @@ export async function provisionEnvironment(args) {
     const client = createClient({ accountId: credentials.accountId, apiToken: credentials.apiToken });
 
     try {
-        return await provision({ model, client, tooling, fileSystem });
+        return await provision({ model, client, tooling, projectDirectory, secrets, env, input, output, json, fileSystem });
     } catch (error) {
         throw toCloudflareAuthUsageError(error, {
             secretsFilepaths,
@@ -83,15 +92,19 @@ export async function provisionEnvironment(args) {
     }
 }
 
-async function provision({ model, client, tooling, fileSystem }) {
+async function provision(args) {
+    const { model, client, tooling, projectDirectory, secrets, env, input, output, json, fileSystem } = args;
     const { environment, workerName, configFilepath, configText, credentials } = model;
     const name = environment.name;
     const parseJsonc = tooling.tooling.parseJsonc;
     const warnings = [];
+    const nextSteps = [];
 
     const accountIdChanges = planAccountId(credentials, warnings);
+    const { compareSecretNames } = await tooling.loadSecretNames();
 
     // B. Cloudflare reads.
+    const worker = await readWorker({ client, workerName });
     const existingNamespaces = await client.listKVNamespaces();
     const durableObjectNamespaces = await client.listDurableObjectNamespaces();
 
@@ -120,11 +133,29 @@ async function provision({ model, client, tooling, fileSystem }) {
         ],
     });
 
+    // Last: it may read the secret values.
+    const workerPlan = await planWorker({
+        client,
+        model,
+        worker,
+        compareSecretNames,
+        projectDirectory,
+        secrets,
+        env,
+        input,
+        output,
+        json,
+        fileSystem,
+    });
+
+    // D. The deploy key save.
+    const files = await saveDeployKey({ plan: workerPlan, tooling, projectDirectory, fileSystem });
+
     // E. Cloudflare writes.
     const kvNamespaces = await createKVNamespaces({ client, decisions: kvDecisions });
+    const workerResult = await writeWorker({ client, plan: workerPlan });
 
     // F. Project files.
-    const files = [];
     const editedText = editCloudflareConfig({
         text: configText,
         filepath: configFilepath,
@@ -143,12 +174,14 @@ async function provision({ model, client, tooling, fileSystem }) {
     // G. The result.
     return {
         environment: name,
-        worker: workerName,
         accountId: credentials.accountId,
+        worker: workerResult.worker,
         kvNamespaces,
         durableObjects,
+        secrets: workerResult.secrets,
         files,
-        warnings,
+        warnings: [ ...warnings, ...describeSecretWarnings(workerResult.secrets) ],
+        nextSteps: [ ...nextSteps, ...describeSecretNextSteps(workerResult.secrets, name) ],
     };
 }
 
@@ -173,4 +206,35 @@ function planAccountId(credentials, warnings) {
     }
 
     return [];
+}
+
+function describeSecretWarnings(secrets) {
+    const warnings = [];
+
+    if (secrets.extra.length > 0) {
+        warnings.push(
+            `The Worker has secrets the project doesn't declare: ${ secrets.extra.join(', ') }. Nothing was deleted.`,
+        );
+    }
+
+    if (secrets.deployed === false) {
+        warnings.push(
+            `The secret change made the Worker version ${ secrets.versionId }, which isn't serving yet: the secrets take `
+            + 'effect when it is deployed, and secret changes are refused until then.',
+        );
+    }
+
+    return warnings;
+}
+
+// Never the key: only where it is.
+function describeSecretNextSteps(secrets, environment) {
+    if (secrets.deployKeySource !== 'generated') {
+        return [];
+    }
+
+    return [
+        `A new deploy key for the "${ environment }" environment is saved at app.environments.${ environment }.deployKey `
+        + 'in .kixx/secrets.json, which git ignores. Keep a copy, and store it in CI as the KIXX_DEPLOY_KEY secret.',
+    ];
 }

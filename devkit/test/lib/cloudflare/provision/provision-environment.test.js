@@ -1,3 +1,4 @@
+import { PassThrough } from 'node:stream';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../../lib/vendor/kixx-assert/mod.js';
 import { provisionEnvironment } from '../../../../lib/cloudflare/provision/provision-environment.js';
@@ -5,13 +6,18 @@ import CloudflareApiError from '../../../../lib/cloudflare/cloudflare-api-error.
 import createFakeCloudflareAccount from '../../../helpers/fake-cloudflare-account.js';
 import createMemoryFileSystem from '../../../helpers/memory-file-system.js';
 import { parseJsonc, parseSecretsManifest } from '../../../helpers/fake-parsers.js';
+import { hashDeployKey } from '../../../../lib/environments/deploy-key-hash.js';
 
 
 const PROJECT = '/work/my-site';
 const CONFIG_FILEPATH = `${ PROJECT }/cloudflare-config.jsonc`;
+const SECRETS_FILEPATH = `${ PROJECT }/.kixx/secrets.json`;
+const DOTENV_FILEPATH = `${ PROJECT }/.env.production.secrets`;
 const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
 const OTHER_ACCOUNT_ID = 'fedcba9876543210fedcba9876543210';
 const TOKEN = `sentinel-token-${ Math.random().toString(16).slice(2) }`;
+const DEPLOY_KEY = `kxdk_sentinel${ Math.random().toString(16).slice(2) }`;
+const DEFAULT_MANIFEST = '# @required-outside-development\nDEPLOY_KEY_HASH=\n';
 
 const WRITE_METHODS = Object.freeze([
     'createKVNamespace',
@@ -104,7 +110,21 @@ function mergeRecords(base, override) {
     return result;
 }
 
-function makeTooling(installation) {
+// Stands in for core's compareSecretNames(), with its semantics.
+function compareSecretNames({ manifest, liveNames, environment }) {
+    const live = new Set(liveNames);
+    const declared = new Set([ ...manifest.required, ...manifest.optional, ...manifest.requiredOutsideDevelopment ]);
+    const required = environment === 'development'
+        ? manifest.required
+        : [ ...manifest.required, ...manifest.requiredOutsideDevelopment ];
+
+    return {
+        missing: required.filter((name) => !live.has(name)).sort(),
+        extra: [ ...live ].filter((name) => !declared.has(name)).sort(),
+    };
+}
+
+function makeTooling(installation, generated) {
     return {
         tooling: {
             parseJsonc,
@@ -117,27 +137,56 @@ function makeTooling(installation) {
                 env: mergeRecords(options.defaults, config.environments[environment]),
             }),
         }),
+        loadSecretNames: async () => Object.freeze({ compareSecretNames }),
+        loadDeployKey: async () => Object.freeze({
+            async generateDeployKey() {
+                const key = `kxdk_generated${ Math.random().toString(16).slice(2) }`;
+                generated.push(key);
+                return { key, hash: await hashDeployKey(key) };
+            },
+        }),
     };
 }
 
 function makeProject(options) {
-    const { text = makeConfigText(), account = createFakeCloudflareAccount(), installation = makeInstallation(), env } = options ?? {};
+    const {
+        text = makeConfigText(),
+        account = createFakeCloudflareAccount(),
+        installation = makeInstallation(),
+        env = { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID, KIXX_DEPLOY_KEY: DEPLOY_KEY },
+        manifest = DEFAULT_MANIFEST,
+        files = {},
+        isTTY = false,
+        json = false,
+    } = options ?? {};
 
     const fileSystem = createMemoryFileSystem({
         [CONFIG_FILEPATH]: text,
-        [`${ PROJECT }/example.env.secrets`]: '# @required-outside-development\nDEPLOY_KEY_HASH=\n',
+        [`${ PROJECT }/example.env.secrets`]: manifest,
+        ...files,
     });
 
     const clients = [];
+    const generated = [];
+    const input = makeInput(isTTY);
+
+    // As the runner does, each run reads the settings again.
+    const readSecrets = () => {
+        const secretsText = fileSystem.files.get(SECRETS_FILEPATH);
+        return secretsText ? JSON.parse(secretsText) : {};
+    };
 
     const run = () => provisionEnvironment({
         projectDirectory: PROJECT,
         environment: 'production',
-        tooling: makeTooling(installation),
+        tooling: makeTooling(installation, generated),
         config: {},
-        secrets: {},
-        secretsFilepaths: [ `${ PROJECT }/.kixx/secrets.json` ],
-        env: env ?? { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID },
+        secrets: readSecrets(),
+        secretsFilepaths: [ SECRETS_FILEPATH ],
+        env,
+        input,
+        output: input.output,
+        json,
         createClient: (clientOptions) => {
             clients.push(clientOptions);
             return account;
@@ -145,7 +194,43 @@ function makeProject(options) {
         fileSystem,
     });
 
-    return { account, fileSystem, clients, run, readText: () => fileSystem.files.get(CONFIG_FILEPATH) };
+    return {
+        account,
+        fileSystem,
+        clients,
+        generated,
+        input,
+        run,
+        readText: () => fileSystem.files.get(CONFIG_FILEPATH),
+    };
+}
+
+function makeInput(isTTY) {
+    const input = new PassThrough();
+    const output = new PassThrough();
+    let buffer = '';
+
+    output.on('data', (chunk) => {
+        buffer += chunk.toString();
+    });
+
+    input.isTTY = isTTY;
+    input.output = output;
+    input.written = () => buffer;
+
+    return input;
+}
+
+// Writes each line only after the prompt before it has been written, as a
+// person at a terminal would.
+async function typeLines(input, lines) {
+    for (const line of lines) {
+        // eslint-disable-next-line no-await-in-loop
+        await new Promise((resolve) => {
+            setTimeout(resolve, 5);
+        });
+        input.write(`${ line }\n`);
+    }
 }
 
 function writeCalls(account) {
@@ -182,7 +267,7 @@ describe('cloudflare/provision/provisionEnvironment()', ({ it }) => {
         assertEqual('updated', result.files[0].action);
         assertEqual(0, result.warnings.length);
         assertEqual('production', result.environment);
-        assertEqual('my-site', result.worker);
+        assertEqual('my-site', result.worker.name);
         assertEqual(ACCOUNT_ID, result.accountId);
     });
 
@@ -374,5 +459,338 @@ describe('cloudflare/provision/provisionEnvironment()', ({ it }) => {
         const result = await project.run();
 
         assert(!JSON.stringify(result).includes(TOKEN), 'the result holds the token');
+    });
+});
+
+
+const APP_MANIFEST = [
+    '# @required-outside-development',
+    'DEPLOY_KEY_HASH=',
+    'API_KEY=',
+    'OTHER_KEY=',
+    '# @optional',
+    'OPTIONAL_KEY=',
+    '',
+].join('\n');
+
+function makeSentinel() {
+    return `sentinel-secret-value-${ Math.random().toString(16).slice(2) }`;
+}
+
+function makeServingScript(secrets, options) {
+    const { servedVersion = 'v1' } = options ?? {};
+
+    return {
+        versions: [ 'v1' ],
+        deployments: [ { id: 'd1', versions: [ { version_id: servedVersion, percentage: 100 } ] } ],
+        secrets,
+    };
+}
+
+// Fails when the text is in the result, the captured output, or any file
+// but the ones allowed.
+function assertNowhere(project, result, text, allowedFiles = []) {
+    assert(!JSON.stringify(result ?? null).includes(text), 'the result holds it');
+    assert(!project.input.written().includes(text), 'the output holds it');
+
+    for (const [ filepath, contents ] of project.fileSystem.files) {
+        if (!allowedFiles.includes(filepath)) {
+            assert(!String(contents).includes(text), `${ filepath } holds it`);
+        }
+    }
+}
+
+
+describe('cloudflare/provision/provisionEnvironment() the Worker and its secrets', ({ it }) => {
+    it('creates a missing Worker with the placeholder, the deploy key hash, and each required secret', async () => {
+        const apiKey = makeSentinel();
+        const otherKey = makeSentinel();
+        const project = makeProject({
+            manifest: APP_MANIFEST,
+            files: { [DOTENV_FILEPATH]: `API_KEY=${ apiKey }\nOTHER_KEY=${ otherKey }\nOPTIONAL_KEY=later\n` },
+        });
+
+        const result = await project.run();
+        const uploads = project.account.callsTo('uploadScript');
+
+        assertEqual(1, uploads.length);
+        assertEqual('my-site', uploads[0].args[0]);
+
+        const { metadata, modules } = uploads[0].args[1];
+
+        assertEqual('placeholder.js', metadata.main_module);
+        assertEqual('2026-12-01', metadata.compatibility_date);
+        assertEqual('API_KEY,DEPLOY_KEY_HASH,OTHER_KEY', metadata.bindings.map(({ name }) => name).join(','));
+        assertEqual('secret_text,secret_text,secret_text', metadata.bindings.map(({ type }) => type).join(','));
+        assertEqual('placeholder.js', modules[0].name);
+        assertEqual('application/javascript+module', modules[0].contentType);
+        assertEqual(0, project.account.callsTo('patchScriptSecrets').length);
+
+        const hash = await hashDeployKey(DEPLOY_KEY);
+        assert(project.account.wasSecretTextSent((text) => text === hash), 'the hash was not sent');
+        assert(project.account.wasSecretTextSent((text) => text === apiKey), 'API_KEY was not sent');
+        assert(!project.account.wasSecretTextSent((text) => text.includes(DEPLOY_KEY)), 'the key itself was sent');
+        assert(!project.account.wasSecretTextSent((text) => text === 'later'), 'an optional value was sent');
+
+        assertEqual('created', result.worker.action);
+        assertEqual('set', result.secrets.deployKeyHash);
+        assertEqual('environment-variable', result.secrets.deployKeySource);
+        assertEqual('API_KEY:secrets-file,OTHER_KEY:secrets-file', result.secrets.set.map(({ name, source }) => `${ name }:${ source }`).join(','));
+        assertEqual('OPTIONAL_KEY', result.secrets.optionalNotSet.join(','));
+        assertEqual(0, result.secrets.unchangedFromFile.length);
+        assertEqual(null, result.secrets.versionId);
+        assertEqual(null, result.secrets.deployed);
+
+        for (const text of [ DEPLOY_KEY, hash, apiKey, otherKey ]) {
+            assertNowhere(project, result, text, [ DOTENV_FILEPATH ]);
+        }
+    });
+
+    it('gives a Worker with no version the placeholder too', async () => {
+        const account = createFakeCloudflareAccount({ scripts: { 'my-site': { versions: [], deployments: [], secrets: [] } } });
+        const project = makeProject({ account });
+        const result = await project.run();
+
+        assertEqual(1, account.callsTo('uploadScript').length);
+        assertEqual('created', result.worker.action);
+    });
+
+    it('sets what an existing Worker lacks in one bulk write, after the version check', async () => {
+        const apiKey = makeSentinel();
+        const account = createFakeCloudflareAccount({ scripts: { 'my-site': makeServingScript([ 'OTHER_KEY', 'STRAY' ]) } });
+        const project = makeProject({
+            account,
+            manifest: APP_MANIFEST,
+            files: { [DOTENV_FILEPATH]: `API_KEY=${ apiKey }\nOTHER_KEY=should-not-be-sent\n` },
+        });
+
+        const result = await project.run();
+        const patches = account.callsTo('patchScriptSecrets');
+
+        assertEqual(0, account.callsTo('uploadScript').length);
+        assertEqual(1, patches.length);
+        assertEqual('API_KEY,DEPLOY_KEY_HASH', Object.keys(patches[0].args[1]).sort().join(','));
+        assert(!account.wasSecretTextSent((text) => text === 'should-not-be-sent'), 'a set secret was overwritten');
+
+        const methods = account.calls.map(({ method }) => method);
+        assert(methods.indexOf('listScriptDeployments') < methods.indexOf('patchScriptSecrets'), 'no version check first');
+
+        assertEqual('verified', result.worker.action);
+        assertEqual('OTHER_KEY', result.secrets.unchangedFromFile.join(','));
+        assertEqual('STRAY', result.secrets.extra.join(','));
+        assertEqual(account.state.scripts.get('my-site').versions[0], result.secrets.versionId);
+        assertEqual(true, result.secrets.deployed);
+        assertEqual(true, account.state.scripts.get('my-site').secrets.has('STRAY'));
+        assert(result.warnings.some((warning) => warning.includes('STRAY')), 'no warning for the stray secret');
+        assertNowhere(project, result, apiKey, [ DOTENV_FILEPATH ]);
+    });
+
+    it('reports a secret write that made a version without deploying it', async () => {
+        const account = createFakeCloudflareAccount({
+            secretWritesDeploy: false,
+            scripts: { 'my-site': makeServingScript([]) },
+        });
+        const project = makeProject({ account });
+        const result = await project.run();
+
+        assertEqual(false, result.secrets.deployed);
+        assert(result.warnings.some((warning) => warning.includes('isn\'t serving yet')), result.warnings.join('\n'));
+    });
+
+    it('refuses with exit 22 before reading a value or writing anything when the Worker serves an older version', async () => {
+        const account = createFakeCloudflareAccount({
+            scripts: { 'my-site': { ...makeServingScript([ 'DEPLOY_KEY_HASH' ], { servedVersion: 'v0' }), versions: [ 'v1', 'v0' ] } },
+        });
+        const project = makeProject({ account, manifest: APP_MANIFEST, isTTY: true });
+        const reads = [];
+        const readFile = project.fileSystem.readFile;
+        project.fileSystem.readFile = (filepath) => {
+            reads.push(filepath);
+            return readFile(filepath);
+        };
+
+        const error = await catchAsyncError(project.run);
+
+        assertEqual('WorkerVersionNotDeployedError', error?.name);
+        assertEqual('WorkerVersionNotDeployed', error.constructor.code);
+        assertEqual('my-site', error.data.worker);
+        assertEqual('v1', error.data.latestVersionId);
+        assertEqual('v0', error.data.servedVersionIds.join(','));
+        assertEqual(0, writeCalls(account).length);
+        assertEqual('', project.input.written());
+        assert(!reads.includes(DOTENV_FILEPATH), 'the secrets file was read');
+    });
+
+    it('leaves a Worker that has every secret alone: no key, no file, no prompt, no write', async () => {
+        const account = createFakeCloudflareAccount({
+            scripts: { 'my-site': makeServingScript([ 'API_KEY', 'DEPLOY_KEY_HASH', 'OTHER_KEY' ]) },
+        });
+        const project = makeProject({
+            account,
+            manifest: APP_MANIFEST,
+            isTTY: true,
+            env: { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID },
+        });
+        const reads = [];
+        const readFile = project.fileSystem.readFile;
+        project.fileSystem.readFile = (filepath) => {
+            reads.push(filepath);
+            return readFile(filepath);
+        };
+
+        const result = await project.run();
+
+        assertEqual(0, project.generated.length);
+        assert(!reads.includes(DOTENV_FILEPATH), 'the secrets file was read');
+        assert(!reads.includes(SECRETS_FILEPATH), 'the project secrets file was read');
+        assertEqual('', project.input.written());
+        assertEqual(0, account.callsTo('patchScriptSecrets').length);
+        assertEqual(0, account.callsTo('listScriptDeployments').length);
+        assertEqual('verified', result.secrets.deployKeyHash);
+        assertEqual(null, result.secrets.deployKeySource);
+        assertEqual('OPTIONAL_KEY', result.secrets.optionalNotSet.join(','));
+    });
+
+    it('refuses before any write when a required value is missing and there is no terminal', async () => {
+        for (const [ isTTY, json ] of [ [ false, false ], [ true, true ] ]) {
+            const project = makeProject({ manifest: APP_MANIFEST, isTTY, json, files: { [DOTENV_FILEPATH]: 'API_KEY=x\n' } });
+
+            // eslint-disable-next-line no-await-in-loop
+            const error = await catchAsyncError(project.run);
+
+            assertEqual('UsageError', error?.name);
+            assertMatches('OTHER_KEY', error.message);
+            assertMatches(DOTENV_FILEPATH, error.message);
+            assertMatches('    OTHER_KEY=\n', error.message);
+            assertEqual(0, writeCalls(project.account).length);
+            assertEqual('', project.input.written());
+            assertEqual(makeConfigText(), project.readText());
+        }
+    });
+
+    it('prompts on a terminal for a value the file lacks', async () => {
+        const typed = makeSentinel();
+        const project = makeProject({ manifest: APP_MANIFEST, isTTY: true, files: { [DOTENV_FILEPATH]: 'API_KEY=from-file\n' } });
+
+        const promise = project.run();
+        await typeLines(project.input, [ typed, typed ]);
+        const result = await promise;
+
+        assertEqual('API_KEY:secrets-file,OTHER_KEY:prompt', result.secrets.set.map(({ name, source }) => `${ name }:${ source }`).join(','));
+        assert(project.account.wasSecretTextSent((text) => text === typed), 'the typed value was not sent');
+        assertMatches('OTHER_KEY for production', project.input.written());
+        assertNowhere(project, result, typed);
+    });
+
+    it('generates and saves a key before any Cloudflare write, merged into the project secrets file, with .gitignore', async () => {
+        const account = createFakeCloudflareAccount({
+            failures: { uploadScript: { error: new Error('connection reset'), once: true } },
+        });
+        const project = makeProject({
+            account,
+            env: { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID },
+            files: {
+                [SECRETS_FILEPATH]: JSON.stringify({ cloudflare: { other: 'kept' }, app: { environments: { staging: { deployKey: 'kxdk_staging' } } } }),
+                [`${ PROJECT }/.gitignore`]: 'node_modules/\n',
+            },
+        });
+
+        const error = await catchAsyncError(project.run);
+
+        assertEqual('connection reset', error?.message);
+        assertEqual(1, project.generated.length);
+
+        const [ key ] = project.generated;
+        const hash = await hashDeployKey(key);
+        const saved = JSON.parse(project.fileSystem.files.get(SECRETS_FILEPATH));
+
+        assertEqual(key, saved.app.environments.production.deployKey);
+        assertEqual('kxdk_staging', saved.app.environments.staging.deployKey);
+        assertEqual('kept', saved.cloudflare.other);
+        assert(project.fileSystem.files.get(SECRETS_FILEPATH).endsWith('}\n'), 'no final newline');
+        assertMatches('    "cloudflare": {', project.fileSystem.files.get(SECRETS_FILEPATH));
+        assertEqual(
+            'node_modules/\n\n# Kixx settings. Only .kixx/config.json is committed.\n.kixx/*\n!.kixx/config.json\n',
+            project.fileSystem.files.get(`${ PROJECT }/.gitignore`),
+        );
+
+        // The re-run finds the saved key and makes no other.
+        const result = await project.run();
+
+        assertEqual(1, project.generated.length);
+        assertEqual('secrets-file', result.secrets.deployKeySource);
+        assert(account.wasSecretTextSent((text) => text === hash), 'the saved key\'s hash was not sent');
+        assert(!account.wasSecretTextSent((text) => text.includes(key)), 'the key was sent');
+        assertNowhere(project, result, key, [ SECRETS_FILEPATH ]);
+    });
+
+    it('reports a generated key, its files, and where it is saved, never the key', async () => {
+        const project = makeProject({ env: { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID } });
+        const result = await project.run();
+        const [ key ] = project.generated;
+
+        assertEqual('generated', result.secrets.deployKeySource);
+        assertEqual('.gitignore:created,.kixx/secrets.json:created,cloudflare-config.jsonc:updated', result.files.map(({ path, action }) => `${ path }:${ action }`).join(','));
+        assert(result.nextSteps.some((step) => step.includes('KIXX_DEPLOY_KEY') && step.includes('.kixx/secrets.json')), result.nextSteps.join('\n'));
+        assert(project.account.wasSecretTextSent((text) => text.length === 64 && !text.includes(key)), 'no hash was sent');
+        assertNowhere(project, result, key, [ SECRETS_FILEPATH ]);
+    });
+
+    it('refuses to save a key where the secrets file holds no object, before any write', async () => {
+        const project = makeProject({
+            env: { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID },
+            files: { [SECRETS_FILEPATH]: JSON.stringify({ app: { environments: 'oops' } }) },
+        });
+
+        const error = await catchAsyncError(project.run);
+
+        assertEqual('UsageError', error?.name);
+        assertMatches('app.environments', error.message);
+        assertMatches('Nothing was written', error.message);
+        assertEqual(0, writeCalls(project.account).length);
+        assertEqual(0, project.generated.length);
+        assertEqual(undefined, project.fileSystem.files.get(`${ PROJECT }/.gitignore`));
+    });
+
+    it('refuses a .gitignore that hides the whole .kixx directory, before any write', async () => {
+        const project = makeProject({
+            env: { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID },
+            files: { [`${ PROJECT }/.gitignore`]: '.kixx/\n' },
+        });
+
+        const error = await catchAsyncError(project.run);
+
+        assertEqual('UsageError', error?.name);
+        assertMatches('.kixx/*', error.message);
+        assertEqual(0, writeCalls(project.account).length);
+        assertEqual(undefined, project.fileSystem.files.get(SECRETS_FILEPATH));
+    });
+
+    it('never quotes the project secrets file when it is not JSON', async () => {
+        const sentinel = makeSentinel();
+        const project = makeProject({
+            env: { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID },
+            files: { [SECRETS_FILEPATH]: `{ "app": ${ sentinel } }` },
+        });
+
+        // The runner would refuse the file first; this run is given empty
+        // merged secrets, so the project file is read only to save a key.
+        const error = await catchAsyncError(() => provisionEnvironment({
+            projectDirectory: PROJECT,
+            environment: 'production',
+            tooling: makeTooling(makeInstallation(), []),
+            config: {},
+            secrets: {},
+            env: { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID },
+            input: project.input,
+            output: project.input.output,
+            createClient: () => project.account,
+            fileSystem: project.fileSystem,
+        }));
+
+        assertEqual('UsageError', error?.name);
+        assertMatches(SECRETS_FILEPATH, error.message);
+        assert(!error.message.includes(sentinel), 'the message quotes the file');
+        assertEqual(undefined, error.cause);
     });
 });
