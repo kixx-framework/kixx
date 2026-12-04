@@ -38,16 +38,20 @@ const DYNAMIC_IMPORT_MODULES = [ 'lib/project/load-project-tooling.js' ];
 // `requiresTooling`: kixx/tooling/mod.js and the two adapter modules under
 // kixx/adapters/node/tooling/ and kixx/adapters/node/content-compiler/.
 //
-// Six are loaded lazily, only when a command asks: virtual-hosts.js by
+// Eight are loaded lazily, only when a command asks: virtual-hosts.js by
 // `routes` (loadVirtualHosts()); node-registry.generated.js, app/app.js,
 // and core's build-node-application.js by `render` (loadApplication());
 // core's kixx/deploy-key/mod.js by `deploy-key generate` (loadDeployKey());
-// and core's kixx/utils/build-id.js by `publish --build-id` (loadBuildId()).
+// core's kixx/utils/build-id.js by `publish --build-id` (loadBuildId());
+// and core's kixx/config/read-config.js and kixx/config/secrets-manifest.js
+// by the Cloudflare commands (loadConfigReader(), loadSecretNames()).
 const PROJECT_MODULES = [
     'app/app.js',
     'kixx/adapters/node/content-compiler/lib/file-system-content-source.js',
     'kixx/adapters/node/server/lib/build-node-application.js',
     'kixx/adapters/node/tooling/lib/project-file-system.js',
+    'kixx/config/read-config.js',
+    'kixx/config/secrets-manifest.js',
     'kixx/deploy-key/mod.js',
     'kixx/tooling/mod.js',
     'kixx/utils/build-id.js',

@@ -10,6 +10,8 @@ import loadProjectTooling, { REQUIRED_TOOLING_EXPORTS } from '../../lib/project/
 import { OLDEST_SUPPORTED_PROJECT_VERSION, checkProjectVersion } from '../../lib/project/project-version.js';
 import { loadCloudflareConfig } from '../../lib/cloudflare-config-loader.js';
 import { readSecretsManifest } from '../../lib/read-secrets-manifest.js';
+import { readCloudflareEnvironment } from '../../lib/cloudflare/cloudflare-environment.js';
+import defaultFileSystem from '../../lib/file-system.js';
 import { createRestartRule } from '../../lib/devserver/restart-rule.js';
 import runDevServer from '../../lib/devserver/run-dev-server.js';
 import captureOutput from '../helpers/capture-output.js';
@@ -345,6 +347,66 @@ describe('project tooling conformance with core', ({ before, after, it }) => {
         assertEqual('key,hash', Object.keys(data).join(','));
         assert(typeof data.key === 'string' && data.key.length > 0, 'a key');
         assertMatches(/^[0-9a-f]{64}$/, data.hash);
+    }, TIMEOUT);
+
+    // Both modules, with these exports, are also in 7.0.0-alpha.2 (checked at
+    // the v7.0.0-alpha.2 tag when the loaders were added; a test can't read
+    // the tag).
+    it('loads core\'s config reader and secret name comparison', async () => {
+        const { readConfig } = await loaded.loadConfigReader();
+        const { compareSecretNames } = await loaded.loadSecretNames();
+
+        const config = readConfig({ environments: { production: { A: 1 } } }, 'production', { defaults: { B: 2 } });
+        const comparison = compareSecretNames({
+            manifest: { required: [ 'A' ], optional: [], requiredOutsideDevelopment: [ 'B' ] },
+            liveNames: [ 'A', 'C' ],
+            environment: 'production',
+        });
+
+        assertEqual('{"B":2,"A":1}', JSON.stringify(config.env));
+        assertEqual('B', comparison.missing.join(','));
+        assertEqual('C', comparison.extra.join(','));
+    }, TIMEOUT);
+
+    // After generate has written example.env.secrets, above. The skeleton's
+    // names are filled in as `new` fills them, without editing the project.
+    it('reads the skeleton\'s production environment for Cloudflare with the project\'s own Kixx', async () => {
+        const configFilepath = path.join(projectDirectory, 'cloudflare-config.jsonc');
+        const fileSystem = {
+            ...defaultFileSystem,
+            async readFile(filepath) {
+                const text = await defaultFileSystem.readFile(filepath);
+
+                if (filepath !== configFilepath) {
+                    return text;
+                }
+
+                return text
+                    .replace('replace-with-worker-name', 'my-site')
+                    .replace('replace-with-key-value-namespace-name', 'my-site-key-value-store')
+                    .replace('replace-with-content-namespace-name', 'my-site-content-store');
+            },
+        };
+
+        const model = await readCloudflareEnvironment({
+            projectDirectory,
+            environment: 'production',
+            tooling: loaded,
+            config: {},
+            secrets: {},
+            env: { CLOUDFLARE_API_TOKEN: 'token', CLOUDFLARE_ACCOUNT_ID: '0123456789abcdef0123456789abcdef' },
+            fileSystem,
+        });
+
+        assertEqual('my-site', model.workerName);
+        assertEqual(null, model.credentials.recordedAccountId);
+        assertEqual(
+            'KEY_VALUE_STORE:my-site-key-value-store,CA_STORE_KV_STORE:my-site-content-store',
+            model.kvNamespaces.map(({ bindingName, namespaceName }) => `${ bindingName }:${ namespaceName }`).join(','),
+        );
+        assertEqual(null, model.kvNamespaces[0].namespaceId);
+        assertEqual('ContentAddressableIndexStore:CA_STORE_DURABLE_OBJECT', model.durableObjects.map(({ className, bindingName }) => `${ className }:${ bindingName }`).join(','));
+        assert(model.secretsManifest.requiredOutsideDevelopment.includes('DEPLOY_KEY_HASH'), 'DEPLOY_KEY_HASH');
     }, TIMEOUT);
 
     // The rule is core's: the server checks its own BUILD_ID with it at boot.

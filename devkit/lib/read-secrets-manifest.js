@@ -9,7 +9,7 @@
 import path from 'node:path';
 import UsageError from './usage-error.js';
 import defaultFileSystem from './file-system.js';
-import { RESERVED_NAMES } from './cloudflare/worker-bindings.js';
+import { RESERVED_NAMES } from './cloudflare/binding-names.js';
 import { assertFunction } from './vendor/kixx-assert/mod.js';
 
 

@@ -85,6 +85,8 @@ A command that sets `static requiresProject = true` runs inside a Kixx project. 
        loadApplication,
        loadDeployKey,
        loadBuildId,
+       loadConfigReader,
+       loadSecretNames,
    } = this.#tooling;
    ```
 
@@ -103,12 +105,13 @@ A command that sets `static requiresProject = true` runs inside a Kixx project. 
 
    - `loadDeployKey()` imports core's `kixx/deploy-key/mod.js` and resolves a frozen `{ generateDeployKey }`. It is for `deploy-key generate`. The module is not part of the tooling entry; a project without it, or without the function, exits 3.
    - `loadBuildId()` imports core's `kixx/utils/build-id.js` and resolves a frozen `{ isValidBuildId }`: the rule a server checks its own `BUILD_ID` with when it starts. It is for `publish`, which calls it only when it is given `--build-id`. The module is not part of the tooling entry either; a project without it, or without the function, exits 3.
+   - `loadConfigReader()` imports core's `kixx/config/read-config.js` and resolves a frozen `{ readConfig }`, so the Cloudflare commands merge the manifests' defaults under an environment's block as the app does. `loadSecretNames()` imports core's `kixx/config/secrets-manifest.js` and resolves a frozen `{ compareSecretNames }`. Both modules are in 7.0.0-alpha.2; a project without one, or without the function, exits 3.
 
    A missing `virtual-hosts.js` or `app/app.js` is a `UsageError` (exit 2) that names the file. A missing `node-registry.generated.js` is a `UsageError` that says to run `kixx-dev generate`. A missing `build-node-application.js`, or one without `buildNodeApplication()`, exits 3 like the other core modules. An error a project module throws while it loads is not wrapped: it exits 1 with its stack, which names the file and line.
 
 This is how one `kixx-dev` works across project versions: framework logic comes from the project, never from a copy in the devkit. Three rules follow.
 
-- **The loader is the only module with a dynamic `import()`**, and it imports only those nine modules: the tooling entry and the two adapter modules for every `requiresTooling` command, and the six the four lazy functions name. Never an entry point, and never a plugin by name. `test/import-hygiene.test.js` pins the list, and checks that nothing else in the devkit imports from outside it.
+- **The loader is the only module with a dynamic `import()`**, and it imports only those eleven modules: the tooling entry and the two adapter modules for every `requiresTooling` command, and the eight the six lazy functions name. Never an entry point, and never a plugin by name. `test/import-hygiene.test.js` pins the list, and checks that nothing else in the devkit imports from outside it.
 - **Never use `instanceof` on something project code made or threw.** Its classes come from the project's copy of Kixx, so they are never a devkit class. Match an error by `error.name`, and check a value by its shape.
 - **A command takes `tooling` as a constructor argument and never imports core.** Its unit test passes a fake.
 
@@ -201,14 +204,15 @@ The runner constructs the class with a single object:
 
 ```js
 constructor(args) {
-    const { projectDirectory, config, secrets, tooling, cwd, input, output, stdout, stderr, json } = args ?? {};
+    const { projectDirectory, config, secrets, secretsFilepaths, tooling, cwd, input, output, stdout, stderr, json } = args ?? {};
 }
 ```
 
 - `projectDirectory`: the project root, an absolute path. Only with `requiresProject`.
 - `config`: the deeply frozen merge of `~/.kixx/config.json` and `<project>/.kixx/config.json`, project layer last. Only with `requiresProject`.
 - `secrets`: the same merge for `secrets.json`. Only with `requiresProject`.
-- `tooling`: the frozen `{ tooling, createProjectFileSystem, createFileSystemContentSource, loadVirtualHosts, loadApplication, loadDeployKey, loadBuildId }` loaded from the project. Only with `requiresTooling`.
+- `secretsFilepaths`: the two `secrets.json` paths searched, home layer first (one when the project is the home directory), for messages that say where a secret belongs. Only with `requiresProject`.
+- `tooling`: the frozen `{ tooling, createProjectFileSystem, createFileSystemContentSource, loadVirtualHosts, loadApplication, loadDeployKey, loadBuildId, loadConfigReader, loadSecretNames }` loaded from the project. Only with `requiresTooling`.
 - `cwd`: the working directory the runner was given. Resolve every relative path from the command line (`--dotenv`, `--target`) against it, never against `process.cwd()`.
 - `input`: the stream a command reads answers from; default `process.stdin`. Prompt through `lib/prompt.js`, which refuses when it is not a TTY. Under `--json` a prompt writes to `output`, which is stderr. `cli.js` passes `process.stdin`; a runner given no `stdin` passes an empty stream that is not a TTY.
 - `output`: the stream for the command's human-readable text.

@@ -397,6 +397,9 @@ describe('jsonc/edit-jsonc insertJsoncMember()', ({ describe, it }) => {
                 lines(
                     '{',
                     '    "name": "kixx-app",',
+                    '    // Your Cloudflare account id, from the dashboard. "kixx-dev cloudflare',
+                    '    // provision" records it here from CLOUDFLARE_ACCOUNT_ID when it is unset.',
+                    '    "accountId": "replace-with-account-id",',
                     '    // Only what has no default: the names and ids of this app\'s own',
                     '    // Cloudflare resources.',
                     '    "environments": {',

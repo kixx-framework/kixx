@@ -368,6 +368,7 @@ async function loadProject(args) {
         projectDirectory,
         config: configuration.config,
         secrets: configuration.secrets,
+        secretsFilepaths: configuration.secretsFilepaths,
     };
 
     if (Command.requiresTooling === true) {

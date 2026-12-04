@@ -1,5 +1,8 @@
 {
     "name": "kixx-test-app",
+    // The Cloudflare account id; provisioning records it here from
+    // CLOUDFLARE_ACCOUNT_ID.
+    "accountId": "replace-with-account-id",
     // The integration suite's test app on Cloudflare. It replaces the
     // skeleton's cloudflare-config.jsonc when the test app is built. The
     // ids are filled in when the test app's resources are provisioned.

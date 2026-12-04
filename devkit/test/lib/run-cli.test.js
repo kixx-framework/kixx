@@ -332,7 +332,7 @@ describe('runCli()', ({ describe }) => {
 
                 assertEqual(0, code);
                 assertEqual('', stderr);
-                assertEqual('projectDirectory,config,secrets,cwd,input,output,stdout,stderr,json', Object.keys(Build.calls[0].args).join(','));
+                assertEqual('projectDirectory,config,secrets,secretsFilepaths,cwd,input,output,stdout,stderr,json', Object.keys(Build.calls[0].args).join(','));
                 assertEqual(project, Build.calls[0].args.projectDirectory);
                 assertEqual(project, Build.calls[0].args.cwd);
                 assertEqual(0, Object.keys(Build.calls[0].args.config).length);
@@ -428,6 +428,10 @@ describe('runCli()', ({ describe }) => {
                 assertEqual('blue', Build.calls[0].args.config.color);
                 assertEqual(1, Build.calls[0].args.config.size);
                 assertEqual('home-token', Build.calls[0].args.secrets.token);
+                assertEqual(
+                    [ path.join(home, '.kixx', 'secrets.json'), path.join(project, '.kixx', 'secrets.json') ].join(','),
+                    Build.calls[0].args.secretsFilepaths.join(','),
+                );
             });
         });
 
@@ -594,7 +598,7 @@ describe('runCli()', ({ describe }) => {
                 assertEqual(tooling, Sync.calls[0].args.tooling);
                 assertEqual(project, Sync.calls[0].args.projectDirectory);
                 assertEqual(
-                    'projectDirectory,config,secrets,tooling,cwd,input,output,stdout,stderr,json',
+                    'projectDirectory,config,secrets,secretsFilepaths,tooling,cwd,input,output,stdout,stderr,json',
                     Object.keys(Sync.calls[0].args).join(','),
                 );
             });
