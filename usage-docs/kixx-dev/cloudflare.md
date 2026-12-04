@@ -130,7 +130,11 @@ missing secret and the line to add.
 - A secret that is already set on the Worker is never changed. A value for
   it in the file is not sent, and the output says so.
 - Optional secrets are never set. The output names the ones the Worker
-  lacks.
+  lacks, each with the [`kixx-dev secrets set`](secrets.md) command that sets
+  it.
+- To replace a secret that is set, use
+  [`kixx-dev secrets rotate`](secrets.md); the output lists that command for
+  each value it left unused in `.env.<env>.secrets`.
 - A secret on the Worker that your app doesn't declare is listed as a note,
   and never deleted.
 

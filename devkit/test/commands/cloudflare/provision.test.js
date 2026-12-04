@@ -1,153 +1,36 @@
-import fsp from 'node:fs/promises';
-import path from 'node:path';
 import { Readable } from 'node:stream';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
 import CloudflareProvisionCommand from '../../../commands/cloudflare/provision.js';
-import commands, { groups } from '../../../commands/index.js';
-import runCli from '../../../lib/run-cli.js';
+import commands from '../../../commands/index.js';
 import { hashDeployKey } from '../../../lib/environments/deploy-key-hash.js';
-import captureOutput from '../../helpers/capture-output.js';
+import { runCloudflareCommand } from '../../helpers/cloudflare-project.js';
 import createFakeCloudflareAccount from '../../helpers/fake-cloudflare-account.js';
-import { parseJsonc, parseSecretsManifest } from '../../helpers/fake-parsers.js';
-import { withTemporaryDirectory, writeProjectMarker } from '../../helpers/temporary-project.js';
 
 
-const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
 const TOKEN = `sentinel-token-${ Math.random().toString(16).slice(2) }`;
 const DEPLOY_KEY = `kxdk_sentinel${ Math.random().toString(16).slice(2) }`;
-
-const CONFIG_TEXT = `{
-    "name": "my-site",
-    // Your Cloudflare account id.
-    "accountId": "${ ACCOUNT_ID }",
-    "environments": {
-        "production": {
-            "WORKER": { "name": "my-site" },
-            "KEY_VALUE_STORE": {
-                "namespaceName": "my-site-key-value-store",
-                "namespaceId": "replace-with-key-value-namespace-id"
-            },
-            "CONTENT_STORE": {
-                "kvNamespace": {
-                    "namespaceName": "my-site-content-store",
-                    "namespaceId": "replace-with-content-namespace-id"
-                }
-            }
-        }
-    }
-}
-`;
-
 const MANIFEST = '# @required-outside-development\nDEPLOY_KEY_HASH=\nAPI_KEY=\n';
-
-const INSTALLATION = Object.freeze({
-    kvNamespaces: [
-        { owner: 'kixx', config: 'KEY_VALUE_STORE' },
-        { owner: 'kixx', config: 'CONTENT_STORE.kvNamespace' },
-    ],
-    durableObjects: [
-        { owner: 'kixx', className: 'ContentAddressableIndexStore', module: 'x.js', config: 'CONTENT_STORE.durableObject' },
-    ],
-    targets: {
-        cloudflare: {
-            configDefaults: {
-                KEY_VALUE_STORE: { bindingName: 'KEY_VALUE_STORE' },
-                CONTENT_STORE: {
-                    kvNamespace: { bindingName: 'CA_STORE_KV_STORE' },
-                    durableObject: { bindingName: 'CA_STORE_DURABLE_OBJECT' },
-                },
-            },
-        },
-    },
-});
-
-// Stand-ins for the project's own modules.
-const TOOLING = Object.freeze({
-    tooling: {
-        parseJsonc,
-        parseSecretsManifest,
-        readInstallation: async () => INSTALLATION,
-    },
-    createProjectFileSystem: (directory) => ({ directory }),
-    loadConfigReader: async () => ({
-        readConfig: (config, environment, { defaults }) => ({ env: mergeRecords(defaults, config.environments[environment]) }),
-    }),
-    loadSecretNames: async () => ({
-        compareSecretNames: ({ manifest, liveNames }) => ({
-            missing: [ ...manifest.required, ...manifest.requiredOutsideDevelopment ].filter((name) => !liveNames.includes(name)).sort(),
-            extra: [],
-        }),
-    }),
-});
-
-function mergeRecords(base, override) {
-    const result = { ...base };
-
-    for (const [ key, value ] of Object.entries(override ?? {})) {
-        const isObject = value && typeof value === 'object' && !Array.isArray(value);
-        result[key] = isObject && result[key] && typeof result[key] === 'object' ? mergeRecords(result[key], value) : value;
-    }
-
-    return result;
-}
 
 // Runs the real command line in a temporary Cloudflare project, against a
 // fake account, with credentials from the stand-in process environment.
 async function runInProject(argv, options) {
-    const { account = createFakeCloudflareAccount(), files = {}, cloudflareConfig = true } = options ?? {};
+    const { account = createFakeCloudflareAccount(), files = {}, cloudflareConfig = true, isTTY = false } = options ?? {};
+    const stdin = Readable.from([]);
+    stdin.isTTY = isTTY;
 
-    class Command extends CloudflareProvisionCommand {
-        constructor(args) {
-            super({
-                ...args,
-                env: { CLOUDFLARE_API_TOKEN: TOKEN, KIXX_DEPLOY_KEY: DEPLOY_KEY },
-                createClient: () => account,
-            });
-        }
-    }
-
-    return await withTemporaryDirectory(async (directory) => {
-        const project = await writeProjectMarker(path.join(directory, 'project'));
-
-        if (cloudflareConfig) {
-            await fsp.writeFile(path.join(project, 'cloudflare-config.jsonc'), CONFIG_TEXT);
-        }
-
-        await fsp.writeFile(path.join(project, 'example.env.secrets'), MANIFEST);
-
-        for (const [ name, text ] of Object.entries(files)) {
-            // eslint-disable-next-line no-await-in-loop
-            await fsp.mkdir(path.dirname(path.join(project, name)), { recursive: true });
-            // eslint-disable-next-line no-await-in-loop
-            await fsp.writeFile(path.join(project, name), text);
-        }
-
-        const stdout = captureOutput();
-        const stderr = captureOutput();
-        const stdin = Readable.from([]);
-        stdin.isTTY = options?.isTTY === true;
-
-        const code = await runCli({
-            argv,
-            cwd: project,
-            homeDirectory: path.join(directory, 'home'),
-            stdout,
-            stderr,
-            stdin,
-            commands: { ...commands, 'cloudflare provision': Command },
-            groups,
-            version: '7.0.0',
-            async loadProjectTooling() {
-                return TOOLING;
-            },
-        });
-
-        const settingsPath = path.join(project, '.kixx', 'config.json');
-        const settings = await fsp.readFile(settingsPath, 'utf8').catch(() => null);
-
-        return { code, stdout: stdout.chunks.join(''), stderr: stderr.chunks.join(''), account, settings };
+    const result = await runCloudflareCommand({
+        argv,
+        commandName: 'cloudflare provision',
+        account,
+        env: { CLOUDFLARE_API_TOKEN: TOKEN, KIXX_DEPLOY_KEY: DEPLOY_KEY },
+        manifest: MANIFEST,
+        files,
+        cloudflareConfig,
+        stdin,
     });
+
+    return { ...result, account, settings: result.files['.kixx/config.json'] };
 }
 
 

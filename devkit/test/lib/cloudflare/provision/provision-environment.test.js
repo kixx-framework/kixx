@@ -961,6 +961,8 @@ describe('cloudflare/provision/provisionEnvironment() workers.dev and the site o
 
         assertMatches('Optional secrets the Worker doesn\'t have: OPTIONAL_KEY.', text);
         assertMatches('.env.production.secrets holds values for API_KEY, which the Worker already has', text);
+        assertMatches('\n    kixx-dev secrets set -e production OPTIONAL_KEY', text);
+        assertMatches('\n    kixx-dev secrets rotate -e production API_KEY --dotenv .env.production.secrets', text);
         assert(!text.includes(unused), 'a value is named');
     });
 

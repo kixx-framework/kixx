@@ -31,7 +31,7 @@ const TREE = [
     [ 'media upload', false ],
     [ 'env create', true ], [ 'env list', true ],
     [ 'cloudflare provision', true ],
-    [ 'secrets set', false ], [ 'secrets rotate', false ],
+    [ 'secrets set', true ], [ 'secrets rotate', true ],
     [ 'deploy-key generate', true ], [ 'deploy-key rotate', false ],
     [ 'admin invite', false ], [ 'admin reset', false ], [ 'admin migrations', false ], [ 'admin jobs', false ],
 
@@ -93,9 +93,9 @@ async function readCommandSources() {
 
 describe('the command tree', ({ it }) => {
 
-    it('is the CLI-5 table and generate: 17 working commands and 15 placeholders', () => {
-        assertEqual(17, WORKING.length);
-        assertEqual(15, PLACEHOLDERS.length);
+    it('is the CLI-5 table and generate: 19 working commands and 13 placeholders', () => {
+        assertEqual(19, WORKING.length);
+        assertEqual(13, PLACEHOLDERS.length);
 
         assertEqual(
             TREE.map(([ name ]) => name).toSorted().join('\n'),
@@ -145,15 +145,15 @@ describe('the command tree', ({ it }) => {
 
     it('splits a group\'s help the same way, and leaves out an empty heading', async () => {
         const local = await run([ 'local', '--help' ], os.tmpdir());
-        const secrets = await run([ 'secrets', '--help' ], os.tmpdir());
+        const admin = await run([ 'admin', '--help' ], os.tmpdir());
         const release = await run([ 'release', '--help' ], os.tmpdir());
 
         assertMatches(/\nCommands:\n(?: .*\n)* {2}local create {2}/, local.stdout);
         assertMatches(/\nNot available in this version:\n(?: .*\n)* {2}local seed {2}/, local.stdout);
 
         // A group with nothing built yet.
-        assertMatches(/\nNot available in this version:\n(?: .*\n)* {2}secrets set {2}/, secrets.stdout);
-        assert(!secrets.stdout.includes('Commands:'), 'an empty "Commands:" heading');
+        assertMatches(/\nNot available in this version:\n(?: .*\n)* {2}admin invite {2}/, admin.stdout);
+        assert(!admin.stdout.includes('Commands:'), 'an empty "Commands:" heading');
 
         // A group with every command built.
         assertMatches(/\nCommands:\n(?: .*\n)* {2}release assign {2}/, release.stdout);
@@ -261,6 +261,8 @@ describe('the command tree', ({ it }) => {
                 [ 'release', 'list', '-e', 'production' ],
                 [ 'release', 'assign', 'a-release-id', '-e', 'production' ],
                 [ 'cloudflare', 'provision', '-e', 'production' ],
+                [ 'secrets', 'set', 'API_KEY', '-e', 'production' ],
+                [ 'secrets', 'rotate', 'API_KEY', '-e', 'production' ],
             ];
 
             for (const argv of commandLines) {

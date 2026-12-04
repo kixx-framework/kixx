@@ -15,6 +15,8 @@ import ReleaseAssignCommand from './release/assign.js';
 import ReleaseListCommand from './release/list.js';
 import RenderCommand from './render.js';
 import RoutesCommand from './routes.js';
+import SecretsRotateCommand from './secrets/rotate.js';
+import SecretsSetCommand from './secrets/set.js';
 import createPlaceholderCommand from '../lib/placeholder-command.js';
 
 
@@ -71,8 +73,8 @@ export default Object.freeze({
     'env create': EnvCreateCommand,
     'env list': EnvListCommand,
     'cloudflare provision': CloudflareProvisionCommand,
-    'secrets set': createPlaceholderCommand('Set a Worker secret'),
-    'secrets rotate': createPlaceholderCommand('Rotate a Worker secret'),
+    'secrets set': SecretsSetCommand,
+    'secrets rotate': SecretsRotateCommand,
     'deploy-key generate': DeployKeyGenerateCommand,
     'deploy-key rotate': createPlaceholderCommand('Rotate the deploy key'),
 

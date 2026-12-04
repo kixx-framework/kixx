@@ -463,7 +463,9 @@ secrets a Worker lacks: `DEPLOY_KEY_HASH`, the hash of the environment's
 deploy key, and every required secret in `example.env.secrets`, with values
 from the git-ignored `.env.<environment>.secrets` or a masked prompt. It
 never changes a secret that is already set and never sets an optional one.
-Change a secret that is set in the Cloudflare dashboard. Each new Worker
+[`kixx-dev secrets set`](../kixx-dev/secrets.md) adds or replaces any
+declared secret, and `kixx-dev secrets rotate` replaces one that is set,
+with the value from stdin, a masked prompt, or a dotenv file. Each new Worker
 version inherits secrets from one exact earlier version: the one
 recorded in `.kixx/cloudflare-state.<environment>.json`, or, without a state
 file, the Worker's latest version. `example.env.secrets` is shared by every

@@ -49,7 +49,7 @@ The Deno permissions:
 - `-N` net: the local devserver, and your site's Publishing API, which
   `kixx-dev publish`, `kixx-dev release list`, and
   `kixx-dev release assign` talk to, and the Cloudflare API, which
-  `kixx-dev cloudflare provision` talks to. Later, your site's Admin API.
+  `kixx-dev cloudflare provision` and `kixx-dev secrets` talk to. Later, your site's Admin API.
 - `-E` env: checking your shell for names that collide with an instance's
   dotenv files, the environment your app's process inherits, and the
   `KIXX_DEPLOY_KEY`, `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID`
@@ -162,6 +162,10 @@ Commands
   environment needs on Cloudflare: its Worker, its KV namespaces, the deploy
   key hash and the required secrets, workers.dev, and the custom domain. It
   checks everything before its first change, and is safe to run again.
+- `kixx-dev secrets set -e <env> NAME` — add or replace one of the app's
+  declared secrets on the environment's Worker. `kixx-dev secrets rotate`
+  replaces one that is set. The value comes from stdin, a masked prompt, or
+  `--dotenv <file>`, never from the command line.
 - `kixx-dev publish -e <env>` — publish the content of the checked-out
   commit to an environment's running site. With `--build-id <id>` it stages
   the content for a build instead, which goes live when the server starts
@@ -182,7 +186,6 @@ version, under their own heading. Each has `--help`, and running one exits
 - `local seed`, `local publish`
 - `deploy`
 - `media upload`
-- `secrets set`, `secrets rotate`
 - `deploy-key rotate`
 - `admin invite`, `admin reset`, `admin migrations`, `admin jobs`
 

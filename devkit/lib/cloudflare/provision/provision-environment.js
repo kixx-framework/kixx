@@ -288,14 +288,19 @@ function describeUnsetSecrets(secrets, environment) {
     if (secrets.optionalNotSet.length > 0) {
         steps.push(
             `Optional secrets the Worker doesn't have: ${ secrets.optionalNotSet.join(', ') }. The app runs without `
-            + 'them, and provisioning never sets one.',
+            + 'them, and provisioning never sets one. To set one:\n'
+            + secrets.optionalNotSet.map((name) => `    kixx-dev secrets set -e ${ environment } ${ name }`).join('\n'),
         );
     }
 
     if (secrets.unchangedFromFile.length > 0) {
         steps.push(
             `.env.${ environment }.secrets holds values for ${ secrets.unchangedFromFile.join(', ') }, which the Worker `
-            + 'already has. Provisioning never changes a secret that is set, so those values were not sent.',
+            + 'already has. Provisioning never changes a secret that is set, so those values were not sent. To '
+            + 'replace one with the value in the file:\n'
+            + secrets.unchangedFromFile
+                .map((name) => `    kixx-dev secrets rotate -e ${ environment } ${ name } --dotenv .env.${ environment }.secrets`)
+                .join('\n'),
         );
     }
 
