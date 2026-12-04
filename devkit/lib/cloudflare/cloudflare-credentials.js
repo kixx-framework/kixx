@@ -90,7 +90,8 @@ function resolveApiToken(env, secrets) {
 
     throw new UsageError(
         `No Cloudflare API token. Set the ${ API_TOKEN_VARIABLE } environment variable, or ${ SECRETS_KEY } in `
-        + `${ SECRETS_FILE }. The kixx-dev cloudflare docs list the permissions the token needs.`,
+        + `${ SECRETS_FILE }. The kixx-dev Cloudflare guide `
+        + '(usage-docs/kixx-dev/cloudflare.md in the Kixx repository) lists the permissions the token needs.',
     );
 }
 

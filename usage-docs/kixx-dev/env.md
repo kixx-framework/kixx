@@ -112,8 +112,9 @@ found from `directory`, or from the working directory when you pass none.
 3. **Adds a `staging` block to `cloudflare-config.jsonc`**, when your project
    has that file. The block names the environment's own Worker,
    `<your app's name>-staging`, and its two KV namespaces. The namespace ids
-   are placeholders (`replace-with-...-id`) for you to fill in once the
-   namespaces exist.
+   are placeholders (`replace-with-...-id`):
+   [`kixx-dev cloudflare provision -e staging`](cloudflare.md) creates the
+   namespaces and fills them in. Then it lists that command as a next step.
 4. **Creates `.env.staging`** as a copy of `example.env`, for the
    environment's non-secret variables.
 5. **Makes sure git ignores `.kixx/`, except `config.json`.** It adds

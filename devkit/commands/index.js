@@ -1,4 +1,5 @@
 import CheckCommand from './check.js';
+import CloudflareProvisionCommand from './cloudflare/provision.js';
 import DeployKeyGenerateCommand from './deploy-key/generate.js';
 import DevCommand from './dev.js';
 import EnvCreateCommand from './env/create.js';
@@ -69,7 +70,7 @@ export default Object.freeze({
 
     'env create': EnvCreateCommand,
     'env list': EnvListCommand,
-    'cloudflare provision': createPlaceholderCommand('Provision resources, secrets, and custom domains'),
+    'cloudflare provision': CloudflareProvisionCommand,
     'secrets set': createPlaceholderCommand('Set a Worker secret'),
     'secrets rotate': createPlaceholderCommand('Rotate a Worker secret'),
     'deploy-key generate': DeployKeyGenerateCommand,

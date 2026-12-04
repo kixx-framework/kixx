@@ -426,10 +426,11 @@ count for new admin password hashes. Shipped: 50000.
 ## Cloudflare specifics
 
 The Worker does not read dotenv files. The `kixx-dev` CLI builds Worker
-versions from these inputs in the app directory. Its Cloudflare commands are
-not available in this version (see the
-[command list](../kixx-dev/commands.md)); this section describes what they
-read:
+versions from these inputs in the app directory.
+[`kixx-dev cloudflare provision`](../kixx-dev/cloudflare.md) works in this
+version; `kixx-dev deploy` and the other Cloudflare commands are not
+available yet (see the [command list](../kixx-dev/commands.md)), and this
+section describes what they will read:
 
 ```text
 cloudflare-config.jsonc
@@ -457,9 +458,13 @@ comments, or support multi-line values.
 
 ### Worker secrets
 
-Secret values are never read from local files or sent by the CLI. Set and
-change them on the Worker in the Cloudflare dashboard or with Wrangler. Each
-new Worker version inherits secrets from one exact earlier version: the one
+[`kixx-dev cloudflare provision`](../kixx-dev/cloudflare.md) sets the
+secrets a Worker lacks: `DEPLOY_KEY_HASH`, the hash of the environment's
+deploy key, and every required secret in `example.env.secrets`, with values
+from the git-ignored `.env.<environment>.secrets` or a masked prompt. It
+never changes a secret that is already set and never sets an optional one.
+Change a secret that is set in the Cloudflare dashboard. Each new Worker
+version inherits secrets from one exact earlier version: the one
 recorded in `.kixx/cloudflare-state.<environment>.json`, or, without a state
 file, the Worker's latest version. `example.env.secrets` is shared by every
 Cloudflare environment.
@@ -497,13 +502,13 @@ Resource blocks become bindings: `DOCUMENT_STORE` (D1), `KEY_VALUE_STORE`
 SQLite-backed Durable Object namespace), and one R2 binding per
 `OBJECT_STORE.buckets` entry.
 
-**The CLI never creates D1 databases, KV namespaces, or R2 buckets.** Create
-them in the Cloudflare dashboard or with Wrangler (`wrangler d1 create`,
-`wrangler kv namespace create`, `wrangler r2 bucket create`) and record their
-IDs (`databaseId`, `namespaceId`, `kvNamespaceId`) and bucket names in
-`cloudflare-config.jsonc`. Each build checks that every configured resource
-exists, and fails naming any that is missing. The Durable Object namespaces
-are created by Cloudflare when the first version is deployed.
+**[`kixx-dev cloudflare provision`](../kixx-dev/cloudflare.md) creates the
+KV namespaces** core and your plugins declare, or adopts one that already
+has the recorded `namespaceName`, and records each `namespaceId` in
+`cloudflare-config.jsonc`. D1 databases and R2 buckets are not provisioned
+yet. The Durable Object namespaces are created by Cloudflare when the first
+version is deployed; provisioning checks their binding names and reports
+them.
 
 ### Worker packaging
 

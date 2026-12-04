@@ -12,6 +12,7 @@ import { hashDeployKey } from '../../../../lib/environments/deploy-key-hash.js';
 const PROJECT = '/work/my-site';
 const CONFIG_FILEPATH = `${ PROJECT }/cloudflare-config.jsonc`;
 const SECRETS_FILEPATH = `${ PROJECT }/.kixx/secrets.json`;
+const SETTINGS_FILEPATH = `${ PROJECT }/.kixx/config.json`;
 const DOTENV_FILEPATH = `${ PROJECT }/.env.production.secrets`;
 const ACCOUNT_ID = '0123456789abcdef0123456789abcdef';
 const OTHER_ACCOUNT_ID = 'fedcba9876543210fedcba9876543210';
@@ -171,16 +172,17 @@ function makeProject(options) {
     const input = makeInput(isTTY);
 
     // As the runner does, each run reads the settings again.
-    const readSecrets = () => {
-        const secretsText = fileSystem.files.get(SECRETS_FILEPATH);
-        return secretsText ? JSON.parse(secretsText) : {};
+    const readJson = (filepath) => {
+        const text = fileSystem.files.get(filepath);
+        return text ? JSON.parse(text) : {};
     };
+    const readSecrets = () => readJson(SECRETS_FILEPATH);
 
     const run = () => provisionEnvironment({
         projectDirectory: PROJECT,
         environment: 'production',
         tooling: makeTooling(installation, generated),
-        config: {},
+        config: readJson(SETTINGS_FILEPATH),
         secrets: readSecrets(),
         secretsFilepaths: [ SECRETS_FILEPATH ],
         env,
@@ -263,7 +265,7 @@ describe('cloudflare/provision/provisionEnvironment()', ({ it }) => {
             .replace('"replace-with-account-id"', JSON.stringify(ACCOUNT_ID));
 
         assertEqual(expected, project.readText());
-        assertEqual('cloudflare-config.jsonc', result.files.map(({ path }) => path).join(','));
+        assertEqual('cloudflare-config.jsonc,.kixx/config.json', result.files.map(({ path }) => path).join(','));
         assertEqual('updated', result.files[0].action);
         assertEqual(0, result.warnings.length);
         assertEqual('production', result.environment);
@@ -730,7 +732,7 @@ describe('cloudflare/provision/provisionEnvironment() the Worker and its secrets
         const [ key ] = project.generated;
 
         assertEqual('generated', result.secrets.deployKeySource);
-        assertEqual('.gitignore:created,.kixx/secrets.json:created,cloudflare-config.jsonc:updated', result.files.map(({ path, action }) => `${ path }:${ action }`).join(','));
+        assertEqual('.gitignore:created,.kixx/secrets.json:created,cloudflare-config.jsonc:updated,.kixx/config.json:created', result.files.map(({ path, action }) => `${ path }:${ action }`).join(','));
         assert(result.nextSteps.some((step) => step.includes('KIXX_DEPLOY_KEY') && step.includes('.kixx/secrets.json')), result.nextSteps.join('\n'));
         assert(project.account.wasSecretTextSent((text) => text.length === 64 && !text.includes(key)), 'no hash was sent');
         assertNowhere(project, result, key, [ SECRETS_FILEPATH ]);
@@ -792,5 +794,294 @@ describe('cloudflare/provision/provisionEnvironment() the Worker and its secrets
         assertMatches(SECRETS_FILEPATH, error.message);
         assert(!error.message.includes(sentinel), 'the message quotes the file');
         assertEqual(undefined, error.cause);
+    });
+});
+
+
+const WORKERS_DEV_URL = 'https://my-site.acme.workers.dev';
+const ZONE = Object.freeze({ id: 'zone-1', name: 'example.com', status: 'active' });
+
+function settingsWithOrigin(origin, extra) {
+    return JSON.stringify({ app: { environments: { production: { branch: 'main', ...extra, origin } } } });
+}
+
+function makeCustomProject(options) {
+    const { origin = 'https://www.example.com', account } = options ?? {};
+
+    return makeProject({ account, files: { [SETTINGS_FILEPATH]: settingsWithOrigin(origin) } });
+}
+
+function readSettings(project) {
+    return JSON.parse(project.fileSystem.files.get(SETTINGS_FILEPATH));
+}
+
+
+describe('cloudflare/provision/provisionEnvironment() workers.dev and the site origin', ({ it }) => {
+    it('reads the account subdomain first, enables workers.dev on a new Worker, and records the origin', async () => {
+        const project = makeProject({
+            files: { [SETTINGS_FILEPATH]: JSON.stringify({ app: { name: 'kept', environments: { production: { branch: 'main' } } } }) },
+        });
+        const result = await project.run();
+
+        assertEqual('getAccountSubdomain', project.account.calls[0].method);
+        assertEqual(0, project.account.callsTo('getScriptSubdomain').length);
+        assertEqual(1, project.account.callsTo('enableScriptSubdomain').length);
+        assertEqual(true, project.account.state.scripts.get('my-site').workersDev);
+
+        assertEqual(WORKERS_DEV_URL, result.workersDev.url);
+        assertEqual('enabled', result.workersDev.action);
+        assertEqual(null, result.customDomain);
+        assertEqual(WORKERS_DEV_URL, result.origin.value);
+        assertEqual('recorded', result.origin.action);
+        assertEqual('.kixx/config.json:updated', result.files.filter(({ path }) => path === '.kixx/config.json').map(({ path, action }) => `${ path }:${ action }`).join(','));
+
+        const settings = readSettings(project);
+        assertEqual('kept', settings.app.name);
+        assertEqual('main', settings.app.environments.production.branch);
+        assertEqual(WORKERS_DEV_URL, settings.app.environments.production.origin);
+    });
+
+    it('reports every item verified and writes nothing on a second run', async () => {
+        const project = makeProject();
+        await project.run();
+
+        const settingsText = project.fileSystem.files.get(SETTINGS_FILEPATH);
+        const callCount = project.account.calls.length;
+        const result = await project.run();
+
+        assertEqual(0, project.account.calls.slice(callCount).filter(({ method }) => WRITE_METHODS.includes(method)).length);
+        assertEqual(settingsText, project.fileSystem.files.get(SETTINGS_FILEPATH));
+        assertEqual('verified', result.worker.action);
+        assertEqual('verified', result.workersDev.action);
+        assertEqual('unchanged', result.origin.action);
+        assertEqual('verified', result.secrets.deployKeyHash);
+        assertEqual(0, result.files.length);
+        assertEqual(0, result.nextSteps.length);
+    });
+
+    it('enables workers.dev on an existing Worker only when it is off', async () => {
+        for (const workersDev of [ false, true ]) {
+            const account = createFakeCloudflareAccount({
+                scripts: { 'my-site': { ...makeServingScript([ 'DEPLOY_KEY_HASH' ]), workersDev } },
+            });
+            const project = makeProject({ account });
+
+            // eslint-disable-next-line no-await-in-loop
+            const result = await project.run();
+
+            assertEqual(1, account.callsTo('getScriptSubdomain').length);
+            assertEqual(workersDev ? 0 : 1, account.callsTo('enableScriptSubdomain').length);
+            assertEqual(workersDev ? 'verified' : 'enabled', result.workersDev.action);
+        }
+    });
+
+    it('refuses an account with no workers.dev subdomain on its first request', async () => {
+        for (const accountSubdomain of [ null, '' ]) {
+            const account = createFakeCloudflareAccount({ accountSubdomain });
+            const project = makeProject({ account });
+
+            // eslint-disable-next-line no-await-in-loop
+            const error = await catchAsyncError(project.run);
+
+            assertEqual('UsageError', error?.name);
+            assertMatches('no workers.dev subdomain', error.message);
+            assertMatches('Workers & Pages', error.message);
+            assertEqual('getAccountSubdomain', account.calls.map(({ method }) => method).join(','));
+            assertEqual(makeConfigText(), project.readText());
+        }
+    });
+
+    it('keeps a recorded workers.dev origin that is the Worker\'s address', async () => {
+        const project = makeProject({ files: { [SETTINGS_FILEPATH]: settingsWithOrigin(WORKERS_DEV_URL) } });
+        const result = await project.run();
+
+        assertEqual('unchanged', result.origin.action);
+        assertEqual(WORKERS_DEV_URL, result.origin.value);
+        assert(!result.files.some(({ path }) => path === '.kixx/config.json'), 'the settings were written');
+    });
+
+    it('refuses a workers.dev origin that is not the Worker\'s address, before any write', async () => {
+        const project = makeProject({ files: { [SETTINGS_FILEPATH]: settingsWithOrigin('https://other.acme.workers.dev') } });
+        const error = await catchAsyncError(project.run);
+
+        assertEqual('UsageError', error?.name);
+        assertMatches('https://other.acme.workers.dev', error.message);
+        assertMatches(WORKERS_DEV_URL, error.message);
+        assertMatches('app.environments.production.origin', error.message);
+        assertEqual(0, writeCalls(project.account).length);
+        assertEqual(makeConfigText(), project.readText());
+    });
+
+    it('refuses an origin with a port before any request', async () => {
+        const project = makeProject({ files: { [SETTINGS_FILEPATH]: settingsWithOrigin('https://www.example.com:8443') } });
+        const error = await catchAsyncError(project.run);
+
+        assertEqual('UsageError', error?.name);
+        assertMatches('has a port', error.message);
+        assertEqual(0, project.account.calls.length);
+    });
+
+    it('refuses settings with no room for the origin before any request', async () => {
+        const project = makeProject({ files: { [SETTINGS_FILEPATH]: JSON.stringify({ app: { environments: [] } }) } });
+        const error = await catchAsyncError(project.run);
+
+        assertEqual('UsageError', error?.name);
+        assertMatches('"app.environments" is not an object', error.message);
+        assertEqual(0, project.account.calls.length);
+    });
+
+    it('lists the files to commit, never the secrets file, and says the config files are code', async () => {
+        const project = makeProject({ env: { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID } });
+        const result = await project.run();
+        const [ commit, code ] = result.nextSteps;
+
+        assertEqual(
+            'Commit the changed files:\n'
+            + '    git add .gitignore cloudflare-config.jsonc .kixx/config.json\n'
+            + '    git commit -m "Provision the production environment on Cloudflare"',
+            commit,
+        );
+        assertMatches('cloudflare-config.jsonc and .kixx/config.json are code', code);
+        assertMatches('content-only publishes to the environment are refused', code);
+        assert(result.nextSteps.some((step) => step.includes('KIXX_DEPLOY_KEY')), 'no deploy key step');
+    });
+
+    it('names unset optional secrets and unused file values, never a value', async () => {
+        const unused = makeSentinel();
+        const account = createFakeCloudflareAccount({
+            scripts: { 'my-site': { ...makeServingScript([ 'DEPLOY_KEY_HASH', 'API_KEY' ]), workersDev: true } },
+        });
+        const project = makeProject({
+            account,
+            manifest: APP_MANIFEST,
+            files: { [DOTENV_FILEPATH]: `API_KEY=${ unused }\nOTHER_KEY=${ makeSentinel() }\n` },
+        });
+        const result = await project.run();
+        const text = result.nextSteps.join('\n');
+
+        assertMatches('Optional secrets the Worker doesn\'t have: OPTIONAL_KEY.', text);
+        assertMatches('.env.production.secrets holds values for API_KEY, which the Worker already has', text);
+        assert(!text.includes(unused), 'a value is named');
+    });
+
+    it('puts no deploy key or hash in the result', async () => {
+        const project = makeProject();
+        const result = await project.run();
+        const hash = await hashDeployKey(DEPLOY_KEY);
+
+        assert(!JSON.stringify(result).includes(DEPLOY_KEY), 'the result holds the key');
+        assert(!JSON.stringify(result).includes(hash), 'the result holds the hash');
+        assertEqual(
+            'environment,accountId,worker,kvNamespaces,durableObjects,secrets,workersDev,customDomain,origin,files,nextSteps,warnings',
+            Object.keys(result).join(','),
+        );
+    });
+});
+
+
+describe('cloudflare/provision/provisionEnvironment() the custom domain', ({ it }) => {
+    it('attaches the origin\'s host when its zone is active and it has no DNS record', async () => {
+        const account = createFakeCloudflareAccount({ zones: [ ZONE ] });
+        const project = makeCustomProject({ account });
+        const result = await project.run();
+
+        assertEqual('www.example.com,example.com', account.callsTo('findZones').map(({ args }) => args[0]).join(','));
+        assertEqual(1, account.callsTo('listDnsRecords').length);
+
+        const attaches = account.callsTo('attachWorkerDomain');
+        assertEqual(1, attaches.length);
+        assertEqual('www.example.com|my-site|zone-1', [ attaches[0].args[0].hostname, attaches[0].args[0].service, attaches[0].args[0].zoneId ].join('|'));
+
+        assertEqual('www.example.com|example.com|attached', [ result.customDomain.hostname, result.customDomain.zoneName, result.customDomain.action ].join('|'));
+        assertEqual('unchanged', result.origin.action);
+        assertEqual('https://www.example.com', result.origin.value);
+        assertEqual('enabled', result.workersDev.action);
+        assert(result.nextSteps.some((step) => step.includes('certificate for www.example.com')), 'no certificate step');
+
+        // Run again: the host is this Worker's now.
+        const again = await project.run();
+        assertEqual('verified', again.customDomain.action);
+        assertEqual(1, account.callsTo('attachWorkerDomain').length);
+    });
+
+    it('attaches a host that is a zone of its own', async () => {
+        const account = createFakeCloudflareAccount({ zones: [ ZONE ] });
+        const project = makeCustomProject({ account, origin: 'https://example.com' });
+        const result = await project.run();
+
+        assertEqual('example.com', account.callsTo('findZones').map(({ args }) => args[0]).join(','));
+        assertEqual('attached', result.customDomain.action);
+    });
+
+    it('verifies a host that is already this Worker\'s custom domain, reading no DNS records', async () => {
+        const account = createFakeCloudflareAccount({
+            zones: [ ZONE ],
+            domains: [ { id: 'd', hostname: 'www.example.com', service: 'my-site', zone_id: 'zone-1', zone_name: 'example.com' } ],
+            dnsRecords: [ { id: 'r', zoneId: 'zone-1', name: 'www.example.com', type: 'AAAA' } ],
+        });
+        const project = makeCustomProject({ account });
+        const result = await project.run();
+
+        assertEqual('verified', result.customDomain.action);
+        assertEqual(0, account.callsTo('listDnsRecords').length);
+        assertEqual(0, account.callsTo('attachWorkerDomain').length);
+    });
+
+    it('refuses before any write what would fail or take over a site', async () => {
+        const cases = [
+            {
+                label: 'another Worker\'s domain',
+                options: {
+                    zones: [ ZONE ],
+                    domains: [ { id: 'd', hostname: 'www.example.com', service: 'old-site', zone_id: 'zone-1', zone_name: 'example.com' } ],
+                },
+                expected: [ 'the custom domain of the Worker "old-site"' ],
+            },
+            {
+                label: 'a pending zone',
+                options: { zones: [ { ...ZONE, status: 'pending' } ] },
+                expected: [ 'The zone example.com', '"pending", not active' ],
+            },
+            {
+                label: 'another account\'s zone',
+                options: { zones: [ { ...ZONE, account: { id: OTHER_ACCOUNT_ID } } ] },
+                expected: [ 'is in no zone of this Cloudflare account', 'www.example.com, example.com' ],
+            },
+            {
+                label: 'no zone',
+                options: {},
+                expected: [ 'is in no zone of this Cloudflare account' ],
+            },
+            {
+                label: 'a DNS record',
+                options: {
+                    zones: [ ZONE ],
+                    dnsRecords: [
+                        { id: 'r1', zoneId: 'zone-1', name: 'www.example.com', type: 'CNAME' },
+                        { id: 'r2', zoneId: 'zone-1', name: 'www.example.com', type: 'TXT' },
+                    ],
+                },
+                expected: [ 'has DNS records in the zone example.com (CNAME, TXT)', 'Remove the records' ],
+            },
+        ];
+
+        for (const { label, options, expected } of cases) {
+            const account = createFakeCloudflareAccount(options);
+            const project = makeCustomProject({ account });
+
+            // eslint-disable-next-line no-await-in-loop
+            const error = await catchAsyncError(project.run);
+
+            assertEqual('UsageError', error?.name, label);
+
+            for (const text of expected) {
+                assertMatches(text, error.message, label);
+            }
+
+            assertMatches('Nothing was written', error.message, label);
+            assertEqual(0, writeCalls(account).length, label);
+            assertEqual(makeConfigText(), project.readText(), label);
+            assert(!project.fileSystem.files.has(SECRETS_FILEPATH), `${ label }: the secrets file was written`);
+        }
     });
 });

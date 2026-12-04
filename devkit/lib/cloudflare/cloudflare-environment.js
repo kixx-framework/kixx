@@ -97,7 +97,7 @@ export async function readCloudflareEnvironment(args) {
         throw new UsageError(
             `This project has no ${ CLOUDFLARE_CONFIG_FILE_NAME }, so it wasn't created for Cloudflare. `
             + `To deploy it there, add ${ CLOUDFLARE_CONFIG_FILE_NAME } and cloudflare-server.js by hand, `
-            + 'as the kixx-dev cloudflare docs explain.',
+            + 'as the kixx-dev Cloudflare guide explains (usage-docs/kixx-dev/cloudflare.md in the Kixx repository).',
         );
     }
 

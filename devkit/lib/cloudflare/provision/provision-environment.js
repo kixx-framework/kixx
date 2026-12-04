@@ -24,15 +24,29 @@ import CloudflareAPIClient from '../cloudflare-api-client.js';
 import { readCloudflareEnvironment } from '../cloudflare-environment.js';
 import { toCloudflareAuthUsageError } from '../cloudflare-auth-guidance.js';
 import { CLOUDFLARE_CONFIG_FILE_NAME } from '../../cloudflare-config-loader.js';
+import { PROJECT_SECRETS_PATH, PROJECT_SETTINGS_PATH } from '../../environments/project-settings.js';
 import { editCloudflareConfig } from './cloudflare-config-edit.js';
 import { createKVNamespaces, decideKVNamespaces, listKVNamespaceIdChanges } from './kv-namespaces.js';
 import { reportDurableObjects } from './durable-objects.js';
 import { planWorker, readWorker, saveDeployKey, writeWorker } from './worker.js';
+import {
+    classifyOrigin,
+    enableWorkersDev,
+    planOriginRecord,
+    planWorkersDev,
+    readAccountSubdomain,
+    readWorkersDev,
+    recordOrigin,
+} from './workers-dev.js';
+import { attachCustomDomain, planCustomDomain, readCustomDomain } from './custom-domain.js';
 
 
 // Stands in for every id while the edit is planned: the real ones are not
 // known until the namespaces exist.
 const STAND_IN_ID = '0'.repeat(32);
+
+// The project files that are code: the code fingerprint covers them.
+const CODE_FILES = Object.freeze([ CLOUDFLARE_CONFIG_FILE_NAME, PROJECT_SETTINGS_PATH ]);
 
 /**
  * @param {Object} args
@@ -98,17 +112,37 @@ async function provision(args) {
     const name = environment.name;
     const parseJsonc = tooling.tooling.parseJsonc;
     const warnings = [];
-    const nextSteps = [];
 
     const accountIdChanges = planAccountId(credentials, warnings);
     const { compareSecretNames } = await tooling.loadSecretNames();
+    const recordedOrigin = classifyOrigin({ environment: name, origin: environment.origin });
+    const originPlan = await planOriginRecord({ projectDirectory, environment: name, recorded: recordedOrigin, fileSystem });
 
-    // B. Cloudflare reads.
+    // B. Cloudflare reads. The account subdomain first, so an authentication
+    // failure surfaces on the first request.
+    const subdomain = await readAccountSubdomain({ client });
     const worker = await readWorker({ client, workerName });
+    const workersDevEnabled = await readWorkersDev({ client, workerName, workerExists: worker.latestVersionId !== null });
     const existingNamespaces = await client.listKVNamespaces();
     const durableObjectNamespaces = await client.listDurableObjectNamespaces();
 
+    const customDomainFacts = recordedOrigin.kind === 'custom'
+        ? await readCustomDomain({ client, hostname: recordedOrigin.hostname })
+        : null;
+
     // C. The last refusals and decisions.
+    const workersDevPlan = planWorkersDev({
+        environment: name,
+        workerName,
+        subdomain,
+        enabled: workersDevEnabled,
+        recorded: recordedOrigin,
+    });
+
+    const customDomainPlan = customDomainFacts
+        ? planCustomDomain({ facts: customDomainFacts, workerName, environment: name })
+        : null;
+
     const kvDecisions = decideKVNamespaces({
         kvNamespaces: model.kvNamespaces,
         existing: existingNamespaces,
@@ -154,6 +188,8 @@ async function provision(args) {
     // E. Cloudflare writes.
     const kvNamespaces = await createKVNamespaces({ client, decisions: kvDecisions });
     const workerResult = await writeWorker({ client, plan: workerPlan });
+    await enableWorkersDev({ client, workerName, plan: workersDevPlan });
+    const customDomain = await attachCustomDomain({ client, workerName, plan: customDomainPlan });
 
     // F. Project files.
     const editedText = editCloudflareConfig({
@@ -171,18 +207,99 @@ async function provision(args) {
         files.push({ path: CLOUDFLARE_CONFIG_FILE_NAME, action: 'updated' });
     }
 
+    const { origin, file: settingsFile } = await recordOrigin({
+        projectDirectory,
+        plan: originPlan,
+        url: workersDevPlan.url,
+        recordedOrigin: recordedOrigin.origin,
+        fileSystem,
+    });
+
+    if (settingsFile) {
+        files.push(settingsFile);
+    }
+
     // G. The result.
+    const secretsResult = workerResult.secrets;
+
     return {
         environment: name,
         accountId: credentials.accountId,
         worker: workerResult.worker,
         kvNamespaces,
         durableObjects,
-        secrets: workerResult.secrets,
+        secrets: secretsResult,
+        workersDev: { url: workersDevPlan.url, action: workersDevPlan.action },
+        customDomain,
+        origin,
         files,
-        warnings: [ ...warnings, ...describeSecretWarnings(workerResult.secrets) ],
-        nextSteps: [ ...nextSteps, ...describeSecretNextSteps(workerResult.secrets, name) ],
+        nextSteps: [
+            ...describeCommitSteps(files, name),
+            ...describeSecretNextSteps(secretsResult, name),
+            ...describeCustomDomainSteps(customDomain),
+            ...describeUnsetSecrets(secretsResult, name),
+        ],
+        warnings: [ ...warnings, ...describeSecretWarnings(secretsResult) ],
     };
+}
+
+// The git-ignored secrets file is never committed.
+function describeCommitSteps(files, environment) {
+    const tracked = files.map(({ path }) => path).filter((path) => path !== PROJECT_SECRETS_PATH);
+
+    if (tracked.length === 0) {
+        return [];
+    }
+
+    const steps = [
+        'Commit the changed files:\n'
+        + `    git add ${ tracked.join(' ') }\n`
+        + `    git commit -m "Provision the ${ environment } environment on Cloudflare"`,
+    ];
+
+    const code = tracked.filter((path) => CODE_FILES.includes(path));
+
+    if (code.length > 0) {
+        steps.push(
+            `${ code.join(' and ') } ${ code.length === 1 ? 'is' : 'are' } code: committing ${ code.length === 1 ? 'it' : 'them' } `
+            + 'gives the project a new code fingerprint, so content-only publishes to the environment are refused '
+            + 'until the code of that commit is deployed.',
+        );
+    }
+
+    return steps;
+}
+
+function describeCustomDomainSteps(customDomain) {
+    if (customDomain?.action !== 'attached') {
+        return [];
+    }
+
+    return [
+        `Cloudflare issues the certificate for ${ customDomain.hostname }, which may take a few minutes. Until `
+        + 'then, https requests to it fail.',
+    ];
+}
+
+// Names only, never a value.
+function describeUnsetSecrets(secrets, environment) {
+    const steps = [];
+
+    if (secrets.optionalNotSet.length > 0) {
+        steps.push(
+            `Optional secrets the Worker doesn't have: ${ secrets.optionalNotSet.join(', ') }. The app runs without `
+            + 'them, and provisioning never sets one.',
+        );
+    }
+
+    if (secrets.unchangedFromFile.length > 0) {
+        steps.push(
+            `.env.${ environment }.secrets holds values for ${ secrets.unchangedFromFile.join(', ') }, which the Worker `
+            + 'already has. Provisioning never changes a secret that is set, so those values were not sent.',
+        );
+    }
+
+    return steps;
 }
 
 // PC2: record the account id from CLOUDFLARE_ACCOUNT_ID when the file has

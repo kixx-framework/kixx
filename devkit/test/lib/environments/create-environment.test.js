@@ -232,6 +232,8 @@ describe('environments/create-environment createEnvironment()', ({ describe }) =
                     + '    kixx-dev deploy-key generate',
                     'Record the site origin, once the environment has one:\n'
                     + '    kixx-dev env create staging --origin <url>',
+                    'Create the environment on Cloudflare:\n'
+                    + '    kixx-dev cloudflare provision -e staging',
                 ].join('\n---\n'),
                 result.nextSteps.join('\n---\n'),
             );
@@ -475,6 +477,7 @@ describe('environments/create-environment createEnvironment()', ({ describe }) =
                 listActions(result),
             );
             assertMatches('git add .kixx/config.json node-config.jsonc .env.staging .gitignore\n', result.nextSteps[0]);
+            assert(!result.nextSteps.some((step) => step.includes('cloudflare provision')), 'a provision step for a Node.js project');
         });
 
         it('leaves a block that is already there alone', async () => {

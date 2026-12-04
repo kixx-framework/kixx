@@ -48,11 +48,12 @@ The Deno permissions:
   `kixx-dev render`, your app's modules.
 - `-N` net: the local devserver, and your site's Publishing API, which
   `kixx-dev publish`, `kixx-dev release list`, and
-  `kixx-dev release assign` talk to. Later, your site's Admin API and the
-  Cloudflare API.
+  `kixx-dev release assign` talk to, and the Cloudflare API, which
+  `kixx-dev cloudflare provision` talks to. Later, your site's Admin API.
 - `-E` env: checking your shell for names that collide with an instance's
   dotenv files, the environment your app's process inherits, and the
-  `KIXX_DEPLOY_KEY` variable.
+  `KIXX_DEPLOY_KEY`, `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID`
+  variables.
 - `--allow-sys=homedir`: find the `~/.kixx` settings layer.
 - `--allow-run`: three things only. `kixx-dev dev` and `kixx-dev local start`
   run your app's `node-server.js` in a child Deno process with `-A`, so this
@@ -157,6 +158,10 @@ Commands
   branch it deploys and its site origin.
 - `kixx-dev deploy-key generate` — make a new deploy key and its hash. The
   key is shown once and saved nowhere.
+- `kixx-dev cloudflare provision -e <env>` — create or verify everything an
+  environment needs on Cloudflare: its Worker, its KV namespaces, the deploy
+  key hash and the required secrets, workers.dev, and the custom domain. It
+  checks everything before its first change, and is safe to run again.
 - `kixx-dev publish -e <env>` — publish the content of the checked-out
   commit to an environment's running site. With `--build-id <id>` it stages
   the content for a build instead, which goes live when the server starts
@@ -177,7 +182,6 @@ version, under their own heading. Each has `--help`, and running one exits
 - `local seed`, `local publish`
 - `deploy`
 - `media upload`
-- `cloudflare provision`
 - `secrets set`, `secrets rotate`
 - `deploy-key rotate`
 - `admin invite`, `admin reset`, `admin migrations`, `admin jobs`

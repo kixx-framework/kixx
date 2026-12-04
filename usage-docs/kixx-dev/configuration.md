@@ -128,14 +128,17 @@ when they are missing.
 | --- | --- | --- |
 | `app.environments.<env>.branch` | `config.json` | The git branch the environment deploys. `production` deploys `main` when none is recorded. |
 | `app.environments.<env>.origin` | `config.json` | The environment's site origin, such as `https://www.example.com`. |
-| `app.environments.<env>.deployKey` | `secrets.json` | The environment's deploy key. The `KIXX_DEPLOY_KEY` environment variable is read first, so CI needs no file. |
+| `app.environments.<env>.deployKey` | `secrets.json` | The environment's deploy key. The `KIXX_DEPLOY_KEY` environment variable is read first, so CI needs no file. [`kixx-dev cloudflare provision`](cloudflare.md) saves a new one here when there is none. |
+| `cloudflare.apiToken` | `secrets.json` | The Cloudflare API token for [`kixx-dev cloudflare provision`](cloudflare.md). The `CLOUDFLARE_API_TOKEN` environment variable is read first. |
 
 `<env>` is an environment's name, such as `production`. See
 [env.md](env.md) for what an environment is, the rules for each value,
 [`kixx-dev env create`](env.md#kixx-dev-env-create), which records the
 branch and the site origin, and
 [`kixx-dev env list`](env.md#kixx-dev-env-list), which shows them.
-[`kixx-dev publish`](publish.md) reads all three.
+[`kixx-dev publish`](publish.md) reads all three. The Cloudflare account id
+is not a secret and is not a setting: it is `accountId` in
+`cloudflare-config.jsonc` (see [cloudflare.md](cloudflare.md#credentials)).
 
 `.kixx/` also holds data that `kixx-dev` writes. Local instances live in
 `<project>/.kixx/instances/` by default; see [local.md](local.md).
@@ -154,6 +157,7 @@ branch and the site origin, and
 | `example.env` | `local create` | The starting point of an instance's `.env`. |
 | `node-server.js` | `dev`, `local create`, `local start` | The entry point `kixx-dev` runs your app through. |
 | `.kixx/config.json`, `node-config.jsonc`, `cloudflare-config.jsonc`, `.gitignore` | `env create` | Read, and added to when the environment is missing from one. Of the settings, it uses your project's `.kixx/config.json` alone, never the one in `~/.kixx/`. See [env.md](env.md#kixx-dev-env-create). |
+| `cloudflare-config.jsonc`, `example.env.secrets`, `.env.<env>.secrets`, `.kixx/config.json`, `.gitignore` | `cloudflare provision` | Reads the environment's block, the secret names, and the values of the required secrets the Worker lacks; `.env.<env>.secrets` is git-ignored and optional. Writes the namespace ids and `accountId` into `cloudflare-config.jsonc`, the workers.dev site origin into your project's `.kixx/config.json`, and a new deploy key into your project's `.kixx/secrets.json`. See [cloudflare.md](cloudflare.md). |
 | `example.env`, `.env.<env>` | `env create` | `.env.<env>` is created as a copy of `example.env` when the environment has none. |
 | Your git repository | `publish` | Read with your local `git`: the commit that is checked out, whether the working tree is clean, the commit's files, and the environment's branch on the git remote `origin`. `publish` may fetch from `origin`. It never changes your files, your index, or a local branch. See [publish.md](publish.md#what-you-need). |
 

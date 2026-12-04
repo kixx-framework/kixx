@@ -50,8 +50,9 @@ const WORKER_NAME_TOKEN = '<worker>';
 /**
  * The block a new environment gets in `cloudflare-config.jsonc`, with
  * `<worker>` where the Worker's name goes. It has the shape of the block a
- * new project's `production` gets, and the same placeholder ids, which are
- * filled in when the resources are made.
+ * new project's `production` gets, and the same placeholder ids, which
+ * `kixx-dev cloudflare provision` replaces with the ids of the namespaces it
+ * creates or finds.
  *
  * WARNING: keep its keys equal to the `production` block of
  * `templates/project/cloudflare-config.jsonc`. A conformance test compares
@@ -123,10 +124,12 @@ export async function createEnvironment(args) {
     // may refuse, before the first file changes.
     const settings = await planSettings(project, given);
 
+    const cloudflarePlan = await planCloudflareConfig(project);
+
     const plans = [
         settings.plan,
         await planNodeConfig(project),
-        await planCloudflareConfig(project),
+        cloudflarePlan,
     ];
 
     const dotenv = await planDotenv(project);
@@ -153,7 +156,7 @@ export async function createEnvironment(args) {
         branch,
         origin,
         files,
-        nextSteps: listNextSteps({ name, branch, origin, changed }),
+        nextSteps: listNextSteps({ name, branch, origin, changed, cloudflare: cloudflarePlan !== null }),
         warnings: [
             ...(dotenv.warning ? [ dotenv.warning ] : []),
             ...(changed.length > 0 ? [ FINGERPRINT_NOTE ] : []),
@@ -466,7 +469,7 @@ async function planDotenv(project) {
 // .kixx/ holds secrets and local data beside the one tracked file, so git
 // must ignore everything in it but config.json.
 // Commands to copy. This module runs none of them.
-function listNextSteps({ name, branch, origin, changed }) {
+function listNextSteps({ name, branch, origin, changed, cloudflare }) {
     const steps = [];
 
     if (changed.length > 0) {
@@ -493,6 +496,12 @@ function listNextSteps({ name, branch, origin, changed }) {
     if (origin === null) {
         steps.push(formatStep('Record the site origin, once the environment has one', [
             `kixx-dev env create ${ name } --origin <url>`,
+        ]));
+    }
+
+    if (cloudflare) {
+        steps.push(formatStep('Create the environment on Cloudflare', [
+            `kixx-dev cloudflare provision -e ${ name }`,
         ]));
     }
 
