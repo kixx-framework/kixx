@@ -88,9 +88,10 @@ the hash of each presented key with it in constant time. Boot fails when
 `DEPLOY_KEY_HASH` is set but isn't 64 lowercase hex characters. The error
 names the secret, never its value.
 
-To make a key by hand, generate 32 random bytes as hex after `kxdk_`, keep the
-key where your publishing client reads it, and set `DEPLOY_KEY_HASH` to its
-SHA-256:
+[`kixx-dev deploy-key generate`](../kixx-dev/deploy-key.md) makes a key and
+its hash. To make a key by hand, generate 32 random bytes as hex after
+`kxdk_`, keep the key where your publishing client reads it, and set
+`DEPLOY_KEY_HASH` to its SHA-256:
 
 ```bash
 node --input-type=module -e "
@@ -112,9 +113,9 @@ fails without it. In `development` with no hash set, the API is open: every
 request is accepted, with or without a credential. Set a hash in
 `development` and it is enforced exactly as everywhere else.
 
-`kixx-dev publish` will run the whole publish workflow below for you. It is
-not available in this version; see the
-[command list](../kixx-dev/commands.md).
+[`kixx-dev publish`](../kixx-dev/publish.md) runs the whole publish
+workflow below for you, after checking that the commit it publishes is
+clean, pushed, and up to date with what the site is serving.
 
 The objects and the manifest a publish sends are built by the content
 compiler, which also checks the content first; see [Content](content.md).
@@ -874,6 +875,17 @@ Every write below runs from a clean working tree on a commit pushed to the
 environment's branch; the client checks that, since the server can't. Compute
 fingerprints with `kixx/code-fingerprint/` from the commit's tree.
 
+`kixx-dev` runs three of these for you:
+
+| Workflow | Command |
+| --- | --- |
+| 1. Content-only publish | [`kixx-dev publish -e <env>`](../kixx-dev/publish.md) |
+| 2. Pre-staging, up to the deploy, and the bootstrap | [`kixx-dev publish -e <env> --build-id <id>`](../kixx-dev/publish.md#stage-content-for-a-build---build-id) |
+| 4. Rollback | [`kixx-dev release assign <release-id> -e <env>`](../kixx-dev/release.md#kixx-dev-release-assign) |
+
+On a Node.js or Deno host, the deploy that ends workflow 2 is a restart of
+the server with the new `BUILD_ID`.
+
 ### 1. Content-only publish
 
 Publish a change to the site the running build already serves.
@@ -921,17 +933,27 @@ Ship new server code with no content change.
 
 ### 4. Rollback
 
-1. `GET /releases` or `GET /builds/:buildId/activations` to find the Release
-   to restore and the commit it was published from.
-2. `GET /builds/:buildId` for its current JSON `assignmentId`.
+Point a build back at a Release it served before.
+
+1. `GET /builds/:buildId` for its current JSON `assignmentId` and its `code`.
+2. `GET /builds/:buildId/activations` to find the newest Activation whose
+   `toReleaseId` is the Release to restore. Its `sourceRevision` is the
+   commit that Release was last made live with on this build.
 3. `PUT /builds/:buildId` with `intent: "publish"`, `reason: "rollback"`, the
    earlier `releaseId`, JSON `expectedAssignmentId: "<observed-assignment-id>"`,
-   that commit as `sourceRevision`, and its code fingerprint as
+   that commit as `sourceRevision`, and the build's own `code.fingerprint` as
    `codeFingerprint`. A rollback goes backwards, so the client skips its
    ancestry check.
 
-A rollback past a code deploy is refused with `409 CodeFingerprintMismatch`,
-and `force` doesn't change that: redeploy the older code instead (workflow 2).
+The Activation is the record that the Release already passed this build's
+fingerprint gate, so nothing is fingerprinted again. Take the commit from the
+Activation, not from the Release's `provenance`: a Release keeps the commit it
+was first published from, which can be older than the build's code.
+
+Send the build's own fingerprint only for a Release that build has served.
+The server can't check that for you. A Release the build never served was
+written for other code: a rollback can't go back past a code deploy, and
+`force` doesn't change that. Redeploy the older code instead (workflow 2).
 
 On `412 BuildPointerConflict`, stop and investigate: something else moved the
 pointer, and a blind retry would overwrite that change.

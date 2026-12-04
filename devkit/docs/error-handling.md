@@ -13,7 +13,7 @@ Throw `UsageError` (`lib/usage-error.js`) for anything the operator can fix: a b
 The runner (`lib/run-cli.js`) prints the message alone on stderr, wrapped at 80 columns, with no stack trace, and exits `2`. Under `--json` the message goes into the envelope instead. So the message is the whole user interface:
 
 - Say what was wrong and how to fix it.
-- Name the file and dotted key path the value belongs in (`app.environments.<environment>.publishingToken in .kixx/secrets.json`).
+- Name the file and dotted key path the value belongs in (`app.environments.<environment>.deployKey in .kixx/secrets.json`).
 - Name the next command to run when there is one.
 
 Subclass `UsageError` when callers need to branch on the case. `UnsupportedServerError` does this: it is a protocol failure, but the fix is an operator action (upgrade the deployment or target another one). A subclass's `code` is its class name, and it is what `--json` reports as `error.code`.
@@ -26,6 +26,17 @@ A subclass that needs its own exit code declares `static code` equal to a name i
 | `UnsupportedProjectVersionError` | `lib/project/project-version.js` | `UnsupportedProjectVersion` | 3 |
 | `CommandNotAvailableError` | `lib/placeholder-command.js` | `CommandNotAvailable` | 4 |
 | `ContentCheckFailedError` | `lib/content/check-content.js` | `ContentCheckFailed` | 10 |
+| `WorkingTreeDirtyError` | `lib/git/errors.js` | `WorkingTreeDirty` | 15 |
+| `CommitNotPushedError` | `lib/git/errors.js` | `CommitNotPushed` | 16 |
+| `LiveCommitNotContainedError` | `lib/git/errors.js` | `LiveCommitNotContained` | 17 |
+| `CodeFingerprintMismatchError` | `lib/publishing/refusals.js` | `CodeFingerprintMismatch` | 18 |
+| `BuildCodeUnknownError` | `lib/publishing/refusals.js` | `BuildCodeUnknown` | 19 |
+| `BuildCodeMismatchError` | `lib/publishing/refusals.js` | `BuildCodeMismatch` | 20 |
+| `BuildNotFoundError` | `lib/publishing/refusals.js` | `BuildNotFound` | 21 |
+
+The last seven are what a publish refuses. The two modules that hold them are the exception to "beside the code that throws it": several modules throw each one. Their classes take `(message, { cause, data })` and expose a plain-object `data`.
+
+Those two modules also hold five plain subclasses, which exit `2` with their class name as `code`: `GitFetchFailedError` (`lib/git/errors.js`), and `DeployKeyRejectedError`, `ServerUnreachableError`, `ServerOverloadedError`, and `BuildPointerConflictError` (`lib/publishing/refusals.js`). A script handles each differently: a failed fetch, an unreachable server, and an overloaded one are worth trying again, a rejected key needs the right key, and a pointer conflict means someone else published. Every other exit `2` failure of a publish is a plain `UsageError`. An `error.code` is a stable interface, so add a class only when a script would handle the failure differently.
 
 `PageNotFoundError` (`lib/inspect/render-page.js`) is a plain subclass: it exits `2`, and its `code` is its class name. `render` throws it when the project's renderer throws an error named `NotFoundError`.
 
@@ -73,13 +84,36 @@ Each API client throws its own error class, carrying protocol details as propert
 | Class | Module | Extra properties |
 |---|---|---|
 | `AdminApiError` | `lib/admin/admin-api-error.js` | `status`, `errors`, `method`, `url`, `attempts` |
-| `PublishingApiError` | `lib/publishing/publishing-api-error.js` | `status`, `errors`, `method`, `url`, `attempts` |
+| `PublishingApiError` | `lib/publishing/publishing-api-error.js` | `status`, `apiCode`, `errors`, `method`, `url`, `attempts`, `retryAfterSeconds` |
 | `CloudflareApiError` | `lib/cloudflare/cloudflare-api-error.js` | `status`, `errors`, `method`, `url`, `tokenStatus` |
 | `BundleError` | `lib/bundler/bundle-error.js` | `diagnostics` |
 
-`status` is `null` for a network failure. The Admin and Publishing modules export `create*ApiError()` factories that map a server JSON:API error `code` to a typed subclass (`ReleaseNotFoundError`, `MigrationConcurrencyError`, ...). Add a subclass and a map entry when a command needs to react to a new server code.
+`status` is `null` for a network failure. The Admin module exports a `createAdminApiError()` factory that maps a server JSON:API error `code` to a typed subclass (`MigrationConcurrencyError`, ...). Add a subclass and a map entry when a command needs to react to a new server code.
 
 All these classes set `name` and `code` to the class name. Branch with `error.name === 'CloudflareApiError'` or `error.code`; reserve `instanceof` for the `UsageError` check in `lib/exit-codes.js`, which must also match subclasses.
+
+### The Publishing API
+
+`PublishingApiError` has no subclass. Its `apiCode` is the server's own name for the failure, the `code` of the first error object in the response, or `null` when there is none. Its `retryAfterSeconds` is the response's `Retry-After`, or `null`. The client redacts the deploy key from the message and from `errors`, and never attaches a network failure's own error.
+
+On its own a `PublishingApiError` is a defect and exits `1`. `translateApiError(error, { environment, origin, buildId, deployKeySource })` (`lib/publishing/translate-api-error.js`) returns the refusal for an answer the user can act on, with the transport error as its `cause`, and returns every other error as it is. Code that calls the client passes what it catches through it:
+
+| Answer | Refusal | Exit |
+|---|---|---|
+| A network failure (`status` is `null`) | `ServerUnreachableError` | 2 |
+| `404` from discovery: no Publishing API at the origin | `ServerUnreachableError` | 2 |
+| `401` | `DeployKeyRejectedError`, which names where the key was read from, never the key | 2 |
+| `429` `TooManyFailedAttempts` | `UsageError`, which gives the wait | 2 |
+| `503`, after the retries | `ServerOverloadedError` | 2 |
+| `404` `BuildNotFound` | `BuildNotFoundError` | 21 |
+| `409` `BuildCodeUnknown` | `BuildCodeUnknownError` | 19 |
+| `409` `CodeFingerprintMismatch` | `CodeFingerprintMismatchError` | 18 |
+| `409` `BuildCodeMismatch` | `BuildCodeMismatchError` | 20 |
+| `412` | `BuildPointerConflictError` | 2 |
+
+Everything else stays a defect: a `422`, a `404` `ReleaseNotFound`, an unknown status, a malformed document. A command checks what it sends before it sends it, so none of these can be the user's to fix. Don't add a row for one.
+
+Each refusal's message states the fact and names the environment and its site origin. The caller adds the next step where it knows one. The publish pipeline makes the four build refusals (`18` to `21`) itself, from the build it read, before any write: the server answers one only when the build changed between that read and the write, and the pipeline then throws the same refusal with the same next step. The rollback pipeline (`lib/publishing/run-rollback.js`) does the same for the two a rollback can meet, `21` and `19`. Both make them with the functions of `lib/publishing/build-refusals.js`, which hold the words of each refusal once: pass `rollback: true` for a rollback, which has no commit of its own to speak of. `getBuild()` is the one method that reads an answer itself: it resolves `null` for a `404` `BuildNotFound`, because a build that was never assigned is a state, not a failure.
 
 ### Cloudflare authentication
 
@@ -92,7 +126,8 @@ API clients retry only when repeating the request is safe:
 - Reads (`GET`) retry on 429, 5xx, and network failures.
 - Writes that are not idempotent retry on 429 only. A 5xx or network failure surfaces immediately, because the write may have landed (an Admin API migration batch).
 - Idempotent Publishing API writes (object `PUT`, Release `POST`) retry like reads: repeating them stores the same bytes or returns the same Release.
-- Publishing API build assignment never retries. Reconcile with `getBuild()` instead.
+- Publishing API build assignment never retries: a write that was applied, but whose answer was lost, fails its precondition when sent again. The client makes no read to find out. Running the same command again is safe, because an assignment that names the Release the build already serves moves nothing.
+- A Publishing API `429` whose code is `TooManyFailedAttempts` never retries, on any request. The server is counting requests with a wrong deploy key, so waiting and sending the same key again can't help, and each try counts.
 
 Keep this rule when adding a client or endpoint. Record the attempt count on the error.
 
@@ -102,11 +137,21 @@ The Publishing API client (`lib/publishing/publishing-api-client.js`) picks the 
 - A `503` without one backs off exponentially from 1 s, because the server is overloaded.
 - Other retries back off exponentially from 100 ms, with jitter.
 
-Any `503` also sets the client's sticky `serverOverloaded` flag, which `publishContent()` reads to upload one object at a time.
+Any `503` also sets the client's sticky `serverOverloaded` flag, which `storeContent()` (`lib/publishing/publish-content.js`) reads to upload one object at a time.
 
 ### Partial success
 
-When a multi-step operation fails after creating durable remote state, the error must say what already exists so the operator can finish by hand. `lib/publishing/publish-release.js` throws `ReleaseAssignmentError` with the created Release id when build assignment fails, so the operator can assign it.
+When a multi-step operation fails after creating durable remote state, the error must say what already exists and how to finish. The publish pipeline (`lib/publishing/run-publish.js`) writes in three steps: the object uploads, the Release, and the build assignment. Every check comes before the first of them, so a refusal from a check leaves nothing behind. A failure after that adds a sentence to the refusal `translateApiError()` returned, with the same class and `cause`:
+
+- An upload or the Release fails: nothing was assigned, and the objects already uploaded are stored and safe.
+- The build write is refused: the Release's id, and that the Release and its objects are stored and safe. `data` holds `releaseId` and `buildId`. A `412` says someone else published while the command ran.
+- The build write gets no answer: the assignment may or may not have been applied. The pipeline makes no read to find out.
+
+In each case the fix is the same, and the message says so: run the same command again. Uploads and Releases are safe to repeat, and an assignment that names the Release a build already serves moves nothing. An answer `translateApiError()` doesn't know stays a defect, unchanged.
+
+`lib/publishing/publish-content.js` wraps nothing: it throws what the client threw, and the pipeline translates it.
+
+A rollback makes one write, the build assignment, and stores nothing before it. `describeAssignmentFailure()` in `lib/publishing/build-refusals.js` describes a failed build write for both pipelines, so the two can't drift apart. For a rollback it leaves out the sentence about what is stored, and its `412` says to run `kixx-dev release list` and decide again: a publish re-checks its commit against what is live when it runs again, but a rollback was a person's decision, made on what was live then. A build write with no answer reads the same for both, and a second run of a rollback is as safe: when the first one landed, the second finds the Release already live and writes nothing.
 
 Wrapping
 --------

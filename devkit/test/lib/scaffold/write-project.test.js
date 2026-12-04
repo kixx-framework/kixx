@@ -4,6 +4,7 @@ import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertFalsy, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
 import { sha256HexBytes } from '../../../lib/canonical-hash.js';
+import { writeProjectSettings } from '../../../lib/environments/project-settings.js';
 import { createLockfile, serializeLockfile } from '../../../lib/lockfile/lockfile.js';
 import { createDirectoryPayload } from '../../../lib/payload/directory-payload.js';
 import { checkTargetDirectory, writeProject } from '../../../lib/scaffold/write-project.js';
@@ -170,6 +171,39 @@ describe('writeProject', ({ describe, it }) => {
             assertEqual('', text(fileSystem, '.env.development.secrets'));
         });
 
+        it('writes .kixx/config.json, which maps production to main (GIT-2)', () => {
+            assert(files.includes('.kixx/config.json'));
+            assertEqual(
+                [
+                    '{',
+                    '    "app": {',
+                    '        "environments": {',
+                    '            "production": {',
+                    '                "branch": "main"',
+                    '            }',
+                    '        }',
+                    '    }',
+                    '}',
+                    '',
+                ].join('\n'),
+                text(fileSystem, '.kixx/config.json'),
+            );
+        });
+
+        // `env create` rewrites the file with writeProjectSettings(), so a
+        // command that adds a member changes only that member.
+        it('writes the settings file with the bytes writeProjectSettings() writes', async () => {
+            const other = createMemoryFileSystem({});
+
+            await writeProjectSettings({
+                projectDirectory: TARGET,
+                data: { app: { environments: { production: { branch: 'main' } } } },
+                fileSystem: other,
+            });
+
+            assertEqual(other.files.get(`${ TARGET }/.kixx/config.json`), text(fileSystem, '.kixx/config.json'));
+        });
+
         it('generates through the project\'s own tooling, after the payload copy (A-GEN)', () => {
             assertEqual(`load ${ TARGET },generate ${ TARGET }`, events.join(','));
 
@@ -202,6 +236,7 @@ describe('writeProject', ({ describe, it }) => {
         assertFalsy(files.includes('cloudflare-config.jsonc'));
         assert(files.includes('node-server.js'));
         assert(files.includes('node-config.jsonc'));
+        assert(files.includes('.kixx/config.json'));
         // Both targets' registries are still generated.
         assertMatches('generate', events.join(','));
     });

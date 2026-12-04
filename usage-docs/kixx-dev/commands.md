@@ -26,6 +26,12 @@ and both words of a two-word name go together, before the command's options:
 | `check` | Checks your content and lists every problem and every page. See [check.md](check.md). |
 | `routes` | Lists your project's routes without starting your app. See [routes.md](routes.md). |
 | `render` | Prints the HTML your working tree renders for one page. See [render.md](render.md). |
+| `env create` | Sets up an environment in your project's files: its git branch and site origin, its config sections, and its `.env` file. See [env.md](env.md). |
+| `env list` | Lists your environments, each with its git branch and its site origin. See [env.md](env.md). |
+| `deploy-key generate` | Makes a new deploy key and its hash, and shows the key once. See [deploy-key.md](deploy-key.md). |
+| `publish` | Publishes your content to an environment's running site, or stages it for a build. See [publish.md](publish.md). |
+| `release list` | Shows what has been published to an environment and what its site is serving. See [release.md](release.md). |
+| `release assign` | Emergency rollback: points the running site back at a Release it served before. See [release.md](release.md). |
 
 ## Commands that are not available in this version
 
@@ -41,17 +47,11 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `agents sync` | Regenerate harness files |
 | `local seed` | Create the root admin of a local instance |
 | `local publish` | Publish content to a local instance |
-| `publish` | Content-only publish, or pre-stage a build |
 | `deploy` | Cloudflare: bundle, pre-stage, deploy |
-| `release list` | Show the release history |
-| `release assign` | Assign a release; emergency rollback |
 | `media upload` | Upload media to the site media bucket |
-| `env create` | Create an environment and its branch |
-| `env list` | List environments and their branches |
 | `cloudflare provision` | Provision resources, secrets, and custom domains |
 | `secrets set` | Set a Worker secret |
 | `secrets rotate` | Rotate a Worker secret |
-| `deploy-key generate` | Generate the deploy key |
 | `deploy-key rotate` | Rotate the deploy key |
 | `admin invite` | Invite an admin, with the deploy key |
 | `admin reset` | Reset an admin, with the deploy key |
@@ -95,10 +95,11 @@ wrote /home/you/my-site/example.env.secrets
 
 ## Where a command runs
 
-`generate`, `dev`, `check`, `routes`, `render`, and the `local` commands need
-a Kixx project. (`new` doesn't: it runs anywhere, and its `<dir>` is where
-the project goes.) Run them anywhere inside your project, or pass a directory in the project as the last
-argument:
+`generate`, `dev`, `check`, `routes`, `render`, `publish`, and the `local`,
+`env`, `deploy-key`, and `release` commands need a Kixx project. (`new`
+doesn't: it runs anywhere, and its `<dir>` is where the project goes.) Run
+them anywhere inside your project, or pass a directory in the project as
+the last argument:
 
 ```sh
 kixx-dev dev ../my-site
@@ -174,6 +175,8 @@ may carry more fields beside the three above:
 
 A failure may also carry `data` beside `error`, when the command has a result
 to return anyway. A failed content check does: see [check.md](check.md#--json).
+So does a publish that is refused: see [publish.md](publish.md#--json).
+So does a rollback that is refused: see [release.md](release.md#--json).
 
 New fields may be added to these objects. Fields are not removed or renamed.
 
@@ -217,8 +220,8 @@ $ kixx-dev generate --json
 A command that is not available in this version (exit `4`):
 
 ```
-$ kixx-dev publish --json
-{"ok":false,"command":"publish","error":{"code":"CommandNotAvailable","exitCode":4,"message":"The \"publish\" command is not available in this version of kixx-dev."}}
+$ kixx-dev deploy --json
+{"ok":false,"command":"deploy","error":{"code":"CommandNotAvailable","exitCode":4,"message":"The \"deploy\" command is not available in this version of kixx-dev."}}
 ```
 
 A content check that found a problem (exit `10`). The failure carries
@@ -274,11 +277,33 @@ Each number means the same thing for every command.
 | `12` | `GitNotReady` | git is not installed, or has no commit identity. |
 | `13` | `InstallFailed` | The project was written and committed, but installing its dev dependencies failed. |
 | `14` | `PushFailed` | The project was written and committed, but pushing it to the repository failed. |
+| `15` | `WorkingTreeDirty` | The working tree differs from the commit: uncommitted, untracked, or git-ignored files would be published. |
+| `16` | `CommitNotPushed` | The commit is not on the environment's branch on origin. |
+| `17` | `LiveCommitNotContained` | The commit does not contain the commit of the environment's live Release. |
+| `18` | `CodeFingerprintMismatch` | The commit's code differs from the build's code. |
+| `19` | `BuildCodeUnknown` | The build has no code recorded. |
+| `20` | `BuildCodeMismatch` | The build id already names other code. |
+| `21` | `BuildNotFound` | The build has no Release assigned yet. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an
 invalid manifest. Check `error.exitCode` to tell the kind of failure, and
 `error.code` to tell which one.
+
+`publish`, `release list`, and `release assign` give five of their exit `2`
+failures a code of their own, because a script handles each one differently:
+
+| `error.code` | What happened |
+| --- | --- |
+| `GitFetchFailedError` | git could not fetch from the git remote `origin`. Worth trying again. |
+| `ServerUnreachableError` | The site could not be reached. Worth trying again. |
+| `ServerOverloadedError` | The site stayed overloaded. Worth trying again later. |
+| `DeployKeyRejectedError` | The site refused the deploy key. Trying again with the same key can't help. |
+| `BuildPointerConflictError` | Someone else published while the command ran. |
+
+See [publish.md](publish.md#when-a-publish-is-refused) and
+[release.md](release.md#when-a-rollback-is-refused) for what to do about
+each.
 
 Codes from `10` up each name one refusal, and later versions add more. No code is
 `126` or higher, because shells use those.

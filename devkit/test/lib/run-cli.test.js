@@ -5,6 +5,8 @@ import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../lib/vendor/kixx-assert/mod.js';
 import runCli from '../../lib/run-cli.js';
 import UsageError from '../../lib/usage-error.js';
+import { WorkingTreeDirtyError } from '../../lib/git/errors.js';
+import { BuildPointerConflictError } from '../../lib/publishing/refusals.js';
 import createPlaceholderCommand from '../../lib/placeholder-command.js';
 import loadProjectTooling from '../../lib/project/load-project-tooling.js';
 import captureOutput from '../helpers/capture-output.js';
@@ -761,6 +763,53 @@ describe('runCli()', ({ describe }) => {
             assertEqual('', stderr);
         });
 
+        it('adds the data of a refusal to a failure envelope, under its own exit code', async () => {
+            const data = { entries: [ { status: '??', path: 'pages/new/page.json' } ] };
+
+            const Publish = makeCommand(() => {
+                throw new WorkingTreeDirtyError('The working tree has changes that are not committed.', { data });
+            });
+
+            const { code, stdout, stderr } = await run([ 'publish', '--json' ], { publish: Publish });
+            const envelope = parseEnvelope(stdout);
+
+            assertEqual(15, code);
+            assertEqual('ok,command,error,data', Object.keys(envelope).join(','));
+            assertEqual(false, envelope.ok);
+            assertEqual('publish', envelope.command);
+            assertEqual('WorkingTreeDirty', envelope.error.code);
+            assertEqual(15, envelope.error.exitCode);
+            assertEqual('The working tree has changes that are not committed.', envelope.error.message);
+            assertEqual(JSON.stringify(data), JSON.stringify(envelope.data));
+            assertEqual('', stderr);
+        });
+
+        it('adds the data of a plain refusal to a failure envelope, with exit 2', async () => {
+            const Publish = makeCommand(() => {
+                throw new BuildPointerConflictError('Someone else published.', { data: { releaseId: 'abc' } });
+            });
+
+            const { code, stdout } = await run([ 'publish', '--json' ], { publish: Publish });
+            const envelope = parseEnvelope(stdout);
+
+            assertEqual(2, code);
+            assertEqual('BuildPointerConflictError', envelope.error.code);
+            assertEqual(2, envelope.error.exitCode);
+            assertEqual('abc', envelope.data.releaseId);
+        });
+
+        it('prints a refusal as its message alone, with no stack', async () => {
+            const Publish = makeCommand(() => {
+                throw new WorkingTreeDirtyError('Commit your changes.', { data: { entries: [] } });
+            });
+
+            const { code, stdout, stderr } = await run([ 'publish' ], { publish: Publish });
+
+            assertEqual(15, code);
+            assertEqual('', stdout);
+            assertEqual('Commit your changes.\n', stderr);
+        });
+
         it('adds no data for a UsageError whose data is not a plain object', async () => {
             for (const data of [ undefined, null, 'text', [ 1 ], new Map() ]) {
                 const Build = makeCommand(() => {
@@ -1110,8 +1159,15 @@ describe('runCli()', ({ describe }) => {
             assertEqual('build,tools sharpen,tools polish', data.commands.map(({ name }) => name).join(','));
             assertEqual('true,true,false', data.commands.map(({ available }) => available).join(','));
             assertEqual('Build the thing', data.commands[0].description);
-            assertEqual('0,1,2,3,3,4,10,11,12,13,14', data.exitCodes.map(({ code: exitCode }) => exitCode).join(','));
-            assertEqual('PushFailed', data.exitCodes.at(-1).name);
+            assertEqual(
+                '0,1,2,3,3,4,10,11,12,13,14,15,16,17,18,19,20,21',
+                data.exitCodes.map(({ code: exitCode }) => exitCode).join(','),
+            );
+            assertEqual(
+                'WorkingTreeDirty,CommitNotPushed,LiveCommitNotContained,CodeFingerprintMismatch,'
+                + 'BuildCodeUnknown,BuildCodeMismatch,BuildNotFound',
+                data.exitCodes.slice(-7).map(({ name }) => name).join(','),
+            );
             assert(data.exitCodes.every(({ meaning }) => meaning.length > 0), 'every code has a meaning');
         });
 

@@ -16,6 +16,8 @@ const VIRTUAL_HOSTS = 'virtual-hosts.js';
 const NODE_REGISTRY = 'node-registry.generated.js';
 const APP = 'app/app.js';
 const BUILD_APPLICATION = 'kixx/adapters/node/server/lib/build-node-application.js';
+const DEPLOY_KEY = 'kixx/deploy-key/mod.js';
+const BUILD_ID = 'kixx/utils/build-id.js';
 
 // What loadProjectTooling() imports for every command.
 const MODULE_PATHS = [ TOOLING, PROJECT_FILE_SYSTEM, CONTENT_SOURCE ];
@@ -23,11 +25,12 @@ const MODULE_PATHS = [ TOOLING, PROJECT_FILE_SYSTEM, CONTENT_SOURCE ];
 // What loadApplication() imports, in order.
 const APPLICATION_MODULE_PATHS = [ NODE_REGISTRY, APP, BUILD_APPLICATION ];
 
-const ALL_MODULE_PATHS = [ ...MODULE_PATHS, VIRTUAL_HOSTS, ...APPLICATION_MODULE_PATHS ];
+// All nine modules the loader may import.
+const ALL_MODULE_PATHS = [ ...MODULE_PATHS, VIRTUAL_HOSTS, ...APPLICATION_MODULE_PATHS, DEPLOY_KEY, BUILD_ID ];
 
 function noop() {}
 
-// The seven modules as a project exports them.
+// Every module the loader may import, as a project exports it.
 function makeModules() {
     return {
         [TOOLING]: Object.fromEntries(REQUIRED_TOOLING_EXPORTS.map((name) => [ name, noop ])),
@@ -37,6 +40,8 @@ function makeModules() {
         [NODE_REGISTRY]: { plugins: new Map() },
         [APP]: { register: noop },
         [BUILD_APPLICATION]: { buildNodeApplication: noop },
+        [DEPLOY_KEY]: { generateDeployKey: noop, verifyDeployKey: noop },
+        [BUILD_ID]: { isValidBuildId: noop, validateBuildId: noop },
     };
 }
 
@@ -107,7 +112,8 @@ describe('loadProjectTooling()', ({ it }) => {
             const loaded = await loadProjectTooling(directory, { importModule });
 
             assertEqual(
-                'tooling,createProjectFileSystem,createFileSystemContentSource,loadVirtualHosts,loadApplication',
+                'tooling,createProjectFileSystem,createFileSystemContentSource,loadVirtualHosts,loadApplication,loadDeployKey,'
+                + 'loadBuildId',
                 Object.keys(loaded).join(','),
             );
             assertEqual(modules[TOOLING], loaded.tooling);
@@ -194,6 +200,8 @@ describe('loadProjectTooling()', ({ it }) => {
             assertEqual(3, urls.length);
             assertEqual('function', typeof loaded.loadVirtualHosts);
             assertEqual('function', typeof loaded.loadApplication);
+            assertEqual('function', typeof loaded.loadDeployKey);
+            assertEqual('function', typeof loaded.loadBuildId);
             assertEqual(3, urls.length);
         });
     });
@@ -323,6 +331,158 @@ describe('loadProjectTooling()', ({ it }) => {
             assert(error, 'expected a rejection');
             assertEqual('UnsupportedProjectVersion', error.code);
             assertMatches('buildNodeApplication()', error.message);
+        });
+    });
+
+    it('loadDeployKey() imports only core\'s deploy key module, by file URL, and resolves generateDeployKey() alone', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+            const modules = makeModules();
+            const { importModule, urls } = makeImporter(directory, modules);
+            const loaded = await loadProjectTooling(directory, { importModule });
+
+            const deployKey = await loaded.loadDeployKey();
+
+            assertEqual('generateDeployKey', Object.keys(deployKey).join(','));
+            assert(Object.isFrozen(deployKey), 'frozen');
+            assertEqual(modules[DEPLOY_KEY].generateDeployKey, deployKey.generateDeployKey);
+
+            assertEqual(4, urls.length);
+            assertMatches(/^file:\/\//, urls[3]);
+            assert(urls[3].endsWith(`/${ DEPLOY_KEY }`), 'imports kixx/deploy-key/mod.js');
+        });
+    });
+
+    it('imports the deploy key module for loadDeployKey() alone', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+            const { importModule, urls } = makeImporter(directory, makeModules());
+            const loaded = await loadProjectTooling(directory, { importModule });
+
+            await loaded.loadVirtualHosts();
+            await loaded.loadApplication();
+
+            await loaded.loadBuildId();
+
+            assertEqual(8, urls.length);
+            assert(!urls.some((url) => url.endsWith(`/${ DEPLOY_KEY }`)), 'another loader imported kixx/deploy-key/mod.js');
+        });
+    });
+
+    it('needs no deploy key module to load the tooling or the app', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS.filter((modulePath) => modulePath !== DEPLOY_KEY));
+
+            const { importModule } = makeImporter(directory, makeModules());
+            const loaded = await loadProjectTooling(directory, { importModule });
+
+            await loaded.loadVirtualHosts();
+            await loaded.loadApplication();
+
+            const error = await catchRejection(loaded.loadDeployKey());
+
+            assert(error, 'expected a rejection');
+            assertEqual('UnsupportedProjectVersion', error.code);
+            assertEqual(3, getExitCodeForError(error));
+            assertMatches(DEPLOY_KEY, error.message);
+            assertMatches(path.join(directory, ...DEPLOY_KEY.split('/')), error.message);
+        });
+    });
+
+    it('rejects with UnsupportedProjectVersion when the deploy key module lacks generateDeployKey()', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+            const modules = makeModules();
+            modules[DEPLOY_KEY] = { verifyDeployKey: noop };
+
+            const { importModule } = makeImporter(directory, modules);
+            const loaded = await loadProjectTooling(directory, { importModule });
+            const error = await catchRejection(loaded.loadDeployKey());
+
+            assert(error, 'expected a rejection');
+            assertEqual('UnsupportedProjectVersion', error.code);
+            assertEqual(3, getExitCodeForError(error));
+            assertMatches(DEPLOY_KEY, error.message);
+            assertMatches('generateDeployKey()', error.message);
+        });
+    });
+
+    it('loadBuildId() imports only core\'s build id module, by file URL, and resolves isValidBuildId() alone', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+            const modules = makeModules();
+            const { importModule, urls } = makeImporter(directory, modules);
+            const loaded = await loadProjectTooling(directory, { importModule });
+
+            const buildId = await loaded.loadBuildId();
+
+            assertEqual('isValidBuildId', Object.keys(buildId).join(','));
+            assert(Object.isFrozen(buildId), 'frozen');
+            assertEqual(modules[BUILD_ID].isValidBuildId, buildId.isValidBuildId);
+
+            assertEqual(4, urls.length);
+            assertMatches(/^file:\/\//, urls[3]);
+            assert(urls[3].endsWith(`/${ BUILD_ID }`), 'imports kixx/utils/build-id.js');
+        });
+    });
+
+    it('imports the build id module for loadBuildId() alone', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+            const { importModule, urls } = makeImporter(directory, makeModules());
+            const loaded = await loadProjectTooling(directory, { importModule });
+
+            await loaded.loadVirtualHosts();
+            await loaded.loadApplication();
+            await loaded.loadDeployKey();
+
+            assertEqual(8, urls.length);
+            assert(!urls.some((url) => url.endsWith(`/${ BUILD_ID }`)), 'another loader imported kixx/utils/build-id.js');
+        });
+    });
+
+    it('needs no build id module to load the tooling, the app, or the deploy key module', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS.filter((modulePath) => modulePath !== BUILD_ID));
+
+            const { importModule } = makeImporter(directory, makeModules());
+            const loaded = await loadProjectTooling(directory, { importModule });
+
+            await loaded.loadVirtualHosts();
+            await loaded.loadApplication();
+            await loaded.loadDeployKey();
+
+            const error = await catchRejection(loaded.loadBuildId());
+
+            assert(error, 'expected a rejection');
+            assertEqual('UnsupportedProjectVersion', error.code);
+            assertEqual(3, getExitCodeForError(error));
+            assertMatches(BUILD_ID, error.message);
+            assertMatches(path.join(directory, ...BUILD_ID.split('/')), error.message);
+        });
+    });
+
+    it('rejects with UnsupportedProjectVersion when the build id module lacks isValidBuildId()', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+            const modules = makeModules();
+            modules[BUILD_ID] = { validateBuildId: noop };
+
+            const { importModule } = makeImporter(directory, modules);
+            const loaded = await loadProjectTooling(directory, { importModule });
+            const error = await catchRejection(loaded.loadBuildId());
+
+            assert(error, 'expected a rejection');
+            assertEqual('UnsupportedProjectVersion', error.code);
+            assertEqual(3, getExitCodeForError(error));
+            assertMatches(BUILD_ID, error.message);
+            assertMatches('isValidBuildId()', error.message);
         });
     });
 

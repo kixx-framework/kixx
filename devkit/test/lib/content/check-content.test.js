@@ -1,7 +1,12 @@
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
-import { ContentCheckFailedError, checkContent, formatCheckReport } from '../../../lib/content/check-content.js';
+import {
+    ContentCheckFailedError,
+    buildCheckReport,
+    checkContent,
+    formatCheckReport,
+} from '../../../lib/content/check-content.js';
 import UsageError from '../../../lib/usage-error.js';
 import { describeError } from '../../../lib/exit-codes.js';
 
@@ -181,6 +186,35 @@ describe('checkContent()', ({ it }) => {
         }
 
         assertEqual(failure, thrown);
+    });
+});
+
+describe('buildCheckReport()', ({ it }) => {
+
+    it('builds the report checkContent() resolves, from a compilation the caller has', async () => {
+        const compilation = makeCompilation({
+            problems: [ SYNTAX_PROBLEM, ASSET_PROBLEM ],
+            reportPages: [ { pathname: '/blog', problems: [ SYNTAX_PROBLEM ] } ],
+            graphPages: [ '/', '/blog' ],
+            unmatchedFiles: [ 'templates/README.md' ],
+        });
+
+        const { tooling, calls } = makeTooling(compilation);
+        const checked = await checkContent({ projectDirectory: PROJECT_DIRECTORY, tooling });
+
+        const report = buildCheckReport(compilation);
+
+        assertEqual(JSON.stringify(checked), JSON.stringify(report));
+        assertEqual(1, calls.length, 'compiles nothing itself');
+    });
+
+    it('reports a compilation with no report and no graph as empty', () => {
+        const report = buildCheckReport({ objects: [], release: null });
+
+        assertEqual(
+            JSON.stringify({ problemCount: 0, problems: [], pages: [], unmatchedFiles: [] }),
+            JSON.stringify(report),
+        );
     });
 });
 

@@ -14,7 +14,9 @@ Kixx App
   pass before it becomes a Release, declaring a template helper, and
   collisions with plugin content.
 - [Publishing API](kixx-app/publishing-api.md) — publish and roll back site
-  content as immutable Releases assigned to builds.
+  content as immutable Releases assigned to builds. It is the HTTP API that
+  [`kixx-dev publish`](kixx-dev/publish.md) and
+  [`kixx-dev release`](kixx-dev/release.md) speak for you.
 - [Admin API](kixx-app/admin-api.md) — data migrations, background jobs,
   and admin invites.
 - [Administrative Data API](kixx-app/admin-data-api.md) — version-checked
@@ -42,8 +44,8 @@ Every command has `--help` and `--json`. See the
   available in this version, `kixx-dev generate`, `--help`, `--json` and its
   output, and the exit codes.
 - [Configuration](kixx-dev/configuration.md) — how a project is found, the
-  supported project versions, the `.kixx` settings layers, and the project
-  files the CLI reads.
+  supported project versions, the `.kixx` settings layers and which of their
+  files go in git, and the project files the CLI reads.
 - [`kixx-dev new`](kixx-dev/new.md) — create a project: the skeleton, core,
   the 2027 Theme, and the lockfile, committed on `main`, with its dev
   dependencies installed. It needs `git` 2.28 or later.
@@ -57,3 +59,15 @@ Every command has `--help` and `--json`. See the
   without starting your app.
 - [`kixx-dev render`](kixx-dev/render.md) — print the HTML your working
   tree renders for one page.
+- [`kixx-dev env`](kixx-dev/env.md) — environments: the git branch and the
+  site origin of each, where they and the deploy key are recorded,
+  `kixx-dev env create`, and `kixx-dev env list`.
+- [`kixx-dev deploy-key`](kixx-dev/deploy-key.md) — the deploy key and its
+  hash: `kixx-dev deploy-key generate`, and where each of the two goes.
+- [`kixx-dev publish`](kixx-dev/publish.md) — publish your content to an
+  environment, or stage it for a build; every reason a publish is refused
+  and what to do; `--dry-run`, `--force`, use in CI, and undoing a publish.
+- [`kixx-dev release`](kixx-dev/release.md) — `kixx-dev release list`: what
+  has been published and what the site is serving; and
+  `kixx-dev release assign`: the emergency rollback, which Releases it can
+  go back to, and how to make it last.

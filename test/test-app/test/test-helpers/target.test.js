@@ -74,7 +74,7 @@ describe('test-app/test/test-helpers/target.js', ({ describe }) => {
 
     describe('getTarget()', ({ it }) => {
         it('returns the name of a named target', () => {
-            for (const name of [ 'local', 'cloudflare', 'nodejs' ]) {
+            for (const name of [ 'local', 'cloudflare', 'nodejs', 'deno' ]) {
                 withEnvironment({ INTEGRATION_TESTS_TARGET: name }, () => {
                     assertEqual(name, getTarget());
                 });
@@ -103,7 +103,7 @@ describe('test-app/test/test-helpers/target.js', ({ describe }) => {
             const caught = catchError(() => describeOnTarget([ 'toaster' ], 'never', () => {}));
 
             assertEqual('AssertionError', caught.name);
-            assertMatches('local, cloudflare, nodejs', caught.message);
+            assertMatches('local, cloudflare, nodejs, deno', caught.message);
         });
 
         it('refuses an empty list of targets', () => {

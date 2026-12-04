@@ -16,6 +16,7 @@ import captureOutput from '../helpers/capture-output.js';
 import { GENERATED_FILE_NAMES, buildProject, readGeneratedFiles, removeProject } from './built-project.js';
 import denoManifest from '../../deno.json' with { type: 'json' };
 import coreManifest from '../../../kixx/plugin.json' with { type: 'json' };
+import { isValidBuildId } from '../../../kixx/utils/build-id.js';
 
 
 // Copying the skeleton and core, and importing core, takes longer than the
@@ -32,6 +33,38 @@ const TOOLING_EXPORTS_CALLED = [
     'readInstallation', // lib/devserver/restart-rule.js
     'listPluginContentRoots', // lib/devserver/restart-rule.js
     'createPathClassifier', // lib/devserver/restart-rule.js
+    'parseJsonc', // lib/environments/create-environment.js
+    'serializeContentObject', // lib/publishing/run-publish.js
+    'parseGitLsTree', // lib/publishing/commit-fingerprint.js
+    'computeCodeFingerprint', // lib/publishing/commit-fingerprint.js
+    'isValidGitObjectId', // lib/publishing/run-publish.js
+];
+
+// The functions 7.0.0-alpha.2's kixx/tooling/mod.js exported. This list is
+// history: it never grows. Projects scaffolded from that version have no
+// way to take a new core export until `kixx-dev upgrade` exists, so a
+// command may require only what is listed here.
+const ALPHA_2_TOOLING_EXPORTS = [
+    'validatePluginManifest',
+    'validateAppManifest',
+    'resolveInstallation',
+    'renderRegistryFiles',
+    'readInstallation',
+    'renderProjectFiles',
+    'writeProjectFiles',
+    'listPluginContentRoots',
+    'compileProjectContent',
+    'parseJsonc',
+    'parseSecretsManifest',
+    'compileContent',
+    'serializeContentObject',
+    'describeVirtualHosts',
+    'classifyPath',
+    'createPathClassifier',
+    'computeCodeFingerprint',
+    'isValidCodeFingerprint',
+    'isValidGitObjectId',
+    'parseGitLsTree',
 ];
 
 
@@ -54,6 +87,17 @@ async function runKixxDev(argv) {
 
     return { code, stdout: stdout.chunks.join(''), stderr: stderr.chunks.join('') };
 }
+
+
+// Apart from the suite below, so it runs when the loader refuses the project.
+describe('the tooling exports the devkit requires', ({ it }) => {
+
+    it('are all exports of 7.0.0-alpha.2', () => {
+        for (const name of REQUIRED_TOOLING_EXPORTS) {
+            assert(ALPHA_2_TOOLING_EXPORTS.includes(name), `${ name }() was not exported by 7.0.0-alpha.2`);
+        }
+    });
+});
 
 
 // The devkit against this repository's core, as a project has it: a real
@@ -90,13 +134,6 @@ describe('project tooling conformance with core', ({ before, after, it }) => {
 
         assert(isFunction(loaded.createProjectFileSystem), 'createProjectFileSystem()');
         assert(isFunction(loaded.createFileSystemContentSource), 'createFileSystemContentSource()');
-    });
-
-    // Exported for the kept Cloudflare code, which S19 wires to a command.
-    // No command calls it yet, so the loader does not require it.
-    it('exports parseJsonc() and parseSecretsManifest() from the project\'s tooling', () => {
-        assert(isFunction(loaded.tooling.parseJsonc), 'parseJsonc()');
-        assert(isFunction(loaded.tooling.parseSecretsManifest), 'parseSecretsManifest()');
     });
 
     it('reads the skeleton\'s cloudflare-config.jsonc with the project\'s parser', async () => {
@@ -296,6 +333,45 @@ describe('project tooling conformance with core', ({ before, after, it }) => {
         assert(application.registry.plugins instanceof Map, 'the registry exports plugins');
         assertEqual('[object Module]', Object.prototype.toString.call(application.app));
         assert(isFunction(application.buildNodeApplication), 'buildNodeApplication()');
+    }, TIMEOUT);
+
+    // What a key and its hash must be is for core's own tests to prove.
+    it('makes a deploy key and its hash with the project\'s own Kixx', async () => {
+        const { code, stdout } = await runKixxDev([ 'deploy-key', 'generate', projectDirectory, '--json' ]);
+        const { ok, data } = JSON.parse(stdout);
+
+        assertEqual(0, code);
+        assertEqual(true, ok);
+        assertEqual('key,hash', Object.keys(data).join(','));
+        assert(typeof data.key === 'string' && data.key.length > 0, 'a key');
+        assertMatches(/^[0-9a-f]{64}$/, data.hash);
+    }, TIMEOUT);
+
+    // The rule is core's: the server checks its own BUILD_ID with it at boot.
+    // The project needn't be a git repository, because this check comes first.
+    it('checks a --build-id with the project\'s own Kixx, before the settings are read', async () => {
+        const refused = [ '2026-12-02T10:00:00Z', 'a/b', '.a', 'a b' ];
+        const accepted = [ 'build-1', 'v7.0.0_rc.1' ];
+
+        for (const buildId of [ ...refused, ...accepted ]) {
+            // eslint-disable-next-line no-await-in-loop
+            const { code, stdout } = await runKixxDev([ 'publish', '-e', 'production', '--build-id', buildId, projectDirectory, '--json' ]);
+            const { error } = JSON.parse(stdout);
+
+            assertEqual(accepted.includes(buildId), isValidBuildId(buildId), `core's answer for ${ buildId }`);
+            assertEqual(2, code, buildId);
+            assertEqual('UsageError', error.code, buildId);
+
+            if (isValidBuildId(buildId)) {
+                // The id passed, so the command went on to the settings,
+                // and this project records no site origin.
+                assertMatches('No site origin is recorded for the "production" environment', error.message);
+            } else {
+                assertMatches('--build-id', error.message);
+                assertMatches(JSON.stringify(buildId), error.message);
+                assertMatches('letters, digits, "_", ".", and "-"', error.message);
+            }
+        }
     }, TIMEOUT);
 
     it('replaces a generated file that was edited or deleted', async () => {

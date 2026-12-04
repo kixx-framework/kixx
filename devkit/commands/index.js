@@ -1,11 +1,17 @@
 import CheckCommand from './check.js';
+import DeployKeyGenerateCommand from './deploy-key/generate.js';
 import DevCommand from './dev.js';
+import EnvCreateCommand from './env/create.js';
+import EnvListCommand from './env/list.js';
 import GenerateCommand from './generate.js';
 import LocalCreateCommand from './local/create.js';
 import LocalDestroyCommand from './local/destroy.js';
 import LocalListCommand from './local/list.js';
 import LocalStartCommand from './local/start.js';
 import NewCommand from './new.js';
+import PublishCommand from './publish.js';
+import ReleaseAssignCommand from './release/assign.js';
+import ReleaseListCommand from './release/list.js';
 import RenderCommand from './render.js';
 import RoutesCommand from './routes.js';
 import createPlaceholderCommand from '../lib/placeholder-command.js';
@@ -55,18 +61,18 @@ export default Object.freeze({
     'routes': RoutesCommand,
     'render': RenderCommand,
 
-    'publish': createPlaceholderCommand('Content-only publish, or pre-stage a build'),
+    'publish': PublishCommand,
     'deploy': createPlaceholderCommand('Cloudflare: bundle, pre-stage, deploy'),
-    'release list': createPlaceholderCommand('Show the release history'),
-    'release assign': createPlaceholderCommand('Assign a release; emergency rollback'),
+    'release list': ReleaseListCommand,
+    'release assign': ReleaseAssignCommand,
     'media upload': createPlaceholderCommand('Upload media to the site media bucket'),
 
-    'env create': createPlaceholderCommand('Create an environment and its branch'),
-    'env list': createPlaceholderCommand('List environments and their branches'),
+    'env create': EnvCreateCommand,
+    'env list': EnvListCommand,
     'cloudflare provision': createPlaceholderCommand('Provision resources, secrets, and custom domains'),
     'secrets set': createPlaceholderCommand('Set a Worker secret'),
     'secrets rotate': createPlaceholderCommand('Rotate a Worker secret'),
-    'deploy-key generate': createPlaceholderCommand('Generate the deploy key'),
+    'deploy-key generate': DeployKeyGenerateCommand,
     'deploy-key rotate': createPlaceholderCommand('Rotate the deploy key'),
 
     'admin invite': createPlaceholderCommand('Invite an admin, with the deploy key'),

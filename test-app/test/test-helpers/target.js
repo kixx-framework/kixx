@@ -4,8 +4,8 @@ import { assert, assertNonEmptyString, isFunction, isNonEmptyString } from 'kixx
 
 
 // The targets the runner knows by name (`--local`, `--cloudflare`,
-// `--nodejs`).
-const TARGET_NAMES = Object.freeze([ 'local', 'cloudflare', 'nodejs' ]);
+// `--nodejs`, `--deno`).
+const TARGET_NAMES = Object.freeze([ 'local', 'cloudflare', 'nodejs', 'deno' ]);
 
 
 /**
@@ -35,7 +35,7 @@ export function getDeployKey() {
  * Returns the name of the target the runner was pointed at, from
  * INTEGRATION_TESTS_TARGET.
  *
- * @returns {'local'|'cloudflare'|'nodejs'|null} Null for a target given by
+ * @returns {'local'|'cloudflare'|'nodejs'|'deno'|null} Null for a target given by
  *   URL (`--base-url`): nothing is known about it.
  */
 export function getTarget() {
@@ -48,7 +48,7 @@ export function getTarget() {
  * named. On any other target, and on one given by URL, it registers nothing,
  * so the block's tests are not reported at all.
  *
- * @param {string[]} targets - Any of `local`, `cloudflare`, `nodejs`.
+ * @param {string[]} targets - Any of `local`, `cloudflare`, `nodejs`, `deno`.
  * @param {string} name - The block's name.
  * @param {Function} fn - The block, as for `describe`.
  * @param {Object} [opts] - As for `describe`.

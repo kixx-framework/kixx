@@ -34,6 +34,13 @@ export const EXIT_CODES = Object.freeze([
     { code: 12, name: 'GitNotReady', meaning: 'git is not installed, or has no commit identity.' },
     { code: 13, name: 'InstallFailed', meaning: 'The project was written and committed, but installing its dev dependencies failed.' },
     { code: 14, name: 'PushFailed', meaning: 'The project was written and committed, but pushing it to the repository failed.' },
+    { code: 15, name: 'WorkingTreeDirty', meaning: 'The working tree differs from the commit: uncommitted, untracked, or git-ignored files would be published.' },
+    { code: 16, name: 'CommitNotPushed', meaning: 'The commit is not on the environment\'s branch on origin.' },
+    { code: 17, name: 'LiveCommitNotContained', meaning: 'The commit does not contain the commit of the environment\'s live Release.' },
+    { code: 18, name: 'CodeFingerprintMismatch', meaning: 'The commit\'s code differs from the build\'s code.' },
+    { code: 19, name: 'BuildCodeUnknown', meaning: 'The build has no code recorded.' },
+    { code: 20, name: 'BuildCodeMismatch', meaning: 'The build id already names other code.' },
+    { code: 21, name: 'BuildNotFound', meaning: 'The build has no Release assigned yet.' },
 ].map((row) => Object.freeze(row)));
 
 const SUCCESS = 'Success';

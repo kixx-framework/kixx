@@ -51,10 +51,23 @@ export async function checkContent(args) {
     const { projectDirectory } = args;
     const { tooling, createProjectFileSystem, createFileSystemContentSource } = args.tooling;
 
-    const { report, graph } = await tooling.compileProjectContent({
+    const compilation = await tooling.compileProjectContent({
         fileSystem: createProjectFileSystem(projectDirectory),
         source: createFileSystemContentSource(projectDirectory),
     });
+
+    return buildCheckReport(compilation);
+}
+
+/**
+ * Builds the report from a compilation the caller already has, so a command
+ * that compiles for another reason reports problems as `check` does without
+ * compiling twice.
+ * @param {Object} compilation - What the project's `compileProjectContent()` resolved
+ * @returns {ContentCheckReport} Plain data, safe to serialize as JSON
+ */
+export function buildCheckReport(compilation) {
+    const { report, graph } = compilation ?? {};
 
     const problems = copy(toArray(report?.problems));
 

@@ -5,30 +5,27 @@
 
 import { assert, isPlainObject } from '../vendor/kixx-assert/mod.js';
 import UsageError from '../usage-error.js';
+import { UnsupportedProjectVersionError } from '../project/project-version.js';
 
 /**
- * Build pointer write protocol this client speaks.
+ * The build assignment protocol this client speaks: the shape of the build
+ * write that `PublishingAPIClient#assignBuild()` sends. Every write declares
+ * an `intent`, quotes the build's `assignmentId` as its precondition, and
+ * names the commit and the code it comes from.
  *
- * Protocol 4 requires every build write to declare an `intent`, `prestage` or
- * `publish`, and outside development requires a commit, code, and code
- * fingerprint, which this v6 client doesn't send: its writes work only
- * against a development server until the CLI is rebuilt. Protocol 3 added the
- * deploy key and refused unknown build attributes.
- *
- * Protocol 2 carries the compare-and-swap precondition in the request body as
- * `attributes.expectedAssignmentId`. Protocol 1 carried it in `If-Match` and
- * `If-None-Match`, which a protocol 2 server rejects outright. There is no
- * fallback: the two generations cannot write through one code path.
+ * It must equal the protocol version of the Kixx the server runs. There is
+ * no fallback to another version: bump it with the client.
  * @type {number}
  * @readonly
  */
 export const BUILD_ASSIGNMENT_PROTOCOL_VERSION = 4;
 
 /**
- * An application environment this client cannot safely write to.
+ * A server this client can't publish to: its protocol, its content contract,
+ * or its addressing format differs.
  *
- * Reported as a usage failure rather than a crash because the resolution is
- * always an operator action: upgrade the deployment or target another one.
+ * A usage failure, because the fix is the user's: upgrade the deployed app's
+ * Kixx, or use the `kixx-dev` that matches it.
  */
 export class UnsupportedServerError extends UsageError {}
 
@@ -39,20 +36,41 @@ export class UnsupportedServerError extends UsageError {}
  */
 
 /**
- * Reads server capabilities and refuses an environment this client cannot write to.
+ * Reads the two contract values the project's own Kixx writes, for
+ * `negotiateCapabilities()`. The devkit holds neither.
+ *
+ * They are constants of the project's `kixx/tooling/mod.js`, so the loader
+ * can't require them as it requires functions: they are checked here, where
+ * they are first used.
+ * @param {Object} tooling - What the project tooling loader resolved; its `tooling` is the project's `kixx/tooling/mod.js`
+ * @returns {ExpectedContract}
+ * @throws {UnsupportedProjectVersionError} When the project's tooling lacks either constant
+ */
+export function readContentContract(tooling) {
+    const core = tooling?.tooling;
+
+    return {
+        contentContractVersion: readConstant(core, 'CONTENT_CONTRACT_VERSION'),
+        addressingFormat: readConstant(core, 'ADDRESSING_FORMAT'),
+    };
+}
+
+/**
+ * Reads the server's capabilities and refuses a server this client can't
+ * publish to.
  *
  * The content contract and the addressing format describe what the project's
  * own content compiler writes, so the caller passes them in from the
  * project's Kixx. The build assignment protocol describes the requests this
  * client sends, so it is pinned here.
  *
- * Call this before the first write of any kind — object upload, Release
- * creation, or build pointer assignment. Discovery is memoized by the client,
- * so calling it on every write path costs one request per process.
+ * Call this before the first write of any kind: an object upload, a Release,
+ * or a build assignment. The client remembers the answer, so calling it
+ * again costs no request.
  * @param {Object} client - Publishing API client
- * @param {ExpectedContract} expected - What the project's Kixx composes
- * @returns {Promise<Object>} Discovery attributes, including enforced limits
- * @throws {UnsupportedServerError} When the server is incompatible with this client
+ * @param {ExpectedContract} expected - What the project's Kixx writes
+ * @returns {Promise<Object>} What the server reported, with its limits
+ * @throws {UnsupportedServerError} When one of the three values differs
  */
 export default async function negotiateCapabilities(client, expected) {
     assert(isPlainObject(expected), 'negotiateCapabilities() requires the expected contract versions');
@@ -69,42 +87,36 @@ export default async function negotiateCapabilities(client, expected) {
     );
 
     const capabilities = await client.discover();
-    const failures = [];
+    const differences = [];
+
+    if (capabilities.buildAssignmentProtocolVersion !== BUILD_ASSIGNMENT_PROTOCOL_VERSION) {
+        differences.push(
+            `Build assignment protocol: the server reports ${ describe(capabilities.buildAssignmentProtocolVersion) }, `
+            + `and this kixx-dev speaks ${ BUILD_ASSIGNMENT_PROTOCOL_VERSION }.`,
+        );
+    }
 
     if (capabilities.contentContractVersion !== contentContractVersion) {
-        failures.push(
-            `Content contract: server reports ${ describe(capabilities.contentContractVersion) }; ` +
-            `this client composes ${ contentContractVersion }.`,
+        differences.push(
+            `Content contract: the server reports ${ describe(capabilities.contentContractVersion) }, `
+            + `and this project's Kixx writes ${ contentContractVersion }.`,
         );
     }
 
     if (capabilities.addressingFormat !== addressingFormat) {
-        failures.push(
-            `Addressing format: server reports ${ describe(capabilities.addressingFormat) }; ` +
-            `this client computes ${ addressingFormat }.`,
+        differences.push(
+            `Addressing format: the server reports ${ describe(capabilities.addressingFormat) }, `
+            + `and this project's Kixx writes ${ addressingFormat }.`,
         );
     }
 
-    // An absent protocol version is the legacy header-based protocol, not a
-    // malformed response: the field did not exist before protocol 2.
-    if (capabilities.buildAssignmentProtocolVersion !== BUILD_ASSIGNMENT_PROTOCOL_VERSION) {
-        const reported = capabilities.buildAssignmentProtocolVersion;
-        failures.push(
-            'Build assignment protocol: server reports ' +
-            `${ reported === undefined ? 'none, identifying the legacy protocol' : describe(reported) }; ` +
-            `this client writes ${ BUILD_ASSIGNMENT_PROTOCOL_VERSION } only.`,
-        );
-    }
-
-    // Report every mismatch at once. An un-upgraded deployment fails more than
-    // one check, and learning them one command at a time wastes a cutover.
-    if (failures.length > 0) {
+    // Every difference at once: a server on another version often differs in
+    // more than one, and one command at a time is a slow way to learn them.
+    if (differences.length > 0) {
         throw new UnsupportedServerError(
-            'The target application environment is incompatible with this version of kixx-dev. ' +
-            'Upgrade the deployment to a Kixx release serving build assignment protocol ' +
-            `${ BUILD_ASSIGNMENT_PROTOCOL_VERSION } and addressing format ${ addressingFormat }, ` +
-            'or target an environment that already serves them.\n' +
-            failures.map((failure) => `  - ${ failure }`).join('\n'),
+            'The deployed app and this project don\'t agree on the Publishing API, so nothing was sent.\n'
+            + `${ differences.map((difference) => `- ${ difference }`).join('\n') }\n`
+            + 'Upgrade the deployed app\'s Kixx, or use the kixx-dev that matches it.',
         );
     }
 
@@ -113,4 +125,17 @@ export default async function negotiateCapabilities(client, expected) {
 
 function describe(value) {
     return value === undefined ? 'none' : JSON.stringify(value);
+}
+
+function readConstant(core, name) {
+    const value = core?.[name];
+
+    if (!Number.isInteger(value)) {
+        throw new UnsupportedProjectVersionError(
+            `The project's kixx/tooling/mod.js does not export ${ name } as an integer, which this kixx-dev `
+            + 'needs to publish. Upgrade the project\'s Kixx, or install an older kixx-dev.',
+        );
+    }
+
+    return value;
 }

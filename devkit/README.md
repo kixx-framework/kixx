@@ -2,9 +2,12 @@ Kixx Devkit
 ===========
 
 The `kixx-dev` command: local development, build, and deployment tools for Kixx
-applications. In this version it creates a project, regenerates a project's generated files, runs
-the app locally with restarts after code changes, manages throwaway local
-instances, checks a project's content, lists its routes, and renders one of its pages.
+applications. In this version it creates a project, regenerates a project's
+generated files, runs the app locally with restarts after code changes,
+manages throwaway local instances, checks a project's content, lists its
+routes, and renders one of its pages. It also sets up environments, makes
+deploy keys, publishes content to a running Node.js or Deno site, shows a
+site's release history, and rolls a site back.
 
 Install
 -------
@@ -32,9 +35,10 @@ Under `npm create`, options for `kixx-dev new` go after `--`
 (`npm create kixx@alpha my-site -- --yes`). Deno caches JSR's package
 metadata, so add `--reload` to pick up a newer prerelease.
 
-You also need `git` 2.28 or later installed, with a commit identity
-(`user.name` and `user.email`): `kixx-dev new` runs it to create a project's
-repository and initial commit.
+You also need `git` 2.28 or later installed. `kixx-dev new` runs it to create
+a project's repository and initial commit, which needs a commit identity
+(`user.name` and `user.email`). `kixx-dev publish` runs it to check the
+commit it publishes, and needs no identity.
 
 The Deno permissions:
 
@@ -42,15 +46,19 @@ The Deno permissions:
   instance directories. Reading also covers loading your project's own Kixx
   tooling from its `kixx/` directory and, for `kixx-dev routes` and
   `kixx-dev render`, your app's modules.
-- `-N` net: the local devserver, and later your application's Admin and
-  Publishing APIs and the Cloudflare API.
+- `-N` net: the local devserver, and your site's Publishing API, which
+  `kixx-dev publish`, `kixx-dev release list`, and
+  `kixx-dev release assign` talk to. Later, your site's Admin API and the
+  Cloudflare API.
 - `-E` env: checking your shell for names that collide with an instance's
-  dotenv files, and the environment your app's process inherits.
+  dotenv files, the environment your app's process inherits, and the
+  `KIXX_DEPLOY_KEY` variable.
 - `--allow-sys=homedir`: find the `~/.kixx` settings layer.
 - `--allow-run`: three things only. `kixx-dev dev` and `kixx-dev local start`
   run your app's `node-server.js` in a child Deno process with `-A`, so this
-  grants it full access. `kixx-dev new` runs your local `git`, and
-  `deno install` to install a new project's dev dependencies.
+  grants it full access. `kixx-dev new` and `kixx-dev publish` run your
+  local `git`, and `new` runs `deno install` to install a new project's dev
+  dependencies.
 
 No FFI access is needed.
 
@@ -58,8 +66,10 @@ No FFI access is needed.
 
 - **The Kixx tooling, in its own process:** `kixx-dev generate`,
   `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, `kixx-dev dev`,
-  `kixx-dev local create`, and `kixx-dev local start` load the Kixx tooling
-  from your project's `kixx/` directory.
+  `kixx-dev local create`, `kixx-dev local start`, `kixx-dev env create`,
+  `kixx-dev deploy-key generate`, `kixx-dev publish`,
+  `kixx-dev release list`, and `kixx-dev release assign` load the Kixx
+  tooling from your project's `kixx/` directory.
 - **Your app's modules, in its own process:** two commands, and only these,
   import your `app/` code and your plugins. No entry point is imported.
   That code runs under the permissions `kixx-dev` itself was given. So on
@@ -99,9 +109,13 @@ Exit codes mean the same thing for every command: `0` success, `1` an
 unexpected error, `2` a mistake you can fix (bad arguments or settings), `3`
 not inside a Kixx project or an unsupported project version, `4` a command
 that is not available in this version, `10` a content check that found
-problems, and `11` to `14` the refusals of `kixx-dev new` (a directory that
-isn't empty, git not ready, a failed install, a failed push). `kixx-dev --help --json` returns the
-table, and [commands.md][commands-doc] documents it.
+problems, `11` to `14` the refusals of `kixx-dev new` (a directory that
+isn't empty, git not ready, a failed install, a failed push), and `15` to
+`21` the refusals of a publish or a rollback (a working tree with changes, a
+commit that isn't pushed or doesn't contain the live one, code that differs
+from the build's, and a build with no code or no Release recorded).
+`kixx-dev --help --json` returns the table, and
+[commands.md][commands-doc] documents it.
 
 Run a command anywhere inside your project. A Kixx project is the nearest
 directory, at or above where you are, that holds `kixx/plugin.json`. You can
@@ -135,6 +149,23 @@ Commands
 - `kixx-dev routes` — list the project's routes, without starting the app.
 - `kixx-dev render <path>` — print the HTML the working tree renders for one
   page.
+- `kixx-dev env create <name>` — set up an environment in the project's
+  files: its git branch and site origin, its config sections, and its `.env`
+  file. It runs no git command.
+- `kixx-dev env list` — list the project's environments, each with the git
+  branch it deploys and its site origin.
+- `kixx-dev deploy-key generate` — make a new deploy key and its hash. The
+  key is shown once and saved nowhere.
+- `kixx-dev publish -e <env>` — publish the content of the checked-out
+  commit to an environment's running site. With `--build-id <id>` it stages
+  the content for a build instead, which goes live when the server starts
+  with that `BUILD_ID`. It refuses a commit that isn't clean, pushed, and
+  up to date with what the site is serving.
+- `kixx-dev release list -e <env>` — show what has been published to an
+  environment and what its site is serving.
+- `kixx-dev release assign <release-id> -e <env>` — emergency rollback:
+  point the running site back at a Release it served before. It changes
+  nothing in git.
 
 `kixx-dev --help` also lists the commands that are not available in this
 version, under their own heading. Each has `--help`, and running one exits
@@ -143,13 +174,11 @@ version, under their own heading. Each has `--help`, and running one exits
 - `add`, `remove`, `upgrade`
 - `agents sync`
 - `local seed`, `local publish`
-- `publish`, `deploy`
-- `release list`, `release assign`
+- `deploy`
 - `media upload`
-- `env create`, `env list`
 - `cloudflare provision`
 - `secrets set`, `secrets rotate`
-- `deploy-key generate`, `deploy-key rotate`
+- `deploy-key rotate`
 - `admin invite`, `admin reset`, `admin migrations`, `admin jobs`
 
 The Kixx 6 command names (`kixx dev start`, the `app` commands, the
@@ -162,12 +191,21 @@ Documentation:
 - [commands.md][commands-doc]: every command and whether it is available,
   `generate`, `--help`, `--json` and its output, and the exit codes.
 - [configuration.md][configuration-doc]: how a project is found, supported
-  project versions, the `.kixx` settings, and the project files the CLI reads.
+  project versions, the `.kixx` settings and which of them go in git, and the
+  project files the CLI reads.
 - [dev.md][dev-doc]: the local devserver.
 - [local.md][local-doc]: throwaway local instances.
 - [check.md][check-doc]: the content check.
 - [routes.md][routes-doc]: the route table.
 - [render.md][render-doc]: rendering one page.
+- [env.md][env-doc]: environments, their settings, `env create`, and
+  `env list`.
+- [deploy-key.md][deploy-key-doc]: the deploy key and its hash, and where
+  each goes.
+- [publish.md][publish-doc]: publishing content, pre-staging a build, and
+  what to do when a publish is refused.
+- [release.md][release-doc]: the release history, and the emergency
+  rollback.
 
 <!-- Absolute links so they resolve on npmjs.com and jsr.io. -->
 [new-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/new.md
@@ -178,6 +216,10 @@ Documentation:
 [check-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/check.md
 [routes-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/routes.md
 [render-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/render.md
+[env-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/env.md
+[deploy-key-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/deploy-key.md
+[publish-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/publish.md
+[release-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/release.md
 
 Development
 -----------
@@ -205,8 +247,8 @@ project with no plugins: the app, its entry points and configs for each
 target, its README, and its own test and lint setup. It is data: a package
 carries it in its payload. The project writer (`lib/scaffold/write-project.js`, which
 `kixx-dev new` calls) copies it into a new project, copies core in
-beside it as `kixx/`, lays in the theme's content, generates the
-registries, and writes `kixx.lock.json`. See
+beside it as `kixx/`, lays in the theme's content, writes
+`.kixx/config.json`, generates the registries, and writes `kixx.lock.json`. See
 [docs/scaffold-and-lockfile.md](docs/scaffold-and-lockfile.md).
 
 - Its files import core as `./kixx/...`, which exists only once a project is
@@ -218,7 +260,12 @@ registries, and writes `kixx.lock.json`. See
   top-level scripts) and browser code (`pages/`, `static-assets/`,
   `templates/`) with separate globals, and skips `public/`.
 - `gitignore` is written into the project as `.gitignore`. It is the only
-  file that is renamed.
+  file that is renamed. It ignores everything in `.kixx/` except
+  `config.json`, with the same lines `kixx-dev env create` adds to an older
+  project.
+- It can't hold a file whose name starts with a dot: the payload reader
+  skips those. The writer makes `.env.development.secrets` and
+  `.kixx/config.json` itself.
 - Four files carry the project name, and the writer replaces each token,
   which must occur exactly once: `# kixx-app` in `README.md`,
   `"name": "kixx-app"` in `node-config.jsonc` and `cloudflare-config.jsonc`,

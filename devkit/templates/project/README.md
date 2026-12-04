@@ -34,14 +34,53 @@ Files named `*.generated.js`, and `example.env.secrets`, are written from the pl
 
 Development secrets go in `.env.development.secrets`, which git ignores. `example.env.secrets` lists every secret the app reads. Never put a secret in a tracked file. `example.env` explains the non-secret settings.
 
+`.kixx/config.json` is committed: it records your environments. Nothing else in `.kixx/` is committed. Git ignores the rest of that directory, `.kixx/secrets.json` included.
+
 ## Deploy and publish
 
-Coming in a later kixx-dev release:
+An environment is a named deployment of one git branch. This project starts with `production`, which deploys `main`. `kixx-dev env list` shows your environments.
 
-- `kixx-dev deploy -e <environment>` deploys the app to Cloudflare.
-- `kixx-dev publish -e <environment>` publishes content only, or to the Node.js host.
+1. Set up the environment, with the address your site answers at:
 
-The Cloudflare sections apply when the project targets Cloudflare (it has a `cloudflare-config.jsonc`).
+   ```
+   kixx-dev env create production --origin https://www.example.com
+   ```
+
+   It records the site origin in `.kixx/config.json` and creates `.env.production`. Commit both.
+
+2. Make a deploy key:
+
+   ```
+   kixx-dev deploy-key generate
+   ```
+
+   It prints a key and its hash once, and saves neither. Keep the key where `kixx-dev` reads it: the `KIXX_DEPLOY_KEY` environment variable, or `app.environments.production.deployKey` in `.kixx/secrets.json`. Set the hash in the server's secrets, as `DEPLOY_KEY_HASH`.
+
+3. Publish your content to the running site:
+
+   ```
+   kixx-dev publish -e production
+   ```
+
+   It needs a clean working tree, and a commit that is pushed to the environment's branch on the git remote `origin`. It works when the commit has the same code as the running site. Deploy a commit that changes code as below.
+
+To deploy on a Node.js or Deno host, for the first publish to a new site and for every commit that changes code:
+
+1. On the host, check out the environment's branch.
+2. Set `.env.production` and its secrets in `.env.production.secrets`, `DEPLOY_KEY_HASH` among them.
+3. Stage the content for the next build, with a build id of your choice:
+
+   ```
+   kixx-dev publish -e production --build-id <id>
+   ```
+
+4. Restart the server with `BUILD_ID=<id>`.
+
+To see what was published and what the site is serving, run `kixx-dev release list -e production`. In an emergency, `kixx-dev release assign <release-id> -e production` points the running site back at a Release it served before.
+
+`kixx-dev deploy`, which deploys the app to Cloudflare, is not available in this version.
+
+Every command explains itself with `--help`.
 
 ## The lockfile
 

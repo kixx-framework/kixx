@@ -4,9 +4,15 @@
 //
 // The deploy key is a secret. It is sent only in the Authorization header,
 // and no error made here holds it.
+//
+// A publish to a build that exists names the commit the build already
+// serves, unless the caller names one. So a run against a host the operator
+// published to with `kixx-dev` leaves its live commit where it was, and the
+// operator's next publish still passes its "contains the live commit" check.
 
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { isNonEmptyString } from 'kixx-assert';
 
 import { compileContent, serializeContentObject } from '../../../kixx/tooling/mod.js';
 import { createMemoryContentSource, listContentDirectories } from '../../../kixx/content-compiler/mod.js';
@@ -21,8 +27,8 @@ const ADDRESSING_FORMAT = 4;
 const JSON_API = 'application/vnd.api+json';
 
 // Made up, and well formed: a server can't see git, so it checks only the
-// form of a commit id and a code fingerprint. A caller that publishes twice
-// to one build passes the same values, or leaves them out.
+// form of a commit id and a code fingerprint. They are what a build this
+// helper stages itself gets, and what a Release's provenance names.
 export const DEFAULT_SOURCE_REVISION = '5131300000000000000000000000000000000000';
 export const DEFAULT_CODE_FINGERPRINT = `kxfp1:${ '51313'.padEnd(64, '0') }`;
 
@@ -71,16 +77,28 @@ export async function readTestAppContent() {
  * @returns {Promise<{ releaseId: string, buildId: string, assignmentId: string, intent: string, uploaded: number }>}
  */
 export async function publishTestAppContent(extraFiles = {}, target = {}) {
-    const { baseUrl = getBaseUrl(), deployKey = getDeployKey() } = target;
-    const { templateHelpers } = JSON.parse(fs.readFileSync(CORE_MANIFEST_FILE, 'utf8'));
+    return publishContent(await describeTestAppPublish(extraFiles, target));
+}
 
-    return publishContent({
-        baseUrl,
-        deployKey,
-        files: { ...await readTestAppContent(), ...extraFiles },
-        pluginContentRoots: PLUGIN_CONTENT_ROOTS,
-        templateHelpers,
-    });
+/**
+ * Stores a Release of the test app's content, with any extra files, and
+ * assigns it to no build: the running build keeps serving what it served.
+ * A test that makes its own build writes assigns the Release itself.
+ *
+ * @param {Object<string, Uint8Array|string>} [extraFiles] - Content files to add, by their path from the project root
+ * @param {Object} [target] - Another test app to publish to, as for `publishTestAppContent()`
+ * @returns {Promise<{ releaseId: string, uploaded: number }>}
+ */
+export async function stageRelease(extraFiles = {}, target = {}) {
+    const { baseUrl, deployKey, ...content } = await describeTestAppPublish(extraFiles, target);
+
+    const api = createApiClient({ baseUrl, deployKey, sendRequest: globalThis.fetch });
+    const compilation = await compile(content);
+    const discovery = await negotiate(api);
+    const uploaded = await uploadMissingObjects(api, compilation, discovery);
+    const releaseId = await createRelease(api, compilation, { sourceRevision: DEFAULT_SOURCE_REVISION });
+
+    return { releaseId, uploaded };
 }
 
 /**
@@ -101,6 +119,30 @@ export function ensurePublished() {
 
 
 /**
+ * The commit an assignment names. The caller's, when it gave one. Otherwise
+ * the commit the build already serves, so the publish leaves the live commit
+ * where it was: its `liveSourceRevision`, or the commit of its code. A build
+ * that doesn't exist yet, or records neither, gets the made-up default.
+ *
+ * @param {string} [sourceRevision] - The commit the caller named
+ * @param {Object|null} build - The Build resource's attributes, or null for a build never assigned
+ * @returns {string}
+ */
+export function chooseSourceRevision(sourceRevision, build) {
+    if (isNonEmptyString(sourceRevision)) {
+        return sourceRevision;
+    }
+
+    for (const revision of [ build?.liveSourceRevision, build?.code?.revision ]) {
+        if (isNonEmptyString(revision)) {
+            return revision;
+        }
+    }
+
+    return DEFAULT_SOURCE_REVISION;
+}
+
+/**
  * Compiles content files and publishes them to the build the target runs:
  * negotiates the protocol, uploads the objects the store lacks, creates the
  * Release, and assigns it. The first assignment to a build pre-stages it
@@ -112,7 +154,7 @@ export function ensurePublished() {
  * @param {Object<string, Uint8Array|string>} options.files - Content files by their path from the project root
  * @param {Array<Object>} [options.pluginContentRoots] - The `contentRoots` export of the project's registry
  * @param {string[]} [options.templateHelpers] - The `templateHelpers` export of the project's registry
- * @param {string} [options.sourceRevision] - The commit the content comes from
+ * @param {string} [options.sourceRevision] - The commit the content comes from. Without one, see `chooseSourceRevision()`.
  * @param {string} [options.codeFingerprint] - The code fingerprint of that commit, used when the build is first staged
  * @param {Function} [options.fetch] - Defaults to the global fetch
  * @returns {Promise<{ releaseId: string, buildId: string, assignmentId: string, intent: string, uploaded: number }>}
@@ -125,13 +167,83 @@ export async function publishContent(options) {
         files,
         pluginContentRoots = [],
         templateHelpers = [],
-        sourceRevision = DEFAULT_SOURCE_REVISION,
+        sourceRevision,
         codeFingerprint = DEFAULT_CODE_FINGERPRINT,
         fetch: sendRequest = globalThis.fetch,
     } = options;
 
     const api = createApiClient({ baseUrl, deployKey, sendRequest });
+    const compilation = await compile({ files, pluginContentRoots, templateHelpers });
 
+    // 1. Discovery, before any write.
+    const discovery = await negotiate(api);
+    const buildId = discovery.runningBuildId;
+
+    if (typeof buildId !== 'string' || buildId === '') {
+        throw new Error('The target runs with no build id, so there is no build to publish to.');
+    }
+
+    // 2. Upload the objects the store lacks.
+    const uploaded = await uploadMissingObjects(api, compilation, discovery);
+
+    // 3. Create the Release. It is assigned to no build yet.
+    const releaseId = await createRelease(api, compilation, {
+        sourceRevision: sourceRevision ?? DEFAULT_SOURCE_REVISION,
+        intendedForBuildId: buildId,
+    });
+
+    // 4. Assign it to the running build. A build never assigned is
+    // pre-staged with its code; after that, content-only publishes must name
+    // the fingerprint the build was staged with.
+    const current = await api.request('GET', `/builds/${ encodeURIComponent(buildId) }`, undefined, [ 404 ]);
+    const revision = chooseSourceRevision(sourceRevision, current?.data.attributes ?? null);
+
+    const attributes = current === null
+        ? {
+            intent: 'prestage',
+            releaseId,
+            expectedAssignmentId: null,
+            sourceRevision: revision,
+            code: { revision, fingerprint: codeFingerprint },
+        }
+        : {
+            intent: 'publish',
+            releaseId,
+            expectedAssignmentId: current.data.attributes.assignmentId,
+            sourceRevision: revision,
+            codeFingerprint: current.data.attributes.code?.fingerprint ?? codeFingerprint,
+        };
+
+    const build = await api.request(
+        'PUT',
+        `/builds/${ encodeURIComponent(buildId) }`,
+        resource('Build', attributes, buildId),
+    );
+
+    return {
+        releaseId,
+        buildId,
+        assignmentId: build.data.attributes.assignmentId,
+        intent: attributes.intent,
+        uploaded,
+    };
+}
+
+// What `publishContent()` takes to publish the test app's content.
+async function describeTestAppPublish(extraFiles, target) {
+    const { baseUrl = getBaseUrl(), deployKey = getDeployKey() } = target;
+    const { templateHelpers } = JSON.parse(fs.readFileSync(CORE_MANIFEST_FILE, 'utf8'));
+
+    return {
+        baseUrl,
+        deployKey,
+        files: { ...await readTestAppContent(), ...extraFiles },
+        pluginContentRoots: PLUGIN_CONTENT_ROOTS,
+        templateHelpers,
+    };
+}
+
+async function compile({ files, pluginContentRoots, templateHelpers }) {
     const compilation = await compileContent({
         source: createMemoryContentSource(files),
         pluginContentRoots,
@@ -143,8 +255,12 @@ export async function publishContent(options) {
         throw new Error(`The content didn't compile into a Release: ${ problems.join('; ') }`);
     }
 
-    // 1. Discovery, before any write: stop unless every version is one this
-    // client speaks.
+    return compilation;
+}
+
+// Resolves the discovery attributes, or stops unless every version is one
+// this client speaks.
+async function negotiate(api) {
     const discovery = (await api.request('GET', '/')).data.attributes;
 
     if (
@@ -160,13 +276,11 @@ export async function publishContent(options) {
         );
     }
 
-    const buildId = discovery.runningBuildId;
+    return discovery;
+}
 
-    if (typeof buildId !== 'string' || buildId === '') {
-        throw new Error('The target runs with no build id, so there is no build to publish to.');
-    }
-
-    // 2. Upload the objects the store lacks.
+// Resolves how many objects it uploaded.
+async function uploadMissingObjects(api, compilation, discovery) {
     const stored = new Set();
     const hashes = [ ...new Set(compilation.objects.map(({ hash }) => hash)) ];
 
@@ -189,48 +303,18 @@ export async function publishContent(options) {
         }
     }
 
-    // 3. Create the Release. It is assigned to no build yet.
+    return uploaded;
+}
+
+// Resolves the Release's id. Publishing content the store holds as a
+// Release returns that Release, with its first provenance.
+async function createRelease(api, compilation, provenance) {
     const release = await api.request('POST', '/releases', resource('Release', {
         manifest: compilation.release.manifest,
-        provenance: { sourceRevision, intendedForBuildId: buildId },
+        provenance,
     }));
 
-    const releaseId = release.data.id;
-
-    // 4. Assign it to the running build. A build never assigned is
-    // pre-staged with its code; after that, content-only publishes must name
-    // the fingerprint the build was staged with.
-    const current = await api.request('GET', `/builds/${ encodeURIComponent(buildId) }`, undefined, [ 404 ]);
-
-    const attributes = current === null
-        ? {
-            intent: 'prestage',
-            releaseId,
-            expectedAssignmentId: null,
-            sourceRevision,
-            code: { revision: sourceRevision, fingerprint: codeFingerprint },
-        }
-        : {
-            intent: 'publish',
-            releaseId,
-            expectedAssignmentId: current.data.attributes.assignmentId,
-            sourceRevision,
-            codeFingerprint: current.data.attributes.code?.fingerprint ?? codeFingerprint,
-        };
-
-    const build = await api.request(
-        'PUT',
-        `/builds/${ encodeURIComponent(buildId) }`,
-        resource('Build', attributes, buildId),
-    );
-
-    return {
-        releaseId,
-        buildId,
-        assignmentId: build.data.attributes.assignmentId,
-        intent: attributes.intent,
-        uploaded,
-    };
+    return release.data.id;
 }
 
 // An object is stored as text or as bytes.

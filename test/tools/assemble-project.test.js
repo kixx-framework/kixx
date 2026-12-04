@@ -147,6 +147,14 @@ describe('assembleProject', ({ before, after, describe }) => {
             assertFalsy(written.includes('gitignore'));
         });
 
+        it('writes .kixx/config.json, which maps production to main', () => {
+            assert(written.includes('.kixx/config.json'));
+            assertEqual(
+                '{"app":{"environments":{"production":{"branch":"main"}}}}',
+                JSON.stringify(JSON.parse(readBytes(targetDirectory, '.kixx/config.json').toString('utf8'))),
+            );
+        });
+
         it('writes core at kixx/ byte for byte', () => {
             const names = listFiles(CORE_DIRECTORY);
 
@@ -205,11 +213,11 @@ describe('assembleProject', ({ before, after, describe }) => {
             assert(written.includes(MARKER_FILE_NAME));
         });
 
-        it('writes only the skeleton, core, the theme, the secrets file, the generated files, the lockfile, and the marker', () => {
+        it('writes only the skeleton, core, the theme, the secrets file, the settings file, the generated files, the lockfile, and the marker', () => {
             const expected = listFiles(SKELETON_DIRECTORY).length
                 + listFiles(CORE_DIRECTORY).length
                 + listThemeContentFiles().length
-                + 1
+                + 2
                 + GENERATED_FILE_NAMES.length
                 + 2;
 

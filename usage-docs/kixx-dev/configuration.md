@@ -53,6 +53,18 @@ it does anything else in the project.
   files are code, to decide when to restart your app.
 - `kixx-dev local create` reads `example.env.secrets` with your project's
   parser.
+- `kixx-dev env create` reads `node-config.jsonc` and
+  `cloudflare-config.jsonc` with your project's parser, before and after it
+  adds an environment to them.
+- `kixx-dev deploy-key generate` makes the key with your project's deploy
+  key code, so it is a key your site accepts.
+- `kixx-dev publish` compiles your content with your project's compiler,
+  works out the fingerprint of your commit's code with your project's Kixx,
+  and checks a `--build-id` with the rule your server checks its own
+  `BUILD_ID` with.
+- `kixx-dev publish`, `kixx-dev release list`, and `kixx-dev release assign`
+  ask your project's Kixx which version of the content format it writes,
+  and send nothing to a site that runs another.
 
 That is why one `kixx-dev` works with every supported project version, and
 why what it writes is what your project's Kixx expects.
@@ -87,14 +99,43 @@ project layer cancels the value from the home layer.
 - A file that exists but is not a JSON object is a usage error (exit `2`)
   that names the file.
 - Secret values go in `secrets.json`, never in `config.json` or any other
-  file git tracks. Never commit `secrets.json`: add `.kixx/secrets.json` to
-  your `.gitignore`.
+  file git tracks.
 
-**No command in this version reads a setting.** The files are loaded and
-checked for every command that needs a project, so a broken file is reported
-early. The commands that publish, deploy, and manage a site will read their
-origins and credentials from here; each one's page will list its keys when
-the command is built.
+The files are loaded and checked for every command that needs a project, so
+a broken file is reported early.
+
+### What goes in git
+
+**Commit your project's `.kixx/config.json`, and nothing else in `.kixx/`.**
+It records your environments, which your teammates and your CI jobs need.
+Everything else in the directory is a secret, or data `kixx-dev` writes for
+your machine alone. These two lines in your project's `.gitignore` do it:
+
+```
+.kixx/*
+!.kixx/config.json
+```
+
+The first ignores everything in `.kixx/`. The second takes `config.json`
+back out. A project made with `kixx-dev new` has both lines, and a
+committed `.kixx/config.json` that maps `production` to `main`. In an older
+project, [`kixx-dev env create`](env.md#kixx-dev-env-create) adds the lines
+when they are missing.
+
+### The settings
+
+| Key | File | What it is |
+| --- | --- | --- |
+| `app.environments.<env>.branch` | `config.json` | The git branch the environment deploys. `production` deploys `main` when none is recorded. |
+| `app.environments.<env>.origin` | `config.json` | The environment's site origin, such as `https://www.example.com`. |
+| `app.environments.<env>.deployKey` | `secrets.json` | The environment's deploy key. The `KIXX_DEPLOY_KEY` environment variable is read first, so CI needs no file. |
+
+`<env>` is an environment's name, such as `production`. See
+[env.md](env.md) for what an environment is, the rules for each value,
+[`kixx-dev env create`](env.md#kixx-dev-env-create), which records the
+branch and the site origin, and
+[`kixx-dev env list`](env.md#kixx-dev-env-list), which shows them.
+[`kixx-dev publish`](publish.md) reads all three.
 
 `.kixx/` also holds data that `kixx-dev` writes. Local instances live in
 `<project>/.kixx/instances/` by default; see [local.md](local.md).
@@ -104,13 +145,17 @@ the command is built.
 | File | Read by | Notes |
 | --- | --- | --- |
 | `kixx/plugin.json` | every command that needs a project | Finds the project and gives its version. |
-| `kixx/plugin.json`, each `plugins/<name>/plugin.json`, `app/app.json` | `generate`, `check`, `dev`, `local start` | The manifests. Read by your project's own Kixx: to generate, to find your plugins' content, and to tell content from code. |
-| `pages/`, `templates/`, `static-assets/`, `public/`, and your plugins' content directories | `check`, `render` | Your content, as it is on disk. |
+| `.kixx/config.json`, `.kixx/secrets.json` | every command that needs a project | Your settings, merged over the same two files in `~/.kixx/`; see [above](#settings-the-two-kixx-layers). `env list`, `publish`, and the `release` commands read your environments from them. |
+| `kixx/plugin.json`, each `plugins/<name>/plugin.json`, `app/app.json` | `generate`, `check`, `dev`, `local start`, `publish` | The manifests. Read by your project's own Kixx: to generate, to find your plugins' content, and to tell content from code. |
+| `pages/`, `templates/`, `static-assets/`, `public/`, and your plugins' content directories | `check`, `render`, `publish` | Your content, as it is on disk. `publish` refuses to run unless the files on disk are the commit's. |
 | `virtual-hosts.js` | `routes` | Imported, with the routes modules it names. |
 | `node-registry.generated.js`, `app/app.js`, `node-config.jsonc`, and your dotenv files | `render` | What your app boots from. `render` boots it without listening. |
 | `example.env.secrets` | `local create` | Generated by `generate`. Lists the secret names your app needs. |
 | `example.env` | `local create` | The starting point of an instance's `.env`. |
 | `node-server.js` | `dev`, `local create`, `local start` | The entry point `kixx-dev` runs your app through. |
+| `.kixx/config.json`, `node-config.jsonc`, `cloudflare-config.jsonc`, `.gitignore` | `env create` | Read, and added to when the environment is missing from one. Of the settings, it uses your project's `.kixx/config.json` alone, never the one in `~/.kixx/`. See [env.md](env.md#kixx-dev-env-create). |
+| `example.env`, `.env.<env>` | `env create` | `.env.<env>` is created as a copy of `example.env` when the environment has none. |
+| Your git repository | `publish` | Read with your local `git`: the commit that is checked out, whether the working tree is clean, the commit's files, and the environment's branch on the git remote `origin`. `publish` may fetch from `origin`. It never changes your files, your index, or a local branch. See [publish.md](publish.md#what-you-need). |
 
 `example.env.secrets` holds names, never values. A plain `NAME=` line is a
 required secret. A line after `# @optional` is optional. A line after

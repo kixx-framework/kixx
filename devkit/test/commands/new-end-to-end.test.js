@@ -60,6 +60,33 @@ describe('kixx-dev new, end to end with real git', ({ it }) => {
             assertEqual('', await fsp.readFile(path.join(projectDirectory, '.env.development.secrets'), 'utf8'));
             assertEqual('.env.development.secrets', (await git([ 'check-ignore', '.env.development.secrets' ], projectDirectory, env)).trim());
 
+            // The settings file is committed, and nothing else in .kixx/
+            // can be: not secrets, local instances, or state files (CLI-9).
+            assert(envelope.data.files.includes('.kixx/config.json'), 'lists the settings file');
+            assertEqual('.kixx/config.json', (await git([ 'ls-files', '.kixx' ], projectDirectory, env)).trim());
+            assertEqual(
+                '{"app":{"environments":{"production":{"branch":"main"}}}}',
+                JSON.stringify(JSON.parse(await fsp.readFile(path.join(projectDirectory, '.kixx', 'config.json'), 'utf8'))),
+            );
+
+            for (const ignored of [ '.kixx/secrets.json', '.kixx/instances/a/instance.json', '.kixx/cloudflare-state.production.json' ]) {
+                assertEqual(ignored, (await git([ 'check-ignore', ignored ], projectDirectory, env)).trim());
+            }
+
+            // A secrets file doesn't show as a change to commit.
+            await fsp.writeFile(path.join(projectDirectory, '.kixx', 'secrets.json'), '{}\n');
+            assertEqual('', await git([ 'status', '--porcelain' ], projectDirectory, env));
+            await fsp.rm(path.join(projectDirectory, '.kixx', 'secrets.json'));
+
+            // production deploys main (GIT-2).
+            const environments = await runEntryPoint([ 'env', 'list', projectDirectory, '--json' ], { env, cwd: directory });
+
+            assertEqual(0, environments.code, environments.stderr);
+            assertEqual(
+                '[{"name":"production","branch":"main","origin":null}]',
+                JSON.stringify(JSON.parse(environments.stdout).data.environments),
+            );
+
             // The project checks, and its home page is the theme's.
             const check = await runEntryPoint([ 'check', projectDirectory, '--json' ], { env, cwd: directory });
 
@@ -78,6 +105,25 @@ describe('kixx-dev new, end to end with real git', ({ it }) => {
             assertEqual(11, again.code, again.stderr);
             assertEqual('DirectoryNotEmpty', JSON.parse(again.stdout).error.code);
             assertEqual(entries, (await fsp.readdir(projectDirectory, { recursive: true })).sort().join('\n'));
+            assertEqual('', await git([ 'status', '--porcelain' ], projectDirectory, env));
+        });
+    }, TEST_TIMEOUT);
+
+    it('commits the settings file of a Node.js-only project too', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            const env = await isolatedGitEnvironment(directory);
+            const projectDirectory = path.join(directory, 'site');
+
+            const created = await runEntryPoint(
+                [ 'new', projectDirectory, '--yes', '--targets', 'node', '--no-install', '--json' ],
+                { env, cwd: directory },
+            );
+
+            assertEqual(0, created.code, created.stderr);
+            assertEqual('node', JSON.parse(created.stdout).data.targets);
+
+            assertEqual('.kixx/config.json', (await git([ 'ls-files', '.kixx' ], projectDirectory, env)).trim());
+            assertEqual('.kixx/secrets.json', (await git([ 'check-ignore', '.kixx/secrets.json' ], projectDirectory, env)).trim());
             assertEqual('', await git([ 'status', '--porcelain' ], projectDirectory, env));
         });
     }, TEST_TIMEOUT);

@@ -279,6 +279,13 @@ files, so a helper module is never collected as a suite.
   temporary directory, and `writeProjectMarker(directory, { version })` writes
   the `kixx/plugin.json` that makes a directory a project to the CLI. Use them
   for a `requiresProject` command; pass a fake loader when it needs tooling.
+- `real-git.js`: `createGitEnvironment(directory)` and `runGit(args, cwd,
+  env)` for a test that runs the real git binary on repositories it builds
+  under a temporary directory: a commit identity of the test's own, no user
+  or system config, and no background maintenance. Use only `file://` or
+  path remotes, and set a timeout above the default.
+- `fake-run-process.js`: a recording `runProcess()` with a canned result for
+  each command, for code that runs git or the package installer.
 - `fake-cloudflare-client.js`: a recording Cloudflare client for the
   `lib/cloudflare/` tests; any endpoint outside its allowed set throws, and
   `forbiddenCalls()` reports it.

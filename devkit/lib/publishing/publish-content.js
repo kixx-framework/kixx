@@ -1,10 +1,18 @@
 /**
- * Creates an immutable Publishing API Release from compiled content.
+ * Stores compiled content through the Publishing API: which objects the
+ * server lacks, their uploads, and the immutable Release.
+ *
+ * It is two calls, because a publish checks everything before it writes
+ * anything. `compareContent()` checks the server's limits and makes only
+ * reads. `storeContent()` makes the writes.
  *
  * This module holds none of the content contract. The objects, their hashes
  * and sizes, and the Release manifest come from the project's own content
  * compiler, and the bytes of an upload from its `serializeContentObject()`.
- * @module publish-content
+ *
+ * Neither function catches what the client throws: the caller knows the
+ * environment, and passes the error through `translateApiError()`.
+ * @module publishing/publish-content
  */
 
 import {
@@ -15,7 +23,6 @@ import {
 } from '../vendor/kixx-assert/mod.js';
 
 import UsageError from '../usage-error.js';
-import negotiateCapabilities from './negotiate-capabilities.js';
 
 const MAX_CONCURRENCY = 6;
 // Upload one object at a time once the server reports an overload. The drop
@@ -23,233 +30,140 @@ const MAX_CONCURRENCY = 6;
 const OVERLOADED_CONCURRENCY = 1;
 
 /**
- * A Release creation failure enriched with the last known pipeline state.
+ * @typedef {Object} ContentDiff
+ * @property {number} total - The Release's entries: one for each content object of the compilation
+ * @property {number} matched - Entries whose object the server already stores
+ * @property {number} uploaded - Entries whose object it lacks. Two entries that share one object count as two, and upload once.
+ * @property {Array<{type: string, pathname: string, hash: string, size: number}>} uploadedResources - The entries counted in `uploaded`
+ * @property {Array<Object>} pending - The compiler's objects behind `uploadedResources`, for `storeContent()`
  */
-export class PublishContentError extends Error {
-
-    /**
-     * @param {string} message - Operator-facing failure description
-     * @param {Object} options - Failure details
-     * @param {string} options.phase - Pipeline phase that failed
-     * @param {Object} options.result - Partial publish result
-     * @param {Error} options.cause - Underlying failure
-     */
-    constructor(message, options) {
-        const { phase, result, cause } = options ?? {};
-
-        super(message, { cause });
-
-        Object.defineProperties(this, {
-            name: {
-                enumerable: true,
-                value: this.constructor.name,
-            },
-            code: {
-                enumerable: true,
-                value: this.constructor.name,
-            },
-            phase: {
-                enumerable: true,
-                value: phase,
-            },
-            result: {
-                enumerable: true,
-                value: result,
-            },
-        });
-    }
-}
 
 /**
- * Uploads missing content objects and creates one complete immutable Release.
- * @param {Object} args - Publish inputs and options
+ * Checks the compilation against the server's limits, then asks the server
+ * which of its objects it already stores. It writes nothing.
+ * @param {Object} args
  * @param {Object} args.client - Publishing API client
- * @param {Object} args.compilation - What the project's `compileProjectContent()` resolved
+ * @param {Object} args.compilation - What the project's `compileProjectContent()` resolved, with a Release
  * @param {Array<Object>} args.compilation.objects - Content objects: `{ type, pathname, payload, hash, size, sourceFiles }`
- * @param {?{manifest: Object}} args.compilation.release - Null when the content has problems
- * @param {{problems: Array<Object>, unmatchedFiles: string[]}} args.compilation.report - The compiler's report
- * @param {function(Object): (string|ArrayBuffer)} args.serializeContentObject - The project's serializer for an object's upload body
- * @param {Object} args.expected - The contract versions the project's Kixx composes; see `negotiateCapabilities()`
- * @param {Object} [args.provenance] - Non-binding Release metadata
- * @param {boolean} [args.dryRun=false] - Report the server-backed diff without writes
- * @returns {Promise<Object>} Structured object diff and Release result
- * @throws {UsageError} When the compilation has problems, before any request
- * @throws {PublishContentError} When a Publishing API phase fails
+ * @param {Object} args.limits - The `limits` of the server's discovery document
+ * @returns {Promise<ContentDiff>}
+ * @throws {UsageError} When the Release has more entries, or an object more bytes, than the server takes. Nothing was requested.
  */
-export default async function publishContent(args) {
-    const {
-        client,
-        compilation,
-        serializeContentObject,
-        expected,
-        provenance,
-        dryRun = false,
-    } = args ?? {};
+export async function compareContent(args) {
+    const { client, compilation, limits } = args ?? {};
 
-    assert(client, 'publishContent() requires a Publishing API client');
-    assert(compilation, 'publishContent() requires a compilation');
-    assertArray(compilation.objects, 'publishContent() compilation.objects');
-    assert(isPlainObject(compilation.report), 'publishContent() requires compilation.report');
-    assertFunction(serializeContentObject, 'publishContent() requires serializeContentObject');
-    assert(isPlainObject(expected), 'publishContent() requires the expected contract versions');
-    assertPublishable(compilation);
+    assert(client, 'compareContent() requires a Publishing API client');
+    assertArray(compilation?.objects, 'compareContent() compilation.objects');
+    assertLimits(limits, 'compareContent()');
 
     const { objects } = compilation;
-    const { manifest } = compilation.release;
 
-    const result = makeInitialResult(compilation.report, dryRun);
-    let capabilities;
+    assertManifestSize(objects, limits.maxManifestEntries);
+    assertObjectSizes(objects, limits.maxObjectBytes);
 
-    try {
-        // Negotiation owns the version checks; only the per-Release manifest
-        // limit is this pipeline's own concern.
-        capabilities = await negotiateCapabilities(client, expected);
-        assertManifestSize(capabilities, objects.length);
-    } catch (cause) {
-        throw makePublishError('discovery', cause, result);
-    }
-
-    const storedObjects = await runPhase('status', result, () => {
-        return client.getObjectStatus(
-            objects.map(({ hash }) => hash),
-            { maxObjectStatusIds: capabilities.limits.maxObjectStatusIds },
-        );
-    });
-    const storedIds = new Set(storedObjects.map(({ objectId }) => objectId));
-    const pendingResources = objects.filter(({ hash }) => !storedIds.has(hash));
-    const matchedResources = objects.filter(({ hash }) => storedIds.has(hash));
-
-    result.matchedCount = matchedResources.length;
-    result.uploadedCount = pendingResources.length;
-    result.uploadedResources = pendingResources.map(summarizeResource);
-    result.resources = objects.map((resource) => ({
-        ...summarizeResource(resource),
-        disposition: storedIds.has(resource.hash) ? 'matched' : 'uploaded',
-    }));
-
-    if (dryRun) {
-        return result;
-    }
-
-    const pendingObjects = deduplicateObjects(pendingResources, serializeContentObject);
-    assertPendingObjectSizes(
-        pendingObjects,
-        capabilities.limits.maxObjectBytes,
+    const storedObjects = await client.getObjectStatus(
+        objects.map(({ hash }) => hash),
+        { maxObjectStatusIds: limits.maxObjectStatusIds },
     );
-    await runPhase('upload', result, () => {
-        // A client without the getter (a fake or older client) reads as not
-        // overloaded and keeps full concurrency.
-        const getConcurrency = () => {
-            return client.serverOverloaded === true ? OVERLOADED_CONCURRENCY : MAX_CONCURRENCY;
-        };
 
-        return mapWithConcurrency(pendingObjects, getConcurrency, async ({ objectId, payload }) => {
-            const uploaded = await client.uploadObject(objectId, payload, {
-                maxObjectBytes: capabilities.limits.maxObjectBytes,
-            });
-            result.completedUploadCount += 1;
-            return uploaded;
-        });
-    });
+    const storedIds = new Set(storedObjects.map(({ objectId }) => objectId));
+    const pending = objects.filter(({ hash }) => !storedIds.has(hash));
 
-    const release = await runPhase('release', result, () => {
-        return client.createRelease(manifest, provenance);
-    });
-
-    result.created = true;
-    result.releaseId = release.releaseId;
-    result.objectCount = release.objectCount;
-    result.totalBytes = release.totalBytes;
-    result.contractVersion = release.contractVersion;
-
-    return result;
-}
-
-// A compilation with problems has no Release. Every problem is listed, so
-// one run shows everything there is to fix.
-function assertPublishable(compilation) {
-    if (compilation.release) {
-        return;
-    }
-
-    const problems = compilation.report.problems ?? [];
-
-    throw new UsageError([
-        'The content has problems:',
-        ...problems.map(({ filepath, message }) => {
-            return filepath ? `- ${ filepath }: ${ message }` : `- ${ message }`;
-        }),
-        'Nothing was published.',
-    ].join('\n'));
-}
-
-function makeInitialResult(report, dryRun) {
     return {
-        dryRun,
-        created: false,
-        matchedCount: 0,
-        uploadedCount: 0,
-        completedUploadCount: 0,
-        uploadedResources: [],
-        resources: [],
-        unmatchedFiles: [ ...(report.unmatchedFiles ?? []) ],
-        releaseId: null,
-        objectCount: null,
-        totalBytes: null,
-        contractVersion: null,
+        total: objects.length,
+        matched: objects.length - pending.length,
+        uploaded: pending.length,
+        uploadedResources: pending.map(summarizeResource),
+        pending,
     };
 }
 
-function assertManifestSize(capabilities, manifestEntryCount) {
-    assert(
-        manifestEntryCount <= capabilities.limits.maxManifestEntries,
-        `Release has ${ manifestEntryCount } entries; server limit is ` +
-            `${ capabilities.limits.maxManifestEntries }`,
-    );
-}
+/**
+ * Uploads the objects the server lacks, then creates the Release from the
+ * compiler's manifest, sent as it is.
+ *
+ * Both writes are safe to repeat: an object is stored under its hash, and
+ * the same content is the same Release. When an upload fails, the uploads
+ * in flight finish, no Release is created, and the first failure is thrown.
+ * @param {Object} args
+ * @param {Object} args.client - Publishing API client
+ * @param {Object} args.compilation - The compilation `compareContent()` was given
+ * @param {{manifest: Object}} args.compilation.release - The compiler's Release
+ * @param {ContentDiff} args.diff - What `compareContent()` resolved
+ * @param {function(Object): (string|ArrayBuffer)} args.serializeContentObject - The project's serializer for an object's upload body
+ * @param {Object} args.limits - The `limits` of the server's discovery document
+ * @param {Object} [args.provenance] - Release provenance
+ * @returns {Promise<Object>} The Release record: `releaseId` and what the server stored with it
+ */
+export async function storeContent(args) {
+    const {
+        client,
+        compilation,
+        diff,
+        serializeContentObject,
+        limits,
+        provenance,
+    } = args ?? {};
 
-function deduplicateObjects(resources, serializeContentObject) {
-    const objects = new Map();
+    assert(client, 'storeContent() requires a Publishing API client');
+    assert(isPlainObject(compilation?.release), 'storeContent() requires a compilation with a Release');
+    assertArray(diff?.pending, 'storeContent() diff.pending');
+    assertFunction(serializeContentObject, 'storeContent() requires serializeContentObject');
+    assertLimits(limits, 'storeContent()');
 
-    for (const resource of resources) {
-        const existing = objects.get(resource.hash);
-        if (existing) {
-            existing.resources.push(resource);
-            continue;
-        }
+    const pendingObjects = deduplicateObjects(diff.pending, serializeContentObject);
 
-        objects.set(resource.hash, {
-            objectId: resource.hash,
-            payload: serializeContentObject(resource),
-            size: resource.size,
-            resources: [ resource ],
-        });
-    }
+    // A client without the getter (a fake) reads as not overloaded and keeps
+    // full concurrency.
+    const getConcurrency = () => {
+        return client.serverOverloaded === true ? OVERLOADED_CONCURRENCY : MAX_CONCURRENCY;
+    };
 
-    return [ ...objects.values() ];
-}
-
-function assertPendingObjectSizes(objects, maxObjectBytes) {
-    const oversizedResources = objects.flatMap((object) => {
-        if (object.size <= maxObjectBytes) {
-            return [];
-        }
-
-        return object.resources.map((resource) => ({
-            resource,
-            size: object.size,
-        }));
+    await mapWithConcurrency(pendingObjects, getConcurrency, async ({ objectId, payload }) => {
+        return await client.uploadObject(objectId, payload, { maxObjectBytes: limits.maxObjectBytes });
     });
 
-    if (oversizedResources.length === 0) {
+    return await client.createRelease(compilation.release.manifest, provenance);
+}
+
+// A server that reports no usable limit is a defect, not the user's mistake.
+function assertLimits(limits, caller) {
+    assert(isPlainObject(limits), `${ caller } requires the server's limits`);
+
+    for (const name of [ 'maxObjectBytes', 'maxObjectStatusIds', 'maxManifestEntries' ]) {
+        assert(
+            Number.isInteger(limits[name]) && limits[name] > 0,
+            `${ caller } limits.${ name } must be a positive integer`,
+        );
+    }
+}
+
+// The Release's manifest has one entry for each object.
+function assertManifestSize(objects, maxManifestEntries) {
+    if (objects.length <= maxManifestEntries) {
         return;
     }
 
-    const details = oversizedResources.map(({ resource, size }) => {
+    throw new UsageError(
+        `The content compiles to ${ objects.length } objects, and the server takes at most `
+        + `${ maxManifestEntries } in one Release.\n`
+        + 'Nothing was published.',
+    );
+}
+
+function assertObjectSizes(objects, maxObjectBytes) {
+    const oversized = objects.filter(({ size }) => size > maxObjectBytes);
+
+    if (oversized.length === 0) {
+        return;
+    }
+
+    const details = oversized.map((resource) => {
         const sources = resource.sourceFiles.length > 0
             ? `; sources: ${ resource.sourceFiles.join(', ') }`
             : '';
-        return `- ${ resource.type } "${ resource.pathname }": ${ size } bytes${ sources }`;
+
+        return `- ${ resource.type } "${ resource.pathname }": ${ resource.size } bytes${ sources }`;
     });
 
     throw new UsageError([
@@ -259,6 +173,22 @@ function assertPendingObjectSizes(objects, maxObjectBytes) {
     ].join('\n'));
 }
 
+// Two entries may share one object: it is serialized and uploaded once.
+function deduplicateObjects(resources, serializeContentObject) {
+    const objects = new Map();
+
+    for (const resource of resources) {
+        if (!objects.has(resource.hash)) {
+            objects.set(resource.hash, {
+                objectId: resource.hash,
+                payload: serializeContentObject(resource),
+            });
+        }
+    }
+
+    return [ ...objects.values() ];
+}
+
 function summarizeResource(resource) {
     return {
         type: resource.type,
@@ -266,14 +196,6 @@ function summarizeResource(resource) {
         hash: resource.hash,
         size: resource.size,
     };
-}
-
-async function runPhase(phase, result, fn) {
-    try {
-        return await fn();
-    } catch (cause) {
-        throw makePublishError(phase, cause, result);
-    }
 }
 
 // Runs mapper over items with up to getConcurrency() workers. The limit is
@@ -313,23 +235,4 @@ async function mapWithConcurrency(items, getConcurrency, mapper) {
     }
 
     return results;
-}
-
-function makePublishError(phase, cause, result) {
-    const prefix = `Release creation failed during the ${ phase } phase: ${ cause.message }`;
-    let consequence;
-
-    if (phase === 'discovery' || phase === 'status') {
-        consequence = 'No object or Release write was attempted.';
-    } else if (phase === 'release') {
-        consequence = 'No Release was created. Uploaded objects remain unreferenced, inert, and safe to retry.';
-    } else {
-        consequence = 'No Release was created. Any uploaded objects remain unreferenced, inert, and safe to retry.';
-    }
-
-    return new PublishContentError(`${ prefix }\n${ consequence }`, {
-        phase,
-        result: { ...result },
-        cause,
-    });
 }

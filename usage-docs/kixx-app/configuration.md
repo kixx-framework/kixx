@@ -53,6 +53,9 @@ to exist in, or match the shape of, the same name in the other.
 
 At startup the app loads only the selected environment's section. An
 environment name with no section in the config file fails startup.
+[`kixx-dev env create`](../kixx-dev/env.md#kixx-dev-env-create) adds a
+section for a new environment to both files, and records the git branch it
+deploys.
 
 ### Config defaults
 

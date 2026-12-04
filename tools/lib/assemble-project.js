@@ -1,8 +1,9 @@
 // Builds a complete Kixx project in a directory with the same writer
 // `kixx-dev new` uses (devkit/lib/scaffold/write-project.js): the project
 // skeleton with its names substituted, core as kixx/, the 2027 Theme's
-// content, an empty .env.development.secrets, optional overlays and the
-// files they import, the generated files, and kixx.lock.json.
+// content, an empty .env.development.secrets, .kixx/config.json, optional
+// overlays and the files they import, the generated files, and
+// kixx.lock.json.
 // assembleTestApp() builds the integration suite's test app the same way.
 //
 // The skeleton, core, and theme are always this repository's, read through

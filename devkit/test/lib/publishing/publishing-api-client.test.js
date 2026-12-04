@@ -8,23 +8,50 @@ import {
 } from '../../../lib/vendor/kixx-assert/mod.js';
 
 import PublishingAPIClient from '../../../lib/publishing/publishing-api-client.js';
+import * as publishingApiErrorModule from '../../../lib/publishing/publishing-api-error.js';
+import PublishingApiError from '../../../lib/publishing/publishing-api-error.js';
 
 const ORIGIN = 'https://app.example.test';
-const TOKEN = 'publishing-secret';
+const DEPLOY_KEY = `kxdk_${ 'ab12'.repeat(16) }`;
 const JSON_API_CONTENT_TYPE = 'application/vnd.api+json';
 
 // Opaque to this client, but shaped like the server's version-4 UUIDs.
 const ASSIGNMENT_ID = '4a2f7b2e-6d1c-4f0a-9b83-1c5d7e9a0f21';
 const NEXT_ASSIGNMENT_ID = '8f3c1d40-52ab-4e19-8d77-6b0e2a4c9153';
 
+const RELEASE_ID = 'a'.repeat(64);
+const COMMIT = 'c'.repeat(40);
+const FINGERPRINT = 'f'.repeat(64);
+
+// A build id that is not safe in a path as it is.
+const ODD_BUILD_ID = 'a b#c';
+const ODD_BUILD_PATHNAME = '/publishing-api/v1/builds/a%20b%23c';
+
+// The two writes protocol 4 has, each with everything it requires.
+const PRESTAGE = Object.freeze({
+    intent: 'prestage',
+    releaseId: RELEASE_ID,
+    expectedAssignmentId: null,
+    sourceRevision: COMMIT,
+    code: Object.freeze({ revision: COMMIT, fingerprint: FINGERPRINT }),
+});
+
+const PUBLISH = Object.freeze({
+    intent: 'publish',
+    releaseId: RELEASE_ID,
+    expectedAssignmentId: ASSIGNMENT_ID,
+    sourceRevision: COMMIT,
+    codeFingerprint: FINGERPRINT,
+});
+
 
 describe('publishing/publishing-api-client', ({ it }) => {
     it('discovers publishing capabilities without making a write', async () => {
         const capabilities = {
             runningBuildId: 'production',
-            contentContractVersion: 1,
+            contentContractVersion: 2,
             addressingFormat: 4,
-            buildAssignmentProtocolVersion: 2,
+            buildAssignmentProtocolVersion: 4,
             limits: {
                 maxObjectBytes: 26_214_400,
                 maxObjectStatusIds: 100,
@@ -41,7 +68,7 @@ describe('publishing/publishing-api-client', ({ it }) => {
         assertEqual(JSON.stringify(capabilities), JSON.stringify(result));
         assertEqual('/publishing-api/v1/', fetchMock.calls[0].url.pathname);
         assertEqual('GET', fetchMock.calls[0].init.method);
-        assertEqual(`Bearer ${ TOKEN }`, fetchMock.calls[0].init.headers.authorization);
+        assertEqual(`Bearer ${ DEPLOY_KEY }`, fetchMock.calls[0].init.headers.authorization);
     });
 
     it('issues one discovery request for repeated and concurrent callers', async () => {
@@ -164,7 +191,7 @@ describe('publishing/publishing-api-client', ({ it }) => {
         assert(fetchMock.calls[1].init.body instanceof Uint8Array, 'binary body is not a Uint8Array');
         assertEqual('1,2,3', Array.from(fetchMock.calls[1].init.body).join(','));
         assertEqual('PUT', fetchMock.calls[0].init.method);
-        assertEqual(`Bearer ${ TOKEN }`, fetchMock.calls[0].init.headers.authorization);
+        assertEqual(`Bearer ${ DEPLOY_KEY }`, fetchMock.calls[0].init.headers.authorization);
         assertUndefined(fetchMock.calls[0].init.headers['content-type']);
         assertEqual('/publishing-api/v1/objects/text%2Fid', fetchMock.calls[0].url.pathname);
     });
@@ -329,9 +356,7 @@ describe('publishing/publishing-api-client', ({ it }) => {
 
         const assignFetch = makeRecordingFetch(() => makeResponse(503, { errors: [] }));
         const assignClient = makeClient(assignFetch);
-        await catchAsyncError(() => {
-            return assignClient.assignBuild('production', 'release-id', { expectedAssignmentId: null });
-        });
+        await catchAsyncError(() => assignClient.assignBuild('production', PRESTAGE));
         assertEqual(1, assignFetch.calls.length);
         assertEqual(true, assignClient.serverOverloaded);
 
@@ -360,6 +385,33 @@ describe('publishing/publishing-api-client', ({ it }) => {
         assertMatches('now function', caught.message);
     });
 
+    it('requires a deploy key, and never shows what it was given instead', () => {
+        // What resolveDeployKey() returns, passed whole by mistake.
+        for (const deployKey of [ undefined, '', { deployKey: DEPLOY_KEY, source: 'secrets-file' } ]) {
+            let caught = null;
+            try {
+                makeClient(async () => makeObjectResponse(200), { deployKey });
+            } catch (error) {
+                caught = error;
+            }
+
+            assertEqual('AssertionError', caught?.name);
+            assertMatches('PublishingAPIClient() requires a deploy key', caught.message);
+            assertNotMatches(DEPLOY_KEY, caught.message);
+        }
+    });
+
+    it('takes no token', () => {
+        let caught = null;
+        try {
+            new PublishingAPIClient({ origin: ORIGIN, token: DEPLOY_KEY, fetch: async () => makeObjectResponse(200) });
+        } catch (error) {
+            caught = error;
+        }
+
+        assertEqual('AssertionError', caught?.name);
+    });
+
     it('raises after the fourth retryable response', async () => {
         let callCount = 0;
         const client = makeClient(async () => {
@@ -380,15 +432,20 @@ describe('publishing/publishing-api-client', ({ it }) => {
         let callCount = 0;
         const client = makeClient(async () => {
             callCount += 1;
-            throw new Error(`network rejected ${ TOKEN }`);
+            throw new Error(`network rejected ${ DEPLOY_KEY }`);
         });
 
         const caught = await catchAsyncError(() => client.discover());
 
         assertEqual(4, callCount);
+        assertEqual('PublishingApiError', caught.name);
         assertEqual(null, caught.status);
+        assertEqual(null, caught.apiCode);
+        assertEqual(null, caught.retryAfterSeconds);
         assertEqual(4, caught.attempts);
-        assertNotMatches(TOKEN, caught.message);
+        assertEqual('GET', caught.method);
+        assertEqual(`${ ORIGIN }/publishing-api/v1/`, caught.url);
+        assertNotMatches(DEPLOY_KEY, caught.message);
         assertEqual(undefined, caught.cause);
     });
 
@@ -417,21 +474,149 @@ describe('publishing/publishing-api-client', ({ it }) => {
         }
     });
 
-    it('turns 401 and 403 into publishing-token instructions', async () => {
-        for (const status of [ 401, 403 ]) {
-            const client = makeClient(async () => makeResponse(status, { errors: [] }));
+    it('reports a refused deploy key once, and says nothing of where a key is kept', async () => {
+        const fetchMock = makeRecordingFetch(() => makeResponse(401, {
+            errors: [ { status: '401', code: 'DeployKeyRequired', detail: 'A valid deploy key is required.' } ],
+        }));
+        const client = makeClient(fetchMock);
 
-            const caught = await catchAsyncError(() => client.discover());
+        const caught = await catchAsyncError(() => client.discover());
 
-            assertMatches('.kixx/secrets.json', caught.message);
-            assertMatches('app.environments.<environment>.publishingToken', caught.message);
+        assertEqual(1, fetchMock.calls.length);
+        assertEqual('PublishingApiError', caught.name);
+        assertEqual(401, caught.status);
+        assertEqual('DeployKeyRequired', caught.apiCode);
+        assertEqual(1, caught.attempts);
+
+        // translateApiError() writes the instructions: it knows the environment.
+        // Kixx 6 called the key a publishing token, and named that setting here.
+        assertNotMatches('secrets.json', caught.message);
+        assertNotMatches(/token/i, caught.message);
+    });
+
+    it('attempts a 429 TooManyFailedAttempts once, and carries the wait in seconds', async () => {
+        const waits = [];
+        const fetchMock = makeRecordingFetch(() => makeResponse(429, {
+            errors: [ { status: '429', code: 'TooManyFailedAttempts', detail: 'Too many failed attempts.' } ],
+        }, { 'retry-after': '540' }));
+        const client = makeClient(fetchMock, { wait: async (milliseconds) => waits.push(milliseconds) });
+
+        const read = await catchAsyncError(() => client.discover());
+        const write = await catchAsyncError(() => client.uploadObject('object-id', 'x', { maxObjectBytes: 1 }));
+
+        assertEqual(2, fetchMock.calls.length);
+        assertEqual(0, waits.length);
+
+        for (const caught of [ read, write ]) {
+            assertEqual('PublishingApiError', caught.name);
+            assertEqual(429, caught.status);
+            assertEqual('TooManyFailedAttempts', caught.apiCode);
+            assertEqual(1, caught.attempts);
+            assertEqual(540, caught.retryAfterSeconds);
         }
     });
 
-    it('redacts the token from response text and structured errors', async () => {
+    it('carries an HTTP-date Retry-After as whole seconds, and null when there is none', async () => {
+        const nowMs = Date.parse('Wed, 21 Oct 2026 07:28:00 GMT');
+        const tooMany = { errors: [ { status: '429', code: 'TooManyFailedAttempts' } ] };
+
+        const dated = makeClient(
+            async () => makeResponse(429, tooMany, { 'retry-after': 'Wed, 21 Oct 2026 07:30:00 GMT' }),
+            { now: () => nowMs + 500 },
+        );
+        const bare = makeClient(async () => makeResponse(429, tooMany));
+
+        assertEqual(120, (await catchAsyncError(() => dated.discover())).retryAfterSeconds);
+        assertEqual(null, (await catchAsyncError(() => bare.discover())).retryAfterSeconds);
+    });
+
+    it('still retries a 429 with any other code', async () => {
+        for (const errors of [ [], [ { status: '429', code: 'TOO_MANY_REQUESTS_ERROR' } ] ]) {
+            const statuses = [ 429, 429, 200 ];
+            const fetchMock = makeRecordingFetch(() => {
+                const status = statuses.shift();
+                return status === 200 ? makeObjectResponse(200) : makeResponse(status, { errors });
+            });
+            const client = makeClient(fetchMock);
+
+            const result = await client.uploadObject('object-id', 'x', { maxObjectBytes: 1 });
+
+            assertEqual(false, result.created);
+            assertEqual(3, fetchMock.calls.length);
+        }
+    });
+
+    it('names the failure with the code of the server\'s first error, or null', async () => {
+        for (const [ errors, apiCode ] of [
+            [ [ { status: '422', code: 'InvalidBuildAssignment' }, { status: '422', code: 'Other' } ], 'InvalidBuildAssignment' ],
+            [ [ { status: '422' }, { status: '422', code: 'Second' } ], null ],
+            [ [ { status: '422', code: 7 } ], null ],
+            [ [], null ],
+        ]) {
+            const client = makeClient(async () => makeResponse(422, { errors }));
+            const caught = await catchAsyncError(() => client.discover());
+
+            assertEqual(apiCode, caught.apiCode);
+            assertEqual(errors.length, caught.errors.length);
+        }
+
+        const notJson = makeClient(async () => ({
+            ok: false,
+            status: 404,
+            async text() {
+                return '<html>Not Found</html>';
+            },
+        }));
+        const caught = await catchAsyncError(() => notJson.discover());
+
+        assertEqual(404, caught.status);
+        assertEqual(null, caught.apiCode);
+        assertEqual(null, caught.retryAfterSeconds);
+        assertMatches('<html>Not Found</html>', caught.message);
+    });
+
+    it('has one transport error class, with no subclass', () => {
+        assertEqual('default', Object.keys(publishingApiErrorModule).join(','));
+        assertEqual(Error, Object.getPrototypeOf(PublishingApiError));
+    });
+
+    it('surfaces every build refusal as the one class, attempted once', async () => {
+        for (const [ status, code ] of [
+            [ 404, 'BuildNotFound' ],
+            [ 404, 'ReleaseNotFound' ],
+            [ 409, 'BuildCodeUnknown' ],
+            [ 409, 'CodeFingerprintMismatch' ],
+            [ 409, 'BuildCodeMismatch' ],
+            [ 412, 'BuildPointerConflict' ],
+            [ 422, 'InvalidBuildAssignment' ],
+            [ 428, 'PreconditionRequired' ],
+        ]) {
+            const fetchMock = makeRecordingFetch(() => makeResponse(status, {
+                errors: [ { status: String(status), code, detail: code } ],
+            }));
+            const client = makeClient(fetchMock);
+
+            const caught = await catchAsyncError(() => client.assignBuild('build-id', PUBLISH));
+
+            assertEqual(PublishingApiError, caught.constructor);
+            assertEqual('PublishingApiError', caught.name);
+            assertEqual('PublishingApiError', caught.code);
+            assertEqual(status, caught.status);
+            assertEqual(code, caught.apiCode);
+            assertEqual(1, caught.attempts);
+            assertEqual(1, fetchMock.calls.length);
+        }
+    });
+
+    it('redacts the deploy key from response text and structured errors', async () => {
         const client = makeClient(async () => makeResponse(422, {
             errors: [
-                { status: '422', code: 'echo', detail: `Rejected ${ TOKEN }` },
+                {
+                    status: '422',
+                    code: 'echo',
+                    detail: `Rejected ${ DEPLOY_KEY }`,
+                    source: { header: `Bearer ${ DEPLOY_KEY }`, [DEPLOY_KEY]: [ DEPLOY_KEY, 7, null ] },
+                },
             ],
         }));
 
@@ -439,9 +624,36 @@ describe('publishing/publishing-api-client', ({ it }) => {
             return client.uploadObject('object-id', 'x', { maxObjectBytes: 1 });
         });
 
-        assertNotMatches(TOKEN, caught.message);
-        assertNotMatches(TOKEN, JSON.stringify(caught.errors));
+        assertNotMatches(DEPLOY_KEY, caught.message);
+        assertNotMatches(DEPLOY_KEY, JSON.stringify(caught.errors));
+        assertNotMatches(DEPLOY_KEY, JSON.stringify(caught));
         assertMatches('[redacted]', caught.message);
+        assertEqual('Rejected [redacted]', caught.errors[0].detail);
+        assertEqual('Bearer [redacted]', caught.errors[0].source.header);
+        assertEqual('[redacted],7,', caught.errors[0].source['[redacted]'].join(','));
+        assertEqual('echo', caught.apiCode);
+    });
+
+    it('redacts a deploy key that JSON would escape, and one in a body that is not JSON', async () => {
+        const deployKey = 'a "quoted" \\ key';
+        const structured = makeClient(async () => makeResponse(400, {
+            errors: [ { status: '400', detail: `Rejected ${ deployKey }` } ],
+        }), { deployKey });
+        const text = makeClient(async () => ({
+            ok: false,
+            status: 502,
+            async text() {
+                return `Bad gateway for Bearer ${ deployKey }`;
+            },
+        }), { deployKey });
+
+        const fromErrors = await catchAsyncError(() => structured.discover());
+        const fromText = await catchAsyncError(() => text.discover());
+
+        assertEqual('Rejected [redacted]', fromErrors.errors[0].detail);
+        assertNotMatches(deployKey, fromErrors.message);
+        assertMatches('Bad gateway for Bearer [redacted]', fromText.message);
+        assertNotMatches(deployKey, fromText.message);
     });
 
     it('creates byte-identical Releases without an idempotency key', async () => {
@@ -470,36 +682,190 @@ describe('publishing/publishing-api-client', ({ it }) => {
         }
     });
 
-    it('gets a build with its opaque assignment identity', async () => {
-        const fetchMock = makeRecordingFetch(() => makeResponse(200, {
-            data: {
-                type: 'Build',
-                id: 'production',
-                attributes: {
-                    releaseId: 'release-id',
-                    assignedAt: '2026-09-01T00:00:00.000Z',
-                    assignmentId: ASSIGNMENT_ID,
-                },
+    it('lists one page of Releases, and sends a limit and a cursor only when given', async () => {
+        const release = (id) => ({
+            type: 'Release',
+            id,
+            attributes: {
+                createdAt: '2026-12-01T00:00:00.000Z',
+                createdBy: { type: 'deploy-key', id: 'deploy-key', name: 'Deploy key' },
+                objectCount: 2,
+                totalBytes: 12,
+                contractVersion: 2,
+                provenance: { sourceRevision: COMMIT },
             },
+        });
+        const pages = [
+            { data: [ release('release-2'), release('release-1') ], meta: { cursor: 'next page&more' } },
+            { data: [], meta: { cursor: null } },
+            { data: [ release('release-0') ] },
+        ];
+        const fetchMock = makeRecordingFetch(() => makeResponse(200, pages.shift()));
+        const client = makeClient(fetchMock);
+
+        const first = await client.listReleases();
+        const last = await client.listReleases({ limit: 20, cursor: first.cursor });
+        const bare = await client.listReleases({ cursor: null });
+
+        assertEqual('release-2,release-1', first.items.map(({ releaseId }) => releaseId).join(','));
+        assertEqual(COMMIT, first.items[0].provenance.sourceRevision);
+        assertEqual(2, first.items[0].objectCount);
+        assertEqual('next page&more', first.cursor);
+        assertEqual('items,cursor', Object.keys(first).join(','));
+
+        assertEqual(0, last.items.length);
+        assertEqual(null, last.cursor);
+        assertEqual(null, bare.cursor);
+
+        assertEqual(3, fetchMock.calls.length);
+        assertEqual(`${ ORIGIN }/publishing-api/v1/releases`, fetchMock.calls[0].url.href);
+        assertEqual(
+            `${ ORIGIN }/publishing-api/v1/releases?limit=20&cursor=next+page%26more`,
+            fetchMock.calls[1].url.href,
+        );
+        assertEqual(`${ ORIGIN }/publishing-api/v1/releases`, fetchMock.calls[2].url.href);
+
+        for (const { init } of fetchMock.calls) {
+            assertEqual('GET', init.method);
+            assertEqual(`Bearer ${ DEPLOY_KEY }`, init.headers.authorization);
+            assertEqual('authorization', Object.keys(init.headers).join(','));
+            assertUndefined(init.body);
+        }
+    });
+
+    it('lists one page of a build\'s Activations, with the build id encoded', async () => {
+        const activation = {
+            buildId: ODD_BUILD_ID,
+            assignmentId: ASSIGNMENT_ID,
+            fromReleaseId: null,
+            toReleaseId: RELEASE_ID,
+            activatedAt: '2026-12-01T00:00:00.000Z',
+            reason: 'publish',
+            actor: { type: 'deploy-key', id: 'deploy-key', name: 'Deploy key' },
+            sourceRevision: COMMIT,
+            summary: null,
+            forceReason: null,
+        };
+        const fetchMock = makeRecordingFetch(() => makeResponse(200, {
+            data: [ { type: 'Activation', id: `${ ODD_BUILD_ID }:${ ASSIGNMENT_ID }`, attributes: activation } ],
+            meta: { cursor: 'older' },
         }));
         const client = makeClient(fetchMock);
 
-        const build = await client.getBuild('build/id');
+        const first = await client.listBuildActivations(ODD_BUILD_ID);
+        await client.listBuildActivations(ODD_BUILD_ID, { limit: 5, cursor: 'older' });
 
+        assertEqual(JSON.stringify([ activation ]), JSON.stringify(first.items));
+        assertEqual('older', first.cursor);
+
+        assertEqual(`${ ODD_BUILD_PATHNAME }/activations`, fetchMock.calls[0].url.pathname);
+        assertEqual('', fetchMock.calls[0].url.search);
+        assertEqual(`${ ODD_BUILD_PATHNAME }/activations`, fetchMock.calls[1].url.pathname);
+        assertEqual('?limit=5&cursor=older', fetchMock.calls[1].url.search);
+
+        for (const { init } of fetchMock.calls) {
+            assertEqual('GET', init.method);
+            assertEqual('authorization', Object.keys(init.headers).join(','));
+            assertUndefined(init.body);
+        }
+    });
+
+    it('rejects a page request it can\'t send, before any request', async () => {
+        const fetchMock = makeRecordingFetch();
+        const client = makeClient(fetchMock);
+
+        for (const call of [
+            () => client.listReleases({ limit: 0 }),
+            () => client.listReleases({ limit: '20' }),
+            () => client.listReleases({ limit: 1.5 }),
+            () => client.listReleases({ cursor: '' }),
+            () => client.listBuildActivations('build-id', { cursor: 7 }),
+            () => client.listBuildActivations(''),
+            () => client.listBuildActivations(),
+        ]) {
+            const caught = await catchAsyncError(call);
+
+            assertEqual('AssertionError', caught?.name);
+        }
+
+        assertEqual(0, fetchMock.calls.length);
+    });
+
+    it('treats a page that is not a list as a defect', async () => {
+        const client = makeClient(async () => makeResponse(200, { data: { type: 'Release', id: 'r', attributes: {} } }));
+
+        const caught = await catchAsyncError(() => client.listReleases());
+
+        assertEqual('AssertionError', caught?.name);
+    });
+
+    it('gets a build with its assignment identity, its code, and its live commit', async () => {
+        const attributes = {
+            releaseId: RELEASE_ID,
+            assignedAt: '2026-09-01T00:00:00.000Z',
+            assignmentId: ASSIGNMENT_ID,
+            code: { revision: COMMIT, fingerprint: FINGERPRINT },
+            liveSourceRevision: COMMIT,
+        };
+        const fetchMock = makeRecordingFetch(() => makeResponse(200, {
+            data: { type: 'Build', id: ODD_BUILD_ID, attributes },
+        }));
+        const client = makeClient(fetchMock);
+
+        const build = await client.getBuild(ODD_BUILD_ID);
+
+        assertEqual(1, fetchMock.calls.length);
         assertEqual('GET', fetchMock.calls[0].init.method);
-        assertEqual('/publishing-api/v1/builds/build%2Fid', fetchMock.calls[0].url.pathname);
-        assertEqual(`Bearer ${ TOKEN }`, fetchMock.calls[0].init.headers.authorization);
-        assertEqual('production', build.buildId);
-        assertEqual('release-id', build.releaseId);
-        assertEqual('2026-09-01T00:00:00.000Z', build.assignedAt);
+        assertEqual(ODD_BUILD_PATHNAME, fetchMock.calls[0].url.pathname);
+        assertEqual('', fetchMock.calls[0].url.search);
+        assertEqual('', fetchMock.calls[0].url.hash);
+        assertEqual('authorization', Object.keys(fetchMock.calls[0].init.headers).join(','));
+        assertEqual(`Bearer ${ DEPLOY_KEY }`, fetchMock.calls[0].init.headers.authorization);
+        assertUndefined(fetchMock.calls[0].init.body);
 
-        // The identity travels in the body alone; protocol 2 removed the
-        // Build ETag, and nothing may fall back to a response header.
-        assertEqual(ASSIGNMENT_ID, build.assignmentId);
+        assertEqual(JSON.stringify({ buildId: ODD_BUILD_ID, ...attributes }), JSON.stringify(build));
+
+        // The identity travels in the body alone: nothing falls back to a
+        // response header.
         assertUndefined(build.etag);
     });
 
-    it('sends the Bearer token and JSON:API media type on JSON writes', async () => {
+    it('resolves null for a build that has never been assigned', async () => {
+        const fetchMock = makeRecordingFetch(() => makeResponse(404, {
+            errors: [ { status: '404', code: 'BuildNotFound', detail: 'Build "next" was not found.' } ],
+        }));
+        const client = makeClient(fetchMock);
+
+        assertEqual(null, await client.getBuild('next'));
+        assertEqual(1, fetchMock.calls.length);
+    });
+
+    it('throws for every other failure to get a build', async () => {
+        for (const [ status, errors, attempts ] of [
+            [ 404, [], 1 ],
+            [ 404, [ { status: '404', code: 'NOT_FOUND_ERROR' } ], 1 ],
+            [ 401, [ { status: '401', code: 'DeployKeyRequired' } ], 1 ],
+            [ 400, [ { status: '400', code: 'BuildNotFound' } ], 1 ],
+            [ 503, [ { status: '503', code: 'ContentStoreOverloaded' } ], 4 ],
+        ]) {
+            const client = makeClient(async () => makeResponse(status, { errors }));
+            const caught = await catchAsyncError(() => client.getBuild('next'));
+
+            assertEqual('PublishingApiError', caught?.name);
+            assertEqual(status, caught.status);
+            assertEqual(attempts, caught.attempts);
+        }
+
+        const network = makeClient(async () => {
+            throw new Error('connection reset');
+        });
+        const caught = await catchAsyncError(() => network.getBuild('next'));
+
+        assertEqual(null, caught.status);
+        assertEqual(4, caught.attempts);
+    });
+
+    it('sends the deploy key as a Bearer credential and the JSON:API media type on JSON writes', async () => {
         const fetchMock = makeRecordingFetch((url) => {
             return url.pathname.endsWith('/status')
                 ? makeResponse(200, { data: [] })
@@ -512,7 +878,7 @@ describe('publishing/publishing-api-client', ({ it }) => {
 
         for (const call of fetchMock.calls) {
             assertEqual('POST', call.init.method);
-            assertEqual(`Bearer ${ TOKEN }`, call.init.headers.authorization);
+            assertEqual(`Bearer ${ DEPLOY_KEY }`, call.init.headers.authorization);
             assertEqual(JSON_API_CONTENT_TYPE, call.init.headers['content-type']);
         }
 
@@ -522,146 +888,241 @@ describe('publishing/publishing-api-client', ({ it }) => {
         assertUndefined(JSON.parse(fetchMock.calls[1].init.body).data.attributes.provenance);
     });
 
-    it('sends the observed assignment identity as the JSON precondition', async () => {
-        const fetchMock = makeRecordingFetch(() => makeResponse(200, {
-            data: {
-                type: 'Build',
-                id: 'production',
-                attributes: {
-                    releaseId: 'new-release',
-                    assignedAt: 'now',
-                    assignmentId: NEXT_ASSIGNMENT_ID,
-                },
-            },
+    it('sends a prestage with its code and its commit, and no code fingerprint', async () => {
+        const fetchMock = makeRecordingFetch(() => makeBuildResponse(ODD_BUILD_ID, {
+            releaseId: RELEASE_ID,
+            assignedAt: 'now',
+            assignmentId: NEXT_ASSIGNMENT_ID,
+            code: { revision: COMMIT, fingerprint: FINGERPRINT },
+            liveSourceRevision: COMMIT,
         }));
         const client = makeClient(fetchMock);
 
-        const assigned = await client.assignBuild('production', 'new-release', {
-            expectedAssignmentId: ASSIGNMENT_ID,
-            reason: 'rollback',
+        const assigned = await client.assignBuild(ODD_BUILD_ID, PRESTAGE);
+
+        // The answer carries the identity the next write must quote.
+        assertEqual(ODD_BUILD_ID, assigned.buildId);
+        assertEqual(NEXT_ASSIGNMENT_ID, assigned.assignmentId);
+        assertEqual(FINGERPRINT, assigned.code.fingerprint);
+
+        const { url, init } = fetchMock.calls[0];
+
+        assertEqual(1, fetchMock.calls.length);
+        assertEqual('PUT', init.method);
+        assertEqual(ODD_BUILD_PATHNAME, url.pathname);
+        assertEqual('', url.search);
+        assertEqual('', url.hash);
+        assertEqual('authorization,content-type', Object.keys(init.headers).join(','));
+        assertEqual(`Bearer ${ DEPLOY_KEY }`, init.headers.authorization);
+        assertEqual(JSON_API_CONTENT_TYPE, init.headers['content-type']);
+
+        assertEqual(
+            JSON.stringify({
+                data: {
+                    type: 'Build',
+                    id: ODD_BUILD_ID,
+                    attributes: {
+                        intent: 'prestage',
+                        releaseId: RELEASE_ID,
+                        // Leaving it out is a 428, so null is sent as null.
+                        expectedAssignmentId: null,
+                        reason: 'publish',
+                        sourceRevision: COMMIT,
+                        code: { revision: COMMIT, fingerprint: FINGERPRINT },
+                    },
+                },
+            }),
+            init.body,
+        );
+    });
+
+    it('sends a content-only publish with its code fingerprint and its commit, and no code', async () => {
+        const fetchMock = makeRecordingFetch(() => makeBuildResponse('production', {
+            releaseId: RELEASE_ID,
+            assignmentId: NEXT_ASSIGNMENT_ID,
+        }));
+        const client = makeClient(fetchMock);
+
+        await client.assignBuild('production', { ...PUBLISH, reason: 'rollback' });
+
+        const { url, init } = fetchMock.calls[0];
+
+        assertEqual('PUT', init.method);
+        assertEqual('/publishing-api/v1/builds/production', url.pathname);
+        assertEqual(
+            JSON.stringify({
+                data: {
+                    type: 'Build',
+                    id: 'production',
+                    attributes: {
+                        intent: 'publish',
+                        releaseId: RELEASE_ID,
+                        expectedAssignmentId: ASSIGNMENT_ID,
+                        reason: 'rollback',
+                        sourceRevision: COMMIT,
+                        codeFingerprint: FINGERPRINT,
+                    },
+                },
+            }),
+            init.body,
+        );
+    });
+
+    it('infers no intent from the precondition', async () => {
+        const fetchMock = makeRecordingFetch(() => makeBuildResponse('next', {}));
+        const client = makeClient(fetchMock);
+
+        // A second prestage of a build that is already assigned, and a
+        // publish the server will refuse with 404 BuildNotFound.
+        await client.assignBuild('next', { ...PRESTAGE, expectedAssignmentId: ASSIGNMENT_ID });
+        await client.assignBuild('next', { ...PUBLISH, expectedAssignmentId: null });
+
+        const [ prestage, publish ] = fetchMock.calls.map(({ init }) => JSON.parse(init.body).data.attributes);
+
+        assertEqual('prestage', prestage.intent);
+        assertEqual(ASSIGNMENT_ID, prestage.expectedAssignmentId);
+        assertEqual('publish', publish.intent);
+        assert(Object.hasOwn(publish, 'expectedAssignmentId'), 'the precondition is always sent');
+        assertEqual(null, publish.expectedAssignmentId);
+    });
+
+    it('sends force only as true, and only with its reason', async () => {
+        const fetchMock = makeRecordingFetch(() => makeBuildResponse('production', {}));
+        const client = makeClient(fetchMock);
+
+        await client.assignBuild('production', { ...PUBLISH, force: true, forceReason: 'Studio edit, already merged' });
+        await client.assignBuild('production', { ...PRESTAGE, force: true, forceReason: 'First deploy' });
+        await client.assignBuild('production', { ...PUBLISH, force: false });
+        await client.assignBuild('production', PUBLISH);
+
+        const [ forced, forcedPrestage, notForced, plain ] = fetchMock.calls.map(({ init }) => {
+            return JSON.parse(init.body).data.attributes;
         });
 
-        assertEqual('new-release', assigned.releaseId);
+        assertEqual(
+            'intent,releaseId,expectedAssignmentId,reason,sourceRevision,codeFingerprint,force,forceReason',
+            Object.keys(forced).join(','),
+        );
+        assertEqual(true, forced.force);
+        assertEqual('Studio edit, already merged', forced.forceReason);
 
-        // The response carries the identity the next write must quote.
-        assertEqual(NEXT_ASSIGNMENT_ID, assigned.assignmentId);
+        assertEqual(
+            'intent,releaseId,expectedAssignmentId,reason,sourceRevision,code,force,forceReason',
+            Object.keys(forcedPrestage).join(','),
+        );
 
-        const { init } = fetchMock.calls[0];
-        assertEqual('PUT', init.method);
-        assertEqual(JSON_API_CONTENT_TYPE, init.headers['content-type']);
-        assertUndefined(init.headers['if-match']);
-        assertUndefined(init.headers['if-none-match']);
-
-        const resource = JSON.parse(init.body).data;
-        assertEqual('Build', resource.type);
-        assertEqual('production', resource.id);
-        assertEqual('new-release', resource.attributes.releaseId);
-        assertEqual(ASSIGNMENT_ID, resource.attributes.expectedAssignmentId);
-        assertEqual('rollback', resource.attributes.reason);
+        for (const attributes of [ notForced, plain ]) {
+            assertEqual(
+                'intent,releaseId,expectedAssignmentId,reason,sourceRevision,codeFingerprint',
+                Object.keys(attributes).join(','),
+            );
+        }
     });
 
-    it('serializes a never-assigned precondition as JSON null', async () => {
-        const fetchMock = makeRecordingFetch(() => makeResponse(200, {
-            data: {
-                type: 'Build',
-                id: 'next',
-                attributes: { releaseId: 'release-id', assignmentId: ASSIGNMENT_ID },
-            },
-        }));
+    it('never sends an actor, a creator, a summary, or anything else it was not asked for by name', async () => {
+        const fetchMock = makeRecordingFetch(() => makeBuildResponse('production', {}));
         const client = makeClient(fetchMock);
+        const extras = { actor: 'me', createdBy: 'me', summary: 'A summary', somethingNew: true };
 
-        await client.assignBuild('next', 'release-id', { expectedAssignmentId: null });
+        await client.assignBuild('production', { ...PUBLISH, ...extras });
+        await client.assignBuild('production', { ...PRESTAGE, ...extras, code: { ...PRESTAGE.code, extra: true } });
 
-        const { attributes } = JSON.parse(fetchMock.calls[0].init.body).data;
+        const [ publish, prestage ] = fetchMock.calls.map(({ init }) => JSON.parse(init.body).data.attributes);
 
-        // Omitting the field is 428, so null must survive serialization.
-        assert(Object.hasOwn(attributes, 'expectedAssignmentId'));
-        assertEqual(null, attributes.expectedAssignmentId);
-        assertEqual('publish', attributes.reason);
+        assertEqual(
+            'intent,releaseId,expectedAssignmentId,reason,sourceRevision,codeFingerprint',
+            Object.keys(publish).join(','),
+        );
+        assertEqual(
+            'intent,releaseId,expectedAssignmentId,reason,sourceRevision,code',
+            Object.keys(prestage).join(','),
+        );
+        assertEqual('revision,fingerprint', Object.keys(prestage.code).join(','));
     });
 
-    it('rejects an omitted or malformed precondition locally', async () => {
+    it('rejects a write of the wrong shape before any request', async () => {
         const fetchMock = makeRecordingFetch();
         const client = makeClient(fetchMock);
+        const without = (assignment, key) => {
+            const { [key]: _removed, ...rest } = assignment;
+            return rest;
+        };
 
-        const omitted = await catchAsyncError(() => {
-            return client.assignBuild('build-id', 'release-id', {});
-        });
-        const noOptions = await catchAsyncError(() => {
-            return client.assignBuild('build-id', 'release-id');
-        });
-        const empty = await catchAsyncError(() => {
-            return client.assignBuild('build-id', 'release-id', { expectedAssignmentId: '' });
-        });
+        const cases = [
+            [ 'requires an intent', without(PUBLISH, 'intent') ],
+            [ 'requires an intent', { ...PUBLISH, intent: 'rollback' } ],
+            [ 'requires a releaseId', without(PUBLISH, 'releaseId') ],
+            [ 'requires a releaseId', { ...PUBLISH, releaseId: '' } ],
+            [ 'requires expectedAssignmentId', without(PUBLISH, 'expectedAssignmentId') ],
+            [ 'requires expectedAssignmentId', { ...PUBLISH, expectedAssignmentId: '' } ],
+            [ 'requires expectedAssignmentId', { ...PRESTAGE, expectedAssignmentId: undefined } ],
+            [ 'requires a reason', { ...PUBLISH, reason: '' } ],
+            [ 'requires a sourceRevision', without(PUBLISH, 'sourceRevision') ],
+            [ 'requires a sourceRevision', without(PRESTAGE, 'sourceRevision') ],
+            [ 'requires code: { revision, fingerprint } for a prestage', without(PRESTAGE, 'code') ],
+            [ 'requires code: { revision, fingerprint } for a prestage', { ...PRESTAGE, code: { revision: COMMIT } } ],
+            [ 'requires code: { revision, fingerprint } for a prestage', { ...PRESTAGE, code: { fingerprint: FINGERPRINT } } ],
+            [ 'takes no codeFingerprint for a prestage', { ...PRESTAGE, codeFingerprint: FINGERPRINT } ],
+            [ 'requires a codeFingerprint for a publish', without(PUBLISH, 'codeFingerprint') ],
+            [ 'takes no code for a publish', { ...PUBLISH, code: PRESTAGE.code } ],
+            [ 'requires a forceReason with force', { ...PUBLISH, force: true } ],
+            [ 'requires a forceReason with force', { ...PUBLISH, force: true, forceReason: '' } ],
+            [ 'takes a forceReason only with force', { ...PUBLISH, forceReason: 'Why' } ],
+            [ 'takes a forceReason only with force', { ...PUBLISH, force: false, forceReason: 'Why' } ],
+            [ 'force must be a boolean', { ...PUBLISH, force: 'true', forceReason: 'Why' } ],
+            [ 'requires an intent', undefined ],
+        ];
 
-        assertMatches('requires expectedAssignmentId', omitted.message);
-        assertMatches('requires expectedAssignmentId', noOptions.message);
-        assertMatches('requires expectedAssignmentId', empty.message);
+        for (const [ message, assignment ] of cases) {
+            const caught = await catchAsyncError(() => client.assignBuild('build-id', assignment));
+
+            assertEqual('AssertionError', caught?.name, message);
+            assertMatches(`assignBuild() ${ message }`, caught.message);
+        }
+
+        const noBuild = await catchAsyncError(() => client.assignBuild('', PUBLISH));
+
+        assertEqual('AssertionError', noBuild?.name);
+        assertMatches('assignBuild() requires a build id', noBuild.message);
         assertEqual(0, fetchMock.calls.length);
     });
 
     it('attempts a build assignment exactly once', async () => {
-        // Protocol 2 has no idempotent retry: a resend after a lost response
-        // fails its precondition even though the first attempt committed.
+        // A write that was applied, but whose answer was lost, fails its
+        // precondition when sent again.
         const retryableFetch = makeRecordingFetch(() => makeResponse(503, {
             errors: [ { status: '503' } ],
         }));
         const retryableClient = makeClient(retryableFetch);
 
-        const serverFailure = await catchAsyncError(() => {
-            return retryableClient.assignBuild('production', 'release-id', {
-                expectedAssignmentId: ASSIGNMENT_ID,
-            });
-        });
+        const serverFailure = await catchAsyncError(() => retryableClient.assignBuild('production', PUBLISH));
+
+        const limitedFetch = makeRecordingFetch(() => makeResponse(429, { errors: [] }));
+        const limitedFailure = await catchAsyncError(() => makeClient(limitedFetch).assignBuild('production', PUBLISH));
 
         const networkFetch = makeRecordingFetch(() => {
             throw new Error('connection reset');
         });
         const networkClient = makeClient(networkFetch);
 
-        const networkFailure = await catchAsyncError(() => {
-            return networkClient.assignBuild('production', 'release-id', {
-                expectedAssignmentId: null,
-            });
-        });
+        const networkFailure = await catchAsyncError(() => networkClient.assignBuild('production', PRESTAGE));
 
         assertEqual(1, retryableFetch.calls.length);
         assertEqual(503, serverFailure.status);
         assertEqual(1, serverFailure.attempts);
+        assertEqual(1, limitedFetch.calls.length);
+        assertEqual(429, limitedFailure.status);
         assertEqual(1, networkFetch.calls.length);
         assertEqual(null, networkFailure.status);
         assertEqual(1, networkFailure.attempts);
-    });
-
-    it('surfaces build protocol failures as distinct error classes', async () => {
-        for (const [ status, code, expectedName ] of [
-            [ 404, 'BuildNotFound', 'BuildNotFoundError' ],
-            [ 404, 'ReleaseNotFound', 'ReleaseNotFoundError' ],
-            [ 412, 'BuildPointerConflict', 'BuildPointerConflictError' ],
-            [ 422, 'InvalidBuildAssignment', 'InvalidBuildAssignmentError' ],
-            [ 428, 'PreconditionRequired', 'PreconditionRequiredError' ],
-        ]) {
-            const client = makeClient(async () => makeResponse(status, {
-                errors: [ { status: String(status), code, detail: code } ],
-            }));
-
-            const caught = await catchAsyncError(() => {
-                return client.assignBuild('build-id', 'release-id', {
-                    expectedAssignmentId: null,
-                });
-            });
-
-            assertEqual(expectedName, caught.name);
-            assertEqual(status, caught.status);
-            assertEqual(1, caught.attempts);
-        }
+        assertMatches('failed after 1 attempt: PUT', networkFailure.message);
     });
 });
 
 function makeClient(fetchImpl, options) {
     return new PublishingAPIClient({
         origin: ORIGIN,
-        token: TOKEN,
+        deployKey: DEPLOY_KEY,
         fetch: fetchImpl,
         wait: async () => {},
         random: () => 0,
@@ -686,6 +1147,10 @@ function makeObjectResponse(status) {
             attributes: { size: 1 },
         },
     });
+}
+
+function makeBuildResponse(buildId, attributes) {
+    return makeResponse(200, { data: { type: 'Build', id: buildId, attributes } });
 }
 
 function makeResponse(status, document, headers) {

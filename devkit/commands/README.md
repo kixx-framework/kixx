@@ -37,11 +37,11 @@ export default Object.freeze({
     'generate': GenerateCommand,
     'dev': DevCommand,
     'local create': LocalCreateCommand,
-    'release list': createPlaceholderCommand('Show the release history'),
+    'local seed': createPlaceholderCommand('Create the root admin of a local instance'),
 });
 ```
 
-**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Ten work in this version (`new`, `generate`, `dev`, `check`, `routes`, `render`, and `local create`, `start`, `list`, and `destroy`). The other 22 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
+**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Sixteen work in this version (`new`, `generate`, `dev`, `check`, `routes`, `render`, `publish`, `release list`, `release assign`, `env create`, `env list`, `deploy-key generate`, and `local create`, `start`, `list`, and `destroy`). The other 16 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
 
 A one-word command lives at `commands/<name>.js`. A two-word command lives at `commands/<group>/<name>.js`.
 
@@ -83,6 +83,8 @@ A command that sets `static requiresProject = true` runs inside a Kixx project. 
        createFileSystemContentSource,
        loadVirtualHosts,
        loadApplication,
+       loadDeployKey,
+       loadBuildId,
    } = this.#tooling;
    ```
 
@@ -92,16 +94,21 @@ A command that sets `static requiresProject = true` runs inside a Kixx project. 
 
    A missing module, or a tooling module without an export the devkit calls (`REQUIRED_TOOLING_EXPORTS`), exits 3 and names it. When you call a tooling export for the first time, add its name to that list and to `test/conformance/project-tooling.test.js`.
 
-   The last two are async functions that load the project's app. Neither imports anything until a command calls it, so a command that only reads content never loads app code and can't fail on it:
+   **Require only what 7.0.0-alpha.2 exported.** Projects scaffolded from that version exist, and one can't take a new core export until `kixx-dev upgrade` is built. So the list holds only functions that version's tooling entry exported, and the same conformance test fails when it holds another. Reach a core function the entry didn't export through a lazy function over its own module, as `loadDeployKey()` and `loadBuildId()` do, and only when that version has the module. `REQUIRED_TOOLING_EXPORTS` holds only functions: read a constant off `tooling` where it is used, and throw `UnsupportedProjectVersionError` when it is missing, as `readContentContract()` in `lib/publishing/negotiate-capabilities.js` does.
+
+   The last four are async functions that load more of the project. None imports anything until a command calls it, so a command that only reads content never loads app code and can't fail on it, and no command pays for a module it doesn't use:
 
    - `loadVirtualHosts()` imports the project's `virtual-hosts.js`, which imports its routes modules, and resolves the default export: the Array of virtual host specifications. Nothing is booted. It is for `routes`.
    - `loadApplication()` imports `node-registry.generated.js`, `app/app.js`, and core's `kixx/adapters/node/server/lib/build-node-application.js`, and resolves a frozen `{ registry, app, buildNodeApplication }`. `registry` and `app` are the module namespaces, as the project's `node-server.js` passes them. It is for `render`.
+
+   - `loadDeployKey()` imports core's `kixx/deploy-key/mod.js` and resolves a frozen `{ generateDeployKey }`. It is for `deploy-key generate`. The module is not part of the tooling entry; a project without it, or without the function, exits 3.
+   - `loadBuildId()` imports core's `kixx/utils/build-id.js` and resolves a frozen `{ isValidBuildId }`: the rule a server checks its own `BUILD_ID` with when it starts. It is for `publish`, which calls it only when it is given `--build-id`. The module is not part of the tooling entry either; a project without it, or without the function, exits 3.
 
    A missing `virtual-hosts.js` or `app/app.js` is a `UsageError` (exit 2) that names the file. A missing `node-registry.generated.js` is a `UsageError` that says to run `kixx-dev generate`. A missing `build-node-application.js`, or one without `buildNodeApplication()`, exits 3 like the other core modules. An error a project module throws while it loads is not wrapped: it exits 1 with its stack, which names the file and line.
 
 This is how one `kixx-dev` works across project versions: framework logic comes from the project, never from a copy in the devkit. Three rules follow.
 
-- **The loader is the only module with a dynamic `import()`**, and it imports only those seven modules: the tooling entry and the two adapter modules for every `requiresTooling` command, and the four the two lazy functions name. Never an entry point, and never a plugin by name. `test/import-hygiene.test.js` pins the list, and checks that nothing else in the devkit imports from outside it.
+- **The loader is the only module with a dynamic `import()`**, and it imports only those nine modules: the tooling entry and the two adapter modules for every `requiresTooling` command, and the six the four lazy functions name. Never an entry point, and never a plugin by name. `test/import-hygiene.test.js` pins the list, and checks that nothing else in the devkit imports from outside it.
 - **Never use `instanceof` on something project code made or threw.** Its classes come from the project's copy of Kixx, so they are never a devkit class. Match an error by `error.name`, and check a value by its shape.
 - **A command takes `tooling` as a constructor argument and never imports core.** Its unit test passes a fake.
 
@@ -180,7 +187,7 @@ Each check runs before construction. A missing value is a usage error naming the
 
 **`requiresProject`**: `true` for a command that runs inside a project. The runner finds the project, checks its version, loads the settings, accepts the trailing `[directory]`, and passes `projectDirectory`, `config`, and `secrets`. See "Finding the Project".
 
-**`requiresTooling`**: `true` for a command that calls the project's own Kixx code (`generate` runs the generator; `check` runs the content compiler; `routes` describes the route table; `dev` and `local start` classify changed paths; `local create` parses `example.env.secrets`). It implies `requiresProject`, and the runner also passes `tooling`.
+**`requiresTooling`**: `true` for a command that calls the project's own Kixx code (`generate` runs the generator; `check` runs the content compiler; `routes` describes the route table; `dev` and `local start` classify changed paths; `local create` parses `example.env.secrets`; `env create` parses the two config files; `deploy-key generate` makes the key; `publish` compiles the content, fingerprints the commit, and checks a build id; `release list` and `release assign` read the content contract the server must speak). It implies `requiresProject`, and the runner also passes `tooling`.
 
 A command with neither runs anywhere. It is given its streams and `cwd`, and nothing else.
 
@@ -201,14 +208,14 @@ constructor(args) {
 - `projectDirectory`: the project root, an absolute path. Only with `requiresProject`.
 - `config`: the deeply frozen merge of `~/.kixx/config.json` and `<project>/.kixx/config.json`, project layer last. Only with `requiresProject`.
 - `secrets`: the same merge for `secrets.json`. Only with `requiresProject`.
-- `tooling`: the frozen `{ tooling, createProjectFileSystem, createFileSystemContentSource, loadVirtualHosts, loadApplication }` loaded from the project. Only with `requiresTooling`.
+- `tooling`: the frozen `{ tooling, createProjectFileSystem, createFileSystemContentSource, loadVirtualHosts, loadApplication, loadDeployKey, loadBuildId }` loaded from the project. Only with `requiresTooling`.
 - `cwd`: the working directory the runner was given. Resolve every relative path from the command line (`--dotenv`, `--target`) against it, never against `process.cwd()`.
 - `input`: the stream a command reads answers from; default `process.stdin`. Prompt through `lib/prompt.js`, which refuses when it is not a TTY. Under `--json` a prompt writes to `output`, which is stderr. `cli.js` passes `process.stdin`; a runner given no `stdin` passes an empty stream that is not a TTY.
 - `output`: the stream for the command's human-readable text.
 - `stdout` and `stderr`: streams for a child process's output, used by the commands that run the app.
-- `json`: `true` when `--json` was given. A script or an agent is reading, so a command never prompts under it. Only `new` reads it.
+- `json`: `true` when `--json` was given. A script or an agent is reading, so a command never prompts under it. Only `new` and `deploy-key generate` read it.
 
-The runner passes nothing else. A command also accepts any collaborator it wants a test to replace (API client factories, `fileSystem`, `now`). Default `cwd` to `process.cwd()`, and `input`, `output`, `stdout`, and `stderr` to the process streams, so a test can construct the command with only what it cares about; the runner always passes all of them, so nothing it constructs falls back to those defaults. A command which needs none of this can omit the constructor.
+The runner passes nothing else: not the process environment, and not the home directory. A command also accepts any collaborator it wants a test to replace (API client factories, `fileSystem`, `now`). A command that reads an environment variable takes `env = process.env` the same way, as `publish`, `release list`, and `release assign` do for `KIXX_DEPLOY_KEY`. Default `cwd` to `process.cwd()`, and `input`, `output`, `stdout`, and `stderr` to the process streams, so a test can construct the command with only what it cares about; the runner always passes all of them, so nothing it constructs falls back to those defaults. A command which needs none of this can omit the constructor.
 
 ### run()
 
@@ -218,7 +225,7 @@ async run(options, positionals) {}
 
 `options` is the parsed flag values. `positionals` is an object keyed by declared positional name (`{}` when the command declares none).
 
-**Return data, not text.** `run()` resolves a plain, JSON-serializable object, which becomes the envelope's `data`, or `undefined`, which becomes `{}`. Never return a secret value. Anything else is a defect and exits 1.
+**Return data, not text.** `run()` resolves a plain, JSON-serializable object, which becomes the envelope's `data`, or `undefined`, which becomes `{}`. Never return a secret value. `deploy-key generate` is the one exception, because showing a new key once is its job: under `--json` the envelope is the only place the key appears. Anything else is a defect and exits 1.
 
 What the working commands return:
 
@@ -233,6 +240,12 @@ What the working commands return:
 | `check` | `{ problemCount, problems, pages, unmatchedFiles }`: the content check's report. A failing check throws `ContentCheckFailedError`, which carries the same report as the failure envelope's `data` |
 | `routes` | `{ virtualHosts }`: exactly what the project's `describeVirtualHosts()` returned, so the schema is core's |
 | `render` | `{ pathname, baseTemplate, html }`; never the environment the app booted with |
+| `env create` | `{ name, branch, origin, files: [ { path, action } ], nextSteps: [ string ], warnings: [ string ] }`. `origin` is `null` when none is recorded. `files` holds each file the command looked after, by its path from the project root, with `action` one of `created`, `updated`, or `unchanged`. A step is an instruction that ends with a colon, then one or more command lines indented four spaces. `warnings` holds the code fingerprint note when a file changed |
+| `deploy-key generate` | `{ key, hash }`: the new deploy key and its SHA-256 as 64 lowercase hex characters. The one command whose `data` holds a secret. Under `--json` it writes nothing else |
+| `env list` | `{ environments: [ { name, branch, origin } ] }`: `production` first, then the rest by name, never `development`. `branch` and `origin` are as recorded, or `null`; `production` with no branch recorded shows `main`. Nothing else is reported: a new field would be permanent |
+| `publish` | What `runPublish()` resolved, unchanged: `{ environment, origin, branch, dryRun, intent, buildId, runningBuildId, releaseId, assignmentId, sourceRevision, codeFingerprint, forced, forceReason, unchanged, objects: { total, matched, uploaded }, uploadedResources: [ { type, pathname, hash, size } ], unmatchedFiles }`. `intent` is `publish` (content-only) or `prestage`. `buildId` is the build the Release was assigned to, and `runningBuildId` the build the server runs, or `null`. `releaseId` and `assignmentId` are `null` on a dry run. `forced` is `true` only when the override was sent (on a dry run, when it would be), and `forceReason` is `null` otherwise. `unchanged` is `true` when the build already pointed at the Release; it is always `false` on a dry run. `objects` counts the Release's entries; on a dry run `uploaded` counts what the server lacks. Never the deploy key. A refusal carries its own `data`, listed in `../usage-docs/kixx-dev/publish.md` |
+| `release list` | `{ environment, origin, runningBuildId, liveReleaseId, liveSourceRevision, releases: [ { releaseId, createdAt, createdBy, objectCount, totalBytes, sourceRevision, live } ], releasesHasMore, activations, activationsHasMore }`: the two names, then what `listHistory()` resolved. `runningBuildId` is `null` when the server runs no build, and `liveReleaseId` and `liveSourceRevision` are `null` when that build has no Release. `releases` is the 20 newest, with `sourceRevision` the commit a Release was first published from, or `null`. `activations` is the running build's 20 newest, each with the attributes the server sent. The two `HasMore` flags say that older ones exist. Never the deploy key |
+| `release assign` | What `runRollback()` resolved, and `warning`: `{ environment, origin, buildId, releaseId, previousReleaseId, assignmentId, sourceRevision, codeFingerprint, unchanged, warning }`. `sourceRevision` is the commit the write sent, the one the Release was last live with on the build, and `codeFingerprint` the build's own. `unchanged` is `true` when the build already served the Release: nothing was written, and `sourceRevision`, `codeFingerprint`, and `warning` are `null`. Otherwise `warning` is the text that git is now ahead of the site. Never the deploy key. Its refusals carry `{ buildId }`, or `{ releaseId, buildId }` from the build write, as `../usage-docs/kixx-dev/release.md` lists |
 
 **Signal failure only by throwing.** A command never picks an exit code and never returns one. Throw `UsageError` (from `lib/usage-error.js`) for anything the user can fix by changing arguments, settings, or the outside world. Any other error is treated as a defect. See `docs/error-handling.md`.
 
@@ -327,6 +340,13 @@ Each number means one thing for every command. The table lives in `lib/exit-code
 | 12 | `GitNotReady` | git is not installed, or has no commit identity. |
 | 13 | `InstallFailed` | The project was written and committed, but installing its dev dependencies failed. |
 | 14 | `PushFailed` | The project was written and committed, but pushing it to the repository failed. |
+| 15 | `WorkingTreeDirty` | The working tree differs from the commit: uncommitted, untracked, or git-ignored files would be published. |
+| 16 | `CommitNotPushed` | The commit is not on the environment's branch on origin. |
+| 17 | `LiveCommitNotContained` | The commit does not contain the commit of the environment's live Release. |
+| 18 | `CodeFingerprintMismatch` | The commit's code differs from the build's code. |
+| 19 | `BuildCodeUnknown` | The build has no code recorded. |
+| 20 | `BuildCodeMismatch` | The build id already names other code. |
+| 21 | `BuildNotFound` | The build has no Release assigned yet. |
 
 Codes 10 and up are for named refusals, which later commands add as rows of this table. Every code stays below 126, where shells' own codes start.
 
@@ -389,4 +409,4 @@ Shared logic belongs in `lib/`, not in a command module. A command should read a
 
 Modules under `devkit/` never import from outside `devkit/` (the package is published stand-alone). At run time the only way out is the tooling loader. The one exception in tests is `test/conformance/`, which may read the repository's core.
 
-When you try a command by hand, pass a project directory, such as one built with `node tools/build-project.js tmp/core-only`. This repository's root holds `kixx/plugin.json`, so from inside the repository, outside a built project, `kixx-dev` finds the repository root as the project. Never run `kixx-dev generate` there: it would write five generated files at the repository root.
+When you try a command by hand, pass a project directory, such as one built with `node tools/build-project.js tmp/core-only`. This repository's root holds `kixx/plugin.json`, so from inside the repository, outside a built project, `kixx-dev` finds the repository root as the project. Never run a command that writes project files there: `kixx-dev generate` would write five generated files at the repository root, and `kixx-dev env create` edits the project it finds.

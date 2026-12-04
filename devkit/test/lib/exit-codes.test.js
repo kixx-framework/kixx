@@ -9,12 +9,49 @@ import {
 } from '../../lib/exit-codes.js';
 import UsageError from '../../lib/usage-error.js';
 import { CommandNotAvailableError } from '../../lib/placeholder-command.js';
+import {
+    CommitNotPushedError,
+    GitFetchFailedError,
+    LiveCommitNotContainedError,
+    WorkingTreeDirtyError,
+} from '../../lib/git/errors.js';
+import {
+    BuildCodeMismatchError,
+    BuildCodeUnknownError,
+    BuildNotFoundError,
+    BuildPointerConflictError,
+    CodeFingerprintMismatchError,
+    DeployKeyRejectedError,
+    ServerOverloadedError,
+    ServerUnreachableError,
+} from '../../lib/publishing/refusals.js';
 
 
 const COMMANDS_README = new URL('../../commands/README.md', import.meta.url);
 
 // A row of the README's exit-code table: | 2 | `UsageError` | Meaning. |
 const TABLE_ROW_PATTERN = /^\| (\d+) \| `([A-Za-z]+)` \| (.+) \|$/gm;
+
+
+// The refusals of a publish that have a row of their own.
+const PUBLISH_REFUSALS = Object.freeze([
+    [ WorkingTreeDirtyError, 'WorkingTreeDirty', 15 ],
+    [ CommitNotPushedError, 'CommitNotPushed', 16 ],
+    [ LiveCommitNotContainedError, 'LiveCommitNotContained', 17 ],
+    [ CodeFingerprintMismatchError, 'CodeFingerprintMismatch', 18 ],
+    [ BuildCodeUnknownError, 'BuildCodeUnknown', 19 ],
+    [ BuildCodeMismatchError, 'BuildCodeMismatch', 20 ],
+    [ BuildNotFoundError, 'BuildNotFound', 21 ],
+]);
+
+// The failures of a publish a script may handle, which exit 2.
+const PLAIN_PUBLISH_FAILURES = Object.freeze([
+    GitFetchFailedError,
+    DeployKeyRejectedError,
+    ServerUnreachableError,
+    ServerOverloadedError,
+    BuildPointerConflictError,
+]);
 
 
 function makeNamedError(name, message) {
@@ -30,7 +67,9 @@ describe('exit-codes', ({ describe }) => {
         it('holds the documented rows in order', () => {
             assertEqual(
                 '0 Success,1 UnexpectedError,2 UsageError,3 ProjectNotFound,3 UnsupportedProjectVersion,4 CommandNotAvailable,'
-                + '10 ContentCheckFailed,11 DirectoryNotEmpty,12 GitNotReady,13 InstallFailed,14 PushFailed',
+                + '10 ContentCheckFailed,11 DirectoryNotEmpty,12 GitNotReady,13 InstallFailed,14 PushFailed,'
+                + '15 WorkingTreeDirty,16 CommitNotPushed,17 LiveCommitNotContained,18 CodeFingerprintMismatch,'
+                + '19 BuildCodeUnknown,20 BuildCodeMismatch,21 BuildNotFound',
                 EXIT_CODES.map(({ code, name }) => `${ code } ${ name }`).join(','),
             );
         });
@@ -75,7 +114,9 @@ describe('exit-codes', ({ describe }) => {
         it('maps every row an error can carry', () => {
             assertEqual(
                 'UnexpectedError=1,UsageError=2,ProjectNotFound=3,UnsupportedProjectVersion=3,CommandNotAvailable=4,ContentCheckFailed=10,'
-                + 'DirectoryNotEmpty=11,GitNotReady=12,InstallFailed=13,PushFailed=14',
+                + 'DirectoryNotEmpty=11,GitNotReady=12,InstallFailed=13,PushFailed=14,'
+                + 'WorkingTreeDirty=15,CommitNotPushed=16,LiveCommitNotContained=17,CodeFingerprintMismatch=18,'
+                + 'BuildCodeUnknown=19,BuildCodeMismatch=20,BuildNotFound=21',
                 Object.entries(EXIT_CODE_BY_ERROR_CODE).map(([ name, code ]) => `${ name }=${ code }`).join(','),
             );
         });
@@ -113,6 +154,27 @@ describe('exit-codes', ({ describe }) => {
 
             assertEqual('OutOfPaintError', report.code);
             assertEqual(2, report.exitCode);
+        });
+
+        for (const [ RefusalError, name, exitCode ] of PUBLISH_REFUSALS) {
+            it(`exits ${ exitCode } for a ${ RefusalError.name }`, () => {
+                const report = describeError(new RefusalError('Refused.', { data: { branch: 'main' } }));
+
+                assertEqual(name, report.code);
+                assertEqual(exitCode, report.exitCode);
+                assertEqual('Refused.', report.message);
+                assertEqual('code,exitCode,message', Object.keys(report).join(','));
+            });
+        }
+
+        it('exits 2 for each plain failure of a publish and keeps its class name', () => {
+            for (const FailureError of PLAIN_PUBLISH_FAILURES) {
+                const report = describeError(new FailureError('Try again.'));
+
+                assertEqual(FailureError.name, report.code);
+                assertEqual(2, report.exitCode);
+                assertEqual('Try again.', report.message);
+            }
         });
 
         it('exits 2 for a project ValidationError and carries its problems', () => {

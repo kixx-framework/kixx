@@ -5,3 +5,7 @@ data/
 .env.*.secrets
 cloudflare-config.generated.js
 tmp/
+
+# Kixx settings. Only .kixx/config.json is committed.
+.kixx/*
+!.kixx/config.json
