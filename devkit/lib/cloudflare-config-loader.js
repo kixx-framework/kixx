@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { assertFunction, isPlainObject } from './vendor/kixx-assert/mod.js';
+import { assertFunction, isObjectNotNull } from './vendor/kixx-assert/mod.js';
 import defaultFileSystem from './file-system.js';
 import UsageError from './usage-error.js';
 
@@ -20,6 +20,19 @@ export const CLOUDFLARE_CONFIG_FILE_NAME = 'cloudflare-config.jsonc';
  * @throws {UsageError} When the file is absent or unreadable, is not valid JSONC, is not an object, or lacks an `environments` object
  */
 export async function loadCloudflareConfig(projectDirectory, args) {
+    const { config } = await readCloudflareConfigFile(projectDirectory, args);
+    return config;
+}
+
+/**
+ * Like `loadCloudflareConfig()`, and also resolves the file's path and text,
+ * for a caller that edits the file without re-serializing it.
+ * @param {string} projectDirectory - Directory containing cloudflare-config.jsonc
+ * @param {Object} args - As for `loadCloudflareConfig()`
+ * @returns {Promise<{ filepath: string, text: string, config: Object }>}
+ * @throws {UsageError} As `loadCloudflareConfig()` does
+ */
+export async function readCloudflareConfigFile(projectDirectory, args) {
     const { parseJsonc, fileSystem = defaultFileSystem } = args ?? {};
 
     assertFunction(parseJsonc, 'loadCloudflareConfig() requires parseJsonc');
@@ -46,13 +59,24 @@ export async function loadCloudflareConfig(projectDirectory, args) {
         throw new UsageError(`Unable to parse JSONC in ${ filepath }: ${ cause.message }`, { cause });
     }
 
-    if (!isPlainObject(config)) {
+    if (!isRecord(config)) {
         throw new UsageError(`Expected a JSON object at the top level of ${ filepath }`);
     }
 
-    if (!isPlainObject(config.environments)) {
+    if (!isRecord(config.environments)) {
         throw new UsageError(`Expected an "environments" object in ${ filepath }`);
     }
 
-    return config;
+    return { filepath, text: source, config };
+}
+
+// Not kixx-assert's isPlainObject(): it is false for an object with an own
+// "constructor" key, and "constructor" may name an environment.
+function isRecord(value) {
+    if (!isObjectNotNull(value) || Array.isArray(value)) {
+        return false;
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
 }

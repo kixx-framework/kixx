@@ -5,6 +5,7 @@ import {
     assert,
     assertEqual,
     assertMatches,
+    assertNotMatches,
 } from '../../lib/vendor/kixx-assert/mod.js';
 import {
     findMissingKeys,
@@ -60,13 +61,13 @@ describe('ConfigLoader', ({ it }) => {
                 }) ],
                 [ path.join(homeDirectory, '.kixx', 'secrets.json'), JSON.stringify({
                     cloudflare: {
-                        accountId: 'home-account',
+                        label: 'home-label',
                         apiToken: 'home-token',
                     },
                 }) ],
                 [ path.join(projectDirectory, '.kixx', 'secrets.json'), JSON.stringify({
                     cloudflare: {
-                        accountId: 'project-account',
+                        label: 'project-label',
                     },
                 }) ],
             ]);
@@ -82,7 +83,7 @@ describe('ConfigLoader', ({ it }) => {
             assertEqual(false, result.config.enabled);
             assertEqual(1, result.config.list.length);
             assertEqual('project', result.config.list[0]);
-            assertEqual('project-account', result.secrets.cloudflare.accountId);
+            assertEqual('project-label', result.secrets.cloudflare.label);
             assertEqual('home-token', result.secrets.cloudflare.apiToken);
 
             assertEqual(2, result.configFilepaths.length);
@@ -170,6 +171,92 @@ describe('ConfigLoader', ({ it }) => {
             assertEqual('UsageError', caught.name);
             assertMatches('Unable to parse JSON in', caught.message);
             assertMatches(path.join(homeDirectory, '.kixx', 'config.json'), caught.message);
+        });
+    });
+
+    it('reports a malformed secrets file without its text or a cause', async () => {
+        await withMockTracker(async (tracker) => {
+            const homeDirectory = path.resolve('/home/tester');
+            const projectDirectory = path.resolve('/work/project');
+            const secretsFilepath = path.join(projectDirectory, '.kixx', 'secrets.json');
+            const sentinel = `kxdk_sentinel${ Math.random().toString(16).slice(2) }`;
+
+            tracker.method(fsp, 'readFile', async (filepath) => {
+                if (filepath === secretsFilepath) {
+                    return `{ "app": { "deployKey": ${ sentinel } } }`;
+                }
+                return '{}';
+            });
+
+            const caught = await catchAsyncError(() => {
+                return loadConfiguration({ projectDirectory, homeDirectory });
+            });
+
+            assert(caught, 'expected an error to be thrown');
+            assertEqual('UsageError', caught.name);
+            assertMatches(secretsFilepath, caught.message);
+            assertMatches('not valid JSON', caught.message);
+            assertNotMatches(sentinel, caught.message);
+            assertNotMatches(sentinel, String(caught.stack));
+            assert(!caught.cause, 'attaches no cause');
+        });
+    });
+
+    it('reads and merges an own "constructor" key from both layers', async () => {
+        await withMockTracker(async (tracker) => {
+            const homeDirectory = path.resolve('/home/tester');
+            const projectDirectory = path.resolve('/work/project');
+
+            tracker.method(fsp, 'readFile', async (filepath) => {
+                if (filepath === path.join(homeDirectory, '.kixx', 'config.json')) {
+                    return JSON.stringify({ app: { environments: { constructor: { branch: 'home', size: 1 } } } });
+                }
+                if (filepath === path.join(projectDirectory, '.kixx', 'config.json')) {
+                    return JSON.stringify({ app: { environments: { constructor: { branch: 'project' } } } });
+                }
+                return '{}';
+            });
+
+            const { config } = await loadConfiguration({ projectDirectory, homeDirectory });
+
+            assertEqual('project', config.app.environments.constructor.branch);
+            assertEqual(1, config.app.environments.constructor.size);
+
+            const missing = findMissingKeys(config, [
+                'app.environments.constructor.branch',
+                'app.environments.production.branch',
+                'app.toString',
+            ]);
+
+            assertEqual(2, missing.length);
+            assertEqual('app.environments.production.branch', missing[0]);
+            assertEqual('app.toString', missing[1]);
+        });
+    });
+
+    it('ignores a "__proto__" key in either layer', async () => {
+        await withMockTracker(async (tracker) => {
+            const homeDirectory = path.resolve('/home/tester');
+            const projectDirectory = path.resolve('/work/project');
+
+            tracker.method(fsp, 'readFile', async (filepath) => {
+                if (filepath === path.join(homeDirectory, '.kixx', 'config.json')) {
+                    return '{ "__proto__": { "polluted": true }, "app": { "__proto__": { "polluted": true } } }';
+                }
+                if (filepath === path.join(projectDirectory, '.kixx', 'config.json')) {
+                    return '{ "__proto__": { "polluted": true }, "app": { "name": "site" } }';
+                }
+                return '{}';
+            });
+
+            const { config } = await loadConfiguration({ projectDirectory, homeDirectory });
+
+            assertEqual(Object.prototype, Object.getPrototypeOf(config));
+            assertEqual(Object.prototype, Object.getPrototypeOf(config.app));
+            assertEqual(undefined, config.polluted);
+            assertEqual(undefined, config.app.polluted);
+            assertEqual('site', config.app.name);
+            assertEqual(1, findMissingKeys(config, [ '__proto__.polluted' ]).length);
         });
     });
 

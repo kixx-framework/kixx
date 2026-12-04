@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import { describe } from 'kixx-test';
 import { assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
-import { insertJsoncMember } from '../../../lib/jsonc/edit-jsonc.js';
+import { insertJsoncMember, replaceJsoncValue } from '../../../lib/jsonc/edit-jsonc.js';
 import { parseJsonc } from '../../helpers/fake-parsers.js';
 
 
@@ -397,6 +397,9 @@ describe('jsonc/edit-jsonc insertJsoncMember()', ({ describe, it }) => {
                 lines(
                     '{',
                     '    "name": "kixx-app",',
+                    '    // Your Cloudflare account id, from the dashboard. "kixx-dev cloudflare',
+                    '    // provision" records it here from CLOUDFLARE_ACCOUNT_ID when it is unset.',
+                    '    "accountId": "replace-with-account-id",',
                     '    // Only what has no default: the names and ids of this app\'s own',
                     '    // Cloudflare resources.',
                     '    "environments": {',
@@ -480,6 +483,130 @@ describe('jsonc/edit-jsonc insertJsoncMember()', ({ describe, it }) => {
                 assertEqual('malformed', error?.reason, text);
                 assertMatches(/^Unable to follow the JSONC text at line \d+: /, error.message);
             }
+        });
+    });
+});
+
+
+describe('jsonc/edit-jsonc replaceJsoncValue()', ({ describe, it }) => {
+
+    it('replaces a string value and nothing else', () => {
+        const text = lines(
+            '{',
+            '    // The account.',
+            '    "accountId": "replace-with-account-id",',
+            '    "name": "my-site" /* trailing */',
+            '}',
+            '',
+        );
+
+        assertEqual(
+            text.replace('replace-with-account-id', '0123'),
+            replaceJsoncValue(text, { path: [ 'accountId' ], valueText: '"0123"' }),
+        );
+    });
+
+    it('replaces a value followed by a comment on its line, keeping the comment', () => {
+        const text = lines(
+            '{',
+            '    "KV": {',
+            '        "namespaceId": "replace-with-id" // fill me',
+            '    }',
+            '}',
+        );
+
+        assertEqual(
+            text.replace('"replace-with-id"', '"abc"'),
+            replaceJsoncValue(text, { path: [ 'KV', 'namespaceId' ], valueText: '"abc"' }),
+        );
+    });
+
+    it('replaces an object value, indenting its later lines to the member', () => {
+        const text = lines(
+            '{',
+            '    "a": {',
+            '        "b": { "old": true },',
+            '        "c": 1',
+            '    }',
+            '}',
+        );
+
+        assertEqual(
+            lines(
+                '{',
+                '    "a": {',
+                '        "b": {',
+                '            "new": true',
+                '        },',
+                '        "c": 1',
+                '    }',
+                '}',
+            ),
+            replaceJsoncValue(text, { path: [ 'a', 'b' ], valueText: '{\n    "new": true\n}' }),
+        );
+    });
+
+    it('replaces a number, null, or nested object member', () => {
+        const text = '{ "a": 1, "b": null, "c": { "d": [ 1, 2 ] } }';
+
+        assertEqual('{ "a": 2, "b": null, "c": { "d": [ 1, 2 ] } }', replaceJsoncValue(text, { path: [ 'a' ], valueText: '2' }));
+        assertEqual('{ "a": 1, "b": "x", "c": { "d": [ 1, 2 ] } }', replaceJsoncValue(text, { path: [ 'b' ], valueText: '"x"' }));
+        assertEqual('{ "a": 1, "b": null, "c": { "d": [] } }', replaceJsoncValue(text, { path: [ 'c', 'd' ], valueText: '[]' }));
+    });
+
+    it('keeps CRLF line endings, in the value too', () => {
+        const text = '{\r\n    "a": {\r\n        "b": 1\r\n    }\r\n}\r\n';
+
+        assertEqual(
+            '{\r\n    "a": {\r\n        "b": {\r\n            "c": 2\r\n        }\r\n    }\r\n}\r\n',
+            replaceJsoncValue(text, { path: [ 'a', 'b' ], valueText: '{\n    "c": 2\n}' }),
+        );
+    });
+
+    it('keeps tabs', () => {
+        const text = '{\n\t"a": {\n\t\t"b": "x"\n\t}\n}\n';
+
+        assertEqual(
+            '{\n\t"a": {\n\t\t"b": "y"\n\t}\n}\n',
+            replaceJsoncValue(text, { path: [ 'a', 'b' ], valueText: '"y"' }),
+        );
+    });
+
+    it('replaces an id in the skeleton\'s cloudflare-config.jsonc and changes nothing else', async () => {
+        const text = await fsp.readFile(new URL('cloudflare-config.jsonc', SKELETON), 'utf8');
+        const edited = replaceJsoncValue(text, {
+            path: [ 'environments', 'production', 'CONTENT_STORE', 'kvNamespace', 'namespaceId' ],
+            valueText: '"0123456789abcdef0123456789abcdef"',
+        });
+
+        assertEqual(text.replace('"replace-with-content-namespace-id"', '"0123456789abcdef0123456789abcdef"'), edited);
+        assertEqual('0123456789abcdef0123456789abcdef', parseJsonc(edited).environments.production.CONTENT_STORE.kvNamespace.namespaceId);
+    });
+
+    describe('refusals', ({ it }) => {
+        it('has the reason path-missing when the member is absent', () => {
+            const error = catchError(() => replaceJsoncValue('{ "a": {} }', { path: [ 'a', 'b' ], valueText: '1' }));
+
+            assertEqual('path-missing', error?.reason);
+            assertMatches('"a.b"', error.message);
+        });
+
+        it('has the reason path-missing when a key on the way is absent', () => {
+            const error = catchError(() => replaceJsoncValue('{ "a": {} }', { path: [ 'x', 'b' ], valueText: '1' }));
+
+            assertEqual('path-missing', error?.reason);
+        });
+
+        it('has the reason not-an-object when a key on the way names another kind of value', () => {
+            const error = catchError(() => replaceJsoncValue('{ "a": 1 }', { path: [ 'a', 'b' ], valueText: '1' }));
+
+            assertEqual('not-an-object', error?.reason);
+        });
+
+        it('has the reason malformed for text it cannot follow', () => {
+            const error = catchError(() => replaceJsoncValue('{ "a": "unclosed }', { path: [ 'a' ], valueText: '1' }));
+
+            assertEqual('malformed', error?.reason);
         });
     });
 });

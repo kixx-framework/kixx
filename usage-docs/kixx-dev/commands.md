@@ -28,6 +28,9 @@ and both words of a two-word name go together, before the command's options:
 | `render` | Prints the HTML your working tree renders for one page. See [render.md](render.md). |
 | `env create` | Sets up an environment in your project's files: its git branch and site origin, its config sections, and its `.env` file. See [env.md](env.md). |
 | `env list` | Lists your environments, each with its git branch and its site origin. See [env.md](env.md). |
+| `cloudflare provision` | Creates or verifies everything an environment needs on Cloudflare: its Worker, KV namespaces, secrets, workers.dev, and custom domain. See [cloudflare.md](cloudflare.md). |
+| `secrets set` | Adds or replaces one of your app's secrets on an environment's Worker, with the value from stdin, a prompt, or a dotenv file. See [secrets.md](secrets.md). |
+| `secrets rotate` | Replaces a secret the Worker already has. See [secrets.md](secrets.md). |
 | `deploy-key generate` | Makes a new deploy key and its hash, and shows the key once. See [deploy-key.md](deploy-key.md). |
 | `publish` | Publishes your content to an environment's running site, or stages it for a build. See [publish.md](publish.md). |
 | `release list` | Shows what has been published to an environment and what its site is serving. See [release.md](release.md). |
@@ -49,9 +52,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `local publish` | Publish content to a local instance |
 | `deploy` | Cloudflare: bundle, pre-stage, deploy |
 | `media upload` | Upload media to the site media bucket |
-| `cloudflare provision` | Provision resources, secrets, and custom domains |
-| `secrets set` | Set a Worker secret |
-| `secrets rotate` | Rotate a Worker secret |
 | `deploy-key rotate` | Rotate the deploy key |
 | `admin invite` | Invite an admin, with the deploy key |
 | `admin reset` | Reset an admin, with the deploy key |
@@ -284,6 +284,7 @@ Each number means the same thing for every command.
 | `19` | `BuildCodeUnknown` | The build has no code recorded. |
 | `20` | `BuildCodeMismatch` | The build id already names other code. |
 | `21` | `BuildNotFound` | The build has no Release assigned yet. |
+| `22` | `WorkerVersionNotDeployed` | The Worker's newest version is not the one it serves, so a secret change would put that version live. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an
@@ -304,6 +305,17 @@ failures a code of their own, because a script handles each one differently:
 See [publish.md](publish.md#when-a-publish-is-refused) and
 [release.md](release.md#when-a-rollback-is-refused) for what to do about
 each.
+
+`cloudflare provision`, `secrets set`, and `secrets rotate` give two of
+their exit `2` failures a code of their own. Both are worth trying again,
+and running the command again is safe:
+
+| `error.code` | What happened |
+| --- | --- |
+| `CloudflareUnreachableError` | Cloudflare could not be reached, after the retries. |
+| `CloudflareRateLimitedError` | Cloudflare's rate limit was reached. Wait about five minutes. `data.retryAfterSeconds` holds the wait Cloudflare named, or `null`. |
+
+See [cloudflare.md](cloudflare.md#exit-codes).
 
 Codes from `10` up each name one refusal, and later versions add more. No code is
 `126` or higher, because shells use those.

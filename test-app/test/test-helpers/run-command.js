@@ -3,8 +3,8 @@
 // collects only `*.test.js`.
 //
 // The child gets exactly the environment it is given, and that environment
-// may hold a secret. Nothing here prints it, returns it, or puts it in an
-// error.
+// may hold a secret. So may the text given for its stdin. Nothing here
+// prints either, returns it, or puts it in an error.
 
 import { spawn } from 'node:child_process';
 import { assert, isNonEmptyString, isPlainObject } from 'kixx-assert';
@@ -16,7 +16,8 @@ const DEFAULT_TIMEOUT_MS = 5000;
 
 /**
  * Runs a command and resolves when it has exited, whatever its exit code:
- * the caller decides what a code means. The child reads no stdin.
+ * the caller decides what a code means. The child's stdin is never a
+ * terminal: it is empty, or it holds `input` and then ends.
  *
  * It rejects when the command can't be started, when a signal ends it, and
  * when it is still running at the timeout. Then it kills the child, and
@@ -29,6 +30,7 @@ const DEFAULT_TIMEOUT_MS = 5000;
  * @param {string[]} [options.args] - Its arguments
  * @param {string} options.cwd - The directory to run it in
  * @param {Object<string, string>} options.env - The child's whole environment. Nothing is added to it.
+ * @param {string} [options.input] - What the child reads on stdin, such as a secret value
  * @param {number} [options.timeout=5000] - Milliseconds the child may run
  * @returns {Promise<{ exitCode: number, stdout: string, stderr: string }>}
  * @throws {AssertionError} When an option is of the wrong type
@@ -39,6 +41,7 @@ export function runCommand(options) {
         args = [],
         cwd,
         env,
+        input,
         timeout = DEFAULT_TIMEOUT_MS,
     } = options ?? {};
 
@@ -50,6 +53,8 @@ export function runCommand(options) {
     assert(isNonEmptyString(cwd), 'runCommand: cwd must be a non-empty string');
     // The message must not show a value.
     assert(isPlainObject(env), 'runCommand: env must be a plain object');
+    // The message must not show a value.
+    assert(input === undefined || typeof input === 'string', 'runCommand: input must be a string');
     assert(Number.isInteger(timeout) && timeout > 0, 'runCommand: timeout must be a positive integer');
 
     const commandLine = [ command, ...args ].join(' ');
@@ -58,7 +63,7 @@ export function runCommand(options) {
         let child;
 
         try {
-            child = spawn(command, args, { cwd, env, stdio: [ 'ignore', 'pipe', 'pipe' ] });
+            child = spawn(command, args, { cwd, env, stdio: [ input === undefined ? 'ignore' : 'pipe', 'pipe', 'pipe' ] });
         } catch (cause) {
             reject(describeStartFailure(cause, command, cwd));
             return;
@@ -81,6 +86,13 @@ export function runCommand(options) {
                 fn(value);
             }
         };
+
+        // A child that exits without reading all of it closes the pipe
+        // early. That is no failure here: the exit code says what happened.
+        if (input !== undefined) {
+            child.stdin.on('error', () => {});
+            child.stdin.end(input);
+        }
 
         child.stdout.setEncoding('utf8');
         child.stderr.setEncoding('utf8');

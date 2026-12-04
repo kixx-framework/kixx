@@ -4,7 +4,7 @@ The integration suite checks Kixx code against the real systems under it: Cloudf
 
 It is apart from the unit suite. `run-tests.js` at the repository root never collects this directory. CI runs it in a job of its own, against a test app started on the runner. What belongs in each suite is in the Testing Guide, `test/README.md`.
 
-> **Status:** The suite checks that the test app is up with production settings, serves its pages from a published Release, takes a publish, refuses and records build writes as protocol 4 says, and guards its Publishing API with the deploy key (`test/all-targets/`), and runs all six probe suites inside it (`test/probe/`). On the local target it also starts servers of its own to check what only a process can show: signals, exit codes, boot failures, a restart, and development mode, and it runs the real `kixx-dev` against one of them: `env create`, `publish`, `release list`, and `release assign` (`test/local/`). The tests run against the local target, on Node.js and on Deno, in CI and with `run-local.js`. `kixx-dev` is covered on the local target only. No test app is deployed yet, so the `cloudflare`, `nodejs`, and `deno` targets have never been run, and won't be until the operator runs them: the Cloudflare-only tests (`test/cloudflare/`) are written, and checked against the fakes in the unit suite, but have never met the platform. The unit suite boots the built test app on the Node.js adapters and as a Worker against fakes (`test/skeleton/test-app.test.js`), and the unit tests of the runner, `run-local.js`'s logic, the helpers, the probe, and the plugin are in `test/test-app/`.
+> **Status:** The suite checks that the test app is up with production settings, serves its pages from a published Release, takes a publish, refuses and records build writes as protocol 4 says, and guards its Publishing API with the deploy key (`test/all-targets/`), and runs all six probe suites inside it (`test/probe/`). On the local target it also starts servers of its own to check what only a process can show: signals, exit codes, boot failures, a restart, and development mode, and it runs the real `kixx-dev` against one of them: `env create`, `publish`, `release list`, and `release assign` (`test/local/`). The tests run against the local target, on Node.js and on Deno, in CI and with `run-local.js`. `kixx-dev` runs against a server on the local target only; on Cloudflare it provisions (see below). No test app is deployed yet, so the `cloudflare`, `nodejs`, and `deno` targets have never been run, and won't be until the operator runs them: the Cloudflare-only tests (`test/cloudflare/`) are written, and checked against the fakes in the unit suite, but have never met the platform. One of them, `test/cloudflare/kixx-dev-provision.test.js`, needs no deployed test app: it runs `kixx-dev cloudflare provision` and `kixx-dev secrets` against a Cloudflare account (see "Provisioning on Cloudflare"). The unit suite boots the built test app on the Node.js adapters and as a Worker against fakes (`test/skeleton/test-app.test.js`), and the unit tests of the runner, `run-local.js`'s logic, the helpers, the probe, and the plugin are in `test/test-app/`.
 
 ```
 test-app/
@@ -25,12 +25,13 @@ test-app/
     ├── all-targets/              # Tests that run on every target
     ├── probe/                    # One file per probe suite; they run on every target
     ├── local/                    # Tests that start their own server process, one of them for the real kixx-dev; local target only
-    ├── cloudflare/               # Platform checks; Cloudflare target only
+    ├── cloudflare/               # Platform checks and kixx-dev provisioning; Cloudflare target only
     └── test-helpers/
         ├── target.js             # getBaseUrl(), getDeployKey(), getTarget(), describeOnTarget(), fetchWithDeployKey()
         ├── publish.js            # publishContent(), stageRelease(): a publish over HTTP
         ├── local-server.js       # startLocalServer(): a test app of a test's own, on a free port
-        └── run-command.js        # runCommand(): a command line tool as a child process
+        ├── run-command.js        # runCommand(): a command line tool as a child process
+        └── cloudflare-api.js     # createCloudflareApi(): reads and deletes for the provisioning test
 ```
 
 ## The Test App
@@ -159,8 +160,11 @@ node test-app/run-tests.js --local --skip test-app/test/some-file.test.js
 | `INTEGRATION_TESTS_TARGET` | Set by the runner to `local`, `cloudflare`, `nodejs`, or `deno` when a named target is used. Otherwise the runner clears it. |
 | `INTEGRATION_TESTS_RATE_LIMIT` | Optional. Set to `1` to run the deploy key's rate-limit test on a target other than `local`, where it always runs. See "What the Suite Covers". |
 | `INTEGRATION_TESTS_DEPLOY_KEY` | The target's deploy key, for tests that call a protected route such as the probe. `run-local.js` sets it. For any other target, set it yourself. |
+| `INTEGRATION_TESTS_CLOUDFLARE_API_TOKEN` | For `test/cloudflare/kixx-dev-provision.test.js` only: a Cloudflare API token with the permissions `usage-docs/kixx-dev/cloudflare.md` lists. A secret. The test fails at once, naming this variable and the next, when either is missing. |
+| `INTEGRATION_TESTS_CLOUDFLARE_ACCOUNT_ID` | For the same test: the Cloudflare account it provisions in, 32 hex characters. |
+| `INTEGRATION_TESTS_CLOUDFLARE_ZONE` | Optional, for the same test: a zone name, such as `example.com`, active in that account. With it, the test also attaches and checks a custom domain, `it-<run id>.<zone>`. |
 
-The deploy key is a secret. Set it in the environment only. It has no command-line option, because a secret on the command line leaks into shell history and process listings, and it never goes in a tracked file. The runner never reads it.
+The deploy key and the Cloudflare API token are secrets. Set them in the environment only. It has no command-line option, because a secret on the command line leaks into shell history and process listings, and it never goes in a tracked file. The runner never reads it.
 
 Tests read these through `test/test-helpers/target.js`:
 
@@ -171,7 +175,7 @@ Tests read these through `test/test-helpers/target.js`:
 
 `test/test-helpers/local-server.js` is for the tests in `test/local/`. `startLocalServer(options)` starts a test app on a free port with the runtime the runner runs on, and resolves once it answers. By default it runs the build in `production` with a deploy key, a build id, and a data directory of its own. The server it resolves has `origin`, `fetch(pathname, init)` (with its deploy key), `signal(name)`, `exited`, `exitWithin(milliseconds)`, and `close()`, which stops it and removes its data directory. Call `close()` in a `finally`. `copyBuild()` copies the build for a test that edits a file: nothing writes into `test-app/build/`. Whatever a test leaves running is killed when the runner exits.
 
-`test/test-helpers/run-command.js` is for a test that runs a command line tool. `runCommand({ command, args, cwd, env, timeout })` runs a command to its end as a child process and resolves `{ exitCode, stdout, stderr }`, whatever the exit code. The child gets exactly the `env` it is given, which may hold a secret: nothing prints it or returns it. A child still running at the timeout (5 seconds unless given) is killed, and the call rejects with what the child wrote. It also rejects, with a message that says so, when the command isn't found. Never pass a secret as an argument: a rejection names the command and its arguments.
+`test/test-helpers/run-command.js` is for a test that runs a command line tool. `runCommand({ command, args, cwd, env, timeout })` runs a command to its end as a child process and resolves `{ exitCode, stdout, stderr }`, whatever the exit code. The child gets exactly the `env` it is given, which may hold a secret: nothing prints it or returns it. A child still running at the timeout (5 seconds unless given) is killed, and the call rejects with what the child wrote. It also rejects, with a message that says so, when the command isn't found. Never pass a secret as an argument: a rejection names the command and its arguments. The child's stdin is never a terminal: it is empty, or holds `input` (a string, which may be a secret value) and then ends.
 
 `test/test-helpers/publish.js` publishes content to a target through its Publishing API: `publishContent({ baseUrl, deployKey, files, pluginContentRoots, templateHelpers })` compiles the files, uploads the objects the store lacks, creates the Release, and assigns it to the build the target runs. The first assignment pre-stages the build with a made-up commit and code fingerprint; later ones are content-only publishes. The unit suite uses the same helper against a project booted on `127.0.0.1` (`test/skeleton/`).
 
@@ -205,6 +209,7 @@ Every Release a test assigns holds the theme's files, so the theme's pages rende
 | `test/local/kixx-dev-publish.test.js` | `local` | The real `kixx-dev`, as a child process, against a server and a git repository of the test's own: `env create`; a dry run; a pre-stage of another build and of the running one; a content-only publish of an edited page; `release list`; a rollback with `release assign`, and the publish that puts the newer content back; the refusals with exit codes 15, 16, 17, 18, and 21; `release assign` refused for a Release the build never served; a wrong deploy key. See "The real CLI" below. |
 
 | `test/cloudflare/platform-checks.test.js` | `cloudflare` | Every platform check reports what the unit suite's fakes report. See "Platform Checks". |
+| `test/cloudflare/kixx-dev-provision.test.js` | `cloudflare` | The real `kixx-dev` provisions a throwaway environment on a Cloudflare account; the result is checked through the Cloudflare API; a second run creates nothing; provision sets a secret on the existing Worker; `secrets set` and `secrets rotate` set one from stdin; two refusals. See "Provisioning on Cloudflare". |
 
 **The `local` tests start their own servers.** They don't use the server `run-local.js` started. Each starts the built test app (`test-app/build/`), or a copy of it in a temporary directory when it edits a file, on a free port, with its own data directory and deploy key, on the runtime the runner runs on: a Node.js run tests Node.js servers and a Deno run tests Deno servers. They register nothing on any other target. They need the build, which `run-local.js` makes; before a bare `run-tests.js --local`, run `node tools/build-test-app.js`. The drain test prints the time it measured from the held response to the exit.
 
@@ -224,6 +229,19 @@ Every Release a test assigns holds the theme's files, so the theme's pages rende
 **The rate-limit test** makes 21 wrong-key requests from an address it makes up and sends in `X-Forwarded-For`. The local target trusts that header (`TRUST_PROXY=true`), so the test limits no other test and no rerun. Cloudflare sets the client address itself, so there the test would limit your own address for wrong-key requests for up to 15 minutes. It runs on `local` always, and on any other target only with `INTEGRATION_TESTS_RATE_LIMIT=1`. Run it last.
 
 The other deploy key tests and the boot test make about three failed attempts a run. On a target that doesn't trust `X-Forwarded-For` they count against your own address: more than six runs in 15 minutes reach the limit of 20, and those tests then get 429 until the window ends.
+
+**Provisioning on Cloudflare.** `test/cloudflare/kixx-dev-provision.test.js` runs `devkit/kixx-dev.js` as a child process, on the runtime the runner runs on, against a real Cloudflare account. It provisions a throwaway environment and deploys nothing, so it needs no deployed test app. Until `kixx-dev deploy` deploys the test app, run it alone:
+
+```
+node test-app/run-tests.js --cloudflare test-app/test/cloudflare/kixx-dev-provision.test.js
+```
+
+- **Its project** is a copy of the built test app in a temporary directory. The copy's `app/app.json` declares a required secret `INTEGRATION_TEST_REQUIRED_SECRET` and an optional one `INTEGRATION_TEST_SECRET`, `kixx-dev generate` writes them into `example.env.secrets`, and `kixx-dev env create it-<run id>` adds the environment (with `--origin https://it-<run id>.<zone>` when a zone is given). The run id is made of lowercase letters and digits, so the Worker is `kixx-test-app-it-<run id>` and its namespaces `kixx-test-app-it-<run id>-key-value-store` and `-content-store`.
+- **`kixx-dev` gets** `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the two variables, no `KIXX_DEPLOY_KEY`, and a stdin that is not a terminal, so it never prompts. Secret values come from the copy's `.env.it-<run id>.secrets` or from stdin, never from an argument.
+- **What it proves.** Provision creates the Worker (the placeholder), both KV namespaces, `DEPLOY_KEY_HASH` with a key it generates and saves in the copy's `.kixx/secrets.json`, the required secret from the secrets file, and workers.dev, and records the namespace ids, the account id, and the site origin (or attaches the custom domain); it reports both Durable Object classes as pending. The Cloudflare API shows the same. A second run verifies everything, writes no file, and makes no version. After a second required secret is declared, provision sets it on the existing Worker in one write, and reports the first one's value in the file as unused. `secrets set` adds the optional secret from stdin, and `secrets rotate` replaces it. `secrets set` refuses `DEPLOY_KEY_HASH` and an undeclared name. No secret value, deploy key, or token is in anything `kixx-dev` prints.
+- **What it prints.** Each `kixx-dev` run's duration, and whether each secret write put its new version live (`deployed`): Cloudflare doesn't document it. When provision's write leaves the new version undeployed, `secrets set` is expected to be refused with exit `22`, which is printed, and `secrets rotate` isn't run.
+- **Its steps run in order**, as in "The real CLI", each with at most two `kixx-dev` runs; a failed step stops the ones after it, and its error shows its last run with every secret and the account id taken out.
+- **It cleans up after itself.** At the end, through `test/test-helpers/cloudflare-api.js`, it deletes the custom domain, the Worker, and the two KV namespaces, each found by the run's own names, so a run that failed half way is cleaned up too. Whatever it couldn't delete is printed by name and fails the block; delete those in the dashboard. It removes its temporary directory. It touches no other Worker, namespace, or domain.
 
 ## Platform Checks
 

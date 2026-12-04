@@ -33,10 +33,13 @@ A subclass that needs its own exit code declares `static code` equal to a name i
 | `BuildCodeUnknownError` | `lib/publishing/refusals.js` | `BuildCodeUnknown` | 19 |
 | `BuildCodeMismatchError` | `lib/publishing/refusals.js` | `BuildCodeMismatch` | 20 |
 | `BuildNotFoundError` | `lib/publishing/refusals.js` | `BuildNotFound` | 21 |
+| `WorkerVersionNotDeployedError` | `lib/cloudflare/errors.js` | `WorkerVersionNotDeployed` | 22 |
 
-The last seven are what a publish refuses. The two modules that hold them are the exception to "beside the code that throws it": several modules throw each one. Their classes take `(message, { cause, data })` and expose a plain-object `data`.
+Rows 15 to 21 are what a publish refuses. The two modules that hold them are the exception to "beside the code that throws it": several modules throw each one. Their classes take `(message, { cause, data })` and expose a plain-object `data`.
 
 Those two modules also hold five plain subclasses, which exit `2` with their class name as `code`: `GitFetchFailedError` (`lib/git/errors.js`), and `DeployKeyRejectedError`, `ServerUnreachableError`, `ServerOverloadedError`, and `BuildPointerConflictError` (`lib/publishing/refusals.js`). A script handles each differently: a failed fetch, an unreachable server, and an overloaded one are worth trying again, a rejected key needs the right key, and a pointer conflict means someone else published. Every other exit `2` failure of a publish is a plain `UsageError`. An `error.code` is a stable interface, so add a class only when a script would handle the failure differently.
+
+`lib/cloudflare/errors.js` holds `WorkerVersionNotDeployedError` (exit 22: a secret change would put live a Worker version nobody deployed; its `data` is `{ worker, latestVersionId, servedVersionIds }`) and two plain subclasses that exit `2`, both worth trying again: `CloudflareUnreachableError` (a network failure after the retries) and `CloudflareRateLimitedError` (a `429`; `data.retryAfterSeconds` holds the wait, or `null`). The Cloudflare client throws the two plain ones. All three take `(message, { cause, data })`.
 
 `PageNotFoundError` (`lib/inspect/render-page.js`) is a plain subclass: it exits `2`, and its `code` is its class name. `render` throws it when the project's renderer throws an error named `NotFoundError`.
 
@@ -92,6 +95,8 @@ Each API client throws its own error class, carrying protocol details as propert
 
 All these classes set `name` and `code` to the class name. Branch with `error.name === 'CloudflareApiError'` or `error.code`; reserve `instanceof` for the `UsageError` check in `lib/exit-codes.js`, which must also match subclasses.
 
+The Cloudflare client redacts the token, and every secret text the request sends (a secret write's values, an upload's `secret_text` bindings), from the message, `errors`, and `url` of each error it throws, and never attaches a network failure's own error.
+
 ### The Publishing API
 
 `PublishingApiError` has no subclass. Its `apiCode` is the server's own name for the failure, the `code` of the first error object in the response, or `null` when there is none. Its `retryAfterSeconds` is the response's `Retry-After`, or `null`. The client redacts the deploy key from the message and from `errors`, and never attaches a network failure's own error.
@@ -117,7 +122,7 @@ Each refusal's message states the fact and names the environment and its site or
 
 ### Cloudflare authentication
 
-`toCloudflareAuthUsageError()` (`lib/cloudflare/cloudflare-auth-guidance.js`) turns a `CloudflareApiError` with a `tokenStatus` into a `UsageError` telling the operator whether the token is invalid or lacks a permission, and which secrets files to check. The runner does not call it: no registered command talks to Cloudflare in this version. A command that does passes its errors through it.
+`toCloudflareAuthUsageError(error, { secretsFilepaths, tokenSource, accountIdSource })` (`lib/cloudflare/cloudflare-auth-guidance.js`) turns a `CloudflareApiError` with a `tokenStatus` into a `UsageError` telling the operator whether the token is invalid or lacks a permission, where the token and the account id came from (`resolveCloudflareCredentials()` in `lib/cloudflare/cloudflare-credentials.js` reports both), and every permission the token needs. It never holds the token. Every command that talks to Cloudflare (`cloudflare provision`, `secrets set`, `secrets rotate`) passes its errors through it.
 
 ### Retries
 
@@ -128,6 +133,8 @@ API clients retry only when repeating the request is safe:
 - Idempotent Publishing API writes (object `PUT`, Release `POST`) retry like reads: repeating them stores the same bytes or returns the same Release.
 - Publishing API build assignment never retries: a write that was applied, but whose answer was lost, fails its precondition when sent again. The client makes no read to find out. Running the same command again is safe, because an assignment that names the Release the build already serves moves nothing.
 - A Publishing API `429` whose code is `TooManyFailedAttempts` never retries, on any request. The server is counting requests with a wrong deploy key, so waiting and sending the same key again can't help, and each try counts.
+
+- The Cloudflare client (`lib/cloudflare/cloudflare-api-client.js`) retries a `GET` on a 5xx or a network failure, three tries in all, waiting 250 ms and then 1 s. It never retries a write, and never retries a `429` on any request: Cloudflare then blocks the token for five minutes, so the client throws `CloudflareRateLimitedError` with the `retry-after` wait at once. Each Cloudflare command is safe to run again instead.
 
 Keep this rule when adding a client or endpoint. Record the attempt count on the error.
 

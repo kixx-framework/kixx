@@ -95,16 +95,16 @@ export function requireOrigin(resolved) {
 }
 
 /**
- * Finds the environment's deploy key. The `KIXX_DEPLOY_KEY` environment
- * variable wins, so a CI secret needs no file.
+ * Looks for the environment's deploy key, without throwing when there is
+ * none. The `KIXX_DEPLOY_KEY` environment variable wins, so a CI secret
+ * needs no file.
  * @param {Object} args
  * @param {string} args.environment - The environment's name
  * @param {Object} args.secrets - The merged `.kixx/secrets.json` layers
  * @param {Object<string, string>} args.env - The process environment
- * @returns {{deployKey: string, source: 'environment-variable'|'secrets-file'}} Never print `deployKey`. `source` is safe to print.
- * @throws {UsageError} When there is no deploy key
+ * @returns {?{deployKey: string, source: 'environment-variable'|'secrets-file'}} Null when there is none. Never print `deployKey`. `source` is safe to print.
  */
-export function resolveDeployKey(args) {
+export function findDeployKey(args) {
     const { environment: name, secrets, env } = args ?? {};
 
     const fromEnvironment = env?.[DEPLOY_KEY_VARIABLE];
@@ -118,6 +118,28 @@ export function resolveDeployKey(args) {
     if (isString(fromFile) && fromFile.trim() !== '') {
         return { deployKey: fromFile.trim(), source: 'secrets-file' };
     }
+
+    return null;
+}
+
+/**
+ * Finds the environment's deploy key, as {@link findDeployKey} does, and
+ * refuses when there is none.
+ * @param {Object} args
+ * @param {string} args.environment - The environment's name
+ * @param {Object} args.secrets - The merged `.kixx/secrets.json` layers
+ * @param {Object<string, string>} args.env - The process environment
+ * @returns {{deployKey: string, source: 'environment-variable'|'secrets-file'}} Never print `deployKey`. `source` is safe to print.
+ * @throws {UsageError} When there is no deploy key
+ */
+export function resolveDeployKey(args) {
+    const found = findDeployKey(args);
+
+    if (found) {
+        return found;
+    }
+
+    const name = args?.environment;
 
     throw new UsageError(
         `No deploy key for the "${ name }" environment. Set the ${ DEPLOY_KEY_VARIABLE } environment variable, `

@@ -25,6 +25,11 @@ import {
     ServerOverloadedError,
     ServerUnreachableError,
 } from '../../lib/publishing/refusals.js';
+import {
+    CloudflareRateLimitedError,
+    CloudflareUnreachableError,
+    WorkerVersionNotDeployedError,
+} from '../../lib/cloudflare/errors.js';
 
 
 const COMMANDS_README = new URL('../../commands/README.md', import.meta.url);
@@ -69,7 +74,7 @@ describe('exit-codes', ({ describe }) => {
                 '0 Success,1 UnexpectedError,2 UsageError,3 ProjectNotFound,3 UnsupportedProjectVersion,4 CommandNotAvailable,'
                 + '10 ContentCheckFailed,11 DirectoryNotEmpty,12 GitNotReady,13 InstallFailed,14 PushFailed,'
                 + '15 WorkingTreeDirty,16 CommitNotPushed,17 LiveCommitNotContained,18 CodeFingerprintMismatch,'
-                + '19 BuildCodeUnknown,20 BuildCodeMismatch,21 BuildNotFound',
+                + '19 BuildCodeUnknown,20 BuildCodeMismatch,21 BuildNotFound,22 WorkerVersionNotDeployed',
                 EXIT_CODES.map(({ code, name }) => `${ code } ${ name }`).join(','),
             );
         });
@@ -116,7 +121,7 @@ describe('exit-codes', ({ describe }) => {
                 'UnexpectedError=1,UsageError=2,ProjectNotFound=3,UnsupportedProjectVersion=3,CommandNotAvailable=4,ContentCheckFailed=10,'
                 + 'DirectoryNotEmpty=11,GitNotReady=12,InstallFailed=13,PushFailed=14,'
                 + 'WorkingTreeDirty=15,CommitNotPushed=16,LiveCommitNotContained=17,CodeFingerprintMismatch=18,'
-                + 'BuildCodeUnknown=19,BuildCodeMismatch=20,BuildNotFound=21',
+                + 'BuildCodeUnknown=19,BuildCodeMismatch=20,BuildNotFound=21,WorkerVersionNotDeployed=22',
                 Object.entries(EXIT_CODE_BY_ERROR_CODE).map(([ name, code ]) => `${ name }=${ code }`).join(','),
             );
         });
@@ -174,6 +179,23 @@ describe('exit-codes', ({ describe }) => {
                 assertEqual(FailureError.name, report.code);
                 assertEqual(2, report.exitCode);
                 assertEqual('Try again.', report.message);
+            }
+        });
+
+        it('exits 22 for a WorkerVersionNotDeployedError', () => {
+            const report = describeError(new WorkerVersionNotDeployedError('Deploy first.', { data: { worker: 'w' } }));
+
+            assertEqual('WorkerVersionNotDeployed', report.code);
+            assertEqual(22, report.exitCode);
+            assertEqual('Deploy first.', report.message);
+        });
+
+        it('exits 2 for each Cloudflare failure a script may retry and keeps its class name', () => {
+            for (const FailureError of [ CloudflareUnreachableError, CloudflareRateLimitedError ]) {
+                const report = describeError(new FailureError('Try again.'));
+
+                assertEqual(FailureError.name, report.code);
+                assertEqual(2, report.exitCode);
             }
         });
 

@@ -65,7 +65,9 @@ export function parseSecretsManifest(text) {
     const required = [];
     const optional = [];
     const requiredOutsideDevelopment = [];
-    const declaredNames = new Set();
+
+    // Each declared name and the line it was declared on.
+    const declaredNames = new Map();
 
     // The unresolved directive, if any: the list it sends the next entry to,
     // its name for messages, and its line number, which the errors report.
@@ -99,20 +101,26 @@ export function parseSecretsManifest(text) {
         const separatorIndex = line.indexOf('=');
 
         if (separatorIndex < 0) {
-            throw manifestError(lineNumber, `expected a blank line, a comment, or NAME=value: "${ line }"`);
+            throw manifestError(lineNumber, 'expected a blank line, a comment, or NAME=value');
         }
 
         const name = line.slice(0, separatorIndex);
 
         if (!SECRET_NAME_PATTERN.test(name)) {
-            throw manifestError(lineNumber, `invalid secret name "${ name }"`);
+            throw manifestError(
+                lineNumber,
+                'the name before "=" must hold only letters, digits, and "_", and must not start with a digit',
+            );
         }
 
         if (declaredNames.has(name)) {
-            throw manifestError(lineNumber, `duplicate secret name "${ name }"`);
+            throw manifestError(
+                lineNumber,
+                `the name was already declared on line ${ declaredNames.get(name) }`,
+            );
         }
 
-        declaredNames.add(name);
+        declaredNames.set(name, lineNumber);
 
         if (pending) {
             pending.list.push(name);
@@ -250,6 +258,8 @@ function unresolvedDirectiveError(directive) {
     );
 }
 
+// No message holds text from the file: a malformed line, or even a
+// valid-looking name, may be part of a secret pasted into the manifest.
 function manifestError(lineNumber, detail) {
     return new OperationalError(
         `Invalid secrets manifest on line ${ lineNumber }: ${ detail }`,

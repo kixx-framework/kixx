@@ -3,9 +3,12 @@ import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
 import {
+    PROJECT_SECRETS_PATH,
     PROJECT_SETTINGS_PATH,
+    readProjectSecrets,
     readProjectSettings,
     serializeProjectSettings,
+    writeProjectSecrets,
     writeProjectSettings,
 } from '../../../lib/environments/project-settings.js';
 import { loadConfiguration } from '../../../lib/config-loader.js';
@@ -181,6 +184,47 @@ describe('environments/project-settings', ({ describe }) => {
     describe('PROJECT_SETTINGS_PATH', ({ it }) => {
         it('is the file\'s path from the project root', () => {
             assertEqual(FILEPATH, `${ PROJECT }/${ PROJECT_SETTINGS_PATH }`);
+        });
+    });
+
+    describe('readProjectSecrets() and writeProjectSecrets()', ({ it }) => {
+        const SECRETS_FILEPATH = `${ PROJECT }/${ PROJECT_SECRETS_PATH }`;
+
+        it('reads and writes .kixx/secrets.json as 4-space JSON with a final newline', async () => {
+            const fileSystem = createMemoryFileSystem({});
+
+            assertEqual(false, (await readProjectSecrets({ projectDirectory: PROJECT, fileSystem })).exists);
+
+            const filepath = await writeProjectSecrets({ projectDirectory: PROJECT, data: { a: { b: 1 } }, fileSystem });
+
+            assertEqual('/projects/my-site/.kixx/secrets.json', filepath);
+            assertEqual('{\n    "a": {\n        "b": 1\n    }\n}\n', fileSystem.files.get(SECRETS_FILEPATH));
+
+            const result = await readProjectSecrets({ projectDirectory: PROJECT, fileSystem });
+
+            assertEqual(true, result.exists);
+            assertEqual(1, result.data.a.b);
+        });
+
+        it('names the file and quotes nothing from it when it is not JSON', async () => {
+            const sentinel = `sentinel-secret-value-${ Math.random().toString(16).slice(2) }`;
+            const fileSystem = createMemoryFileSystem({ [SECRETS_FILEPATH]: `{ "deployKey": ${ sentinel } }` });
+
+            const error = await catchAsyncError(() => readProjectSecrets({ projectDirectory: PROJECT, fileSystem }));
+
+            assertEqual('UsageError', error?.name);
+            assertMatches(SECRETS_FILEPATH, error.message);
+            assert(!error.message.includes(sentinel), 'the message quotes the file');
+            assertEqual(undefined, error.cause);
+        });
+
+        it('leaves the settings file\'s parse error as it was', async () => {
+            const fileSystem = createMemoryFileSystem({ [FILEPATH]: '{ nope' });
+
+            const error = await catchAsyncError(() => readProjectSettings({ projectDirectory: PROJECT, fileSystem }));
+
+            assertMatches('Unable to parse JSON in', error.message);
+            assert(error.cause, 'no cause');
         });
     });
 });

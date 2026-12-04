@@ -26,6 +26,7 @@ import {
     normalizeOrigin,
 } from './environment-name.js';
 import { readProjectSettings, writeProjectSettings } from './project-settings.js';
+import { planGitignore } from './gitignore.js';
 import { DEFAULT_ENVIRONMENT, DEFAULT_ENVIRONMENT_BRANCH, DEPLOY_KEY_VARIABLE } from './resolve-environment.js';
 
 
@@ -33,15 +34,15 @@ const SETTINGS_PATHNAME = '.kixx/config.json';
 const NODE_CONFIG_PATHNAME = 'node-config.jsonc';
 const CLOUDFLARE_CONFIG_PATHNAME = 'cloudflare-config.jsonc';
 const EXAMPLE_DOTENV_PATHNAME = 'example.env';
-const GITIGNORE_PATHNAME = '.gitignore';
 
 // A workers.dev subdomain allows no more.
 const MAX_WORKER_NAME_LENGTH = 63;
 
-// The app's config reader (core's readConfig()) takes an "environments"
-// object that has this key for something other than a plain object, and
-// then refuses every environment. A block under this name would stop the
-// app, so the name is refused here although the name rule allows it.
+// The config reader of 7.0.0-alpha.2's core (readConfig()) takes an
+// "environments" object that has this key for something other than a plain
+// object, and then refuses every environment. Later cores read it, but a
+// project keeps its old core until `kixx-dev upgrade` exists, so the name is
+// refused here although the name rule allows it. The refusal can go then.
 const UNREADABLE_ENVIRONMENT_NAME = 'constructor';
 
 const WORKER_NAME_TOKEN = '<worker>';
@@ -49,8 +50,9 @@ const WORKER_NAME_TOKEN = '<worker>';
 /**
  * The block a new environment gets in `cloudflare-config.jsonc`, with
  * `<worker>` where the Worker's name goes. It has the shape of the block a
- * new project's `production` gets, and the same placeholder ids, which are
- * filled in when the resources are made.
+ * new project's `production` gets, and the same placeholder ids, which
+ * `kixx-dev cloudflare provision` replaces with the ids of the namespaces it
+ * creates or finds.
  *
  * WARNING: keep its keys equal to the `production` block of
  * `templates/project/cloudflare-config.jsonc`. A conformance test compares
@@ -69,13 +71,6 @@ export const CLOUDFLARE_ENVIRONMENT_BLOCK = `{
         }
     }
 }`;
-
-const GITIGNORE_LINES = Object.freeze([ '.kixx/*', '!.kixx/config.json' ]);
-const GITIGNORE_COMMENT = '# Kixx settings. Only .kixx/config.json is committed.';
-
-// Each ignores the whole directory, and git never looks inside an ignored
-// directory, so no later line can bring config.json back.
-const WHOLE_DIRECTORY_IGNORES = Object.freeze([ '.kixx', '.kixx/', '/.kixx', '/.kixx/' ]);
 
 // Every file this command writes is tracked, and the code fingerprint
 // covers each one.
@@ -129,10 +124,12 @@ export async function createEnvironment(args) {
     // may refuse, before the first file changes.
     const settings = await planSettings(project, given);
 
+    const cloudflarePlan = await planCloudflareConfig(project);
+
     const plans = [
         settings.plan,
         await planNodeConfig(project),
-        await planCloudflareConfig(project),
+        cloudflarePlan,
     ];
 
     const dotenv = await planDotenv(project);
@@ -159,7 +156,7 @@ export async function createEnvironment(args) {
         branch,
         origin,
         files,
-        nextSteps: listNextSteps({ name, branch, origin, changed }),
+        nextSteps: listNextSteps({ name, branch, origin, changed, cloudflare: cloudflarePlan !== null }),
         warnings: [
             ...(dotenv.warning ? [ dotenv.warning ] : []),
             ...(changed.length > 0 ? [ FINGERPRINT_NOTE ] : []),
@@ -471,48 +468,8 @@ async function planDotenv(project) {
 
 // .kixx/ holds secrets and local data beside the one tracked file, so git
 // must ignore everything in it but config.json.
-async function planGitignore(project) {
-    const filepath = path.join(project.projectDirectory, GITIGNORE_PATHNAME);
-    const text = await readTextFile(project.fileSystem, filepath);
-
-    // git ignores spaces at the end of a pattern.
-    const lines = (text ?? '').split(/\r?\n/).map((line) => line.trimEnd());
-    const wholeDirectory = lines.find((line) => WHOLE_DIRECTORY_IGNORES.includes(line));
-
-    if (wholeDirectory) {
-        throw new UsageError(
-            `${ filepath } ignores the whole .kixx directory with the line "${ wholeDirectory }", which hides `
-            + `${ SETTINGS_PATHNAME } from git, and the environment is recorded there. Replace that line with `
-            + 'these two, then run the command again:\n\n'
-            + `${ indentLines(GITIGNORE_LINES.join('\n')) }\n`,
-        );
-    }
-
-    if (GITIGNORE_LINES.every((line) => lines.includes(line))) {
-        return { path: GITIGNORE_PATHNAME, action: 'unchanged' };
-    }
-
-    const lineEnding = text?.includes('\r\n') ? '\r\n' : '\n';
-    const block = [ GITIGNORE_COMMENT, ...GITIGNORE_LINES, '' ].join(lineEnding);
-
-    let next = block;
-
-    if (isNonEmptyString(text)) {
-        // A blank line sets the block apart from what the file holds.
-        next = text + (text.endsWith('\n') ? '' : lineEnding) + lineEnding + block;
-    }
-
-    return {
-        path: GITIGNORE_PATHNAME,
-        action: text === null ? 'created' : 'updated',
-        async write() {
-            await project.fileSystem.writeFile(filepath, next);
-        },
-    };
-}
-
 // Commands to copy. This module runs none of them.
-function listNextSteps({ name, branch, origin, changed }) {
+function listNextSteps({ name, branch, origin, changed, cloudflare }) {
     const steps = [];
 
     if (changed.length > 0) {
@@ -529,16 +486,28 @@ function listNextSteps({ name, branch, origin, changed }) {
         ]));
     }
 
-    steps.push(formatStep(
-        `Make a deploy key and its hash. Keep the key in the ${ DEPLOY_KEY_VARIABLE } environment variable, or at `
-        + `app.environments.${ name }.deployKey in .kixx/secrets.json, and set the hash as DEPLOY_KEY_HASH in the `
-        + 'server\'s secrets',
-        [ 'kixx-dev deploy-key generate' ],
-    ));
+    // On Cloudflare, provisioning makes the key when there is none and sets
+    // its hash, so the hash step is only a Node.js or Deno host's.
+    const deployKeyStep = cloudflare
+        ? `Keep the environment's deploy key in the ${ DEPLOY_KEY_VARIABLE } environment variable, or at `
+            + `app.environments.${ name }.deployKey in .kixx/secrets.json. On Cloudflare, provisioning makes one `
+            + 'there when you have none, and sets its hash as the Worker\'s DEPLOY_KEY_HASH secret. On a Node.js or '
+            + 'Deno host, make one and set the hash as DEPLOY_KEY_HASH in the server\'s secrets'
+        : `Make a deploy key and its hash. Keep the key in the ${ DEPLOY_KEY_VARIABLE } environment variable, or at `
+            + `app.environments.${ name }.deployKey in .kixx/secrets.json, and set the hash as DEPLOY_KEY_HASH in the `
+            + 'server\'s secrets';
+
+    steps.push(formatStep(deployKeyStep, [ 'kixx-dev deploy-key generate' ]));
 
     if (origin === null) {
         steps.push(formatStep('Record the site origin, once the environment has one', [
             `kixx-dev env create ${ name } --origin <url>`,
+        ]));
+    }
+
+    if (cloudflare) {
+        steps.push(formatStep('Create the environment on Cloudflare', [
+            `kixx-dev cloudflare provision -e ${ name }`,
         ]));
     }
 
