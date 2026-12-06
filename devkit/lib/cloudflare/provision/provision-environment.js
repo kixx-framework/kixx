@@ -340,6 +340,13 @@ function describeSecretWarnings(secrets) {
         );
     }
 
+    if (secrets.readBackFailed) {
+        warnings.push(
+            'The secrets were set, but reading the Worker\'s versions afterwards failed, so kixx-dev can\'t say whether '
+            + 'the new version is serving. Check the Worker\'s deployments in the Cloudflare dashboard.',
+        );
+    }
+
     if (secrets.deployed === false) {
         warnings.push(
             `The secret change made the Worker version ${ secrets.versionId }, which isn't serving yet: the secrets take `

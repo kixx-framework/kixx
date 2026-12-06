@@ -24,6 +24,7 @@ function makeResult(overrides) {
             extra: [],
             versionId: null,
             deployed: null,
+            readBackFailed: false,
         },
         workersDev: { url: 'https://my-site.acme.workers.dev', action: 'verified' },
         customDomain: { hostname: 'www.example.com', zoneName: 'example.com', action: 'attached' },

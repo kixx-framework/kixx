@@ -5,6 +5,7 @@ import SecretsSetCommand from '../../../commands/secrets/set.js';
 import commands from '../../../commands/index.js';
 import { runCloudflareCommand } from '../../helpers/cloudflare-project.js';
 import createFakeCloudflareAccount from '../../helpers/fake-cloudflare-account.js';
+import CloudflareApiError from '../../../lib/cloudflare/cloudflare-api-error.js';
 
 
 const TOKEN = `sentinel-token-${ Math.random().toString(16).slice(2) }`;
@@ -91,6 +92,32 @@ describe('secrets set', ({ it }) => {
         assertEqual('production|my-site|API_KEY|replaced|dotenv|false', [ data.environment, data.worker, data.name, data.action, data.source, data.deployed ].join('|'));
         assertMatches('isn\'t serving yet: the secret takes effect at the next deploy', stderr.replace(/\s+/g, ' '));
         assert(!stdout.includes(value) && !stderr.includes(value), 'the output holds the value');
+    });
+
+    it('exits 0 and says the secret is set when the read after the write fails', async () => {
+        const account = makeAccount({ secrets: [ 'DEPLOY_KEY_HASH' ] });
+        const patchScriptSecrets = account.patchScriptSecrets;
+
+        account.patchScriptSecrets = async (...args) => {
+            const names = await patchScriptSecrets(...args);
+
+            account.failures.getLatestScriptVersionId = new CloudflareApiError('API error', {
+                status: 500,
+                method: 'GET',
+                url: 'https://api.cloudflare.com/client/v4/accounts/x/workers/scripts/my-site/versions',
+            });
+
+            return names;
+        };
+
+        const { code, stdout } = await run(
+            [ 'secrets', 'set', 'API_KEY', '-e', 'production' ],
+            { account, stdin: makeStdin(makeSentinel()) },
+        );
+
+        assertEqual(0, code, stdout);
+        assertMatches('The secret is set: don\'t run this again', stdout.replace(/\s+/g, ' '));
+        assertEqual(true, account.state.scripts.get('my-site').secrets.has('API_KEY'));
     });
 
     it('refuses a terminal under --json without prompting or asking Cloudflare', async () => {

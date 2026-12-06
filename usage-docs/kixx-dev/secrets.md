@@ -82,6 +82,10 @@ After the change, the command says whether the new version is serving
 (`deployed`). When it isn't, the secret takes effect at the next deploy,
 and secret changes are refused until then.
 
+When Cloudflare fails the read after the change, the command still exits
+`0` and says so: the secret is set, so don't run it again. Check the
+Worker's deployments in the Cloudflare dashboard.
+
 ## `--json`
 
 `--json` never prompts: with a terminal on stdin and no `--dotenv`, the
@@ -96,8 +100,8 @@ command is refused. Pipe the value, or pass `--dotenv`.
 | `environment`, `worker`, `name` | The environment, its Worker, and the secret's name. |
 | `action` | `added` or `replaced`. |
 | `source` | Where the value came from: `stdin`, `prompt`, or `dotenv`. Never the value. |
-| `versionId` | The Worker's newest version after the change. |
-| `deployed` | Whether the Worker serves that version. |
+| `versionId` | The Worker's newest version after the change. `null` when the read after the change failed. |
+| `deployed` | Whether the Worker serves that version. `null` when the read after the change failed. |
 
 The exit-`22` envelope's `data` is `{ worker, latestVersionId, servedVersionIds }`.
 

@@ -1,6 +1,13 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
-import { assertServesNewestVersion, putSecrets, readDeployment } from '../../../lib/cloudflare/worker-secrets.js';
+import {
+    assertServesNewestVersion,
+    putSecrets,
+    readDeployment,
+    readDeploymentAfterWrite,
+} from '../../../lib/cloudflare/worker-secrets.js';
+import CloudflareApiError from '../../../lib/cloudflare/cloudflare-api-error.js';
+import { CloudflareUnreachableError } from '../../../lib/cloudflare/errors.js';
 import createFakeCloudflareAccount from '../../helpers/fake-cloudflare-account.js';
 
 
@@ -73,6 +80,39 @@ describe('cloudflare/worker-secrets', ({ describe }) => {
 
             assertEqual('v2:true', Object.values(await readDeployment({ client: serving, workerName: 'my-site' })).join(':'));
             assertEqual('v2:false', Object.values(await readDeployment({ client: notServing, workerName: 'my-site' })).join(':'));
+        });
+    });
+
+    describe('readDeploymentAfterWrite()', ({ it }) => {
+        it('reports like readDeployment() when the read works', async () => {
+            const client = makeAccount([ { id: 'd', versions: [ { version_id: 'v2', percentage: 100 } ] } ]);
+            const result = await readDeploymentAfterWrite({ client, workerName: 'my-site' });
+
+            assertEqual('v2:true:false', [ result.versionId, result.deployed, result.readBackFailed ].join(':'));
+        });
+
+        it('resolves nulls when Cloudflare fails the read, and rethrows a defect', async () => {
+            const failures = [
+                new CloudflareApiError('API error', { status: 500, method: 'GET', url: 'https://example.test/' }),
+                new CloudflareUnreachableError('Could not reach Cloudflare'),
+            ];
+
+            for (const error of failures) {
+                const client = makeAccount([]);
+                client.failures.getLatestScriptVersionId = error;
+
+                // eslint-disable-next-line no-await-in-loop
+                const result = await readDeploymentAfterWrite({ client, workerName: 'my-site' });
+
+                assertEqual('null:null:true', [ result.versionId, result.deployed, result.readBackFailed ].map(String).join(':'));
+            }
+
+            const client = makeAccount([]);
+            client.failures.getLatestScriptVersionId = new TypeError('a defect');
+
+            const caught = await catchAsyncError(() => readDeploymentAfterWrite({ client, workerName: 'my-site' }));
+
+            assertEqual('TypeError', caught.name);
         });
     });
 });

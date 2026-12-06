@@ -11,7 +11,7 @@
  * @module cloudflare/worker-secrets
  */
 
-import { WorkerVersionNotDeployedError } from './errors.js';
+import { CloudflareRateLimitedError, CloudflareUnreachableError, WorkerVersionNotDeployedError } from './errors.js';
 import { assert, assertNonEmptyString, isNonEmptyString, isPlainObject } from '../vendor/kixx-assert/mod.js';
 
 
@@ -79,6 +79,34 @@ export async function readDeployment(args) {
         versionId: latestVersionId,
         deployed: latestVersionId !== null && servesOnly(servedVersions, latestVersionId),
     };
+}
+
+/**
+ * {@link readDeployment} straight after a secret write. The write is done,
+ * so a read Cloudflare fails must not fail the command: a re-run would
+ * replace a secret that is set, or be refused.
+ * @param {Object} args
+ * @param {Object} args.client - The Cloudflare client
+ * @param {string} args.workerName
+ * @returns {Promise<{ versionId: ?string, deployed: ?boolean, readBackFailed: boolean }>} `versionId` and
+ *     `deployed` are null when the read failed
+ */
+export async function readDeploymentAfterWrite(args) {
+    try {
+        return { ...await readDeployment(args), readBackFailed: false };
+    } catch (error) {
+        if (!isCloudflareFailure(error)) {
+            throw error;
+        }
+
+        return { versionId: null, deployed: null, readBackFailed: true };
+    }
+}
+
+function isCloudflareFailure(error) {
+    return error?.name === 'CloudflareApiError'
+        || error instanceof CloudflareUnreachableError
+        || error instanceof CloudflareRateLimitedError;
 }
 
 async function readVersions(client, workerName) {

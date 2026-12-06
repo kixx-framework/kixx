@@ -17,7 +17,7 @@ import CloudflareAPIClient from './cloudflare-api-client.js';
 import { readCloudflareEnvironment } from './cloudflare-environment.js';
 import { toCloudflareAuthUsageError } from './cloudflare-auth-guidance.js';
 import { BINDING_NAME_RULE, RESERVED_NAMES, isBindingName } from './binding-names.js';
-import { assertServesNewestVersion, putSecrets, readDeployment } from './worker-secrets.js';
+import { assertServesNewestVersion, putSecrets, readDeploymentAfterWrite } from './worker-secrets.js';
 import { checkSecretValueSource, readSecretValue } from '../read-secret-value.js';
 
 
@@ -41,7 +41,8 @@ const DEPLOY_KEY_HASH = 'DEPLOY_KEY_HASH';
  * @param {boolean} [args.json=false]
  * @param {(options: { accountId: string, apiToken: string }) => Object} [args.createClient]
  * @param {import('../file-system.js').FileSystem} [args.fileSystem]
- * @returns {Promise<{ environment: string, worker: string, name: string, action: 'added'|'replaced', source: 'stdin'|'prompt'|'dotenv', versionId: ?string, deployed: boolean }>}
+ * @returns {Promise<{ environment: string, worker: string, name: string, action: 'added'|'replaced', source: 'stdin'|'prompt'|'dotenv', versionId: ?string, deployed: ?boolean }>}
+ *     `versionId` and `deployed` are null when the secret was written and the read after it failed
  * @throws {UsageError} For every refusal, before the value is read
  * @throws {WorkerVersionNotDeployedError} Exit 22, when the Worker doesn't serve its newest version
  */
@@ -117,9 +118,10 @@ export async function setWorkerSecret(args) {
             fileSystem,
         });
 
-        // 4. The write, and 5. read back.
+        // 4. The write, and 5. read back. A read that fails leaves both
+        // null: the secret is written all the same.
         await putSecrets({ client, workerName, secrets: { [name]: value } });
-        const { versionId, deployed } = await readDeployment({ client, workerName });
+        const { versionId, deployed } = await readDeploymentAfterWrite({ client, workerName });
 
         return {
             environment,

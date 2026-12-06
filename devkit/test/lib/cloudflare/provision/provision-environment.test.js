@@ -611,6 +611,33 @@ describe('cloudflare/provision/provisionEnvironment() the Worker and its secrets
         assert(result.warnings.some((warning) => warning.includes('isn\'t serving yet')), result.warnings.join('\n'));
     });
 
+    it('finishes every later step when the read after a secret write fails', async () => {
+        const account = createFakeCloudflareAccount({ scripts: { 'my-site': makeServingScript([]) } });
+        const patchScriptSecrets = account.patchScriptSecrets;
+
+        account.patchScriptSecrets = async (...args) => {
+            const names = await patchScriptSecrets(...args);
+
+            account.failures.getLatestScriptVersionId = new CloudflareApiError('API error', {
+                status: 500,
+                method: 'GET',
+                url: 'https://api.cloudflare.com/client/v4/accounts/x/workers/scripts/my-site/versions',
+            });
+
+            return names;
+        };
+
+        const project = makeProject({ account });
+        const result = await project.run();
+
+        assertEqual(true, result.secrets.readBackFailed);
+        assertEqual(null, result.secrets.versionId);
+        assertEqual(null, result.secrets.deployed);
+        assert(result.warnings.some((warning) => warning.includes('The secrets were set')), result.warnings.join('\n'));
+        assert(result.kvNamespaces.every(({ namespaceId }) => namespaceId !== null), 'a namespace id was not recorded');
+        assert(result.files.length > 0, 'no file was written');
+    });
+
     it('refuses with exit 22 before reading a value or writing anything when the Worker serves an older version', async () => {
         const account = createFakeCloudflareAccount({
             scripts: { 'my-site': { ...makeServingScript([ 'DEPLOY_KEY_HASH' ], { servedVersion: 'v0' }), versions: [ 'v1', 'v0' ] } },

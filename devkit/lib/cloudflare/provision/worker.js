@@ -25,7 +25,7 @@ import { findDeployKey } from '../../environments/resolve-environment.js';
 import { hashDeployKey } from '../../environments/deploy-key-hash.js';
 import { planGitignore } from '../../environments/gitignore.js';
 import { PROJECT_SECRETS_PATH, readProjectSecrets, writeProjectSecrets } from '../../environments/project-settings.js';
-import { assertServesNewestVersion, putSecrets, readDeployment } from '../worker-secrets.js';
+import { assertServesNewestVersion, putSecrets, readDeploymentAfterWrite } from '../worker-secrets.js';
 import { assert, isNonEmptyString, isObjectNotNull } from '../../vendor/kixx-assert/mod.js';
 
 
@@ -268,12 +268,14 @@ export async function writeWorker(args) {
 
     let versionId = null;
     let deployed = null;
+    let readBackFailed = false;
 
     if (plan.action === 'created') {
         await client.uploadScript(workerName, buildPlaceholderUpload(toSet));
     } else if (Object.keys(toSet).length > 0) {
         await putSecrets({ client, workerName, secrets: toSet });
-        ({ versionId, deployed } = await readDeployment({ client, workerName }));
+        // A read that fails must not stop the steps after this one.
+        ({ versionId, deployed, readBackFailed } = await readDeploymentAfterWrite({ client, workerName }));
     }
 
     const set = Object.keys(plan.values).sort().map((name) => ({ name, source: plan.sources[name] }));
@@ -289,6 +291,7 @@ export async function writeWorker(args) {
             extra: [ ...plan.extra ],
             versionId,
             deployed,
+            readBackFailed,
         },
     };
 }

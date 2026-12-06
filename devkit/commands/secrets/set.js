@@ -112,6 +112,12 @@ function describeResult({ environment, worker, name, action, versionId, deployed
         return `${ done } Its new version, ${ versionId }, is serving.`;
     }
 
+    if (deployed === null) {
+        return `${ done } Reading the Worker's versions afterwards failed, so kixx-dev can't say whether the new `
+            + 'version is serving. The secret is set: don\'t run this again. Check the Worker\'s deployments in the '
+            + 'Cloudflare dashboard.';
+    }
+
     return `${ done } Its new version, ${ versionId }, isn't serving yet: the secret takes effect at the next deploy, `
         + 'and secret changes are refused until then.';
 }

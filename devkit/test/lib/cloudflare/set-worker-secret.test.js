@@ -179,6 +179,31 @@ describe('cloudflare/setWorkerSecret()', ({ it }) => {
         assert(result.versionId !== 'v1', 'no new version');
     });
 
+    it('reports a write whose read back fails as written, with no version', async () => {
+        const account = createFakeCloudflareAccount({ scripts: { 'my-site': makeServingScript([ 'DEPLOY_KEY_HASH' ]) } });
+        const patchScriptSecrets = account.patchScriptSecrets;
+
+        // Cloudflare fails every read after the write.
+        account.patchScriptSecrets = async (...args) => {
+            const names = await patchScriptSecrets(...args);
+
+            account.failures.getLatestScriptVersionId = new CloudflareApiError('API error', {
+                status: 500,
+                method: 'GET',
+                url: 'https://api.cloudflare.com/client/v4/accounts/x/workers/scripts/my-site/versions',
+            });
+
+            return names;
+        };
+
+        const result = await makeRun({ account }).run('set', 'API_KEY');
+
+        assertEqual('added', result.action);
+        assertEqual(null, result.versionId);
+        assertEqual(null, result.deployed);
+        assertEqual(true, account.state.scripts.get('my-site').secrets.has('API_KEY'));
+    });
+
     it('refuses every bad name before any request, never quoting one that is not a name', async () => {
         const value = makeSentinel();
         const cases = [
