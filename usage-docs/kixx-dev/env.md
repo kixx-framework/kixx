@@ -112,8 +112,9 @@ found from `directory`, or from the working directory when you pass none.
 3. **Adds a `staging` block to `cloudflare-config.jsonc`**, when your project
    has that file. The block names the environment's own Worker,
    `<your app's name>-staging`, and its two KV namespaces. The namespace ids
-   are placeholders (`replace-with-...-id`) for you to fill in once the
-   namespaces exist.
+   are placeholders (`replace-with-...-id`):
+   [`kixx-dev cloudflare provision -e staging`](cloudflare.md) creates the
+   namespaces and fills them in. Then it lists that command as a next step.
 4. **Creates `.env.staging`** as a copy of `example.env`, for the
    environment's non-secret variables.
 5. **Makes sure git ignores `.kixx/`, except `config.json`.** It adds
@@ -146,10 +147,15 @@ Create the "staging" branch, unless it exists, and push it:
     git branch staging
     git push -u origin staging
 
-Make a deploy key and its hash. Keep the key in the KIXX_DEPLOY_KEY environment
-variable, or at app.environments.staging.deployKey in .kixx/secrets.json, and
-set the hash as DEPLOY_KEY_HASH in the server's secrets:
+Keep the environment's deploy key in the KIXX_DEPLOY_KEY environment variable,
+or at app.environments.staging.deployKey in .kixx/secrets.json. On Cloudflare,
+provisioning makes one there when you have none, and sets its hash as the
+Worker's DEPLOY_KEY_HASH secret. On a Node.js or Deno host, make one and set the
+hash as DEPLOY_KEY_HASH in the server's secrets:
     kixx-dev deploy-key generate
+
+Create the environment on Cloudflare:
+    kixx-dev cloudflare provision -e staging
 
 Note: Committing these changes gives the project a new code fingerprint. An
 environment that is already running then refuses content-only publishes from the
@@ -157,6 +163,10 @@ new commit until its code is deployed again. On a Node.js or Deno host, that
 means pre-staging the content under a new build id and restarting the server
 with it.
 ```
+
+In a project with no `cloudflare-config.jsonc`, the deploy key step says
+only to make a key and set its hash in the server's secrets, and there is no
+Cloudflare step.
 
 Two environments may deploy the same branch:
 `kixx-dev env create deno-host --branch main` sets up a second site that

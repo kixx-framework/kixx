@@ -117,6 +117,7 @@ describe('secrets-manifest', ({ describe }) => {
             assertEqual('OperationalError', caught.name);
             assertMatches('line 2', caught.message);
             assertMatches('NAME=value', caught.message);
+            assertNotMatches('MALFORMED', caught.message);
         });
 
         it('rejects an invalid secret name', () => {
@@ -125,7 +126,8 @@ describe('secrets-manifest', ({ describe }) => {
             assert(caught, 'expected an error to be thrown');
             assertEqual('OperationalError', caught.name);
             assertMatches('line 1', caught.message);
-            assertMatches('invalid secret name "NOT-VALID"', caught.message);
+            assertMatches('the name before "=" must hold only letters, digits, and "_"', caught.message);
+            assertNotMatches('NOT-VALID', caught.message);
         });
 
         it('rejects a duplicate across required and optional entries', () => {
@@ -135,7 +137,30 @@ describe('secrets-manifest', ({ describe }) => {
             assert(caught, 'expected an error to be thrown');
             assertEqual('OperationalError', caught.name);
             assertMatches('line 3', caught.message);
-            assertMatches('duplicate secret name "DUPLICATE"', caught.message);
+            assertMatches('already declared on line 1', caught.message);
+            assertNotMatches('DUPLICATE', caught.message);
+        });
+
+        it('quotes nothing from the file in any error', () => {
+            const sentinel = `sentinel-secret-value-${ Math.random().toString(16).slice(2) }`;
+            const sentinelName = `SENTINEL_${ Math.random().toString(16).slice(2) }`;
+            const sources = [
+                `VALID=value\n${ sentinel }`,
+                `VALID=value\n  ${ sentinel }  `,
+                `${ sentinel }=value`,
+                `${ sentinel }=${ sentinel }`,
+                `${ sentinelName }=value\n${ sentinelName }=other`,
+            ];
+
+            for (const source of sources) {
+                const caught = catchError(() => parseSecretsManifest(source));
+
+                assert(caught, 'expected an error to be thrown');
+                assertEqual('OperationalError', caught.name);
+                assertMatches('Invalid secrets manifest on line', caught.message);
+                assertNotMatches(sentinel, caught.message);
+                assertNotMatches(sentinelName, caught.message);
+            }
         });
 
         it('rejects an optional directive followed by a blank line', () => {

@@ -1,5 +1,7 @@
 /**
- * Edits JSONC text in place, keeping every comment and every other byte.
+ * Edits JSONC text in place, keeping every comment and every other byte:
+ * adds a member (`insertJsoncMember()`) or replaces one's value
+ * (`replaceJsoncValue()`).
  *
  * This is a scanner, not a parser. It knows strings with escapes, `//` and
  * block comments, and punctuation, and nothing else of JSON's grammar. The
@@ -83,6 +85,39 @@ export function insertJsoncMember(text, edit) {
         + text.slice(last.valueEnd, lineEnd)
         + lineEnding + memberIndent + renderMember(memberIndent)
         + text.slice(lineEnd);
+}
+
+/**
+ * Replaces the value of an existing member, and nothing else: the key, the
+ * comma, and every comment around the value stay as they are. `valueText`'s
+ * lines after the first are indented to match the member's line.
+ * @param {string} text - JSONC text whose top-level value is an object
+ * @param {Object} edit
+ * @param {string[]} edit.path - Keys from the top-level object down to the member, the member's own key last
+ * @param {string} edit.valueText - The new value, as JSONC text
+ * @returns {string} The new text
+ * @throws {Error} With a `reason`: `path-missing` when the path or the member is absent, `not-an-object` when a key before the last names something else, or `malformed` when the scanner can't follow the text
+ */
+export function replaceJsoncValue(text, edit) {
+    const { path, valueText } = edit ?? {};
+
+    assert(isString(text), 'replaceJsoncValue() requires text');
+    assertArray(path, 'replaceJsoncValue() requires a path');
+    assert(path.length > 0, 'replaceJsoncValue() requires a path to a member');
+    assertNonEmptyString(valueText, 'replaceJsoncValue() requires valueText');
+
+    const object = findObject(text, path.slice(0, -1));
+    const member = object.members.find(({ key }) => key === path.at(-1));
+
+    if (!member) {
+        throw createEditError('path-missing', `There is no member at ${ describePath(path) }`);
+    }
+
+    const lineEnding = text.includes('\r\n') ? '\r\n' : '\n';
+    const indent = readLineIndent(text, member.keyStart);
+    const value = valueText.split(/\r?\n/).join(lineEnding + indent);
+
+    return text.slice(0, member.valueStart) + value + text.slice(member.valueEnd);
 }
 
 function insertIntoEmptyObject(text, object, layout) {

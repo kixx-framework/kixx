@@ -62,6 +62,14 @@ Every command has `--help` and `--json`. See the
 - [`kixx-dev env`](kixx-dev/env.md) — environments: the git branch and the
   site origin of each, where they and the deploy key are recorded,
   `kixx-dev env create`, and `kixx-dev env list`.
+- [`kixx-dev cloudflare`](kixx-dev/cloudflare.md) — `kixx-dev cloudflare
+  provision`: create or verify an environment's Worker, KV namespaces,
+  secrets, workers.dev, and custom domain; the API token and its
+  permissions, the account id, and everything it refuses.
+- [`kixx-dev secrets`](kixx-dev/secrets.md) — `kixx-dev secrets set` and
+  `kixx-dev secrets rotate`: put one of your app's secrets on an
+  environment's Worker, with the value from stdin, a prompt, or a dotenv
+  file; the version check and exit `22`.
 - [`kixx-dev deploy-key`](kixx-dev/deploy-key.md) — the deploy key and its
   hash: `kixx-dev deploy-key generate`, and where each of the two goes.
 - [`kixx-dev publish`](kixx-dev/publish.md) — publish your content to an

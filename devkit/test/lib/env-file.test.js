@@ -114,6 +114,58 @@ describe('env-file', ({ it, describe }) => {
         });
     });
 
+    describe('parseEnvFile() quiet', ({ it }) => {
+        const SENTINEL = `sentinel-secret-value-${ Math.random().toString(16).slice(2) }`;
+
+        const parseQuietly = (text) => {
+            try {
+                parseEnvFile(text, '/x/.env.production.secrets', { reservedNames: [], quiet: true });
+            } catch (error) {
+                return error;
+            }
+            return null;
+        };
+
+        it('parses like the default', () => {
+            const values = parseEnvFile('A=1\nB="two"\n', '/x/.env', { reservedNames: [], quiet: true });
+
+            assertEqual('1', values.A);
+            assertEqual('two', values.B);
+        });
+
+        it('names the file and line, and quotes nothing, for each kind of bad line', () => {
+            const cases = [
+                [ `A=1\n${ SENTINEL }`, 'line 2', 'expected NAME=value' ],
+                [ `${ SENTINEL }=x`, 'line 1', 'Invalid name' ],
+                [ `A=1\n${ SENTINEL.replaceAll('-', '_') }=x\n${ SENTINEL.replaceAll('-', '_') }=y`, 'lines 2 and 3', 'Duplicate name' ],
+            ];
+
+            for (const [ text, where, reason ] of cases) {
+                const error = parseQuietly(text);
+
+                assertEqual('UsageError', error?.name, text);
+                assert(error.message.includes(where), error.message);
+                assert(error.message.includes(reason), error.message);
+                assert(error.message.includes('/x/.env.production.secrets'), error.message);
+                assert(!error.message.includes('sentinel'), error.message);
+            }
+        });
+
+        it('names no reserved name', () => {
+            let error = null;
+
+            try {
+                parseEnvFile('PORT=1\n', '/x/.env', { reservedNames: [ 'PORT' ], quiet: true });
+            } catch (cause) {
+                error = cause;
+            }
+
+            assertEqual('UsageError', error?.name);
+            assert(error.message.includes('line 1'), error.message);
+            assert(!error.message.includes('PORT'), error.message);
+        });
+    });
+
     describe('formatEnvFile()', ({ it }) => {
         it('round-trips bare and single-quoted values through parseEnvFile', () => {
             const values = {

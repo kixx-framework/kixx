@@ -1,0 +1,429 @@
+/**
+ * Everything a Cloudflare command knows about one environment before its
+ * first request, and every mistake it can find without one.
+ *
+ * The resource list comes from the installed manifests (`readInstallation()`),
+ * and each resource's block from the environment's block of
+ * `cloudflare-config.jsonc`, merged over the manifests' Cloudflare defaults by
+ * the project's own `readConfig()`. Nothing here talks to Cloudflare, derives
+ * a resource name, or edits a file.
+ * @module cloudflare/cloudflare-environment
+ */
+
+import path from 'node:path';
+import UsageError from '../usage-error.js';
+import defaultFileSystem from '../file-system.js';
+import { CLOUDFLARE_CONFIG_FILE_NAME, readCloudflareConfigFile } from '../cloudflare-config-loader.js';
+import { readSecretsManifest } from '../read-secrets-manifest.js';
+import { resolveEnvironment } from '../environments/resolve-environment.js';
+import { resolveCloudflareCredentials } from './cloudflare-credentials.js';
+import { BINDING_NAME_RULE, RESERVED_NAMES, isBindingName } from './binding-names.js';
+import { isNonEmptyString, isObjectNotNull, isString } from '../vendor/kixx-assert/mod.js';
+
+
+// A value the skeleton ships for the developer to replace.
+const PLACEHOLDER_PREFIX = 'replace-with-';
+
+// A workers.dev subdomain allows no more, and `env create` writes no more.
+const MAX_WORKER_NAME_LENGTH = 63;
+const WORKER_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
+
+// Cloudflare's limit on a KV namespace title.
+const MAX_NAMESPACE_NAME_LENGTH = 512;
+
+const WORKER_NAME_PATH = 'WORKER.name';
+
+/**
+ * @typedef {Object} CloudflareKVNamespace
+ * @property {string} owner - `kixx` or the plugin that declares it
+ * @property {string} config - The block's dotted config path, such as `CONTENT_STORE.kvNamespace`
+ * @property {string} bindingName
+ * @property {string} namespaceName - The namespace's title on Cloudflare
+ * @property {?string} namespaceId - Null when absent or a placeholder
+ */
+
+/**
+ * @typedef {Object} CloudflareDurableObject
+ * @property {string} owner
+ * @property {string} className
+ * @property {string} config - The block's dotted config path
+ * @property {string} bindingName
+ */
+
+/**
+ * @typedef {Object} CloudflareEnvironment
+ * @property {{ name: string, branch: string, origin: ?string }} environment - From `resolveEnvironment()`
+ * @property {string} configFilepath - Absolute path of `cloudflare-config.jsonc`
+ * @property {string} configText - The file's text, for an edit that keeps its comments
+ * @property {Object} cloudflareConfig - The parsed file
+ * @property {import('./cloudflare-credentials.js').CloudflareCredentials} credentials
+ * @property {string} workerName
+ * @property {CloudflareKVNamespace[]} kvNamespaces - In manifest order
+ * @property {Array<{ namespaceId: string, path: string }>} kvNamespaceIdsElsewhere - Every KV namespace id
+ *     another environment's block records, with its dotted path in the file
+ * @property {CloudflareDurableObject[]} durableObjects - In manifest order
+ * @property {{ required: string[], optional: string[], requiredOutsideDevelopment: string[] }} secretsManifest
+ */
+
+/**
+ * Reads and checks one environment of a Cloudflare project.
+ * @param {Object} args
+ * @param {string} args.projectDirectory
+ * @param {string} args.environment - The environment name, as given to `-e`
+ * @param {Object} args.tooling - The project tooling bag (`loadProjectTooling()`)
+ * @param {Object} args.config - The merged `.kixx/config.json`
+ * @param {Object} args.secrets - The merged `.kixx/secrets.json`
+ * @param {Object<string, string>} args.env - The process environment
+ * @param {import('../file-system.js').FileSystem} [args.fileSystem]
+ * @returns {Promise<Readonly<CloudflareEnvironment>>} Deeply frozen
+ * @throws {UsageError} For every mistake found without a request
+ */
+export async function readCloudflareEnvironment(args) {
+    const {
+        projectDirectory,
+        environment: environmentName,
+        tooling,
+        config,
+        secrets,
+        env,
+        fileSystem = defaultFileSystem,
+    } = args ?? {};
+
+    const environment = resolveEnvironment({ environment: environmentName, config });
+    const name = environment.name;
+
+    const configFilepath = path.join(projectDirectory, CLOUDFLARE_CONFIG_FILE_NAME);
+
+    // Checked first: the loader's own message for a missing file is generic.
+    if (!await fileSystem.isFile(configFilepath)) {
+        throw new UsageError(
+            `This project has no ${ CLOUDFLARE_CONFIG_FILE_NAME }, so it wasn't created for Cloudflare. `
+            + `To deploy it there, add ${ CLOUDFLARE_CONFIG_FILE_NAME } and cloudflare-server.js by hand, `
+            + 'as the kixx-dev Cloudflare guide explains (usage-docs/kixx-dev/cloudflare.md in the Kixx repository).',
+        );
+    }
+
+    const { text: configText, config: cloudflareConfig } = await readCloudflareConfigFile(projectDirectory, {
+        parseJsonc: tooling.tooling.parseJsonc,
+        fileSystem,
+    });
+
+    const environments = cloudflareConfig.environments;
+
+    if (!isRecord(readOwn(environments, name))) {
+        throw new UsageError(
+            `${ configFilepath } has no "environments.${ name }" block. Run "kixx-dev env create ${ name }" to add it.`,
+        );
+    }
+
+    const credentials = resolveCloudflareCredentials({ env, secrets, cloudflareConfig });
+
+    const installation = await tooling.tooling.readInstallation({
+        fileSystem: tooling.createProjectFileSystem(projectDirectory),
+    });
+
+    const { readConfig } = await tooling.loadConfigReader();
+    const merged = readConfig(cloudflareConfig, name, {
+        defaults: installation.targets.cloudflare.configDefaults,
+    }).env;
+
+    const problem = (dottedPath, rule) => {
+        return new UsageError(`environments.${ name }.${ dottedPath } in ${ configFilepath } ${ rule }`);
+    };
+
+    const workerName = readWorkerName(merged, problem);
+
+    const kvNamespaces = installation.kvNamespaces.map(({ owner, config: configPath }) => {
+        return readKVNamespace({ owner, configPath, merged, problem });
+    });
+
+    const durableObjects = installation.durableObjects.map(({ owner, className, config: configPath }) => {
+        const block = readBlock(merged, configPath);
+
+        if (!block) {
+            throw problem(configPath, `is missing. Add a block with a "bindingName" for the ${ className } Durable Object.`);
+        }
+
+        const bindingName = readBindingName(block, configPath, problem);
+
+        return { owner, className, config: configPath, bindingName };
+    });
+
+    const secretsManifest = await readSecretsManifest({
+        projectDirectory,
+        parseSecretsManifest: tooling.tooling.parseSecretsManifest,
+        fileSystem,
+    });
+
+    checkBindingNames({ kvNamespaces, durableObjects, secretsManifest, problem });
+    checkKVNamespacesUnique(kvNamespaces, problem);
+    const kvNamespaceIdsElsewhere = checkOtherEnvironments({
+        environments,
+        name,
+        workerName,
+        kvNamespaces,
+        configFilepath,
+        problem,
+    });
+
+    return deepFreeze({
+        environment,
+        configFilepath,
+        configText,
+        cloudflareConfig,
+        credentials,
+        workerName,
+        kvNamespaces,
+        kvNamespaceIdsElsewhere,
+        durableObjects,
+        secretsManifest,
+    });
+}
+
+function readWorkerName(merged, problem) {
+    const value = readPath(merged, WORKER_NAME_PATH);
+
+    if (!isNonEmptyString(value) || value.startsWith(PLACEHOLDER_PREFIX)) {
+        throw problem(WORKER_NAME_PATH, 'must name the environment\'s Worker. Replace it with the Worker\'s name.');
+    }
+
+    if (value.length > MAX_WORKER_NAME_LENGTH || !WORKER_NAME_PATTERN.test(value)) {
+        throw problem(
+            WORKER_NAME_PATH,
+            `is "${ value }". A Worker name is at most ${ MAX_WORKER_NAME_LENGTH } lowercase letters, digits, and `
+            + 'hyphens, with no hyphen first or last.',
+        );
+    }
+
+    return value;
+}
+
+// OP16: a KV block must name its namespace. Nothing is derived.
+function readKVNamespace({ owner, configPath, merged, problem }) {
+    const block = readBlock(merged, configPath);
+    const addName = `Add "namespaceName" with the namespace's name on Cloudflare, such as "${ suggestName(merged, configPath) }".`;
+
+    if (!block) {
+        throw problem(configPath, `is missing, and the KV namespace it describes needs one. ${ addName }`);
+    }
+
+    const namespaceName = readOwn(block, 'namespaceName');
+
+    if (!isNonEmptyString(namespaceName) || namespaceName.startsWith(PLACEHOLDER_PREFIX)) {
+        throw problem(`${ configPath }.namespaceName`, `must name the KV namespace. ${ addName }`);
+    }
+
+    if (namespaceName.length > MAX_NAMESPACE_NAME_LENGTH) {
+        throw problem(
+            `${ configPath }.namespaceName`,
+            `is ${ namespaceName.length } characters long. Cloudflare allows at most ${ MAX_NAMESPACE_NAME_LENGTH }.`,
+        );
+    }
+
+    const recordedId = readOwn(block, 'namespaceId');
+    let namespaceId = null;
+
+    if (recordedId !== undefined && recordedId !== null) {
+        if (!isString(recordedId)) {
+            throw problem(`${ configPath }.namespaceId`, 'must be a string: the namespace\'s id on Cloudflare.');
+        }
+
+        if (recordedId.trim() !== '' && !recordedId.startsWith(PLACEHOLDER_PREFIX)) {
+            namespaceId = recordedId;
+        }
+    }
+
+    const bindingName = readBindingName(block, configPath, problem);
+
+    return { owner, config: configPath, bindingName, namespaceName, namespaceId };
+}
+
+// Only for the message: an example, never used as a name.
+function suggestName(merged, configPath) {
+    const worker = readPath(merged, WORKER_NAME_PATH);
+    const prefix = isNonEmptyString(worker) && !worker.startsWith(PLACEHOLDER_PREFIX) ? `${ worker }-` : '';
+    const suffix = configPath.replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/[._]/g, '-').toLowerCase();
+
+    return `${ prefix }${ suffix }`;
+}
+
+function readBindingName(block, configPath, problem) {
+    const bindingName = readOwn(block, 'bindingName');
+    const dottedPath = `${ configPath }.bindingName`;
+
+    if (!isNonEmptyString(bindingName)) {
+        throw problem(dottedPath, 'is missing. Add the name the Worker binds it as.');
+    }
+
+    if (!isBindingName(bindingName)) {
+        throw problem(dottedPath, `is "${ bindingName }". A binding name is ${ BINDING_NAME_RULE }.`);
+    }
+
+    if (RESERVED_NAMES.includes(bindingName)) {
+        throw problem(dottedPath, `is "${ bindingName }", which kixx-dev binds itself. Choose another name.`);
+    }
+
+    return bindingName;
+}
+
+// A secret is a binding too, so its name can't be another binding's.
+function checkBindingNames({ kvNamespaces, durableObjects, secretsManifest, problem }) {
+    const owners = new Map();
+
+    const claim = (bindingName, configPath) => {
+        if (owners.has(bindingName)) {
+            const other = owners.get(bindingName);
+            const otherText = other.configPath
+                ? `${ other.configPath }.bindingName`
+                : 'a secret declared in example.env.secrets';
+
+            throw problem(
+                `${ configPath }.bindingName`,
+                `is "${ bindingName }", which ${ otherText } also binds. Each binding needs its own name.`,
+            );
+        }
+
+        owners.set(bindingName, { configPath });
+    };
+
+    const secretNames = [
+        ...secretsManifest.required,
+        ...secretsManifest.optional,
+        ...secretsManifest.requiredOutsideDevelopment,
+    ];
+
+    for (const secretName of secretNames) {
+        owners.set(secretName, { configPath: null });
+    }
+
+    for (const { bindingName, config: configPath } of [ ...kvNamespaces, ...durableObjects ]) {
+        claim(bindingName, configPath);
+    }
+}
+
+function checkKVNamespacesUnique(kvNamespaces, problem) {
+    for (const [ index, namespace ] of kvNamespaces.entries()) {
+        for (const earlier of kvNamespaces.slice(0, index)) {
+            if (earlier.namespaceName === namespace.namespaceName) {
+                throw problem(
+                    `${ namespace.config }.namespaceName`,
+                    `is "${ namespace.namespaceName }", which ${ earlier.config }.namespaceName also names. `
+                    + 'Each KV namespace needs its own name.',
+                );
+            }
+
+            if (namespace.namespaceId !== null && earlier.namespaceId === namespace.namespaceId) {
+                throw problem(
+                    `${ namespace.config }.namespaceId`,
+                    `is "${ namespace.namespaceId }", which ${ earlier.config }.namespaceId also records. `
+                    + 'Each KV namespace needs its own id.',
+                );
+            }
+        }
+    }
+}
+
+// CF-1: each environment has its own Worker and its own stores, so a block
+// copied from another environment is refused. A shared name is refused like
+// a shared id: provisioning adopts a namespace by its name. Returns the ids
+// the other environments record, so no step adopts one of them either.
+function checkOtherEnvironments({ environments, name, workerName, kvNamespaces, configFilepath, problem }) {
+    const idsElsewhere = [];
+
+    for (const otherName of Object.keys(environments)) {
+        const otherBlock = environments[otherName];
+
+        if (otherName === name || !isRecord(otherBlock)) {
+            continue;
+        }
+
+        if (readPath(otherBlock, WORKER_NAME_PATH) === workerName) {
+            throw problem(
+                WORKER_NAME_PATH,
+                `is "${ workerName }", which environments.${ otherName }.${ WORKER_NAME_PATH } also names. `
+                + 'Each environment needs its own Worker.',
+            );
+        }
+
+        // Every block of the other environment, not only the one at the same
+        // path: a namespace is shared whichever store it backs there.
+        for (const { config: otherConfig } of kvNamespaces) {
+            const otherPath = `environments.${ otherName }.${ otherConfig }`;
+            const otherNamespaceName = readPath(otherBlock, `${ otherConfig }.namespaceName`);
+            const otherNamespaceId = readRecordedId(otherBlock, `${ otherConfig }.namespaceId`);
+
+            if (otherNamespaceId !== null) {
+                idsElsewhere.push({ namespaceId: otherNamespaceId, path: `${ otherPath }.namespaceId` });
+            }
+
+            for (const namespace of kvNamespaces) {
+                if (otherNamespaceName === namespace.namespaceName) {
+                    throw problem(
+                        `${ namespace.config }.namespaceName`,
+                        `is "${ namespace.namespaceName }", which ${ otherPath }.namespaceName also names. `
+                        + 'Each environment needs its own KV namespace: give this one its own name.',
+                    );
+                }
+
+                if (namespace.namespaceId !== null && otherNamespaceId === namespace.namespaceId) {
+                    throw problem(
+                        `${ namespace.config }.namespaceId`,
+                        `is "${ namespace.namespaceId }", which ${ otherPath }.namespaceId `
+                        + `in ${ configFilepath } also records. Each environment needs its own KV namespace: put back the `
+                        + '"replace-with-" placeholder, and provisioning finds or creates one by name.',
+                    );
+                }
+            }
+        }
+    }
+
+    return idsElsewhere;
+}
+
+// A recorded id, or null for none, a placeholder, or anything not a string.
+function readRecordedId(block, dottedPath) {
+    const value = readPath(block, dottedPath);
+
+    return isString(value) && value.trim() !== '' && !value.startsWith(PLACEHOLDER_PREFIX) ? value : null;
+}
+
+function readBlock(source, dottedPath) {
+    const value = readPath(source, dottedPath);
+    return isRecord(value) ? value : null;
+}
+
+function readPath(source, dottedPath) {
+    let current = source;
+
+    for (const key of dottedPath.split('.')) {
+        current = readOwn(current, key);
+    }
+
+    return current;
+}
+
+function readOwn(value, key) {
+    return isRecord(value) && Object.hasOwn(value, key) ? value[key] : undefined;
+}
+
+// Not kixx-assert's isPlainObject(): it is false for an object with an own
+// "constructor" key, and "constructor" may name an environment.
+function isRecord(value) {
+    if (!isObjectNotNull(value) || Array.isArray(value)) {
+        return false;
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
+}
+
+function deepFreeze(value) {
+    if (isObjectNotNull(value) && !Object.isFrozen(value)) {
+        for (const entry of Object.values(value)) {
+            deepFreeze(entry);
+        }
+        Object.freeze(value);
+    }
+
+    return value;
+}

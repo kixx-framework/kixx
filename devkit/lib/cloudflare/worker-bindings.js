@@ -1,6 +1,7 @@
 import { isNonEmptyString, isPlainObject, isUndefined } from '../vendor/kixx-assert/mod.js';
 import UsageError from '../usage-error.js';
 import { readObjectStoreBuckets } from './object-store-buckets.js';
+import { BINDING_NAME_PATTERN, RESERVED_NAMES } from './binding-names.js';
 
 /**
  * Assembles one environment's config blocks, `.env.<env>` values, and
@@ -13,14 +14,8 @@ import { readObjectStoreBuckets } from './object-store-buckets.js';
  * @module worker-bindings
  */
 
-/**
- * Binding names the deploy tool owns. `ENVIRONMENT` comes from
- * `--environment`; `BUILD_ID` is generated per upload.
- * @type {string[]}
- */
-export const RESERVED_NAMES = Object.freeze([ 'BUILD_ID', 'ENVIRONMENT' ]);
-
-const BINDING_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
+// Re-exported, so this module's importers are unchanged.
+export { RESERVED_NAMES };
 
 /**
  * @param {Object} args

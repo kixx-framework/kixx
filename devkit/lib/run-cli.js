@@ -13,7 +13,7 @@ import { Readable } from 'node:stream';
 import { inspect, parseArgs } from 'node:util';
 import CommandRegistry from './command-registry.js';
 import UsageError from './usage-error.js';
-import { acceptsDirectory, requiresProject, splitPositionals } from './command-positionals.js';
+import { acceptsDirectory, quotesArguments, requiresProject, splitPositionals } from './command-positionals.js';
 import { findMissingKeys, loadConfiguration } from './config-loader.js';
 import { EXIT_CODES, EXIT_CODE_BY_ERROR_CODE, describeError } from './exit-codes.js';
 import { requireProject } from './project/find-project.js';
@@ -301,7 +301,7 @@ async function runCommand(args) {
     const { values: positionals, directory } = splitPositionals(
         Command.positionals,
         parsed.positionals,
-        { commandLabel: name, acceptsDirectory: acceptsDirectory(Command) },
+        { commandLabel: name, acceptsDirectory: acceptsDirectory(Command), quoteArguments: quotesArguments(Command) },
     );
 
     // A command that runs anywhere gets no project, no settings, and nothing
@@ -332,7 +332,7 @@ async function loadProject(args) {
         loadProjectTooling,
     } = args;
 
-    const startDirectory = await resolveStartDirectory(cwd, directory);
+    const startDirectory = await resolveStartDirectory(cwd, directory, { quote: quotesArguments(Command) });
     const projectDirectory = await requireProject(startDirectory);
     const projectVersion = await readProjectVersion(projectDirectory);
     const { isNewerThanCli } = checkProjectVersion({ projectVersion, cliVersion: version });
@@ -368,6 +368,7 @@ async function loadProject(args) {
         projectDirectory,
         config: configuration.config,
         secrets: configuration.secrets,
+        secretsFilepaths: configuration.secretsFilepaths,
     };
 
     if (Command.requiresTooling === true) {
@@ -448,7 +449,7 @@ function takeLeadingWords(argv) {
     return end === -1 ? [ ...argv ] : argv.slice(0, end);
 }
 
-async function resolveStartDirectory(cwd, directory) {
+async function resolveStartDirectory(cwd, directory, { quote }) {
     if (isUndefined(directory)) {
         return cwd;
     }
@@ -464,6 +465,14 @@ async function resolveStartDirectory(cwd, directory) {
     }
 
     if (!stats?.isDirectory()) {
+        // What was typed may be a secret, not a directory.
+        if (!quote) {
+            throw new UsageError(
+                'The last argument is not a directory that exists. It is not shown here, in case it is a secret: '
+                + 'this command never takes a secret\'s value on the command line.',
+            );
+        }
+
         throw new UsageError(`The directory ${ startDirectory } does not exist or is not a directory.`);
     }
 

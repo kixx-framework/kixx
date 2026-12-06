@@ -101,6 +101,39 @@ export async function promptForValueTwice(args) {
 }
 
 /**
+ * Reads one secret value from the operator's terminal, masked and asked
+ * twice. Unlike {@link promptForValueTwice}, it reads no environment variable
+ * and never trims: a secret's spaces are part of it.
+ * @param {Object} args - Prompt configuration
+ * @param {string} args.label - Operator-facing label, such as "Value of API_KEY for production"; it must hold no secret
+ * @param {NodeJS.ReadableStream} [args.input=process.stdin] - Input stream to read from
+ * @param {NodeJS.WritableStream} [args.output=process.stdout] - Output stream for the prompts
+ * @returns {Promise<string>} The confirmed value, exactly as typed
+ * @throws {UsageError} When the input stream is not a TTY, the entries differ, or the prompt is cancelled
+ */
+export async function promptForSecretTwice(args) {
+    const {
+        label,
+        input = process.stdin,
+        output = process.stdout,
+    } = args ?? {};
+
+    if (!input.isTTY) {
+        throw new UsageError(`${ label } must be entered in a terminal.`);
+    }
+
+    const first = await readLineFromTerminal({ label, prompt: `${ label }: `, mask: true, trim: false, input, output });
+    const confirmLabel = `Confirm ${ label.charAt(0).toLowerCase() }${ label.slice(1) }`;
+    const second = await readLineFromTerminal({ label, prompt: `${ confirmLabel }: `, mask: true, trim: false, input, output });
+
+    if (first !== second) {
+        throw new UsageError(`${ label }: the two entries did not match.`);
+    }
+
+    return first;
+}
+
+/**
  * Asks the operator to pick one of the choices, listed by number.
  *
  * The answer is a choice's number or its exact value. An empty line takes
@@ -184,10 +217,10 @@ function readEnvironmentValue(env, envVar) {
     return undefined;
 }
 
-// Writes the prompt, reads one line, and resolves it trimmed. `label` names
-// the value in the error for a cancelled prompt.
+// Writes the prompt, reads one line, and resolves it, trimmed unless `trim`
+// is false. `label` names the value in the error for a cancelled prompt.
 function readLineFromTerminal(args) {
-    const { label, prompt, mask = false, input, output } = args;
+    const { label, prompt, mask = false, trim = true, input, output } = args;
 
     return new Promise((resolve, reject) => {
         const rl = readline.createInterface({ input, output, terminal: true });
@@ -207,7 +240,7 @@ function readLineFromTerminal(args) {
             }
             // Resolve before closing: closing emits 'close', and the promise
             // must already be settled so that handler's rejection is a no-op.
-            resolve(line.trim());
+            resolve(trim ? line.trim() : line);
             rl.close();
         });
 

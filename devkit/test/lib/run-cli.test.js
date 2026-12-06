@@ -2,11 +2,12 @@ import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe } from 'kixx-test';
-import { assert, assertEqual, assertMatches } from '../../lib/vendor/kixx-assert/mod.js';
+import { assert, assertEqual, assertMatches, assertNotMatches } from '../../lib/vendor/kixx-assert/mod.js';
 import runCli from '../../lib/run-cli.js';
 import UsageError from '../../lib/usage-error.js';
 import { WorkingTreeDirtyError } from '../../lib/git/errors.js';
 import { BuildPointerConflictError } from '../../lib/publishing/refusals.js';
+import { WorkerVersionNotDeployedError } from '../../lib/cloudflare/errors.js';
 import createPlaceholderCommand from '../../lib/placeholder-command.js';
 import loadProjectTooling from '../../lib/project/load-project-tooling.js';
 import captureOutput from '../helpers/capture-output.js';
@@ -331,7 +332,7 @@ describe('runCli()', ({ describe }) => {
 
                 assertEqual(0, code);
                 assertEqual('', stderr);
-                assertEqual('projectDirectory,config,secrets,cwd,input,output,stdout,stderr,json', Object.keys(Build.calls[0].args).join(','));
+                assertEqual('projectDirectory,config,secrets,secretsFilepaths,cwd,input,output,stdout,stderr,json', Object.keys(Build.calls[0].args).join(','));
                 assertEqual(project, Build.calls[0].args.projectDirectory);
                 assertEqual(project, Build.calls[0].args.cwd);
                 assertEqual(0, Object.keys(Build.calls[0].args.config).length);
@@ -427,6 +428,32 @@ describe('runCli()', ({ describe }) => {
                 assertEqual('blue', Build.calls[0].args.config.color);
                 assertEqual(1, Build.calls[0].args.config.size);
                 assertEqual('home-token', Build.calls[0].args.secrets.token);
+                assertEqual(
+                    [ path.join(home, '.kixx', 'secrets.json'), path.join(project, '.kixx', 'secrets.json') ].join(','),
+                    Build.calls[0].args.secretsFilepaths.join(','),
+                );
+            });
+        });
+
+        it('never shows the text of a malformed secrets file', async () => {
+            await withProject(async ({ project, run: runInProject }) => {
+                const sentinel = `kxdk_sentinel${ Math.random().toString(16).slice(2) }`;
+                const filepath = path.join(project, '.kixx', 'secrets.json');
+
+                await fsp.mkdir(path.join(project, '.kixx'));
+                await fsp.writeFile(filepath, `{ "app": { "deployKey": ${ sentinel } } }`);
+
+                const Build = makeCommand(null, PROJECT);
+                const { code, stdout, stderr } = await runInProject([ 'build', '--json' ], { build: Build });
+                const envelope = parseEnvelope(stdout);
+
+                assertEqual(2, code);
+                assertEqual(0, Build.calls.length);
+                assertEqual(2, envelope.error.exitCode);
+                assertMatches(filepath, envelope.error.message);
+                assertMatches('not valid JSON', envelope.error.message);
+                assertNotMatches(sentinel, stdout);
+                assertNotMatches(sentinel, stderr);
             });
         });
 
@@ -571,7 +598,7 @@ describe('runCli()', ({ describe }) => {
                 assertEqual(tooling, Sync.calls[0].args.tooling);
                 assertEqual(project, Sync.calls[0].args.projectDirectory);
                 assertEqual(
-                    'projectDirectory,config,secrets,tooling,cwd,input,output,stdout,stderr,json',
+                    'projectDirectory,config,secrets,secretsFilepaths,tooling,cwd,input,output,stdout,stderr,json',
                     Object.keys(Sync.calls[0].args).join(','),
                 );
             });
@@ -782,6 +809,22 @@ describe('runCli()', ({ describe }) => {
             assertEqual('The working tree has changes that are not committed.', envelope.error.message);
             assertEqual(JSON.stringify(data), JSON.stringify(envelope.data));
             assertEqual('', stderr);
+        });
+
+        it('exits 22 with the data of a WorkerVersionNotDeployedError', async () => {
+            const data = { worker: 'my-site', latestVersionId: 'v2', servedVersionIds: [ 'v1' ] };
+
+            const Secrets = makeCommand(() => {
+                throw new WorkerVersionNotDeployedError('Deploy the newest version first.', { data });
+            });
+
+            const { code, stdout } = await run([ 'secrets', '--json' ], { secrets: Secrets });
+            const envelope = parseEnvelope(stdout);
+
+            assertEqual(22, code);
+            assertEqual('WorkerVersionNotDeployed', envelope.error.code);
+            assertEqual(22, envelope.error.exitCode);
+            assertEqual(JSON.stringify(data), JSON.stringify(envelope.data));
         });
 
         it('adds the data of a plain refusal to a failure envelope, with exit 2', async () => {
@@ -1160,13 +1203,13 @@ describe('runCli()', ({ describe }) => {
             assertEqual('true,true,false', data.commands.map(({ available }) => available).join(','));
             assertEqual('Build the thing', data.commands[0].description);
             assertEqual(
-                '0,1,2,3,3,4,10,11,12,13,14,15,16,17,18,19,20,21',
+                '0,1,2,3,3,4,10,11,12,13,14,15,16,17,18,19,20,21,22',
                 data.exitCodes.map(({ code: exitCode }) => exitCode).join(','),
             );
             assertEqual(
                 'WorkingTreeDirty,CommitNotPushed,LiveCommitNotContained,CodeFingerprintMismatch,'
-                + 'BuildCodeUnknown,BuildCodeMismatch,BuildNotFound',
-                data.exitCodes.slice(-7).map(({ name }) => name).join(','),
+                + 'BuildCodeUnknown,BuildCodeMismatch,BuildNotFound,WorkerVersionNotDeployed',
+                data.exitCodes.slice(-8).map(({ name }) => name).join(','),
             );
             assert(data.exitCodes.every(({ meaning }) => meaning.length > 0), 'every code has a meaning');
         });

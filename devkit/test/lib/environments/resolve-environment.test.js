@@ -2,6 +2,7 @@ import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
 import {
     describeDeployKeySource,
+    findDeployKey,
     listEnvironments,
     requireOrigin,
     resolveDeployKey,
@@ -263,6 +264,17 @@ describe('environments/resolve-environment', ({ describe }) => {
             const inherited = { app: { environments: { production: Object.create({ deployKey: DEPLOY_KEY }) } } };
 
             assertEqual('UsageError', catchError(() => resolveDeployKey({ environment: 'production', secrets: inherited, env: {} }))?.name);
+        });
+    });
+
+    describe('findDeployKey()', ({ it }) => {
+        it('finds the variable first, then the settings, and resolves null for none', () => {
+            const secrets = { app: { environments: { production: { deployKey: DEPLOY_KEY } } } };
+
+            assertEqual('environment-variable', findDeployKey({ environment: 'production', secrets, env: { KIXX_DEPLOY_KEY: OTHER_KEY } }).source);
+            assertEqual(DEPLOY_KEY, findDeployKey({ environment: 'production', secrets, env: {} }).deployKey);
+            assertEqual(null, findDeployKey({ environment: 'staging', secrets, env: { KIXX_DEPLOY_KEY: '  ' } }));
+            assertEqual(null, findDeployKey({ environment: 'production', secrets: {}, env: {} }));
         });
     });
 

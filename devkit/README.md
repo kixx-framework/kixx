@@ -48,11 +48,12 @@ The Deno permissions:
   `kixx-dev render`, your app's modules.
 - `-N` net: the local devserver, and your site's Publishing API, which
   `kixx-dev publish`, `kixx-dev release list`, and
-  `kixx-dev release assign` talk to. Later, your site's Admin API and the
-  Cloudflare API.
+  `kixx-dev release assign` talk to, and the Cloudflare API, which
+  `kixx-dev cloudflare provision` and `kixx-dev secrets` talk to. Later, your site's Admin API.
 - `-E` env: checking your shell for names that collide with an instance's
   dotenv files, the environment your app's process inherits, and the
-  `KIXX_DEPLOY_KEY` variable.
+  `KIXX_DEPLOY_KEY`, `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID`
+  variables.
 - `--allow-sys=homedir`: find the `~/.kixx` settings layer.
 - `--allow-run`: three things only. `kixx-dev dev` and `kixx-dev local start`
   run your app's `node-server.js` in a child Deno process with `-A`, so this
@@ -113,7 +114,8 @@ problems, `11` to `14` the refusals of `kixx-dev new` (a directory that
 isn't empty, git not ready, a failed install, a failed push), and `15` to
 `21` the refusals of a publish or a rollback (a working tree with changes, a
 commit that isn't pushed or doesn't contain the live one, code that differs
-from the build's, and a build with no code or no Release recorded).
+from the build's, and a build with no code or no Release recorded), and `22`
+a secret change refused because the Worker isn't serving its newest version.
 `kixx-dev --help --json` returns the table, and
 [commands.md][commands-doc] documents it.
 
@@ -156,6 +158,14 @@ Commands
   branch it deploys and its site origin.
 - `kixx-dev deploy-key generate` — make a new deploy key and its hash. The
   key is shown once and saved nowhere.
+- `kixx-dev cloudflare provision -e <env>` — create or verify everything an
+  environment needs on Cloudflare: its Worker, its KV namespaces, the deploy
+  key hash and the required secrets, workers.dev, and the custom domain. It
+  checks everything before its first change, and is safe to run again.
+- `kixx-dev secrets set -e <env> NAME` — add or replace one of the app's
+  declared secrets on the environment's Worker. `kixx-dev secrets rotate`
+  replaces one that is set. The value comes from stdin, a masked prompt, or
+  `--dotenv <file>`, never from the command line.
 - `kixx-dev publish -e <env>` — publish the content of the checked-out
   commit to an environment's running site. With `--build-id <id>` it stages
   the content for a build instead, which goes live when the server starts
@@ -176,8 +186,6 @@ version, under their own heading. Each has `--help`, and running one exits
 - `local seed`, `local publish`
 - `deploy`
 - `media upload`
-- `cloudflare provision`
-- `secrets set`, `secrets rotate`
 - `deploy-key rotate`
 - `admin invite`, `admin reset`, `admin migrations`, `admin jobs`
 

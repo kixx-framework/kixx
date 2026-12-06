@@ -18,6 +18,8 @@ const APP = 'app/app.js';
 const BUILD_APPLICATION = 'kixx/adapters/node/server/lib/build-node-application.js';
 const DEPLOY_KEY = 'kixx/deploy-key/mod.js';
 const BUILD_ID = 'kixx/utils/build-id.js';
+const READ_CONFIG = 'kixx/config/read-config.js';
+const SECRETS_MANIFEST = 'kixx/config/secrets-manifest.js';
 
 // What loadProjectTooling() imports for every command.
 const MODULE_PATHS = [ TOOLING, PROJECT_FILE_SYSTEM, CONTENT_SOURCE ];
@@ -25,8 +27,16 @@ const MODULE_PATHS = [ TOOLING, PROJECT_FILE_SYSTEM, CONTENT_SOURCE ];
 // What loadApplication() imports, in order.
 const APPLICATION_MODULE_PATHS = [ NODE_REGISTRY, APP, BUILD_APPLICATION ];
 
-// All nine modules the loader may import.
-const ALL_MODULE_PATHS = [ ...MODULE_PATHS, VIRTUAL_HOSTS, ...APPLICATION_MODULE_PATHS, DEPLOY_KEY, BUILD_ID ];
+// All eleven modules the loader may import.
+const ALL_MODULE_PATHS = [
+    ...MODULE_PATHS,
+    VIRTUAL_HOSTS,
+    ...APPLICATION_MODULE_PATHS,
+    DEPLOY_KEY,
+    BUILD_ID,
+    READ_CONFIG,
+    SECRETS_MANIFEST,
+];
 
 function noop() {}
 
@@ -42,6 +52,8 @@ function makeModules() {
         [BUILD_APPLICATION]: { buildNodeApplication: noop },
         [DEPLOY_KEY]: { generateDeployKey: noop, verifyDeployKey: noop },
         [BUILD_ID]: { isValidBuildId: noop, validateBuildId: noop },
+        [READ_CONFIG]: { readConfig: noop },
+        [SECRETS_MANIFEST]: { compareSecretNames: noop, parseSecretsManifest: noop },
     };
 }
 
@@ -113,7 +125,7 @@ describe('loadProjectTooling()', ({ it }) => {
 
             assertEqual(
                 'tooling,createProjectFileSystem,createFileSystemContentSource,loadVirtualHosts,loadApplication,loadDeployKey,'
-                + 'loadBuildId',
+                + 'loadBuildId,loadConfigReader,loadSecretNames',
                 Object.keys(loaded).join(','),
             );
             assertEqual(modules[TOOLING], loaded.tooling);
@@ -485,6 +497,60 @@ describe('loadProjectTooling()', ({ it }) => {
             assertMatches('isValidBuildId()', error.message);
         });
     });
+
+    for (const [ loaderName, modulePath, exportName ] of [
+        [ 'loadConfigReader', READ_CONFIG, 'readConfig' ],
+        [ 'loadSecretNames', SECRETS_MANIFEST, 'compareSecretNames' ],
+    ]) {
+        it(`${ loaderName }() imports only ${ modulePath }, and resolves ${ exportName }() alone`, async () => {
+            await withTemporaryDirectory(async (directory) => {
+                await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+                const modules = makeModules();
+                const { importModule, urls } = makeImporter(directory, modules);
+                const loaded = await loadProjectTooling(directory, { importModule });
+
+                const result = await loaded[loaderName]();
+
+                assertEqual(exportName, Object.keys(result).join(','));
+                assert(Object.isFrozen(result), 'frozen');
+                assertEqual(modules[modulePath][exportName], result[exportName]);
+                assertEqual(4, urls.length);
+                assert(urls[3].endsWith(`/${ modulePath }`), `imports ${ modulePath }`);
+            });
+        });
+
+        it(`${ loaderName }() refuses a project without ${ modulePath } with exit 3`, async () => {
+            await withTemporaryDirectory(async (directory) => {
+                await writeModuleFiles(directory, ALL_MODULE_PATHS.filter((entry) => entry !== modulePath));
+
+                const { importModule } = makeImporter(directory, makeModules());
+                const loaded = await loadProjectTooling(directory, { importModule });
+                const error = await catchRejection(loaded[loaderName]());
+
+                assertEqual('UnsupportedProjectVersion', error?.code);
+                assertEqual(3, getExitCodeForError(error));
+                assertMatches(modulePath, error.message);
+            });
+        });
+
+        it(`${ loaderName }() refuses a module without ${ exportName }() with exit 3`, async () => {
+            await withTemporaryDirectory(async (directory) => {
+                await writeModuleFiles(directory, ALL_MODULE_PATHS);
+
+                const modules = makeModules();
+                modules[modulePath] = {};
+
+                const { importModule } = makeImporter(directory, modules);
+                const loaded = await loadProjectTooling(directory, { importModule });
+                const error = await catchRejection(loaded[loaderName]());
+
+                assertEqual('UnsupportedProjectVersion', error?.code);
+                assertEqual(3, getExitCodeForError(error));
+                assertMatches(`${ exportName }()`, error.message);
+            });
+        });
+    }
 
     it('lets an app module that fails to load reject as it is', async () => {
         await withTemporaryDirectory(async (directory) => {

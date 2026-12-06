@@ -179,7 +179,7 @@ export function findCommandProblems(Command) {
         problems.push('available must be a boolean');
     }
 
-    for (const key of [ 'requiresProject', 'requiresTooling' ]) {
+    for (const key of [ 'requiresProject', 'requiresTooling', 'secretArguments' ]) {
         if (!isUndefined(Command[key]) && !isBoolean(Command[key])) {
             problems.push(`${ key } must be a boolean`);
         }

@@ -3,14 +3,14 @@
  * one CLI version works across project versions (CLI-3).
  *
  * This is the only module of the devkit with a dynamic `import()`, and the
- * only way the devkit reaches code outside itself. It imports nine of the
+ * only way the devkit reaches code outside itself. It imports eleven of the
  * project's modules and nothing else, and never an entry point.
  * `test/import-hygiene.test.js` pins both.
  *
  * Three are core's tooling, imported for every command that declares
  * `requiresTooling`: `kixx/tooling/mod.js` and two adapter modules.
  *
- * Six are imported only when a command asks, so a command that only reads
+ * Eight are imported only when a command asks, so a command that only reads
  * content can't fail on app code, and no command pays for what it doesn't
  * use:
  *
@@ -23,6 +23,10 @@
  *   `deploy-key generate` calls it.
  * - `loadBuildId()` imports core's `kixx/utils/build-id.js`. `publish` calls
  *   it, and only when it is given `--build-id`.
+ * - `loadConfigReader()` imports core's `kixx/config/read-config.js`, so the
+ *   Cloudflare commands merge a config as the app does.
+ * - `loadSecretNames()` imports core's `kixx/config/secrets-manifest.js`, for
+ *   its `compareSecretNames()`.
  *
  * An error a project module throws while it loads is not wrapped: its stack
  * names the file and line.
@@ -59,6 +63,11 @@ const DEPLOY_KEY_MODULE = 'kixx/deploy-key/mod.js';
 // entry, and in every project this kixx-dev supports.
 const BUILD_ID_MODULE = 'kixx/utils/build-id.js';
 
+// Loaded only when a command calls loadConfigReader() or loadSecretNames().
+// Both modules, with these exports, are in 7.0.0-alpha.2.
+const READ_CONFIG_MODULE = 'kixx/config/read-config.js';
+const SECRETS_MANIFEST_MODULE = 'kixx/config/secrets-manifest.js';
+
 /**
  * Every export of the project's `kixx/tooling/mod.js` the devkit calls. A
  * project whose tooling lacks one is refused before any command runs.
@@ -89,6 +98,8 @@ export const REQUIRED_TOOLING_EXPORTS = Object.freeze([
  * @property {function(): Promise<Readonly<ProjectApplication>>} loadApplication - Imports the project's registry, its app, and core's build step
  * @property {function(): Promise<Readonly<{generateDeployKey: function(): Promise<{key: string, hash: string}>}>>} loadDeployKey - Imports core's deploy key module
  * @property {function(): Promise<Readonly<{isValidBuildId: function(*): boolean}>>} loadBuildId - Imports core's build id module: the rule a server checks its own `BUILD_ID` with
+ * @property {function(): Promise<Readonly<{readConfig: function(Object, string, Object=): Object}>>} loadConfigReader - Imports core's config reader
+ * @property {function(): Promise<Readonly<{compareSecretNames: function(Object): {missing: string[], extra: string[]}}>>} loadSecretNames - Imports core's secret name comparison
  */
 
 /**
@@ -169,6 +180,22 @@ export default async function loadProjectTooling(projectDirectory, options) {
         return Object.freeze({ isValidBuildId: buildIdModule.isValidBuildId });
     }
 
+    async function loadConfigReader() {
+        const readConfigModule = await load(READ_CONFIG_MODULE);
+
+        assertExport(readConfigModule, 'readConfig', READ_CONFIG_MODULE);
+
+        return Object.freeze({ readConfig: readConfigModule.readConfig });
+    }
+
+    async function loadSecretNames() {
+        const secretsManifestModule = await load(SECRETS_MANIFEST_MODULE);
+
+        assertExport(secretsManifestModule, 'compareSecretNames', SECRETS_MANIFEST_MODULE);
+
+        return Object.freeze({ compareSecretNames: secretsManifestModule.compareSecretNames });
+    }
+
     return Object.freeze({
         tooling,
         createProjectFileSystem: projectFileSystemModule.createProjectFileSystem,
@@ -177,6 +204,8 @@ export default async function loadProjectTooling(projectDirectory, options) {
         loadApplication,
         loadDeployKey,
         loadBuildId,
+        loadConfigReader,
+        loadSecretNames,
     });
 }
 
