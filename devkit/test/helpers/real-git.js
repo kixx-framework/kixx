@@ -67,6 +67,11 @@ export function runGit(args, cwd, env, input) {
             }
         });
 
+        // Most git commands never read stdin, so git can exit before this
+        // write lands, and the write then fails with EPIPE. Without a listener
+        // that error would crash the whole test run. Git's exit code and
+        // stderr still decide whether the call failed.
+        child.stdin.on('error', () => {});
         child.stdin.end(input ?? '');
     });
 }
