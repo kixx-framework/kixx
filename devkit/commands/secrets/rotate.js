@@ -12,6 +12,8 @@ export default class SecretsRotateCommand extends SecretsSetCommand {
 
     static requiresTooling = true;
 
+    static secretArguments = true;
+
     static positionals = SecretsSetCommand.positionals;
 
     static options = SecretsSetCommand.options;

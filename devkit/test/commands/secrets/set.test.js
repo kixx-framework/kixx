@@ -57,6 +57,7 @@ describe('secrets set', ({ it }) => {
     it('is registered, loads the project\'s tooling, and takes a name, --environment, and --dotenv', () => {
         assertEqual(SecretsSetCommand, commands['secrets set']);
         assertEqual(true, SecretsSetCommand.requiresTooling);
+        assertEqual(true, SecretsSetCommand.secretArguments);
         assertEqual('name', SecretsSetCommand.positionals.map(({ name }) => name).join(','));
         assertEqual('environment,dotenv', Object.keys(SecretsSetCommand.options).join(','));
         assertEqual('e', SecretsSetCommand.options.environment.short);
@@ -118,6 +119,25 @@ describe('secrets set', ({ it }) => {
         assertEqual(0, code, stdout);
         assertMatches('The secret is set: don\'t run this again', stdout.replace(/\s+/g, ' '));
         assertEqual(true, account.state.scripts.get('my-site').secrets.has('API_KEY'));
+    });
+
+    it('never echoes a value typed after the name, as a directory or as an extra argument', async () => {
+        const value = makeSentinel();
+
+        for (const command of [ 'set', 'rotate' ]) {
+            for (const extra of [ [ value ], [ '.', value ] ]) {
+                // eslint-disable-next-line no-await-in-loop
+                const { code, stdout, stderr, account } = await run(
+                    [ 'secrets', command, 'API_KEY', ...extra, '-e', 'production', '--json' ],
+                    { stdin: makeStdin('piped') },
+                );
+
+                assertEqual(2, code, stdout);
+                assertEqual(false, JSON.parse(stdout).ok);
+                assert(!stdout.includes(value) && !stderr.includes(value), 'the output holds the value');
+                assertEqual(0, account.calls.length);
+            }
+        }
     });
 
     it('refuses a terminal under --json without prompting or asking Cloudflare', async () => {

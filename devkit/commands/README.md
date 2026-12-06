@@ -194,6 +194,8 @@ Each check runs before construction. A missing value is a usage error naming the
 
 A command with neither runs anywhere. It is given its streams and `cwd`, and nothing else.
 
+**`secretArguments`**: `true` for a command whose value must never be typed on the command line (`secrets set`, `secrets rotate`). Someone will type it there anyway, after the name, where the runner reads it as an extra argument or as the `directory`. For such a command no runner error quotes an argument: the text and the `--json` envelope say an argument was unexpected, or that the last one is not a directory, without showing it.
+
 **`available`**: `false` only on a placeholder (see below). Leave it out of a real command.
 
 `lib/command-registry.js` exports `findCommandProblems()`, which checks these declarations; the registry test runs it on every command.

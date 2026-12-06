@@ -15,6 +15,9 @@ export default class SecretsSetCommand {
     // The project's own Kixx reads its config and its secrets manifest.
     static requiresTooling = true;
 
+    // A value typed after the name must never reach an error message.
+    static secretArguments = true;
+
     static positionals = [
         { name: 'name', description: 'The secret\'s name, as example.env.secrets declares it. Never its value' },
     ];

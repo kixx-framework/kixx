@@ -4,6 +4,7 @@ import {
     DIRECTORY_POSITIONAL,
     acceptsDirectory,
     findPositionalsProblem,
+    quotesArguments,
     requiresProject,
     splitPositionals,
 } from '../../lib/command-positionals.js';
@@ -72,6 +73,20 @@ describe('command-positionals', ({ describe }) => {
                 'Missing required argument <name>. Run "kixx-dev local create --help" for usage.',
                 error.message,
             );
+        });
+
+        it('never quotes an argument when told not to', () => {
+            const extra = catchError(() => splitPositionals([ NAME ], [ 'API_KEY', 'hunter2', 'hunter3' ], { quoteArguments: false }));
+
+            assertEqual('UsageError', extra.name);
+            assertMatches('Unexpected extra argument.', extra.message);
+            assert(!extra.message.includes('hunter'), extra.message);
+
+            const outside = catchError(() => {
+                splitPositionals([ NAME ], [ 'API_KEY', 'hunter2' ], { acceptsDirectory: false, quoteArguments: false });
+            });
+
+            assertEqual('Unexpected extra argument. Expected only <name>.', outside.message);
         });
 
         it('rejects a third positional', () => {
@@ -157,6 +172,14 @@ describe('command-positionals', ({ describe }) => {
         it('names the positional a command may not declare', () => {
             assertEqual('directory', DIRECTORY_POSITIONAL.name);
             assert(typeof findPositionalsProblem([ DIRECTORY_POSITIONAL ]) === 'string', 'reserved');
+        });
+    });
+
+    describe('quotesArguments()', ({ it }) => {
+        it('is false only for a command that declares secretArguments', () => {
+            assertEqual(true, quotesArguments(class {}));
+            assertEqual(true, quotesArguments(class { static secretArguments = false; }));
+            assertEqual(false, quotesArguments(class { static secretArguments = true; }));
         });
     });
 

@@ -7,7 +7,8 @@ kixx-dev secrets rotate -e production API_KEY
 
 These commands put one of your app's secrets on an environment's Worker on
 Cloudflare. The value never goes on the command line: it comes from stdin,
-a masked prompt, or a dotenv file.
+a masked prompt, or a dotenv file. An argument typed after the name is
+refused without being shown, in case it is the value.
 
 - `kixx-dev secrets set -e <env> NAME` adds the secret, or replaces it when
   the Worker has it.
