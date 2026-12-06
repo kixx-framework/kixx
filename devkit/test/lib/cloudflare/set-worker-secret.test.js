@@ -204,6 +204,17 @@ describe('cloudflare/setWorkerSecret()', ({ it }) => {
         assertEqual(true, account.state.scripts.get('my-site').secrets.has('API_KEY'));
     });
 
+    it('sets a declared secret named constructor', async () => {
+        const { account, run } = makeRun({
+            files: { [`${ PROJECT }/example.env.secrets`]: `${ MANIFEST }constructor=\n` },
+        });
+
+        const result = await run('set', 'constructor');
+
+        assertEqual('added', result.action);
+        assertEqual(true, account.state.scripts.get('my-site').secrets.has('constructor'));
+    });
+
     it('refuses every bad name before any request, never quoting one that is not a name', async () => {
         const value = makeSentinel();
         const cases = [

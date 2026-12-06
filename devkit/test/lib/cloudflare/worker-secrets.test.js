@@ -64,6 +64,15 @@ describe('cloudflare/worker-secrets', ({ describe }) => {
             assertEqual(1, client.callsTo('patchScriptSecrets').length);
         });
 
+        it('writes secrets named constructor and __proto__', async () => {
+            const client = makeAccount([]);
+            const secrets = Object.fromEntries([ [ 'constructor', 'a' ], [ '__proto__', 'b' ] ]);
+
+            const names = await putSecrets({ client, workerName: 'my-site', secrets });
+
+            assertEqual('__proto__,constructor', names.join(','));
+        });
+
         it('refuses no secrets, or an empty value', async () => {
             const client = makeAccount([]);
 

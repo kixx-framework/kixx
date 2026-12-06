@@ -12,7 +12,7 @@
  */
 
 import { CloudflareRateLimitedError, CloudflareUnreachableError, WorkerVersionNotDeployedError } from './errors.js';
-import { assert, assertNonEmptyString, isNonEmptyString, isPlainObject } from '../vendor/kixx-assert/mod.js';
+import { assert, assertNonEmptyString, isNonEmptyString, isObjectNotNull } from '../vendor/kixx-assert/mod.js';
 
 
 /**
@@ -56,7 +56,7 @@ export async function putSecrets(args) {
     const { client, workerName, secrets } = args ?? {};
 
     assertNonEmptyString(workerName, 'putSecrets() requires a workerName');
-    assert(isPlainObject(secrets) && Object.keys(secrets).length > 0, 'putSecrets() requires at least one secret');
+    assert(isRecord(secrets) && Object.keys(secrets).length > 0, 'putSecrets() requires at least one secret');
     assert(Object.values(secrets).every(isNonEmptyString), 'putSecrets() requires every secret to have a value');
 
     return await client.patchScriptSecrets(workerName, secrets);
@@ -124,4 +124,15 @@ function servesOnly(servedVersions, versionId) {
     return servedVersions.length === 1
         && servedVersions[0].version_id === versionId
         && servedVersions[0].percentage === 100;
+}
+
+// Not kixx-assert's isPlainObject(): it is false for an object with an own
+// "constructor" key, and "constructor" may name a secret.
+function isRecord(value) {
+    if (!isObjectNotNull(value) || Array.isArray(value)) {
+        return false;
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
 }

@@ -347,6 +347,22 @@ describe('cloudflare/cloudflare-api-client', ({ it }) => {
         }
     });
 
+    it('sends secrets named constructor and __proto__ like any other', async () => {
+        const fetchMock = makeRecordingFetch(() => envelope(true, { constructor: {}, API_KEY: {} }));
+        const client = makeClient(fetchMock);
+        const secrets = Object.fromEntries([ [ 'constructor', 'value-a' ], [ '__proto__', 'value-b' ] ]);
+
+        const names = await client.patchScriptSecrets('my-site', secrets);
+        const sent = JSON.parse(fetchMock.calls[0].init.body, (key, value) => (key === 'secrets' ? Object.entries(value) : value));
+
+        assertEqual('API_KEY,constructor', names.join(','));
+        assertEqual(
+            '__proto__:value-b,constructor:value-a',
+            sent.secrets.map(([ name, { text } ]) => `${ name }:${ text }`).sort().join(','),
+        );
+        assertMatches('"__proto__":{"name":"__proto__","text":"value-b","type":"secret_text"}', fetchMock.calls[0].init.body);
+    });
+
     it('encodes a script name into the path', async () => {
         const fetchMock = makeRecordingFetch(() => envelope(true, []));
 

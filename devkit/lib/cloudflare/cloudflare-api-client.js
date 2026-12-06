@@ -9,6 +9,7 @@ import {
     isBoolean,
     isFunction,
     isNonEmptyString,
+    isObjectNotNull,
     isPlainObject,
     isString,
     isUndefined,
@@ -547,12 +548,13 @@ export default class CloudflareAPIClient {
     async patchScriptSecrets(scriptName, secrets) {
         const url = this.#scriptUrl(scriptName, 'secrets-bulk', 'patchScriptSecrets');
 
-        assert(isPlainObject(secrets), 'CloudflareAPIClient#patchScriptSecrets() requires a secrets object');
+        assert(isRecord(secrets), 'CloudflareAPIClient#patchScriptSecrets() requires a secrets object');
 
         const names = Object.keys(secrets);
         assert(names.length > 0, 'CloudflareAPIClient#patchScriptSecrets() requires at least one secret');
 
-        const body = {};
+        // No prototype: a secret named "__proto__" is a key like any other.
+        const body = Object.create(null);
         const texts = [];
 
         for (const name of names) {
@@ -574,7 +576,7 @@ export default class CloudflareAPIClient {
             body: JSON.stringify({ secrets: body }),
         }, texts);
 
-        return isPlainObject(result) ? Object.keys(result).sort() : [];
+        return isRecord(result) ? Object.keys(result).sort() : [];
     }
 
     /**
@@ -949,6 +951,17 @@ function redactValue(value, secrets) {
     }
 
     return value;
+}
+
+// Not kixx-assert's isPlainObject(): it is false for an object with an own
+// "constructor" key, and "constructor" may name a secret.
+function isRecord(value) {
+    if (!isObjectNotNull(value) || Array.isArray(value)) {
+        return false;
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
 }
 
 // Most of Cloudflare's lists report total_pages. A list without it has one page.
