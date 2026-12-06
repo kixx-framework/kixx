@@ -100,7 +100,8 @@ attached, recorded, or verified), the files it changed, and what to do next.
 When the environment has no Worker (or one with no code), provisioning
 creates it with a small placeholder that answers every request with
 `503` and `This site has not been deployed yet.` The first deploy replaces
-it. A Worker that has code is never replaced.
+it. A Worker that has code is never replaced. A Worker that lists no version
+but has a deployment is refused: deploy its code again, or delete it.
 
 ## The deploy key
 

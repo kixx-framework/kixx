@@ -557,6 +557,18 @@ describe('cloudflare/provision/provisionEnvironment() the Worker and its secrets
         assertEqual('created', result.worker.action);
     });
 
+    it('refuses a Worker that lists no version but has a deployment, uploading nothing', async () => {
+        const deployments = [ { id: 'd1', versions: [ { version_id: 'legacy', percentage: 100 } ] } ];
+        const account = createFakeCloudflareAccount({ scripts: { 'my-site': { versions: [], deployments, secrets: [] } } });
+        const project = makeProject({ account });
+        const error = await catchAsyncError(project.run);
+
+        assertEqual('UsageError', error.name);
+        assertMatches('lists no version', error.message);
+        assertEqual(0, account.callsTo('uploadScript').length);
+        assertEqual(0, account.callsTo('createKVNamespace').length);
+    });
+
     it('sets what an existing Worker lacks in one bulk write, after the version check', async () => {
         const apiKey = makeSentinel();
         const account = createFakeCloudflareAccount({ scripts: { 'my-site': makeServingScript([ 'OTHER_KEY', 'STRAY' ]) } });

@@ -453,12 +453,15 @@ export default class CloudflareAPIClient {
     }
 
     /**
-     * Reads the id of a Worker script's newest version.
+     * Reads the id of a Worker script's newest version. Null is what lets
+     * provisioning upload the placeholder, so only a 404 or an empty list
+     * reads as null: any other answer throws.
      * @see https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/versions/methods/list
      * @param {string} scriptName - Worker name
      * @returns {Promise<?string>} The newest version's id, or null when the
      *     Worker doesn't exist or has no version (a 404 or an empty list)
-     * @throws {CloudflareApiError} When Cloudflare rejects the request
+     * @throws {CloudflareApiError} When Cloudflare rejects the request, or
+     *     answers with a list this client can't read
      */
     async getLatestScriptVersionId(scriptName) {
         const url = this.#scriptUrl(scriptName, 'versions', 'getLatestScriptVersionId');
@@ -476,10 +479,26 @@ export default class CloudflareAPIClient {
             throw error;
         }
 
-        // "The first version in the list is the latest version."
-        const id = result?.items?.[0]?.id;
+        const items = result?.items;
 
-        return isNonEmptyString(id) ? id : null;
+        if (Array.isArray(items) && items.length === 0) {
+            return null;
+        }
+
+        // "The first version in the list is the latest version."
+        const id = Array.isArray(items) ? items[0]?.id : null;
+
+        if (!isNonEmptyString(id)) {
+            const redactedUrl = this.#redact(url.href, []);
+
+            throw new CloudflareApiError(
+                `Cloudflare answered GET ${ redactedUrl } with a list of versions kixx-dev can't read, `
+                + 'so it can\'t tell whether the Worker has code',
+                { status: 200, method: 'GET', url: redactedUrl },
+            );
+        }
+
+        return id;
     }
 
     /**

@@ -59,19 +59,51 @@ const HASH_PATTERN = /^[0-9a-f]{64}$/;
 
 
 /**
- * Phase B: what the Worker has.
+ * Phase B: what the Worker has. A Worker that lists no version gets the
+ * placeholder, which would replace whatever it serves, so its deployments
+ * are read too: one that has any is refused.
  * @param {Object} args
  * @param {Object} args.client
  * @param {string} args.workerName
  * @returns {Promise<{ latestVersionId: ?string, secretNames: string[] }>} `latestVersionId` is null for no Worker, or one with no version
+ * @throws {UsageError} When the Worker lists no version but has a deployment
  */
 export async function readWorker(args) {
     const { client, workerName } = args;
 
     const latestVersionId = await client.getLatestScriptVersionId(workerName);
-    const secretNames = latestVersionId === null ? [] : await client.listScriptSecretNames(workerName);
+
+    if (latestVersionId === null) {
+        await assertNothingDeployed({ client, workerName });
+        return { latestVersionId, secretNames: [] };
+    }
+
+    const secretNames = await client.listScriptSecretNames(workerName);
 
     return { latestVersionId, secretNames };
+}
+
+async function assertNothingDeployed({ client, workerName }) {
+    let deployments;
+
+    try {
+        deployments = await client.listScriptDeployments(workerName);
+    } catch (error) {
+        // No such Worker.
+        if (error?.name === 'CloudflareApiError' && error.status === 404) {
+            return;
+        }
+        throw error;
+    }
+
+    if (deployments.length > 0) {
+        throw new UsageError(
+            `The ${ workerName } Worker lists no version on Cloudflare, but it has a deployment, so it may be serving `
+            + 'code. Provisioning would upload a placeholder over it, and never replaces a Worker\'s code. Nothing '
+            + 'was written. Deploy the Worker\'s code again so it has a version, or delete the Worker in the '
+            + 'Cloudflare dashboard, then run this again.',
+        );
+    }
 }
 
 /**

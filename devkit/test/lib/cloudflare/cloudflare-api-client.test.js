@@ -373,12 +373,28 @@ describe('cloudflare/cloudflare-api-client', ({ it }) => {
         const answers = [
             () => jsonResponse(404, { success: false, errors: [ { code: 10007, message: 'not found' } ] }),
             () => envelope(true, { items: [] }),
-            () => envelope(true, {}),
         ];
 
         for (const respond of answers) {
             // eslint-disable-next-line no-await-in-loop
             assertEqual(null, await makeClient(makeRecordingFetch(respond)).getLatestScriptVersionId('my-site'));
+        }
+
+        // Null lets provisioning upload the placeholder, so nothing else reads as null.
+        const unreadable = [
+            () => envelope(true, {}),
+            () => envelope(true, null),
+            () => envelope(true, { items: null }),
+            () => envelope(true, { items: [ {} ] }),
+            () => envelope(true, [ { id: 'v1' } ]),
+        ];
+
+        for (const respond of unreadable) {
+            // eslint-disable-next-line no-await-in-loop
+            const caught = await catchAsyncError(() => makeClient(makeRecordingFetch(respond)).getLatestScriptVersionId('my-site'));
+
+            assertEqual('CloudflareApiError', caught.name);
+            assertMatches('can\'t read', caught.message);
         }
 
         const forbidden = makeRecordingFetch((url) => {
