@@ -32,6 +32,9 @@ export const PROJECT_SECRETS_PATH = '.kixx/secrets.json';
 
 const SECRETS_PATHNAME = path.join(...PROJECT_SECRETS_PATH.split('/'));
 
+// The secrets file holds deploy keys: only its owner reads it.
+const PRIVATE_FILE_MODE = 0o600;
+
 
 /**
  * Reads the project's settings file.
@@ -103,7 +106,8 @@ export async function writeProjectSettings(args) {
 
 /**
  * Writes the project's secrets file, in the settings file's format, creating
- * `.kixx/` when it is missing. The caller makes sure `.gitignore` covers it.
+ * `.kixx/` when it is missing. Only its owner can read the file afterwards.
+ * The caller makes sure `.gitignore` covers it.
  * @param {Object} args
  * @param {string} args.projectDirectory - The project root
  * @param {Object} args.data - The whole file's contents
@@ -118,7 +122,7 @@ export async function writeProjectSecrets(args) {
 
     const filepath = path.join(projectDirectory, SECRETS_PATHNAME);
 
-    await fileSystem.writeFile(filepath, serializeProjectSettings(data));
+    await fileSystem.writeFile(filepath, serializeProjectSettings(data), { mode: PRIVATE_FILE_MODE });
 
     return filepath;
 }

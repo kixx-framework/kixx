@@ -199,6 +199,7 @@ describe('environments/project-settings', ({ describe }) => {
 
             assertEqual('/projects/my-site/.kixx/secrets.json', filepath);
             assertEqual('{\n    "a": {\n        "b": 1\n    }\n}\n', fileSystem.files.get(SECRETS_FILEPATH));
+            assertEqual(0o600, fileSystem.modes.get(SECRETS_FILEPATH));
 
             const result = await readProjectSecrets({ projectDirectory: PROJECT, fileSystem });
 

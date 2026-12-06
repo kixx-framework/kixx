@@ -111,8 +111,9 @@ key in `KIXX_DEPLOY_KEY`, else `app.environments.<env>.deployKey` in
 `.kixx/secrets.json`. With neither, it makes a new key and saves it in your
 project's `.kixx/secrets.json`, before it changes anything on Cloudflare, so
 a run that fails later never loses it. It makes sure `.gitignore` ignores
-`.kixx/` (except `config.json`) first. Keep a copy of the key, and store it
-in CI as the `KIXX_DEPLOY_KEY` secret. The key is never printed.
+`.kixx/` (except `config.json`) first, and leaves the file readable only by
+you. Keep a copy of the key, and store it in CI as the `KIXX_DEPLOY_KEY`
+secret. The key is never printed.
 
 A Worker that has `DEPLOY_KEY_HASH` is left alone. See
 [deploy-key.md](deploy-key.md) for what the key is for.

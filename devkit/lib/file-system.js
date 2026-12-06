@@ -12,7 +12,7 @@ import path from 'node:path';
  * @property {(directory: string) => Promise<import('node:fs').Dirent[]>} readDirectory - Reads directory entries with type information.
  * @property {(filepath: string) => Promise<import('node:fs').Stats>} lstat - Reads metadata without following symbolic links.
  * @property {(filepath: string) => Promise<import('node:fs').Stats>} stat - Reads filesystem metadata.
- * @property {(filepath: string, contents: string) => Promise<void>} writeFile - Writes UTF-8 text, creating the parent directory.
+ * @property {(filepath: string, contents: string, options?: { mode?: number }) => Promise<void>} writeFile - Writes UTF-8 text, creating the parent directory. With `mode`, the file gets those permission bits whether it is new or not.
  * @property {(filepath: string, bytes: Uint8Array) => Promise<void>} writeBinaryFile - Writes exact bytes, creating the parent directory.
  * @property {(directory: string) => Promise<void>} makeDirectory - Creates a directory and its missing parents; an existing one is fine.
  * @property {(filepath: string) => Promise<void>} remove - Deletes a file, or a directory and everything in it; an absent path is fine.
@@ -37,9 +37,27 @@ const fileSystem = Object.freeze({
     async stat(filepath) {
         return fsp.stat(filepath);
     },
-    async writeFile(filepath, contents) {
+    async writeFile(filepath, contents, options) {
+        const mode = options?.mode;
+
         await fsp.mkdir(path.dirname(filepath), { recursive: true });
-        await fsp.writeFile(filepath, contents, 'utf8');
+
+        if (mode === undefined) {
+            await fsp.writeFile(filepath, contents, 'utf8');
+            return;
+        }
+
+        await fsp.writeFile(filepath, contents, { encoding: 'utf8', mode });
+
+        // The mode above applies only to a file the write creates.
+        try {
+            await fsp.chmod(filepath, mode);
+        } catch (error) {
+            // A platform with no permission bits has nothing to tighten.
+            if (error?.code !== 'ENOTSUP' && error?.name !== 'NotSupported') {
+                throw error;
+            }
+        }
     },
     async writeBinaryFile(filepath, bytes) {
         await fsp.mkdir(path.dirname(filepath), { recursive: true });

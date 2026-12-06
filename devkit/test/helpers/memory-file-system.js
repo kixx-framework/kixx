@@ -1,17 +1,21 @@
 /**
  * Creates an in-memory stand-in for `lib/file-system.js`. A file's contents
  * are a string (text) or a `Uint8Array` (bytes). Directories are implied by
- * the files under them. Reads of an unknown path reject with an `ENOENT`
+ * the files under them. `modes` holds the mode a file was last written with,
+ * when one was given. Reads of an unknown path reject with an `ENOENT`
  * error, like the real one. Paths are absolute POSIX paths. Add methods as
  * tests need them.
  * @param {Object<string, string|Uint8Array>} [files] - Absolute filepath to file contents
  * @param {Object} [options]
  * @param {Object<string, string>} [options.realpaths] - What `realpath()` resolves a path to, standing in for a symbolic link. Any other existing path resolves to itself.
- * @returns {{ files: Map<string, string|Uint8Array>, readFile: Function, readBinaryFile: Function, readDirectory: Function, stat: Function, realpath: Function, writeFile: Function, writeBinaryFile: Function, isFile: Function, makeDirectory: Function, remove: Function }}
+ * @returns {{ files: Map<string, string|Uint8Array>, modes: Map<string, number>, readFile: Function, readBinaryFile: Function, readDirectory: Function, stat: Function, realpath: Function, writeFile: Function, writeBinaryFile: Function, isFile: Function, makeDirectory: Function, remove: Function }}
  */
 export default function createMemoryFileSystem(files, options) {
     const contents = new Map(Object.entries(files ?? {}));
     const realpaths = options?.realpaths ?? {};
+
+    // The mode each file was last written with, when one was given.
+    const modes = new Map();
 
     // Directories made with makeDirectory(), which may hold no file.
     const directories = new Set();
@@ -38,6 +42,7 @@ export default function createMemoryFileSystem(files, options) {
 
     return {
         files: contents,
+        modes,
         async readFile(filepath) {
             const value = readContents(filepath);
             return typeof value === 'string' ? value : new TextDecoder().decode(value);
@@ -93,8 +98,12 @@ export default function createMemoryFileSystem(files, options) {
             }
             throw createNotFoundError(filepath);
         },
-        async writeFile(filepath, text) {
+        async writeFile(filepath, text, writeOptions) {
             contents.set(filepath, text);
+
+            if (writeOptions?.mode !== undefined) {
+                modes.set(filepath, writeOptions.mode);
+            }
         },
         async writeBinaryFile(filepath, bytes) {
             contents.set(filepath, Uint8Array.from(bytes));

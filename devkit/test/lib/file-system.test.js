@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import process from 'node:process';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from '../../lib/vendor/kixx-assert/mod.js';
 import fileSystem from '../../lib/file-system.js';
@@ -84,6 +85,24 @@ describe('file system', ({ after, before, it }) => {
 
         const contents = await fsp.readFile(filepath, 'utf8');
         assertEqual('hello, éé', contents);
+    });
+
+    it('writes a file with a mode, and tightens one that exists', async () => {
+        // Windows has no permission bits to read back.
+        if (process.platform === 'win32') {
+            return;
+        }
+
+        const created = path.join(directory, 'private', 'created.json');
+        const existing = path.join(directory, 'private', 'existing.json');
+
+        await fileSystem.writeFile(created, '{}', { mode: 0o600 });
+        await fsp.writeFile(existing, '{}', { mode: 0o644 });
+        await fileSystem.writeFile(existing, '{"a":1}', { mode: 0o600 });
+
+        assertEqual(0o600, (await fsp.stat(created)).mode & 0o777);
+        assertEqual(0o600, (await fsp.stat(existing)).mode & 0o777);
+        assertEqual('{"a":1}', await fsp.readFile(existing, 'utf8'));
     });
 
     it('overwrites an existing file', async () => {
