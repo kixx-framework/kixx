@@ -59,6 +59,8 @@ const WORKER_NAME_PATH = 'WORKER.name';
  * @property {import('./cloudflare-credentials.js').CloudflareCredentials} credentials
  * @property {string} workerName
  * @property {CloudflareKVNamespace[]} kvNamespaces - In manifest order
+ * @property {Array<{ namespaceId: string, path: string }>} kvNamespaceIdsElsewhere - Every KV namespace id
+ *     another environment's block records, with its dotted path in the file
  * @property {CloudflareDurableObject[]} durableObjects - In manifest order
  * @property {{ required: string[], optional: string[], requiredOutsideDevelopment: string[] }} secretsManifest
  */
@@ -155,7 +157,14 @@ export async function readCloudflareEnvironment(args) {
 
     checkBindingNames({ kvNamespaces, durableObjects, secretsManifest, problem });
     checkKVNamespacesUnique(kvNamespaces, problem);
-    checkOtherEnvironments({ environments, name, workerName, kvNamespaces, configFilepath, problem });
+    const kvNamespaceIdsElsewhere = checkOtherEnvironments({
+        environments,
+        name,
+        workerName,
+        kvNamespaces,
+        configFilepath,
+        problem,
+    });
 
     return deepFreeze({
         environment,
@@ -165,6 +174,7 @@ export async function readCloudflareEnvironment(args) {
         credentials,
         workerName,
         kvNamespaces,
+        kvNamespaceIdsElsewhere,
         durableObjects,
         secretsManifest,
     });
@@ -314,8 +324,12 @@ function checkKVNamespacesUnique(kvNamespaces, problem) {
 }
 
 // CF-1: each environment has its own Worker and its own stores, so a block
-// copied from another environment is refused.
+// copied from another environment is refused. A shared name is refused like
+// a shared id: provisioning adopts a namespace by its name. Returns the ids
+// the other environments record, so no step adopts one of them either.
 function checkOtherEnvironments({ environments, name, workerName, kvNamespaces, configFilepath, problem }) {
+    const idsElsewhere = [];
+
     for (const otherName of Object.keys(environments)) {
         const otherBlock = environments[otherName];
 
@@ -331,21 +345,46 @@ function checkOtherEnvironments({ environments, name, workerName, kvNamespaces, 
             );
         }
 
-        for (const namespace of kvNamespaces) {
-            if (namespace.namespaceId === null) {
-                continue;
+        // Every block of the other environment, not only the one at the same
+        // path: a namespace is shared whichever store it backs there.
+        for (const { config: otherConfig } of kvNamespaces) {
+            const otherPath = `environments.${ otherName }.${ otherConfig }`;
+            const otherNamespaceName = readPath(otherBlock, `${ otherConfig }.namespaceName`);
+            const otherNamespaceId = readRecordedId(otherBlock, `${ otherConfig }.namespaceId`);
+
+            if (otherNamespaceId !== null) {
+                idsElsewhere.push({ namespaceId: otherNamespaceId, path: `${ otherPath }.namespaceId` });
             }
 
-            if (readPath(otherBlock, `${ namespace.config }.namespaceId`) === namespace.namespaceId) {
-                throw problem(
-                    `${ namespace.config }.namespaceId`,
-                    `is "${ namespace.namespaceId }", which environments.${ otherName }.${ namespace.config }.namespaceId `
-                    + `in ${ configFilepath } also records. Each environment needs its own KV namespace: put back the `
-                    + '"replace-with-" placeholder, and provisioning finds or creates one by name.',
-                );
+            for (const namespace of kvNamespaces) {
+                if (otherNamespaceName === namespace.namespaceName) {
+                    throw problem(
+                        `${ namespace.config }.namespaceName`,
+                        `is "${ namespace.namespaceName }", which ${ otherPath }.namespaceName also names. `
+                        + 'Each environment needs its own KV namespace: give this one its own name.',
+                    );
+                }
+
+                if (namespace.namespaceId !== null && otherNamespaceId === namespace.namespaceId) {
+                    throw problem(
+                        `${ namespace.config }.namespaceId`,
+                        `is "${ namespace.namespaceId }", which ${ otherPath }.namespaceId `
+                        + `in ${ configFilepath } also records. Each environment needs its own KV namespace: put back the `
+                        + '"replace-with-" placeholder, and provisioning finds or creates one by name.',
+                    );
+                }
             }
         }
     }
+
+    return idsElsewhere;
+}
+
+// A recorded id, or null for none, a placeholder, or anything not a string.
+function readRecordedId(block, dottedPath) {
+    const value = readPath(block, dottedPath);
+
+    return isString(value) && value.trim() !== '' && !value.startsWith(PLACEHOLDER_PREFIX) ? value : null;
 }
 
 function readBlock(source, dottedPath) {

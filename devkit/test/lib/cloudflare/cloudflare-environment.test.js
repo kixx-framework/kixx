@@ -340,6 +340,38 @@ describe('cloudflare/readCloudflareEnvironment()', ({ it }) => {
         assertMatches('replace-with-', error.message);
     });
 
+    it('refuses a KV name another environment names, under any block', async () => {
+        const production = makeEnvironmentBlock();
+        const staging = makeEnvironmentBlock('my-site-staging');
+
+        // A copied block with the id placeholder put back.
+        production.KEY_VALUE_STORE.namespaceName = staging.KEY_VALUE_STORE.namespaceName;
+
+        const samePath = await catchRead({ environments: { production, staging } });
+
+        assertMatches('environments.production.KEY_VALUE_STORE.namespaceName', samePath.message);
+        assertMatches('environments.staging.KEY_VALUE_STORE.namespaceName also names', samePath.message);
+
+        production.KEY_VALUE_STORE.namespaceName = staging.CONTENT_STORE.kvNamespace.namespaceName;
+
+        const otherPath = await catchRead({ environments: { production, staging } });
+
+        assertMatches('environments.staging.CONTENT_STORE.kvNamespace.namespaceName also names', otherPath.message);
+    });
+
+    it('lists the KV ids the other environments record, placeholders left out', async () => {
+        const production = makeEnvironmentBlock();
+        const staging = makeEnvironmentBlock('my-site-staging');
+
+        staging.KEY_VALUE_STORE.namespaceId = 'staging-id';
+
+        const { model } = await read({ environments: { production, staging } });
+
+        assertEqual(1, model.kvNamespaceIdsElsewhere.length);
+        assertEqual('staging-id', model.kvNamespaceIdsElsewhere[0].namespaceId);
+        assertEqual('environments.staging.KEY_VALUE_STORE.namespaceId', model.kvNamespaceIdsElsewhere[0].path);
+    });
+
     it('never puts the token in the model\'s errors', async () => {
         const error = await catchRead({ environments: withBlock((block) => {
             block.WORKER.name = 'BAD';

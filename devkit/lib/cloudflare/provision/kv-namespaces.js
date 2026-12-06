@@ -24,17 +24,21 @@ import UsageError from '../../usage-error.js';
 /**
  * Decides each namespace from one listing of the account's namespaces. A
  * recorded id must name a namespace with the recorded title. With no id, a
- * namespace with the title is adopted, else one will be created.
+ * namespace with the title is adopted, else one will be created. A namespace
+ * another environment records is never adopted: each environment has its own.
  * @param {Object} args
  * @param {import('../cloudflare-environment.js').CloudflareKVNamespace[]} args.kvNamespaces
  * @param {Array<{ id: string, title: string }>} args.existing - Every namespace in the account
+ * @param {Array<{ namespaceId: string, path: string }>} [args.recordedElsewhere] - The ids the other
+ *     environments record (`kvNamespaceIdsElsewhere`)
  * @param {string} args.environment - The environment's name, for messages
  * @param {string} args.configFilepath - For messages
  * @returns {KVNamespaceDecision[]} In declaration order
- * @throws {UsageError} When a recorded id is not in the account, or names a namespace with another title
+ * @throws {UsageError} When a recorded id is not in the account, or names a namespace with another title, or
+ *     the namespace to adopt is another environment's
  */
 export function decideKVNamespaces(args) {
-    const { kvNamespaces, existing, environment, configFilepath } = args;
+    const { kvNamespaces, existing, recordedElsewhere = [], environment, configFilepath } = args;
 
     const byId = new Map(existing.map((namespace) => [ namespace.id, namespace ]));
     const byTitle = new Map(existing.map((namespace) => [ namespace.title, namespace ]));
@@ -69,6 +73,16 @@ export function decideKVNamespaces(args) {
         const adopted = byTitle.get(namespaceName);
 
         if (adopted) {
+            const elsewhere = recordedElsewhere.find((other) => other.namespaceId === adopted.id);
+
+            if (elsewhere) {
+                throw new UsageError(
+                    `environments.${ environment }.${ config }.namespaceName in ${ configFilepath } is `
+                    + `"${ namespaceName }", the name of the KV namespace ${ elsewhere.path } records. Each environment `
+                    + 'needs its own KV namespace: give this one its own name, and provisioning finds or creates it.',
+                );
+            }
+
             return { ...decision, namespaceId: adopted.id, action: 'adopted' };
         }
 

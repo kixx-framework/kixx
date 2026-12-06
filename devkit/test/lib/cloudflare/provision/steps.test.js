@@ -116,6 +116,20 @@ describe('cloudflare/provision/kv-namespaces', ({ it }) => {
         assertEqual('verified:id-a,adopted:id-b,created:null', decisions.map(({ action, namespaceId }) => `${ action }:${ namespaceId }`).join(','));
     });
 
+    it('never adopts a namespace another environment records', () => {
+        const error = catchError(() => decideKVNamespaces({
+            kvNamespaces: [ namespace('A', 'site-a') ],
+            existing: [ { id: 'id-a', title: 'site-a' } ],
+            recordedElsewhere: [ { namespaceId: 'id-a', path: 'environments.production.A.namespaceId' } ],
+            environment: 'staging',
+            configFilepath: FILEPATH,
+        }));
+
+        assertEqual('UsageError', error.name);
+        assertMatches('environments.staging.A.namespaceName', error.message);
+        assertMatches('environments.production.A.namespaceId records', error.message);
+    });
+
     it('lists an id change for each namespace not already recorded, with stand-ins when planning', () => {
         const decisions = [
             { config: 'A', namespaceId: 'id-a', action: 'verified' },

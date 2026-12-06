@@ -146,6 +146,7 @@ async function provision(args) {
     const kvDecisions = decideKVNamespaces({
         kvNamespaces: model.kvNamespaces,
         existing: existingNamespaces,
+        recordedElsewhere: model.kvNamespaceIdsElsewhere,
         environment: name,
         configFilepath,
     });
