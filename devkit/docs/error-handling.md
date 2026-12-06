@@ -158,6 +158,8 @@ In each case the fix is the same, and the message says so: run the same command 
 
 `lib/publishing/publish-content.js` wraps nothing: it throws what the client threw, and the pipeline translates it.
 
+`cloudflare provision` (`lib/cloudflare/provision/provision-environment.js`) saves a generated deploy key before its first Cloudflare write. A `UsageError` or a `CloudflareApiError` thrown after that gets a paragraph saying where the key is saved and which files were written, as the same class with the same fields: the next run finds the key saved and never mentions it again. Any other error is a defect, unchanged.
+
 A rollback makes one write, the build assignment, and stores nothing before it. `describeAssignmentFailure()` in `lib/publishing/build-refusals.js` describes a failed build write for both pipelines, so the two can't drift apart. For a rollback it leaves out the sentence about what is stored, and its `412` says to run `kixx-dev release list` and decide again: a publish re-checks its commit against what is live when it runs again, but a rollback was a person's decision, made on what was live then. A build write with no answer reads the same for both, and a second run of a rollback is as safe: when the first one landed, the second finds the Release already live and writes nothing.
 
 Wrapping

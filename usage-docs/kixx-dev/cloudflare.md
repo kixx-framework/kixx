@@ -115,6 +115,9 @@ a run that fails later never loses it. It makes sure `.gitignore` ignores
 you. Keep a copy of the key, and store it in CI as the `KIXX_DEPLOY_KEY`
 secret. The key is never printed.
 
+When a run fails after it saved a new key, the error says so. The next run
+uses the saved key and no longer mentions it, so copy it to CI then.
+
 A Worker that has `DEPLOY_KEY_HASH` is left alone. See
 [deploy-key.md](deploy-key.md) for what the key is for.
 

@@ -765,6 +765,52 @@ describe('cloudflare/provision/provisionEnvironment() the Worker and its secrets
         assertNowhere(project, result, key, [ SECRETS_FILEPATH ]);
     });
 
+    it('says a key was saved when a later write is refused, in the same class of error', async () => {
+        const url = 'https://api.cloudflare.com/client/v4/accounts/x/workers/scripts/my-site';
+        const cases = [
+            { tokenStatus: 'valid', status: 403, name: 'UsageError', own: 'missing a permission' },
+            { tokenStatus: null, status: 500, name: 'CloudflareApiError', own: 'API error' },
+        ];
+
+        for (const { tokenStatus, status, name, own } of cases) {
+            const account = createFakeCloudflareAccount({
+                failures: { uploadScript: new CloudflareApiError('API error', { status, method: 'PUT', url, tokenStatus }) },
+            });
+            const project = makeProject({ account, env: { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID } });
+
+            // eslint-disable-next-line no-await-in-loop
+            const error = await catchAsyncError(project.run);
+            const [ key ] = project.generated;
+
+            assertEqual(name, error?.name);
+            assertMatches(own, error.message);
+            assertMatches('a new deploy key for the "production" environment was saved', error.message);
+            assertMatches('KIXX_DEPLOY_KEY', error.message);
+            assertMatches('.gitignore was created: commit it.', error.message);
+            assert(!error.message.includes(key), 'the message holds the key');
+
+            if (name === 'CloudflareApiError') {
+                assertEqual(500, error.status);
+            }
+        }
+    });
+
+    it('adds nothing to a failure when no key was generated', async () => {
+        const account = createFakeCloudflareAccount({
+            failures: {
+                uploadScript: new CloudflareApiError('API error', {
+                    status: 500,
+                    method: 'PUT',
+                    url: 'https://api.cloudflare.com/client/v4/accounts/x/workers/scripts/my-site',
+                }),
+            },
+        });
+        const project = makeProject({ account });
+        const error = await catchAsyncError(project.run);
+
+        assertEqual('API error', error?.message);
+    });
+
     it('reports a generated key, its files, and where it is saved, never the key', async () => {
         const project = makeProject({ env: { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID } });
         const result = await project.run();

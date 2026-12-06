@@ -16,11 +16,15 @@
  * Each resource is a step whose functions the pipeline calls directly; there
  * is no registry of steps. A failure after the first write leaves nothing a
  * re-run can't finish: a created namespace is adopted by its name next time.
+ * A failure after phase D saved a key says so: the next run finds the key
+ * saved, and no longer tells anyone to copy it.
  * @module cloudflare/provision/provision-environment
  */
 
 import defaultFileSystem from '../../file-system.js';
+import UsageError from '../../usage-error.js';
 import CloudflareAPIClient from '../cloudflare-api-client.js';
+import CloudflareApiError from '../cloudflare-api-error.js';
 import { readCloudflareEnvironment } from '../cloudflare-environment.js';
 import { toCloudflareAuthUsageError } from '../cloudflare-auth-guidance.js';
 import { CLOUDFLARE_CONFIG_FILE_NAME } from '../../cloudflare-config-loader.js';
@@ -95,19 +99,36 @@ export async function provisionEnvironment(args) {
     const { credentials } = model;
     const client = createClient({ accountId: credentials.accountId, apiToken: credentials.apiToken });
 
+    // What a failure must report: the files phase D wrote.
+    const progress = { keyFiles: [] };
+
     try {
-        return await provision({ model, client, tooling, projectDirectory, secrets, env, input, output, json, fileSystem });
+        return await provision({
+            model,
+            client,
+            tooling,
+            projectDirectory,
+            secrets,
+            env,
+            input,
+            output,
+            json,
+            fileSystem,
+            progress,
+        });
     } catch (error) {
-        throw toCloudflareAuthUsageError(error, {
+        const translated = toCloudflareAuthUsageError(error, {
             secretsFilepaths,
             tokenSource: credentials.tokenSource,
             accountIdSource: credentials.accountIdSource,
         });
+
+        throw noteSavedDeployKey(translated, { files: progress.keyFiles, environment: model.environment.name });
     }
 }
 
 async function provision(args) {
-    const { model, client, tooling, projectDirectory, secrets, env, input, output, json, fileSystem } = args;
+    const { model, client, tooling, projectDirectory, secrets, env, input, output, json, fileSystem, progress } = args;
     const { environment, workerName, configFilepath, configText, credentials } = model;
     const name = environment.name;
     const parseJsonc = tooling.tooling.parseJsonc;
@@ -185,6 +206,7 @@ async function provision(args) {
 
     // D. The deploy key save.
     const files = await saveDeployKey({ plan: workerPlan, tooling, projectDirectory, fileSystem });
+    progress.keyFiles = [ ...files ];
 
     // E. Cloudflare writes.
     const kvNamespaces = await createKVNamespaces({ client, decisions: kvDecisions });
@@ -242,6 +264,41 @@ async function provision(args) {
         ],
         warnings: [ ...warnings, ...describeSecretWarnings(secretsResult) ],
     };
+}
+
+// Partial success: a later failure adds what phase D left behind, as the
+// same class of error. Never the key: only where it is.
+function noteSavedDeployKey(error, { files, environment }) {
+    if (!files.some(({ path }) => path === PROJECT_SECRETS_PATH)) {
+        return error;
+    }
+
+    const others = files.filter(({ path }) => path !== PROJECT_SECRETS_PATH);
+    const alsoWritten = others.map(({ path, action }) => ` ${ path } was ${ action }: commit it.`).join('');
+
+    const note = `Before this failed, a new deploy key for the "${ environment }" environment was saved at `
+        + `app.environments.${ environment }.deployKey in ${ PROJECT_SECRETS_PATH }, which git ignores. The next run `
+        + `uses it. Keep a copy, and store it in CI as the KIXX_DEPLOY_KEY secret.${ alsoWritten }`;
+
+    const message = `${ error.message }\n\n${ note }`;
+
+    if (error instanceof UsageError) {
+        const options = { cause: error.cause };
+
+        if (error.data !== undefined) {
+            options.data = error.data;
+        }
+
+        return new error.constructor(message, options);
+    }
+
+    if (error?.name === 'CloudflareApiError') {
+        const { status, errors, method, url, tokenStatus, cause } = error;
+        return new CloudflareApiError(message, { status, errors, method, url, tokenStatus, cause });
+    }
+
+    // A defect is reported as it is.
+    return error;
 }
 
 // The git-ignored secrets file is never committed.
