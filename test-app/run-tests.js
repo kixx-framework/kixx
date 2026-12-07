@@ -50,16 +50,16 @@ const TARGET_OPTION_NAMES = [
     'deno',
 ];
 
-// The cloudflare and nodejs URLs are carried over from v6. The deno URL is
-// a placeholder that follows the nodejs one. The operator confirms each one
-// when a test app is first deployed to that target. The local target is the
-// test app running on this machine with production settings, not in
-// development mode.
+// The cloudflare URL is carried over from v6. The nodejs and deno URLs are
+// the test host that the planning repository's test-host/ tool provisions.
+// The operator confirms each one when a test app is first deployed to that
+// target. The local target is the test app running on this machine with
+// production settings, not in development mode.
 const NAMED_TARGET_BASE_URLS = new Map([
     [ 'local', 'http://localhost:2026/' ],
     [ 'cloudflare', 'https://kixx-test-app.kixx.workers.dev/' ],
-    [ 'nodejs', 'https://nodejs.kixx-testing.dev/' ],
-    [ 'deno', 'https://deno.kixx-testing.dev/' ],
+    [ 'nodejs', 'https://nodejs-test.kixxframework.dev/' ],
+    [ 'deno', 'https://deno-test.kixxframework.dev/' ],
 ]);
 
 

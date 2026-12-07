@@ -131,8 +131,8 @@ From the repository root:
 ```
 node test-app/run-tests.js --local             # http://localhost:2026/
 node test-app/run-tests.js --cloudflare        # https://kixx-test-app.kixx.workers.dev/
-node test-app/run-tests.js --nodejs            # https://nodejs.kixx-testing.dev/
-node test-app/run-tests.js --deno              # https://deno.kixx-testing.dev/
+node test-app/run-tests.js --nodejs            # https://nodejs-test.kixxframework.dev/
+node test-app/run-tests.js --deno              # https://deno-test.kixxframework.dev/
 node test-app/run-tests.js --base-url <url>    # any other target
 deno run -A test-app/run-tests.js --local      # the same runner on Deno
 ```
