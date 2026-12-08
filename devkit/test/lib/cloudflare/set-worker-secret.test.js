@@ -263,6 +263,17 @@ describe('cloudflare/setWorkerSecret()', ({ it }) => {
                 expected: 'is not the one it serves',
                 name: 'WorkerVersionNotDeployedError',
             },
+            {
+                // Cloudflare lists the newest version's secrets, so the
+                // version check comes before the name check.
+                label: 'rotate an unset secret while an older version is served',
+                account: createFakeCloudflareAccount({
+                    scripts: { 'my-site': { ...makeServingScript([ 'DEPLOY_KEY_HASH' ], { servedVersion: 'v0' }), versions: [ 'v1', 'v0' ] } },
+                }),
+                mode: 'rotate',
+                expected: 'deploy the newest version, then run this again',
+                name: 'WorkerVersionNotDeployedError',
+            },
         ];
 
         for (const { label, account, mode, expected, name } of cases) {
