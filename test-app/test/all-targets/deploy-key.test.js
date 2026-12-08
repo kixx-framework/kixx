@@ -69,17 +69,7 @@ describe('deploy key', ({ describe, it }) => {
             // which the counter swallows by design: a burst can go
             // uncounted.
             it('answers 429 with Retry-After, and still accepts the right key', async () => {
-                for (let attempt = 1; attempt <= FAILURE_LIMIT; attempt += 1) {
-                    // eslint-disable-next-line no-await-in-loop
-                    const response = await discover({ address: RATE_LIMITED_ADDRESS, key: WRONG_KEY });
-
-                    // eslint-disable-next-line no-await-in-loop
-                    await response.arrayBuffer();
-
-                    assertEqual(401, response.status, `failure ${ attempt }`);
-                }
-
-                const limited = await discover({ address: RATE_LIMITED_ADDRESS, key: WRONG_KEY });
+                const limited = await failUntilLimited();
                 const body = await limited.json();
 
                 assertEqual(429, limited.status);
@@ -102,6 +92,38 @@ describe('deploy key', ({ describe, it }) => {
     }
 });
 
+
+// Sends wrong keys from RATE_LIMITED_ADDRESS until the target answers 429,
+// and returns that response with its body unread.
+//
+// The local target trusts the made-up address, so the count is this test's
+// alone: exactly FAILURE_LIMIT answers of 401, then the 429. Any other
+// target may set the client address itself (Cloudflare, or a reverse proxy
+// such as Caddy that replaces a client's X-Forwarded-For), so the count is
+// the operator's real address, which this run's other wrong-key tests have
+// already used. There every answer before the 429 must be 401, and the 429
+// must come by attempt FAILURE_LIMIT + 1.
+async function failUntilLimited() {
+    const exact = getTarget() === 'local';
+
+    for (let attempt = 1; attempt <= FAILURE_LIMIT + 1; attempt += 1) {
+        // eslint-disable-next-line no-await-in-loop
+        const response = await discover({ address: RATE_LIMITED_ADDRESS, key: WRONG_KEY });
+
+        if (response.status === 429 && (!exact || attempt === FAILURE_LIMIT + 1)) {
+            return response;
+        }
+
+        // eslint-disable-next-line no-await-in-loop
+        await response.arrayBuffer();
+
+        const expected = exact && attempt === FAILURE_LIMIT + 1 ? 429 : 401;
+
+        assertEqual(expected, response.status, `failure ${ attempt }`);
+    }
+
+    throw new Error(`expected a 429 by failure ${ FAILURE_LIMIT + 1 }`);
+}
 
 // The key goes only in the Authorization header, and no assertion here
 // holds it.
