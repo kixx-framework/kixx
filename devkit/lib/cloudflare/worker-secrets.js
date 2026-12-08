@@ -37,8 +37,7 @@ export async function assertServesNewestVersion(args) {
     throw new WorkerVersionNotDeployedError(
         `The ${ workerName } Worker's newest version${ latestVersionId ? ` (${ latestVersionId })` : '' } is not the `
         + 'one it serves, so a secret change would put that version live. In the Cloudflare dashboard, deploy '
-        + 'the newest version or roll back to the one it serves, so the Worker serves its newest version, then run '
-        + 'this again.',
+        + 'the newest version, then run this again.',
         { data: { worker: workerName, latestVersionId, servedVersionIds } },
     );
 }
