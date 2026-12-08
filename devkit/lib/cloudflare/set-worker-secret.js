@@ -94,6 +94,10 @@ export async function setWorkerSecret(args) {
             );
         }
 
+        // Cloudflare lists the newest version's secrets, not the served
+        // version's, so the list means nothing until the two are the same.
+        await assertServesNewestVersion({ client, workerName });
+
         const liveNames = await client.listScriptSecretNames(workerName);
         const isSet = liveNames.includes(name);
 
@@ -103,8 +107,6 @@ export async function setWorkerSecret(args) {
                 + `"kixx-dev secrets set -e ${ environment } ${ name }".`,
             );
         }
-
-        await assertServesNewestVersion({ client, workerName });
 
         // 3. The value, last.
         const { value, source } = await readSecretValue({

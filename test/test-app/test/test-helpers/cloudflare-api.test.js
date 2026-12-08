@@ -31,6 +31,10 @@ function createFakeFetch(responses) {
 
         const { status = 200, body } = next;
 
+        if (body === undefined) {
+            return new Response(null, { status });
+        }
+
         return new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
     }
 
@@ -182,6 +186,12 @@ describe('test-app/test/test-helpers/cloudflare-api.js', ({ it }) => {
         assertEqual(`${ BASE }/workers/scripts/my-worker?force=true`, requests[0].url);
         assertEqual(`${ BASE }/storage/kv/namespaces/ns-1`, requests[2].url);
         assertEqual(`${ BASE }/workers/domains/domain-1`, requests[3].url);
+    });
+
+    it('a 204 with no body is a success', async () => {
+        const { api } = createApi([ { status: 204 } ]);
+
+        assertEqual(true, await api.deleteWorkerDomain('domain-1'));
     });
 
     it('encodes each path segment', async () => {

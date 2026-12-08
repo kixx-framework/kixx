@@ -89,6 +89,11 @@ export function createCloudflareApi(options) {
             return null;
         }
 
+        // A DELETE may answer 204 with no body: done, with nothing to say.
+        if (response.status === 204) {
+            return { success: true, errors: [], messages: [], result: null };
+        }
+
         if (!response.ok || envelope?.success !== true) {
             throw new Error(`The Cloudflare API refused the request: ${ shown }: HTTP ${ response.status }${ describeCodes(envelope) }`);
         }

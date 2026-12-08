@@ -75,9 +75,10 @@ Refused:
 Changing a secret makes a new version of the Worker. So a secret change is
 allowed only when the Worker serves its newest version: otherwise it could
 put live a version someone uploaded without deploying. When the Worker
-doesn't, the command exits `22` before it reads the value. Deploy the newest
-version, or roll back to the one it serves, in the Cloudflare dashboard,
-then run it again.
+doesn't, the command exits `22` before it reads the value or the Worker's
+secret names (Cloudflare lists the newest version's secrets). Deploy the
+newest version in the Cloudflare dashboard, then run it again. A rollback
+doesn't help: it never makes the served version the newest.
 
 After the change, the command says whether the new version is serving
 (`deployed`). When it isn't, the secret takes effect at the next deploy,

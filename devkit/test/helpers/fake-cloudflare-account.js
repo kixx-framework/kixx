@@ -38,6 +38,8 @@ const SECRET_PLACEHOLDER = '[secret]';
  * @param {Object<string, Object>} [options.scripts] - Name to `{ versions, deployments, secrets, workersDev }`:
  *     version ids newest first, deployments newest first as `{ id, versions: [ { version_id, percentage } ] }`,
  *     secret names, and whether workers.dev is on. A script with no versions models one with no code.
+ *     The secret names are the Worker's, where Cloudflare lists the newest version's (seen 2026-12-08); a
+ *     test of a Worker whose newest version isn't served must not rely on them.
  * @param {Array<Object>} [options.zones] - `{ id, name, status, account: { id } }`; `account` defaults to this one
  * @param {Array<Object>} [options.dnsRecords] - `{ id, zoneId, name, type }`
  * @param {Array<Object>} [options.domains] - `{ id, hostname, service, zone_id, zone_name }`
