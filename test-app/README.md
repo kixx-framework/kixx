@@ -158,6 +158,7 @@ node test-app/run-tests.js --local --skip test-app/test/some-file.test.js
 |---|---|
 | `INTEGRATION_TESTS_BASE_URL` | Required. The target's base URL, an absolute `http:` or `https:` URL. A target option sets it. |
 | `INTEGRATION_TESTS_TARGET` | Set by the runner to `local`, `cloudflare`, `nodejs`, or `deno` when a named target is used. Otherwise the runner clears it. |
+| `INTEGRATION_TESTS_ENVIRONMENT` | Optional. The environment the target's server runs as, which the boot test checks. Defaults to `production`. Set it for a host that runs another environment, such as `deno-host` on a separate Deno host. |
 | `INTEGRATION_TESTS_RATE_LIMIT` | Optional. Set to `1` to run the deploy key's rate-limit test on a target other than `local`, where it always runs. See "What the Suite Covers". |
 | `INTEGRATION_TESTS_DEPLOY_KEY` | The target's deploy key, for tests that call a protected route such as the probe. `run-local.js` sets it. For any other target, set it yourself. |
 | `INTEGRATION_TESTS_CLOUDFLARE_API_TOKEN` | For `test/cloudflare/kixx-dev-provision.test.js` only: a Cloudflare API token with the permissions `usage-docs/kixx-dev/cloudflare.md` lists. A secret. The test fails at once, naming this variable and the next, when either is missing. |
@@ -170,6 +171,7 @@ Tests read these through `test/test-helpers/target.js`:
 
 - `getBaseUrl()` returns the base URL without a trailing slash.
 - `getDeployKey()` returns the key, or `null` when none is set.
+- `getExpectedEnvironment()` returns the environment named by `INTEGRATION_TESTS_ENVIRONMENT`, or `production`.
 - `getTarget()` returns `local`, `cloudflare`, `nodejs`, or `deno`, or `null` for a target given by URL.
 - `fetchWithDeployKey(pathname, init)` sends a request to the target with the key as a bearer token. It follows no redirect, and an error from it names only the method and the path.
 

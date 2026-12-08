@@ -7,6 +7,7 @@ import {
     fetchWithDeployKey,
     getBaseUrl,
     getDeployKey,
+    getExpectedEnvironment,
     getTarget,
 } from '../../../../test-app/test/test-helpers/target.js';
 
@@ -14,6 +15,7 @@ import {
 const VARIABLES = [
     'INTEGRATION_TESTS_BASE_URL',
     'INTEGRATION_TESTS_DEPLOY_KEY',
+    'INTEGRATION_TESTS_ENVIRONMENT',
     'INTEGRATION_TESTS_TARGET',
 ];
 
@@ -90,6 +92,24 @@ describe('test-app/test/test-helpers/target.js', ({ describe }) => {
         it('returns null for a name the runner does not know', () => {
             withEnvironment({ INTEGRATION_TESTS_TARGET: 'toaster' }, () => {
                 assertEqual(null, getTarget());
+            });
+        });
+    });
+
+    describe('getExpectedEnvironment()', ({ it }) => {
+        it('returns the named environment', () => {
+            withEnvironment({ INTEGRATION_TESTS_ENVIRONMENT: 'deno-host' }, () => {
+                assertEqual('deno-host', getExpectedEnvironment());
+            });
+        });
+
+        it('returns production when none is named', () => {
+            withEnvironment({}, () => {
+                assertEqual('production', getExpectedEnvironment());
+            });
+
+            withEnvironment({ INTEGRATION_TESTS_ENVIRONMENT: '' }, () => {
+                assertEqual('production', getExpectedEnvironment());
             });
         });
     });
