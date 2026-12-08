@@ -1,10 +1,11 @@
 /**
- * The test app is up, runs with production settings, and keeps its test
- * routes behind the deploy key. Every other integration test depends on it.
+ * The test app is up, runs as the expected environment (`production` unless
+ * INTEGRATION_TESTS_ENVIRONMENT names another), and keeps its test routes
+ * behind the deploy key. Every other integration test depends on it.
  */
 import { describe } from 'kixx-test';
 import { assert, assertEqual, isNonEmptyString } from 'kixx-assert';
-import { fetchWithDeployKey, getBaseUrl, getTarget } from '../test-helpers/target.js';
+import { fetchWithDeployKey, getBaseUrl, getExpectedEnvironment, getTarget } from '../test-helpers/target.js';
 
 
 const ENVIRONMENT_PATH = '/integration-probe/environment';
@@ -39,7 +40,7 @@ describe('boot', ({ it }) => {
             );
         }
 
-        assertEqual('production', body.environment);
+        assertEqual(getExpectedEnvironment(), body.environment);
         assert(isNonEmptyString(body.buildId), 'expected a non-empty buildId');
     });
 

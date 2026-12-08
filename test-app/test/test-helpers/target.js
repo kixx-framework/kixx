@@ -44,6 +44,21 @@ export function getTarget() {
 }
 
 /**
+ * Returns the name of the environment the target's server should run as,
+ * from INTEGRATION_TESTS_ENVIRONMENT, or `production` when none is set.
+ *
+ * A host that serves a second environment on the same branch, such as S18's
+ * separate Deno host (`deno-host`), runs under that environment's name, so
+ * the operator names it here.
+ *
+ * @returns {string} The expected environment name.
+ */
+export function getExpectedEnvironment() {
+    const environment = process.env.INTEGRATION_TESTS_ENVIRONMENT;
+    return isNonEmptyString(environment) ? environment : 'production';
+}
+
+/**
  * Registers a describe block only when the run's target is one of those
  * named. On any other target, and on one given by URL, it registers nothing,
  * so the block's tests are not reported at all.

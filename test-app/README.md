@@ -158,6 +158,7 @@ node test-app/run-tests.js --local --skip test-app/test/some-file.test.js
 |---|---|
 | `INTEGRATION_TESTS_BASE_URL` | Required. The target's base URL, an absolute `http:` or `https:` URL. A target option sets it. |
 | `INTEGRATION_TESTS_TARGET` | Set by the runner to `local`, `cloudflare`, `nodejs`, or `deno` when a named target is used. Otherwise the runner clears it. |
+| `INTEGRATION_TESTS_ENVIRONMENT` | Optional. The environment the target's server runs as, which the boot test checks. Defaults to `production`. Set it for a host that runs another environment, such as `deno-host` on a separate Deno host. |
 | `INTEGRATION_TESTS_RATE_LIMIT` | Optional. Set to `1` to run the deploy key's rate-limit test on a target other than `local`, where it always runs. See "What the Suite Covers". |
 | `INTEGRATION_TESTS_DEPLOY_KEY` | The target's deploy key, for tests that call a protected route such as the probe. `run-local.js` sets it. For any other target, set it yourself. |
 | `INTEGRATION_TESTS_CLOUDFLARE_API_TOKEN` | For `test/cloudflare/kixx-dev-provision.test.js` only: a Cloudflare API token with the permissions `usage-docs/kixx-dev/cloudflare.md` lists. A secret. The test fails at once, naming this variable and the next, when either is missing. |
@@ -170,6 +171,7 @@ Tests read these through `test/test-helpers/target.js`:
 
 - `getBaseUrl()` returns the base URL without a trailing slash.
 - `getDeployKey()` returns the key, or `null` when none is set.
+- `getExpectedEnvironment()` returns the environment named by `INTEGRATION_TESTS_ENVIRONMENT`, or `production`.
 - `getTarget()` returns `local`, `cloudflare`, `nodejs`, or `deno`, or `null` for a target given by URL.
 - `fetchWithDeployKey(pathname, init)` sends a request to the target with the key as a bearer token. It follows no redirect, and an error from it names only the method and the path.
 
@@ -226,7 +228,7 @@ Every Release a test assigns holds the theme's files, so the theme's pages rende
 
 **What the gate tests leave behind.** Each run makes two build ids of its own, `gates-<time>-<random id>-1` and `-2`. The first is never assigned. The second keeps its build pointer and three Activations, and one Release with an extra page stays in the store. Nothing runs those builds, and nothing here removes them: the content store has no delete. On a deployed target they add up by one pointer a run until the operator clears the store.
 
-**The rate-limit test** makes 21 wrong-key requests from an address it makes up and sends in `X-Forwarded-For`. The local target trusts that header (`TRUST_PROXY=true`), so the test limits no other test and no rerun. Cloudflare sets the client address itself, so there the test would limit your own address for wrong-key requests for up to 15 minutes. It runs on `local` always, and on any other target only with `INTEGRATION_TESTS_RATE_LIMIT=1`. Run it last.
+**The rate-limit test** makes 21 wrong-key requests from an address it makes up and sends in `X-Forwarded-For`. The local target trusts that header (`TRUST_PROXY=true`), so the test limits no other test and no rerun. Cloudflare sets the client address itself, and so does a reverse proxy such as Caddy, which replaces a client's `X-Forwarded-For`. There the test limits your own address for wrong-key requests for up to 15 minutes, and the run's other wrong-key tests have already counted against it, so the test only requires that every answer before the 429 is 401 and that the 429 comes by the 21st failure. On `local` it requires exactly 20 answers of 401 and then the 429. It runs on `local` always, and on any other target only with `INTEGRATION_TESTS_RATE_LIMIT=1`. Run it last.
 
 The other deploy key tests and the boot test make about three failed attempts a run. On a target that doesn't trust `X-Forwarded-For` they count against your own address: more than six runs in 15 minutes reach the limit of 20, and those tests then get 429 until the window ends.
 
