@@ -222,7 +222,6 @@ Paths are below `environments.<envName>` unless marked root.
 | `WORKER_VERSION.cache_options.enabled`, `cache_options.cross_version_cache` | yes | |
 | `WORKER_VERSION.limits` | optional | Rendered whole. When absent, renders a commented `limits` hint. |
 | `WORKER_VERSION.placement` | optional | Rendered whole. |
-| `DURABLE_OBJECT_MIGRATIONS` | optional | Rendered whole; shape owned by the deployment CLI. |
 | `LOGGER.level` | yes | |
 | `HYPERVIEW.*`, `SECRET_ENCRYPTION.*`, `RATE_LIMIT.*` | yes | Same as Node.js. |
 | `DOCUMENT_STORE.databaseName` | yes | `type` `"d1"` and `bindingName` `"DOCUMENT_STORE"` are framework-owned. |

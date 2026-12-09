@@ -59,7 +59,7 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `admin jobs` | Inspect background jobs, with the deploy key |
 
 The commands of Kixx 6 (`kixx dev start`, `kixx app publish`, the
-`kixx cloudflare` Worker commands, and the old `kixx admin` commands) are
+Cloudflare Worker commands, and the old `kixx admin` commands) are
 gone. They have no alias.
 
 ## `generate`
