@@ -343,6 +343,7 @@ stderr.
 | `data.codeFingerprint` | The fingerprint of that commit's code. |
 | `data.forced` | `true` only when an override was recorded. On a dry run, when it would be. |
 | `data.forceReason` | The recorded reason, or `null`. |
+| `data.reason` | What the build's history records the publish as: `"publish"`, or `"carry-forward"` when `--build-id` staged the Release the site is already serving, so only the code changes. `null` on a dry run. |
 | `data.unchanged` | `true` when the build was already serving this Release. Always `false` on a dry run. |
 | `data.objects` | `{ "total", "matched", "uploaded" }`: the Release's content objects, how many the server already had, and how many were uploaded. On a dry run, `uploaded` is how many would be. |
 | `data.uploadedResources` | One `{ "type", "pathname", "hash", "size" }` for each object counted in `uploaded`. |
