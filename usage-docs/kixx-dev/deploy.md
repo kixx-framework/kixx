@@ -14,7 +14,7 @@ kixx-dev deploy -e <environment> [options] [directory]
 | `--dry-run` | Run every check, read the Worker, and write nothing to Cloudflare or your site. See [`--dry-run`](#--dry-run). |
 | `--force` | Deploy a commit that doesn't contain the commit the site is serving. Needs `--reason`. See [`--force`](#--force---reason). |
 | `--reason <text>` | Why `--force` is used. It is recorded with the publish. |
-| `--allow-downtime` | Deploy to a Worker that is broken or was rolled back. See [Recovering a broken Worker](#recovering-a-broken-worker). |
+| `--allow-downtime` | Deploy to a Worker that is broken or was rolled back. After a rollback the code is always uploaded, even when it has not changed. See [Recovering a broken Worker](#recovering-a-broken-worker). |
 
 The project is found from `directory`, or from the working directory when
 you pass none; see
@@ -179,6 +179,10 @@ When the commit's code is the code the running build has, `deploy`
 publishes content only and uploads nothing. That is the point of it: a
 content change never restarts your code.
 
+One exception: with `--allow-downtime`, a Worker that was rolled back
+always gets an upload. See
+[Recovering a broken Worker](#recovering-a-broken-worker).
+
 To upload the same code again anyway, name a new build:
 
 ```sh
@@ -325,7 +329,15 @@ it. There is usually no downtime here, despite the option's name: the
 rolled-back build is healthy, so it takes the content first, as in any
 deploy.
 
-One thing differs. Cloudflare carries secrets over from the Worker's newest
+After a rollback, `deploy` always uploads the code, even when it has not
+changed. This is the usual case once you revert the bad commit: your
+commit then has the same code as the build being served. A content-only
+publish would leave the Worker rolled back, and every secret change would
+still exit `22`. The upload makes a new version, which is then both the
+newest and the one being served. A progress line says so when the code has
+not changed.
+
+One more thing differs. Cloudflare carries secrets over from the Worker's newest
 version, which is the one you rolled back from, not the one being served.
 `deploy` prints a warning that names that version before it writes
 anything. A secret you changed between the broken deploy and the rollback

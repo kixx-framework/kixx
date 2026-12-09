@@ -54,7 +54,8 @@ export default class DeployCommand {
             type: 'boolean',
             description: 'Deploy to a Worker that is broken: one whose running build does not answer (the code is '
                 + 'uploaded first, and pages answer 503 until the content is published), or one rolled back to an '
-                + 'older version in the Cloudflare dashboard (the upload carries the newest version\'s secrets)',
+                + 'older version in the Cloudflare dashboard (the code is always uploaded, changed or not, and the upload '
+                + 'carries the newest version\'s secrets)',
         },
     };
 

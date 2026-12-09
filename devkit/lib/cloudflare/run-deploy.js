@@ -18,7 +18,9 @@
  * `allowDowntime` is the one way past two refusals, for a Worker that is
  * broken: a running build that doesn't answer is replaced `code-first`, and
  * a Worker rolled back to an older version is deployed to, though the
- * upload carries the newest version's secrets.
+ * upload carries the newest version's secrets. That deploy always uploads
+ * the code, changed or not: only an upload makes the Worker's newest
+ * version the one it serves again.
  *
  * The order is the design. Nothing is written to Cloudflare or to the
  * Publishing API before step 9, so a refused run leaves no trace. The one
@@ -76,6 +78,8 @@ const MAX_CAUSE_LENGTH = 600;
 
 const NOTHING_CHANGED_NOTE = 'The running build could not take the content, so nothing was changed.';
 
+const CODE_DEPLOY_STEPS = 'staging the content for a new build, then uploading the code.';
+
 const ROLLBACK_NOTE = `${ NOTHING_CHANGED_NOTE } To deploy anyway, run this again with --allow-downtime, which `
     + 'uploads the code first. Or roll the Worker back to an earlier version in the Cloudflare dashboard, then '
     + 'deploy with --allow-downtime.';
@@ -118,7 +122,7 @@ const ROLLBACK_NOTE = `${ NOTHING_CHANGED_NOTE } To deploy anyway, run this agai
  * @param {boolean} [args.force=false] - Overrides one check only: "contains the live commit"
  * @param {string} [args.forceReason] - Required with `force`, refused without it
  * @param {boolean} [args.allowDowntime=false] - Deploys to a Worker whose running build doesn't answer, or that was
- *     rolled back to an older version. It overrides nothing else.
+ *     rolled back to an older version. It overrides nothing else. A rolled-back Worker always gets an upload.
  * @param {Object} args.tooling - The project tooling bag
  * @param {Object} args.config - The merged `.kixx/config.json`
  * @param {Object} args.secrets - The merged `.kixx/secrets.json`
@@ -365,6 +369,7 @@ async function deployPreparedCommit(args) {
         workerName,
         givenBuildId,
         allowDowntime,
+        newestVersionNotServed,
         createClient: () => createPublishingClient({ origin, deployKey }),
     });
 
@@ -581,6 +586,7 @@ async function chooseMode(args) {
         workerName,
         givenBuildId,
         allowDowntime,
+        newestVersionNotServed,
         createClient,
     } = args;
 
@@ -662,6 +668,17 @@ async function chooseMode(args) {
     const runningCode = connection.runningBuild?.code ?? null;
 
     if (givenBuildId === null && runningCode?.fingerprint === prepared.fingerprint) {
+        // A rolled-back Worker stays rolled back, and refuses every secret
+        // write, until an upload replaces its newest version.
+        if (newestVersionNotServed) {
+            onProgress(
+                `This commit's code is the code build "${ served.buildId }" runs, but the code is uploaded anyway, `
+                + `so the ${ workerName } Worker's newest version is the one it serves again: ${ CODE_DEPLOY_STEPS }`,
+            );
+
+            return { ...none, mode: 'code', window: null, client, connection };
+        }
+
         onProgress(`This commit's code is the code build "${ served.buildId }" runs: publishing content only.`);
 
         return { ...none, mode: 'content', window: null, client, connection };
@@ -673,7 +690,7 @@ async function chooseMode(args) {
 }
 
 function describeCodeDeploy({ givenBuildId, connection, served }) {
-    const next = 'staging the content for a new build, then uploading the code.';
+    const next = CODE_DEPLOY_STEPS;
 
     if (givenBuildId !== null) {
         return `Deploying the code as build "${ givenBuildId }": ${ next }`;

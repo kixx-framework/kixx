@@ -30,6 +30,10 @@ const UNANSWERED = [
 
 const DOWNTIME_WARNING = '--allow-downtime lets this deploy go on. The code is uploaded first';
 const SECRETS_WARNING = 'An upload carries the secrets of version v2, not those of the version being served';
+const UPLOADED_ANYWAY = 'but the code is uploaded anyway';
+
+// The served build runs the commit's code, as after a revert of the bad commit.
+const SAME_CODE = { [RUNNING_BUILD_ID]: makePointer({ code: { revision: HEAD, fingerprint: FINGERPRINT } }) };
 
 function makeApiError(status, code) {
     return new PublishingApiError(`Publishing API returned HTTP ${ status }`, {
@@ -310,6 +314,62 @@ describe('cloudflare/run-deploy, --allow-downtime', ({ describe }) => {
             assertEqual(true, result.upload.deployed);
         });
 
+        it('uploads the code when the served build already runs it, so the newest version is served again', async () => {
+            const scenario = recordProgress(makeRolledBack({ builds: SAME_CODE, args: { allowDowntime: true } }));
+
+            const result = await runDeploy(scenario.args);
+
+            assertEqual('code', result.mode);
+            assertEqual(null, result.window);
+            assertEqual(NEW_BUILD_ID, result.buildId);
+            assertEqual(RUNNING_BUILD_ID, result.previousBuildId);
+            assertEqual(true, result.recovery.newestVersionNotServed);
+            assertEqual(true, result.upload.deployed);
+
+            // The content is staged through the rolled-back build, then one upload.
+            assertEqual(1, scenario.account.callsTo('uploadScript').length);
+            assertEqual(`site.assignBuild:${ NEW_BUILD_ID }`, scenario.writes().at(-2));
+            assertEqual('cf.uploadScript', scenario.writes().at(-1));
+            assertEqual('prestage', scenario.site.state.assignments[0].assignment.intent);
+
+            const line = indexOfProgress(scenario, UPLOADED_ANYWAY);
+
+            assert(line !== -1 && line < firstWrite(scenario), 'the line comes before any write');
+            assertMatches(`This commit's code is the code build "${ RUNNING_BUILD_ID }" runs`, scenario.events[line]);
+            assertMatches('so the my-site Worker\'s newest version is the one it serves again', scenario.events[line]);
+            assertNotMatches('publishing content only', scenario.progress.join('\n'));
+
+            // The Worker is no longer rolled back.
+            const script = scenario.account.state.scripts.get(WORKER);
+
+            assertEqual(script.versions[0], scenario.servedVersion().id);
+            assert(![ 'v1', 'v2' ].includes(scenario.servedVersion().id), 'a new version is served');
+            assertEqual(NEW_BUILD_ID, scenario.servedVersion().bindings.find(({ name }) => name === 'BUILD_ID').text);
+        });
+
+        it('reports that upload on a dry run, and writes nothing', async () => {
+            const scenario = makeRolledBack({ builds: SAME_CODE, args: { allowDowntime: true, dryRun: true } });
+
+            const result = await runDeploy(scenario.args);
+
+            assertEqual('code', result.mode);
+            assertEqual(NEW_BUILD_ID, result.buildId);
+            assertEqual(null, result.upload.versionId);
+            assertMatches(UPLOADED_ANYWAY, scenario.progress.join('\n'));
+            assertEqual(0, scenario.writes().length);
+            assertEqual('v1', scenario.servedVersion().id);
+        });
+
+        it('is still refused (22) without the option when the served build runs the commit\'s code', async () => {
+            const scenario = makeRolledBack({ builds: SAME_CODE });
+
+            const error = await catchAsyncError(() => runDeploy(scenario.args));
+
+            assertEqual(22, describeError(error).exitCode);
+            assertEqual(0, scenario.writes().length);
+            assertEqual(0, scenario.site.requests().length);
+        });
+
         it('is refused (22) when it is split across two versions, with and without the option', async () => {
             for (const allowDowntime of [ false, true ]) {
                 const scenario = makeRolledBack({ deployments: SPLIT, args: { allowDowntime } });
@@ -376,10 +436,22 @@ describe('cloudflare/run-deploy, --allow-downtime', ({ describe }) => {
     });
 
     describe('when neither applies', ({ it }) => {
+        it('publishes content only, with no upload, when the Worker serves its newest version', async () => {
+            const scenario = makeDeployScenario({ builds: SAME_CODE, args: { allowDowntime: true } });
+
+            const result = await runDeploy(scenario.args);
+
+            assertEqual('content', result.mode);
+            assertEqual(null, result.recovery);
+            assertEqual(null, result.upload);
+            assertEqual(0, scenario.account.callsTo('uploadScript').length);
+            assertNotMatches(UPLOADED_ANYWAY, scenario.progress.join('\n'));
+        });
+
         it('changes no result, no request, and no progress line', async () => {
             const cases = [
                 {},
-                { builds: { [RUNNING_BUILD_ID]: makePointer({ code: { revision: HEAD, fingerprint: FINGERPRINT } }) } },
+                { builds: SAME_CODE },
                 { worker: 'placeholder', builds: {} },
                 { args: { dryRun: true } },
             ];
