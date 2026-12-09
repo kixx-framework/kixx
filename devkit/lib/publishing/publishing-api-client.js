@@ -128,9 +128,18 @@ export default class PublishingAPIClient {
      * Memoized for the life of the client. Discovery reports immutable
      * properties of one running deploy, and every write path negotiates them,
      * so repeated calls must not cost repeated round trips.
+     *
+     * With `fresh`, it asks once, with no retry, and neither reads nor
+     * writes the memo: for a caller that waits for another deploy to answer.
+     * @param {Object} [options]
+     * @param {boolean} [options.fresh=false]
      * @returns {Promise<Object>} Discovery attributes and enforced limits
      */
-    async discover() {
+    async discover(options) {
+        if (options?.fresh === true) {
+            return await this.#requestDiscovery({ retry: false });
+        }
+
         if (!this.#discovery) {
             // Cache the promise, not the result, so concurrent callers share
             // one in-flight request instead of racing two.
@@ -323,8 +332,8 @@ export default class PublishingAPIClient {
         return buildRecord(response.data);
     }
 
-    async #requestDiscovery() {
-        const response = await this.#request('');
+    async #requestDiscovery(options) {
+        const response = await this.#request('', options);
         return response.data.attributes;
     }
 

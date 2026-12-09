@@ -77,7 +77,7 @@ describe('exit-codes', ({ describe }) => {
                 + '10 ContentCheckFailed,11 DirectoryNotEmpty,12 GitNotReady,13 InstallFailed,14 PushFailed,'
                 + '15 WorkingTreeDirty,16 CommitNotPushed,17 LiveCommitNotContained,18 CodeFingerprintMismatch,'
                 + '19 BuildCodeUnknown,20 BuildCodeMismatch,21 BuildNotFound,22 WorkerVersionNotDeployed,'
-                + '23 BundleFailed',
+                + '23 BundleFailed,24 DeployIncomplete',
                 EXIT_CODES.map(({ code, name }) => `${ code } ${ name }`).join(','),
             );
         });
@@ -125,7 +125,7 @@ describe('exit-codes', ({ describe }) => {
                 + 'DirectoryNotEmpty=11,GitNotReady=12,InstallFailed=13,PushFailed=14,'
                 + 'WorkingTreeDirty=15,CommitNotPushed=16,LiveCommitNotContained=17,CodeFingerprintMismatch=18,'
                 + 'BuildCodeUnknown=19,BuildCodeMismatch=20,BuildNotFound=21,WorkerVersionNotDeployed=22,'
-                + 'BundleFailed=23',
+                + 'BundleFailed=23,DeployIncomplete=24',
                 Object.entries(EXIT_CODE_BY_ERROR_CODE).map(([ name, code ]) => `${ name }=${ code }`).join(','),
             );
         });

@@ -323,6 +323,9 @@ export async function connectToSite(args) {
  * @param {boolean} [args.force=false]
  * @param {string} [args.forceReason]
  * @param {'environment-variable'|'secrets-file'} [args.deployKeySource]
+ * @param {{forced: boolean}} [args.liveCommitCheck] - For a caller that made the "contains the live commit" check
+ *     itself, with {@link checkContainsLiveCommit}, against a server this one replaced: the check is not made
+ *     again, and `forced` says whether the override is recorded
  * @param {function(string): void} [args.onProgress]
  * @param {{write: function(string): *}} [args.stderr]
  * @returns {Promise<PublishResult>}
@@ -343,11 +346,16 @@ export async function publishPreparedCommit(args) {
         force = false,
         forceReason,
         deployKeySource,
+        liveCommitCheck = null,
         onProgress = () => {},
         stderr,
     } = args ?? {};
 
     assert(isObjectNotNull(prepared) && isNonEmptyString(prepared.head), 'publishPreparedCommit() requires a prepared commit');
+    assert(
+        liveCommitCheck === null || (isBoolean(liveCommitCheck?.forced) && (force || !liveCommitCheck.forced)),
+        'publishPreparedCommit() liveCommitCheck.forced must be a boolean, and true only with force',
+    );
     assert(isObjectNotNull(connection?.capabilities), 'publishPreparedCommit() requires a connection');
     assert(buildId === null || isNonEmptyString(buildId), 'publishPreparedCommit() buildId must be a non-empty string');
     assert(
@@ -378,23 +386,25 @@ export async function publishPreparedCommit(args) {
 
     // 9. The commit of the live Release. connectToSite() said so already
     // when it read the running build.
-    if (runningBuildId === null) {
+    if (runningBuildId === null && liveCommitCheck === null) {
         onProgress(CHECKING_LIVE_COMMIT);
     }
 
-    const forced = await checkContainsLiveCommit({
-        projectDirectory,
-        tooling,
-        environment,
-        git,
-        head,
-        originUrl,
-        liveSourceRevision: runningBuild?.liveSourceRevision ?? null,
-        runningBuildId,
-        force,
-        onProgress,
-        stderr,
-    });
+    const forced = liveCommitCheck !== null
+        ? liveCommitCheck.forced
+        : await checkContainsLiveCommit({
+            projectDirectory,
+            tooling,
+            environment,
+            git,
+            head,
+            originUrl,
+            liveSourceRevision: runningBuild?.liveSourceRevision ?? null,
+            runningBuildId,
+            force,
+            onProgress,
+            stderr,
+        });
 
     // 10. The target build's code.
     const targetBuild = target === runningBuildId

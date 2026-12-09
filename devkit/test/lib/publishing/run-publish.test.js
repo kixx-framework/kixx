@@ -1342,6 +1342,38 @@ describe('publishing/run-publish', ({ describe }) => {
             assertMatches('reports no running build', error.message);
             assertEqual(0, none.events.length);
         });
+
+        it('takes a check its caller made, without asking git, and records the override only when one was used', async () => {
+            const plain = makeScenario();
+            const forced = makeScenario();
+            const connection = { capabilities: makeCapabilities({ runningBuildId: 'build-2' }), runningBuildId: 'build-2', runningBuild: null };
+            const forceArgs = { force: true, forceReason: 'A Studio edit is being replaced.' };
+
+            const unforced = await publishPreparedCommit(makeStepArgs(plain, {
+                ...forceArgs,
+                buildId: 'build-2',
+                connection,
+                liveCommitCheck: { forced: false },
+            }));
+
+            const overridden = await publishPreparedCommit(makeStepArgs(forced, {
+                ...forceArgs,
+                buildId: 'build-2',
+                connection,
+                liveCommitCheck: { forced: true },
+            }));
+
+            assertEqual(0, plain.git.calls.containsCommit.length);
+            assertEqual('Comparing the content with what the server stores.', plain.progress[0]);
+            assertEqual(false, unforced.forced);
+            assertEqual(null, unforced.forceReason);
+            assertEqual(undefined, plain.client.assignments[0].assignment.force);
+
+            assertEqual(0, forced.git.calls.containsCommit.length);
+            assertEqual(true, overridden.forced);
+            assertEqual(true, forced.client.assignments[0].assignment.force);
+            assertEqual('A Studio edit is being replaced.', forced.client.assignments[0].assignment.forceReason);
+        });
     });
 
     describe('checkContainsLiveCommit()', ({ it }) => {

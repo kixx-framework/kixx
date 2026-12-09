@@ -286,6 +286,7 @@ Each number means the same thing for every command.
 | `21` | `BuildNotFound` | The build has no Release assigned yet. |
 | `22` | `WorkerVersionNotDeployed` | The Worker's newest version is not the one it serves, so a secret change would put that version live. |
 | `23` | `BundleFailed` | The Worker's modules can't be bundled. |
+| `24` | `DeployIncomplete` | The code was deployed, but its content was not assigned: pages answer 503 until the deploy is run again. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an

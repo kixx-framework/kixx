@@ -1,0 +1,845 @@
+/**
+ * The deploy pipeline behind `kixx-dev deploy`: every check, every read,
+ * then the writes, in an order that never leaves a site without content.
+ *
+ * A deploy takes one of three paths, chosen from what the Worker serves:
+ *
+ * - `content`: the commit's code is the code the running build runs, so
+ *   only the content is published. Nothing is uploaded.
+ * - `code`: the content is staged under a new build id through the running
+ *   build, and only then is the code uploaded. The new build finds its
+ *   content the moment it goes live.
+ * - `code-first`: the running build can't take the content, because there
+ *   is none (the environment's first deploy) or because it speaks another
+ *   Publishing API (a contract change). The code is uploaded first, and the
+ *   content is published through the new build. Pages answer 503 in
+ *   between.
+ *
+ * The order is the design. Nothing is written to Cloudflare or to the
+ * Publishing API before step 9, so a refused run leaves no trace. The one
+ * Cloudflare write is the script upload, sent once and never retried.
+ *
+ * Every collaborator is an argument. This module runs no process and knows
+ * no HTTP.
+ * @module cloudflare/run-deploy
+ */
+
+import { generateShortId } from '../crypto.js';
+import { readEnvFile } from '../env-file.js';
+import { requireOrigin, resolveDeployKey } from '../environments/resolve-environment.js';
+import defaultFileSystem from '../file-system.js';
+import { extendRefusal } from '../publishing/build-refusals.js';
+import { checkBuildId } from '../publishing/check-build-id.js';
+import { UnsupportedServerError } from '../publishing/negotiate-capabilities.js';
+import PublishingAPIClient from '../publishing/publishing-api-client.js';
+import { ServerOverloadedError, ServerUnreachableError } from '../publishing/refusals.js';
+import {
+    checkContainsLiveCommit,
+    connectToSite,
+    prepareCommit,
+    publishPreparedCommit,
+} from '../publishing/run-publish.js';
+import UsageError from '../usage-error.js';
+import { assert, isBoolean, isFunction, isNonEmptyString, isObjectNotNull } from '../vendor/kixx-assert/mod.js';
+import { formatBuildId } from './build-id.js';
+import CloudflareAPIClient from './cloudflare-api-client.js';
+import { toCloudflareAuthUsageError } from './cloudflare-auth-guidance.js';
+import { readCloudflareEnvironment } from './cloudflare-environment.js';
+import { CloudflareUnreachableError, DeployIncompleteError } from './errors.js';
+import { writeGeneratedConfig } from './generated-config.js';
+import { reportDurableObjects } from './provision/durable-objects.js';
+import { buildWorkerBindings } from './worker-bindings.js';
+import { packageWorkerModules } from './worker-modules.js';
+import { readDeploymentAfterWrite, readServedWorker } from './worker-secrets.js';
+import { buildWorkerUpload, readWorkerVersionSettings } from './worker-upload.js';
+
+
+// Cloudflare's error codes for an upload it refuses.
+const INHERIT_UNRESOLVED = 10057;
+const EXPORTS_NOT_RECONCILED = 100402;
+const SCRIPT_INVALID = 10021;
+
+// How long a deploy that uploads first waits for the new build to answer.
+const DEFAULT_BUILD_WAIT_INTERVAL_MS = 1000;
+const DEFAULT_BUILD_WAIT_LIMIT_MS = 60_000;
+
+// One answer may come from a location the others have not caught up with.
+const ANSWERS_IN_A_ROW = 3;
+
+// A cause's message, inside the message of the error that wraps it.
+const MAX_CAUSE_LENGTH = 600;
+
+const ROLLBACK_NOTE = 'The running build could not take the content, so nothing was changed. A Worker that can\'t '
+    + 'start can be rolled back to an earlier version in the Cloudflare dashboard.';
+
+/**
+ * @typedef {Object} DeployResult
+ * @property {string} environment - The environment's name
+ * @property {string} origin - Its site origin
+ * @property {string} branch - Its git branch
+ * @property {string} worker - The Worker's name
+ * @property {boolean} dryRun - True when nothing was written
+ * @property {'content'|'code'|'code-first'} mode - What the deploy did, or on a dry run would do
+ * @property {null|'first-deploy'|'contract-change'} window - Why the code went first; null in the other two modes
+ * @property {string} buildId - The build the content was assigned to: the running build for `content`, else the new one
+ * @property {string|null} previousBuildId - The build the Worker served before; null on a first deploy
+ * @property {string} sourceRevision - The commit that was deployed
+ * @property {string} codeFingerprint - That commit's code fingerprint
+ * @property {boolean} forced - True only when the override of the "contains the live commit" check was used
+ * @property {string|null} forceReason - The reason recorded with the override, else null
+ * @property {import('../publishing/run-publish.js').PublishResult|null} publish - The publish, or its dry run; null
+ *     on a dry run that could not ask the running build
+ * @property {null|{versionId: ?string, deployed: ?boolean, readBackFailed: boolean, moduleCount: number, sizeBytes: number, compatibilityDate: string, plainText: string[], durableObjects: Array<{className: string, bindingName: string, status: 'present'|'created'|'pending'}>}} upload
+ *     The upload; null for `content`. On a dry run it is the plan: `versionId` is null, `deployed` is false, and a
+ *     class the upload would create is `pending`. `versionId` and `deployed` are null when the read after the
+ *     upload failed.
+ * @property {{inherited: string[], extra: string[]}} secrets - The names of the secrets the upload carries over,
+ *     and those among them the project doesn't declare. Never a value.
+ */
+
+/**
+ * Deploys the checked-out commit to one environment's Worker, or refuses.
+ * @param {Object} args
+ * @param {string} args.projectDirectory - The project directory, the top of its git repository
+ * @param {string} args.environment - The environment name, as given to `-e`
+ * @param {string} [args.buildId] - The new build's id; generated when left out. Given, the code is always uploaded.
+ * @param {boolean} [args.dryRun=false]
+ * @param {boolean} [args.force=false] - Overrides one check only: "contains the live commit"
+ * @param {string} [args.forceReason] - Required with `force`, refused without it
+ * @param {Object} args.tooling - The project tooling bag
+ * @param {Object} args.config - The merged `.kixx/config.json`
+ * @param {Object} args.secrets - The merged `.kixx/secrets.json`
+ * @param {string[]} [args.secretsFilepaths] - For auth guidance
+ * @param {Object<string, string>} args.env - The process environment
+ * @param {Object} args.git - The functions of `lib/git/repository.js`
+ * @param {(options: { accountId: string, apiToken: string }) => Object} [args.createCloudflareClient]
+ * @param {(options: { origin: string, deployKey: string }) => Object} [args.createPublishingClient]
+ * @param {import('../file-system.js').FileSystem} [args.fileSystem]
+ * @param {Function} [args.bundleModules] - The bundler, for tests
+ * @param {() => Date} [args.now]
+ * @param {() => string} [args.generateUniqueId] - The random part of a generated build id
+ * @param {(milliseconds: number) => Promise<void>} [args.wait]
+ * @param {number} [args.buildWaitIntervalMs=1000] - The wait between two asks for the new build
+ * @param {number} [args.buildWaitLimitMs=60000] - How long to keep asking
+ * @param {function(string): void} [args.onProgress] - Receives one short line as each phase starts
+ * @param {{write: function(string): *}} [args.stderr] - Receives what a git fetch prints
+ * @returns {Promise<Readonly<DeployResult>>}
+ * @throws {UsageError} A refusal, before any write; or a failed upload, which says what is live
+ * @throws {DeployIncompleteError} Exit 24, when the code is live and its content is not
+ */
+export default async function runDeploy(args) {
+    const {
+        projectDirectory,
+        environment: environmentName,
+        buildId: givenBuildId = null,
+        dryRun = false,
+        force = false,
+        forceReason,
+        tooling,
+        config,
+        secrets,
+        secretsFilepaths = [],
+        env,
+        git,
+        createCloudflareClient = (options) => new CloudflareAPIClient(options),
+        createPublishingClient = (options) => new PublishingAPIClient(options),
+        fileSystem = defaultFileSystem,
+        bundleModules,
+        now = () => new Date(),
+        generateUniqueId = generateShortId,
+        wait = delay,
+        buildWaitIntervalMs = DEFAULT_BUILD_WAIT_INTERVAL_MS,
+        buildWaitLimitMs = DEFAULT_BUILD_WAIT_LIMIT_MS,
+        onProgress = () => {},
+        stderr,
+    } = args ?? {};
+
+    assert(isNonEmptyString(projectDirectory), 'runDeploy() requires a project directory');
+    assert(isObjectNotNull(tooling?.tooling), 'runDeploy() requires the project\'s tooling');
+    assert(givenBuildId === null || isNonEmptyString(givenBuildId), 'runDeploy() buildId must be a non-empty string');
+    assert(isBoolean(dryRun), 'runDeploy() dryRun must be a boolean');
+    assert(isBoolean(force), 'runDeploy() force must be a boolean');
+    assert(
+        force ? isNonEmptyString(forceReason) : (forceReason === undefined || forceReason === null),
+        'runDeploy() takes a forceReason with force, and only with force',
+    );
+    assert(isFunction(onProgress), 'runDeploy() onProgress must be a function');
+    assert(isFunction(wait), 'runDeploy() requires a wait function');
+    assert(
+        Number.isFinite(buildWaitIntervalMs) && buildWaitIntervalMs > 0 && Number.isFinite(buildWaitLimitMs),
+        'runDeploy() requires the wait for a new build as milliseconds',
+    );
+
+    // 1. The options and the settings, with no git command and no request.
+    const newBuildId = await chooseBuildId({ givenBuildId, tooling, now, generateUniqueId });
+
+    const model = await readCloudflareEnvironment({
+        projectDirectory,
+        environment: environmentName,
+        tooling,
+        config,
+        secrets,
+        env,
+        fileSystem,
+    });
+
+    const { environment, credentials } = model;
+    const origin = requireOrigin(environment);
+    const { deployKey, source: deployKeySource } = resolveDeployKey({ environment: environment.name, secrets, env });
+
+    // 2. The commit: the repository, a clean tree, the content, the
+    // commit's code, and the push.
+    const prepared = await prepareCommit({ projectDirectory, tooling, environment, git, onProgress, stderr });
+
+    // 3. The upload plan. The cheap refusals come before the bundle.
+    const envars = await readEnvFile({ projectDirectory, environment: environment.name, fileSystem });
+
+    readWorkerVersionSettings(model);
+    buildWorkerBindings({ model, buildId: newBuildId, envars, secretNames: [] });
+
+    // Written on a dry run too: it is what was bundled, and git ignores it.
+    await writeGeneratedConfig({
+        projectDirectory,
+        environment: environment.name,
+        cloudflareConfig: model.cloudflareConfig,
+        fileSystem,
+    });
+
+    onProgress('Bundling the Worker.');
+
+    const packaged = await packageWorkerModules({ projectDirectory, fileSystem, bundleModules });
+
+    onProgress(`Bundled ${ countOf(packaged.modules.length, 'module') }.`);
+
+    const cloudflare = createCloudflareClient({ accountId: credentials.accountId, apiToken: credentials.apiToken });
+
+    try {
+        return await deployPreparedCommit({
+            projectDirectory,
+            tooling,
+            model,
+            origin,
+            deployKey,
+            deployKeySource,
+            prepared,
+            envars,
+            packaged,
+            cloudflare,
+            createPublishingClient,
+            git,
+            givenBuildId,
+            newBuildId,
+            dryRun,
+            force,
+            forceReason,
+            wait,
+            buildWaitIntervalMs,
+            buildWaitLimitMs,
+            onProgress,
+            stderr,
+        });
+    } catch (error) {
+        throw toCloudflareAuthUsageError(error, {
+            secretsFilepaths,
+            tokenSource: credentials.tokenSource,
+            accountIdSource: credentials.accountIdSource,
+        });
+    }
+}
+
+// Steps 4 to 10: everything after the first request to Cloudflare.
+async function deployPreparedCommit(args) {
+    const {
+        projectDirectory,
+        tooling,
+        model,
+        origin,
+        deployKey,
+        deployKeySource,
+        prepared,
+        envars,
+        packaged,
+        cloudflare,
+        createPublishingClient,
+        git,
+        givenBuildId,
+        newBuildId,
+        dryRun,
+        force,
+        forceReason,
+        wait,
+        buildWaitIntervalMs,
+        buildWaitLimitMs,
+        onProgress,
+        stderr,
+    } = args;
+
+    const { environment, workerName } = model;
+    const { head, fingerprint } = prepared;
+    const site = `the "${ environment.name }" environment at ${ origin }`;
+
+    // 4. The Worker, and what it serves.
+    onProgress(`Reading the ${ workerName } Worker from Cloudflare.`);
+
+    const served = await readServedWorker({ client: cloudflare, workerName });
+
+    if (served.versionId === null) {
+        throw new UsageError(
+            `The "${ environment.name }" environment has no Worker on Cloudflare yet (${ workerName }). Create it, `
+            + `with its secrets, with "kixx-dev cloudflare provision -e ${ environment.name }".`,
+        );
+    }
+
+    const secretNames = await compareSecrets({ tooling, model, served });
+
+    // Refuses a `.env` name, or a secret, that another binding has.
+    const upload = buildWorkerUpload({
+        model,
+        buildId: newBuildId,
+        commit: head,
+        envars,
+        packaged,
+        secretNames: served.secretNames,
+    });
+
+    const durableObjects = reportDurableObjects({
+        durableObjects: model.durableObjects,
+        namespaces: await cloudflare.listDurableObjectNamespaces(),
+        workerName,
+    });
+
+    // 5. The mode.
+    const publishArgs = {
+        projectDirectory,
+        tooling,
+        environment,
+        git,
+        prepared,
+        dryRun,
+        force,
+        forceReason,
+        deployKeySource,
+        onProgress,
+        stderr,
+    };
+
+    const plan = await chooseMode({
+        ...publishArgs,
+        site,
+        served,
+        workerName,
+        givenBuildId,
+        createClient: () => createPublishingClient({ origin, deployKey }),
+    });
+
+    const { mode, window, client, connection, liveCommitCheck } = plan;
+    const buildId = mode === 'content' ? served.buildId : newBuildId;
+
+    const result = {
+        environment: environment.name,
+        origin,
+        branch: environment.branch,
+        worker: workerName,
+        dryRun,
+        mode,
+        window,
+        buildId,
+        previousBuildId: served.buildId,
+        sourceRevision: head,
+        codeFingerprint: fingerprint,
+        forced: liveCommitCheck?.forced ?? false,
+        forceReason: liveCommitCheck?.forced ? forceReason : null,
+        publish: null,
+        upload: null,
+        secrets: secretNames,
+    };
+
+    const finish = (publish, uploaded) => {
+        if (publish) {
+            result.publish = publish;
+            result.forced = publish.forced;
+            result.forceReason = publish.forceReason;
+        }
+
+        if (mode !== 'content') {
+            result.upload = describeUpload({ upload, durableObjects, uploaded });
+        }
+
+        return deepFreeze(result);
+    };
+
+    const sendUpload = async () => {
+        onProgress(`Uploading ${ countOf(upload.summary.moduleCount, 'module') } to the ${ workerName } Worker.`);
+
+        try {
+            await cloudflare.uploadScript(workerName, upload, { bindingsInherit: 'strict' });
+        } catch (error) {
+            throw describeUploadFailure(error, { mode, buildId, previousBuildId: served.buildId, environment, workerName });
+        }
+
+        // The upload is done: a read Cloudflare fails must not fail it.
+        const uploaded = await readDeploymentAfterWrite({ client: cloudflare, workerName });
+
+        onProgress(uploaded.readBackFailed
+            ? 'The code is uploaded. Cloudflare did not answer the read after it, so the new version\'s id is not known.'
+            : `The code is uploaded as version ${ uploaded.versionId }.`);
+
+        return uploaded;
+    };
+
+    // 6 to 8. The content checks, then, for `content`, the publish. A dry
+    // run stops inside the publish step, before its first write.
+    if (mode === 'content') {
+        return finish(await publishPreparedCommit({ ...publishArgs, client, connection, buildId: null }));
+    }
+
+    // 9. `code`: the content first, so the new build finds it.
+    if (mode === 'code') {
+        const publish = await publishPreparedCommit({ ...publishArgs, client, connection, buildId });
+
+        return finish(publish, dryRun ? null : await sendUpload());
+    }
+
+    // 10. `code-first`: nothing can be asked of the running build.
+    if (dryRun) {
+        return finish(null, null);
+    }
+
+    const uploaded = await sendUpload();
+    let stage = 'waiting';
+
+    try {
+        const newClient = createPublishingClient({ origin, deployKey });
+
+        onProgress(`Waiting for build "${ buildId }" to answer at ${ origin }.`);
+
+        await waitForBuild({
+            client: newClient,
+            buildId,
+            origin,
+            wait,
+            intervalMs: buildWaitIntervalMs,
+            limitMs: buildWaitLimitMs,
+        });
+
+        stage = 'publishing';
+
+        const newConnection = await connectToSite({
+            tooling,
+            environment,
+            client: newClient,
+            deployKeySource,
+            onProgress,
+        });
+
+        const publish = await publishPreparedCommit({
+            ...publishArgs,
+            client: newClient,
+            connection: newConnection,
+            buildId,
+            liveCommitCheck,
+        });
+
+        return finish(publish, uploaded);
+    } catch (cause) {
+        throw new DeployIncompleteError(
+            `The code of build "${ buildId }" is live on the ${ workerName } Worker, but its content is not `
+            + `published, so pages answer 503. Run "kixx-dev deploy -e ${ environment.name }" again to finish. `
+            + `What failed${ stage === 'waiting' ? ' while waiting for the new build' : ' while publishing' }: `
+            + `${ readMessage(cause) }`,
+            { cause, data: { buildId, versionId: uploaded.versionId, stage } },
+        );
+    }
+}
+
+// A given id and a generated one meet the same rule: the project's own.
+async function chooseBuildId({ givenBuildId, tooling, now, generateUniqueId }) {
+    if (givenBuildId !== null) {
+        await checkBuildId({ buildId: givenBuildId, optionName: '--build-id', tooling });
+
+        return givenBuildId;
+    }
+
+    const buildId = formatBuildId(now(), generateUniqueId());
+
+    try {
+        await checkBuildId({ buildId, optionName: 'generated build id', tooling });
+    } catch (error) {
+        if (!(error instanceof UsageError)) {
+            throw error;
+        }
+
+        throw new UsageError(
+            `kixx-dev generated the build id ${ JSON.stringify(buildId) }, and this project's Kixx does not accept `
+            + 'it as a build id. Pass --build-id <id> to choose one.',
+            { cause: error },
+        );
+    }
+
+    return buildId;
+}
+
+// The Worker's secrets against the project's declared ones. A missing
+// required secret is refused; an undeclared one is carried and reported.
+async function compareSecrets({ tooling, model, served }) {
+    const { secretsManifest, environment, workerName } = model;
+    const { compareSecretNames } = await tooling.loadSecretNames();
+
+    const { missing, extra } = compareSecretNames({
+        manifest: {
+            required: [ ...secretsManifest.required ],
+            optional: [ ...secretsManifest.optional ],
+            requiredOutsideDevelopment: [ ...secretsManifest.requiredOutsideDevelopment ],
+        },
+        liveNames: [ ...served.secretNames ],
+        environment: environment.name,
+    });
+
+    if (missing.length > 0) {
+        throw new UsageError(
+            `The ${ workerName } Worker lacks ${ missing.length === 1 ? 'a secret' : 'secrets' } the app requires: `
+            + `${ [ ...missing ].sort().join(', ') }. Set ${ missing.length === 1 ? 'it' : 'them' } with `
+            + `"kixx-dev cloudflare provision -e ${ environment.name }", then run this again.`,
+        );
+    }
+
+    return { inherited: [ ...served.secretNames ].sort(), extra: [ ...extra ].sort() };
+}
+
+/**
+ * Step 5. Resolves the mode, and what the mode's steps need: the Publishing
+ * API client and the connection for `content` and `code`, and for a
+ * contract change the answer of the one check made against the old build.
+ */
+async function chooseMode(args) {
+    const {
+        projectDirectory,
+        tooling,
+        environment,
+        git,
+        prepared,
+        force,
+        deployKeySource,
+        onProgress,
+        stderr,
+        site,
+        served,
+        workerName,
+        givenBuildId,
+        createClient,
+    } = args;
+
+    const none = { client: null, connection: null, liveCommitCheck: null };
+
+    // No Kixx build has been deployed: the placeholder answers every
+    // request with 503, so the site is not asked.
+    if (served.buildId === null) {
+        onProgress(
+            'This is the environment\'s first deploy. Pages answer 503 until the code is live and its content is '
+            + 'published, usually a few seconds. The upload replaces the code the Worker has now.',
+        );
+
+        return { ...none, mode: 'code-first', window: 'first-deploy' };
+    }
+
+    const client = createClient();
+    let connection;
+
+    try {
+        connection = await connectToSite({ tooling, environment, client, deployKeySource, onProgress });
+    } catch (error) {
+        if (!(error instanceof UnsupportedServerError)) {
+            throw describeRunningBuildFailure(error, site);
+        }
+
+        onProgress(
+            'The deployed app and this project don\'t agree on the Publishing API:\n'
+            + `${ error.differences.map((difference) => `- ${ difference }`).join('\n') }\n`
+            + 'So the content can only be published after the code is live, and pages answer 503 in between, '
+            + 'usually for a few seconds.',
+        );
+
+        const liveCommitCheck = await checkAgainstOldBuild({
+            projectDirectory,
+            tooling,
+            environment,
+            git,
+            prepared,
+            force,
+            onProgress,
+            stderr,
+            client,
+            buildId: served.buildId,
+        });
+
+        return { ...none, mode: 'code-first', window: 'contract-change', liveCommitCheck };
+    }
+
+    // The content must go to the app this Worker runs, and to no other.
+    if (connection.runningBuildId !== served.buildId) {
+        throw new UsageError(
+            `${ capitalize(site) } reports ${ describeBuild(connection.runningBuildId) }, and the ${ workerName } `
+            + `Worker serves build "${ served.buildId }". Nothing was changed. If a deploy has just finished, wait a `
+            + `few seconds and run this again. Otherwise check that app.environments.${ environment.name }.origin in `
+            + '.kixx/config.json is the site origin of this Worker.',
+        );
+    }
+
+    if (givenBuildId !== null && givenBuildId === connection.runningBuildId) {
+        throw new UsageError(
+            `Build "${ givenBuildId }" is already running in ${ site }. Leave --build-id out to publish content `
+            + 'to it, or choose a new build id to deploy the code again.',
+        );
+    }
+
+    const runningCode = connection.runningBuild?.code ?? null;
+
+    if (givenBuildId === null && runningCode?.fingerprint === prepared.fingerprint) {
+        onProgress(`This commit's code is the code build "${ served.buildId }" runs: publishing content only.`);
+
+        return { ...none, mode: 'content', window: null, client, connection };
+    }
+
+    onProgress(describeCodeDeploy({ givenBuildId, connection, served }));
+
+    return { ...none, mode: 'code', window: null, client, connection };
+}
+
+function describeCodeDeploy({ givenBuildId, connection, served }) {
+    const next = 'staging the content for a new build, then uploading the code.';
+
+    if (givenBuildId !== null) {
+        return `Deploying the code as build "${ givenBuildId }": ${ next }`;
+    }
+
+    if (connection.runningBuild === null) {
+        return `Build "${ served.buildId }" is running with no content assigned: ${ next }`;
+    }
+
+    if (!connection.runningBuild.code) {
+        return `Build "${ served.buildId }" has no code recorded: ${ next }`;
+    }
+
+    return `This commit's code differs from the code build "${ served.buildId }" runs: ${ next }`;
+}
+
+// A contract change: the "contains the live commit" check needs the old
+// build's answer, and is made only when this client can read it.
+async function checkAgainstOldBuild(args) {
+    const { projectDirectory, tooling, environment, git, prepared, force, onProgress, stderr, client, buildId } = args;
+
+    let pointer;
+
+    try {
+        pointer = await client.getBuild(buildId);
+    } catch {
+        pointer = undefined;
+    }
+
+    const liveSourceRevision = pointer === null ? null : pointer?.liveSourceRevision;
+    const readable = liveSourceRevision === null
+        || (isNonEmptyString(liveSourceRevision) && tooling.tooling.isValidGitObjectId(liveSourceRevision));
+
+    if (!readable) {
+        onProgress(
+            'Could not check whether the commit contains the commit the site is serving: the deployed app did not '
+            + `answer in a form this kixx-dev reads. Deploying anyway${ force ? ', and recording the override' : '' }.`,
+        );
+
+        return { forced: force };
+    }
+
+    const forced = await checkContainsLiveCommit({
+        projectDirectory,
+        tooling,
+        environment,
+        git,
+        head: prepared.head,
+        originUrl: prepared.originUrl,
+        liveSourceRevision,
+        runningBuildId: buildId,
+        force,
+        onProgress,
+        stderr,
+    });
+
+    return { forced };
+}
+
+// The Worker runs a Kixx build, and that build can't be asked. Nothing has
+// been written.
+function describeRunningBuildFailure(error, site) {
+    if (error instanceof ServerUnreachableError || error instanceof ServerOverloadedError) {
+        return extendRefusal(error, ROLLBACK_NOTE);
+    }
+
+    if (error?.name === 'PublishingApiError' && Number.isInteger(error.status) && error.status >= 500) {
+        return new UsageError(
+            `${ capitalize(site) } answered with HTTP status ${ error.status }. ${ ROLLBACK_NOTE }`,
+            { cause: error },
+        );
+    }
+
+    return error;
+}
+
+// Asks the site, with no retry and no memo, until the new build answers a
+// few times in a row. This finds a moment when this client's requests reach
+// the new code. It does not show that every location serves it.
+async function waitForBuild({ client, buildId, origin, wait, intervalMs, limitMs }) {
+    const maxAsks = Math.max(ANSWERS_IN_A_ROW, Math.floor(limitMs / intervalMs));
+    let inARow = 0;
+    let last = 'it never answered';
+
+    for (let asked = 1; asked <= maxAsks; asked += 1) {
+        try {
+            // eslint-disable-next-line no-await-in-loop
+            const capabilities = await client.discover({ fresh: true });
+
+            if (capabilities?.runningBuildId === buildId) {
+                inARow += 1;
+
+                if (inARow === ANSWERS_IN_A_ROW) {
+                    return;
+                }
+            } else {
+                inARow = 0;
+                last = `its last answer reported ${ describeBuild(capabilities?.runningBuildId ?? null) }`;
+            }
+        } catch (error) {
+            // The placeholder, or the build before it, may still answer.
+            if (error?.name !== 'PublishingApiError') {
+                throw error;
+            }
+
+            inARow = 0;
+            last = error.status === null ? 'its last request got no answer' : `its last answer was HTTP status ${ error.status }`;
+        }
+
+        if (asked < maxAsks) {
+            // eslint-disable-next-line no-await-in-loop
+            await wait(intervalMs);
+        }
+    }
+
+    throw new UsageError(
+        `The site at ${ origin } did not report build "${ buildId }" within ${ Math.round((maxAsks * intervalMs) / 1000) } `
+        + `seconds: ${ last }.`,
+    );
+}
+
+// The upload failed. Says what Cloudflare said, and what is live.
+function describeUploadFailure(error, { mode, buildId, previousBuildId, environment, workerName }) {
+    const again = `Running "kixx-dev deploy -e ${ environment.name }" again is safe.`;
+
+    const untouched = mode === 'code'
+        ? `The content is staged under build "${ buildId }", the site still serves build "${ previousBuildId }", and `
+            + `nothing live changed. ${ again }`
+        : `Nothing was uploaded and nothing was published: the ${ workerName } Worker is as it was. ${ again }`;
+
+    // The request got no answer, so nobody knows whether it was applied.
+    if (error instanceof CloudflareUnreachableError) {
+        return extendRefusal(
+            error,
+            'The upload got no answer, so the code may or may not be live. '
+            + `${ mode === 'code' ? `The content is staged under build "${ buildId }". ` : '' }`
+            + `Run "kixx-dev deploy -e ${ environment.name }" again: it reads what the Worker serves first.`,
+        );
+    }
+
+    if (error?.name !== 'CloudflareApiError') {
+        return extendRefusal(error, untouched);
+    }
+
+    const said = quoteCloudflare(error);
+
+    if (error.hasErrorCode(INHERIT_UNRESOLVED)) {
+        return new UsageError(
+            `Cloudflare refused the upload: a secret the ${ workerName } Worker had when kixx-dev read it can no `
+            + `longer be carried over (${ said }). Someone changed the Worker's secrets while this command ran. `
+            + untouched,
+            { cause: error },
+        );
+    }
+
+    if (error.hasErrorCode(EXPORTS_NOT_RECONCILED)) {
+        return new UsageError(
+            `Cloudflare refused the upload: the Durable Object classes this project declares can't be reconciled `
+            + `with the ones the ${ workerName } Worker has (${ said }). kixx-dev can't rename or remove a Durable `
+            + `Object class yet. ${ untouched }`,
+            { cause: error },
+        );
+    }
+
+    if (error.hasErrorCode(SCRIPT_INVALID)) {
+        return new UsageError(
+            `Cloudflare refused the Worker's code (${ said }). The code failed Cloudflare's validation: it threw `
+            + `while starting, or took too long to start. ${ untouched }`,
+            { cause: error },
+        );
+    }
+
+    return error;
+}
+
+// Cloudflare's own words. The upload sends no secret value, and the client
+// keeps one out of its errors anyway.
+function quoteCloudflare(error) {
+    const details = error.errors
+        .filter((detail) => isObjectNotNull(detail) && isNonEmptyString(detail.message))
+        .map((detail) => `${ detail.code }: ${ detail.message }`);
+
+    return details.length > 0 ? `Cloudflare error ${ details.join('; ') }` : `HTTP status ${ error.status }`;
+}
+
+function describeUpload({ upload, durableObjects, uploaded }) {
+    const { summary } = upload;
+
+    return {
+        versionId: uploaded?.versionId ?? null,
+        deployed: uploaded ? uploaded.deployed : false,
+        readBackFailed: uploaded?.readBackFailed ?? false,
+        moduleCount: summary.moduleCount,
+        sizeBytes: summary.sizeBytes,
+        compatibilityDate: summary.compatibilityDate,
+        plainText: [ ...summary.plainTextNames ],
+        durableObjects: durableObjects.map(({ className, bindingName, status }) => ({
+            className,
+            bindingName,
+            status: status === 'pending' && uploaded ? 'created' : status,
+        })),
+    };
+}
+
+function describeBuild(buildId) {
+    return buildId === null ? 'no running build' : `build "${ buildId }"`;
+}
+
+function readMessage(error) {
+    const message = isObjectNotNull(error) && isNonEmptyString(error.message) ? error.message : String(error);
+
+    return message.length > MAX_CAUSE_LENGTH ? `${ message.slice(0, MAX_CAUSE_LENGTH) }...` : message;
+}
+
+function countOf(count, noun) {
+    return `${ count } ${ noun }${ count === 1 ? '' : 's' }`;
+}
+
+function capitalize(text) {
+    return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+function deepFreeze(value) {
+    if (isObjectNotNull(value) && !Object.isFrozen(value)) {
+        Object.values(value).forEach(deepFreeze);
+        Object.freeze(value);
+    }
+
+    return value;
+}
+
+function delay(milliseconds) {
+    return new Promise((resolve) => {
+        setTimeout(resolve, milliseconds);
+    });
+}

@@ -289,6 +289,15 @@ files, so a helper module is never collected as a suite.
 - `fake-parsers.js`: stand-ins for the `parseJsonc()` and
   `parseSecretsManifest()` a command takes from the project's tooling. They
   read only what these tests write. The conformance tests use core's.
+- `fake-publishing-site.js`: a stateful fake of one site's Publishing API
+  behind the client's method names. It runs whatever build its
+  `readRunningBuildId()` answers, and enforces the server's rules for a build
+  write.
+- `deploy-scenario.js`: `makeDeployScenario()` builds one deploy with
+  everything `runDeploy()` talks to: a project in a memory file system, the
+  fake Cloudflare account, the fake site running the build that account's
+  Worker serves, and stand-ins for git, the bundler, and the tooling. Every
+  collaborator records what it was asked in one `events` list, in order.
 
 No fixture files exist today. A test that needs one puts it in
 `devkit/test/fixtures/`, reads it as text, and never writes there. Delete a
