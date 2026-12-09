@@ -65,7 +65,7 @@ Refused:
 - a name that isn't declared, or isn't a name (letters, digits, and `_`, not
   starting with a digit). A name that fails is not printed: it may be a
   value typed in the wrong place;
-- `BUILD_ID` and `ENVIRONMENT`, which kixx-dev sets on every deploy;
+- `BUILD_ID`, `ENVIRONMENT`, and `BRANCH`, which kixx-dev sets on every deploy;
 - `DEPLOY_KEY_HASH`, the hash of the deploy key. `kixx-dev cloudflare
   provision` sets it when the Worker has none, and the Cloudflare dashboard
   can replace it.

@@ -204,6 +204,7 @@ Error codes used by this API:
 | --- | --- | --- |
 | `400` | `BAD_REQUEST_ERROR` | Malformed JSON:API request, missing `attributes.manifest`, a limit exceeded (object ids, manifest entries), a `Content-Length` that isn't a decimal integer, a build write with `If-Match` or `If-None-Match`, or bad pagination (`limit` out of range, or a parameter given twice) |
 | `400` | `InvalidCursor` | `cursor` is empty, or isn't one this API issued |
+| `400` | `InvalidBuildId` | The `:buildId` of a build route isn't a build id a server can run: one URL segment of letters, digits, `_`, `.`, and `-` that doesn't start with `.` or hold `..`. Checked before the request body. It needed no protocol version: no protocol promised to accept such an id |
 | `401` | `DeployKeyRequired` | The deploy key is missing, malformed, or wrong |
 | `404` | `ReleaseNotFound` | No such Release, or the path id isn't a valid Release id |
 | `404` | `BuildNotFound` | No such build pointer, including the target of a content-only publish |
@@ -652,7 +653,8 @@ GET /publishing-api/v1/builds/:buildId
 ```
 
 Gets one build's pointer, running or not. Returns `404 BuildNotFound` when
-the build has never been assigned. Copy `attributes.assignmentId` verbatim
+the build has never been assigned, and `400 InvalidBuildId` when `:buildId`
+isn't an id a server can run. Copy `attributes.assignmentId` verbatim
 into the next write's precondition. Every changed assignment gets a new UUID,
 even when returning to an earlier Release. Build responses carry no `ETag`:
 

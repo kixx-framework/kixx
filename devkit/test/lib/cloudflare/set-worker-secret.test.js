@@ -221,6 +221,7 @@ describe('cloudflare/setWorkerSecret()', ({ it }) => {
             [ 'UNDECLARED', 'not declared in example.env.secrets' ],
             [ 'BUILD_ID', 'BUILD_ID is reserved' ],
             [ 'ENVIRONMENT', 'ENVIRONMENT is reserved' ],
+            [ 'BRANCH', 'BRANCH is reserved' ],
             [ 'DEPLOY_KEY_HASH', 'kixx-dev cloudflare provision -e production" sets it' ],
             [ value, 'is not a name' ],
         ];

@@ -233,7 +233,7 @@ Every refusal happens before anything changes, and says what to fix:
   32 lowercase hexadecimal characters;
 - a `WORKER.name` that is a placeholder, longer than 63 characters, or not
   lowercase letters, digits, and hyphens;
-- a binding name that is reserved (`BUILD_ID`, `ENVIRONMENT`), malformed, or
+- a binding name that is reserved (`BUILD_ID`, `ENVIRONMENT`, `BRANCH`), malformed, or
   used twice;
 - the KV, workers.dev, custom domain, and secret cases above;
 - a `cloudflare-config.jsonc` it can't edit safely; it shows the members to

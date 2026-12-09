@@ -92,6 +92,34 @@ describe('publishing API', ({ before, it }) => {
             assert(publishedAt < stagedAt, 'expected the newer Activation first');
         }
     });
+
+    // A build id is one URL segment of letters, digits, "_", ".", and "-"
+    // that doesn't start with a dot. A client's URL parser resolves ".."
+    // before the request is sent, so these two are the ids that reach the
+    // build routes: a leading dot, and an encoded space.
+    it('answers 400 InvalidBuildId for a build id no server can run', async () => {
+        for (const segment of [ '.hidden', 'a%20b' ]) {
+            const pathname = `${ API }/builds/${ segment }`;
+
+            /* eslint-disable no-await-in-loop */
+            const read = await fetchWithDeployKey(pathname);
+            const history = await fetchWithDeployKey(`${ pathname }/activations`);
+            const written = await fetchWithDeployKey(pathname, {
+                method: 'PUT',
+                headers: { 'content-type': 'application/vnd.api+json' },
+                // Not a Build: the route id is refused before the body is read.
+                body: JSON.stringify({ data: { type: 'Nothing' } }),
+            });
+
+            for (const [ name, response ] of [ [ 'GET', read ], [ 'GET activations', history ], [ 'PUT', written ] ]) {
+                const document = await response.json();
+
+                assertEqual(400, response.status, `${ name } ${ pathname }`);
+                assertEqual('InvalidBuildId', document.errors?.[0]?.code, `${ name } ${ pathname }`);
+            }
+            /* eslint-enable no-await-in-loop */
+        }
+    });
 });
 
 

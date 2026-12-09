@@ -101,7 +101,7 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
 | `adapters` | Only `node` and `cloudflare`. Each holds `lifecycle`: module paths of that target's lifecycle modules, run after the top-level list. |
 | `config.keys` | The top-level sections of the environment config the plugin owns, such as `VISITS`. Uppercase letters, digits, and underscores. |
 | `config.defaults` | Only `all`, `node`, and `cloudflare`. Each is an object whose top-level keys are all in `config.keys`. See "Config". |
-| `secrets` | Objects with `name`, `description` (one line), and `required`: `true` (the default), `false`, or `"outsideDevelopment"`. `BUILD_ID` and `ENVIRONMENT` are not secret names. See "Secrets". |
+| `secrets` | Objects with `name`, `description` (one line), and `required`: `true` (the default), `false`, or `"outsideDevelopment"`. `BUILD_ID`, `ENVIRONMENT`, and `BRANCH` are reserved: the deploy sets them, so none is a secret name. See "Secrets". |
 | `cloudflare.kvNamespaces` | Objects with only `config`: a config path. See "Cloudflare Resources". |
 | `cloudflare.durableObjects` | Objects with `className`, `module` (a module path), and `config` (a config path). |
 | `routes` | Objects with `module` (a module path) and, to mount it, `mount` and `name`. `mount` starts with `/`. `name` is lowercase letters, digits, and hyphens. Give both or neither. See "Routes". |
