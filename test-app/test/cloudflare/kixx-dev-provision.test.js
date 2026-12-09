@@ -148,6 +148,9 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
         projectDirectory = await copyBuild();
 
+        const recorded = (await readCloudflareConfig()).accountId;
+        facts.recordedAccountId = /^[0-9a-f]{32}$/.test(recorded ?? '') ? recorded : null;
+
         // The child's environment: the runner's own, without the suite's
         // variables, without a deploy key or Cloudflare settings of the
         // developer's, and with the run's credentials under the names
@@ -235,7 +238,13 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         const config = await readCloudflareConfig();
         const block = config.environments[ENVIRONMENT];
 
-        assert(config.accountId === credentials.accountId, 'cloudflare-config.jsonc does not record the account given');
+        // The test app's config records the operator's test account, and
+        // provision never overwrites a recorded account id: it uses
+        // CLOUDFLARE_ACCOUNT_ID and warns when the two differ.
+        assert(
+            config.accountId === (facts.recordedAccountId ?? credentials.accountId),
+            'cloudflare-config.jsonc does not record the account it should',
+        );
         assertEqual(namespaceIdOf(data, 'KEY_VALUE_STORE'), block.KEY_VALUE_STORE.namespaceId);
         assertEqual(namespaceIdOf(data, 'CONTENT_STORE.kvNamespace'), block.CONTENT_STORE.kvNamespace.namespaceId);
 

@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import process from 'node:process';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +12,16 @@ const TIMEOUT = 10000;
 
 
 describe('test-app/run-tests.js', ({ it }) => {
+
+    // The runner starts its run when it is imported, so its targets are read
+    // from its source. The Cloudflare address is the test app's Worker on
+    // the operator's test account.
+    it('names the test app\'s Worker as the Cloudflare target', () => {
+        const source = fs.readFileSync(RUNNER, 'utf8');
+        const targets = source.slice(source.indexOf('const NAMED_TARGET_BASE_URLS'));
+
+        assertMatches("[ 'cloudflare', 'https://kixx-test-app.kixx.workers.dev/' ],", targets.slice(0, targets.indexOf(']);')));
+    });
 
     // Only invocations that fail before any test file is imported are
     // exercised, so nothing here ever contacts a target.
