@@ -34,14 +34,26 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import process from 'node:process';
+import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { assert, assertEqual, assertFalsy, assertMatches } from 'kixx-assert';
+import { assert, assertEqual, assertMatches } from 'kixx-assert';
 import { parseJsonc } from '../../../kixx/config/parse-jsonc.js';
 import { getRuntimeCommand } from '../../lib/server-process.js';
 import { describeOnTarget } from '../test-helpers/target.js';
 import { runCommand } from '../test-helpers/run-command.js';
 import { createCloudflareApi } from '../test-helpers/cloudflare-api.js';
 import { copyBuild, createServerEnvironment, removeDirectory, report } from '../test-helpers/local-server.js';
+import {
+    createKixxDevEnvironment,
+    createKixxDevSession,
+    createRunId,
+    createSentinel,
+    dataOf,
+    deleteRunResources,
+    nameRunResources,
+    readCloudflareCredentials,
+    refusalOf,
+} from '../test-helpers/kixx-dev-session.js';
 
 
 const KIXX_DEV = fileURLToPath(new URL('../../../devkit/kixx-dev.js', import.meta.url));
@@ -51,20 +63,13 @@ const TITLE = 'cloudflare: kixx-dev provision';
 // A provision run makes a dozen or more requests to Cloudflare, so it gets
 // most of a block's 10 seconds. A run that makes none gets less.
 const PROVISION_TIMEOUT_MS = 9000;
-const LOCAL_TIMEOUT_MS = 4500;
 
-const TOKEN_VARIABLE = 'INTEGRATION_TESTS_CLOUDFLARE_API_TOKEN';
-const ACCOUNT_VARIABLE = 'INTEGRATION_TESTS_CLOUDFLARE_ACCOUNT_ID';
 const ZONE_VARIABLE = 'INTEGRATION_TESTS_CLOUDFLARE_ZONE';
 
-// Lowercase letters and digits only, and short: the environment's name is
-// `it-<run id>`, at most 32 characters, and its Worker
-// `kixx-test-app-it-<run id>`, at most 63.
-const RUN_ID = `${ Date.now().toString(36) }${ Math.random().toString(36).slice(2, 6) }`.replace(/[^a-z0-9]/g, '');
+// Every resource the run makes is named with its id.
+const RUN_ID = createRunId();
 
-const ENVIRONMENT = `it-${ RUN_ID }`;
-const WORKER = `kixx-test-app-${ ENVIRONMENT }`;
-const NAMESPACE_TITLES = Object.freeze([ `${ WORKER }-content-store`, `${ WORKER }-key-value-store` ]);
+const { environment: ENVIRONMENT, worker: WORKER, namespaceTitles: NAMESPACE_TITLES } = nameRunResources(RUN_ID);
 
 const REQUIRED_SECRET = 'INTEGRATION_TEST_REQUIRED_SECRET';
 const LATER_SECRET = 'INTEGRATION_TEST_LATER_SECRET';
@@ -86,7 +91,21 @@ const RUNTIME = process.versions.deno ? `Deno ${ process.versions.deno }` : `Nod
 
 
 describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
-    const runtime = getRuntimeCommand(process);
+    // The steps, the `kixx-dev` runs, and what no output may show.
+    const session = createKixxDevSession({
+        title: TITLE,
+        runId: RUN_ID,
+        runtimeName: RUNTIME,
+        runtime: getRuntimeCommand(process),
+        kixxDevFile: KIXX_DEV,
+        runCommand,
+        spawn,
+        kill: (pid, signal) => process.kill(pid, signal),
+        report,
+    });
+
+    const { kixxDev, assertShowsNothingHidden, redact } = session;
+    const step = (name, fn) => session.step(it, name, fn);
 
     // The secret values, one per write. None may show up in any output.
     const sentinels = {
@@ -96,13 +115,9 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         rotated: createSentinel(),
     };
 
-    // What kixx-dev must never print, by what each is: the secret values,
-    // the token, and the deploy key once provisioning has made it.
-    const secrets = new Map(Object.entries(sentinels).map(([ name, value ]) => [ `the ${ name } secret's value`, value ]));
-
-    // What this file's output never shows: the secrets, and the account id,
-    // which kixx-dev does print (it isn't a secret).
-    const hidden = [ ...secrets.values() ];
+    for (const [ name, value ] of Object.entries(sentinels)) {
+        session.hideSecret(`the ${ name } secret's value`, value);
+    }
 
     let credentials = null;
     let zone = null;
@@ -110,7 +125,6 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
     let api = null;
 
     let projectDirectory = null;
-    let childEnvironment = null;
 
     // Set once a provision run has started: from then on the clean-up has
     // something to look for.
@@ -118,9 +132,6 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
     // What each step learned that a later one checks.
     const facts = {};
-
-    let lastRun = null;
-    let failedStep = null;
 
     after(async () => {
         if (!provisionStarted) {
@@ -137,9 +148,9 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
     });
 
     step('the credentials are set, and a copy of the test app declares the run\'s secrets', async () => {
-        credentials = readCredentials(process.env);
-        secrets.set('the API token', credentials.apiToken);
-        hidden.push(credentials.apiToken, credentials.accountId);
+        credentials = readCloudflareCredentials(process.env);
+        session.hideSecret('the API token', credentials.apiToken);
+        session.hideValue(credentials.accountId);
 
         zone = readZone(process.env);
         hostname = zone ? `${ ENVIRONMENT }.${ zone }` : null;
@@ -155,15 +166,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         // variables, without a deploy key or Cloudflare settings of the
         // developer's, and with the run's credentials under the names
         // kixx-dev reads.
-        const inherited = Object.entries(createServerEnvironment(process.env)).filter(([ name ]) => {
-            return name !== 'KIXX_DEPLOY_KEY' && !name.startsWith('CLOUDFLARE_');
-        });
-
-        childEnvironment = {
-            ...Object.fromEntries(inherited),
-            CLOUDFLARE_API_TOKEN: credentials.apiToken,
-            CLOUDFLARE_ACCOUNT_ID: credentials.accountId,
-        };
+        session.useProject(projectDirectory, createKixxDevEnvironment(createServerEnvironment(process.env), credentials));
 
         await declareSecrets([
             { name: OPTIONAL_SECRET, description: 'An optional secret the integration suite sets.', required: false },
@@ -207,8 +210,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         const deployKey = (await readJson('.kixx/secrets.json'))?.app?.environments?.[ENVIRONMENT]?.deployKey;
 
         if (typeof deployKey === 'string' && deployKey.length > 0) {
-            secrets.set('the deploy key', deployKey);
-            hidden.push(deployKey);
+            session.hideSecret('the deploy key', deployKey);
         }
 
         assertShowsNothingHidden(run);
@@ -439,170 +441,13 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
     // names, so a run that failed half way is cleaned up too. What can't be
     // deleted is printed by name, and the block fails.
     async function cleanUp() {
-        const leftBehind = [];
-
-        const attempt = async (what, fn) => {
-            try {
-                await fn();
-            } catch (error) {
-                leftBehind.push(`${ what } (${ redact(error.message) })`);
-            }
-        };
-
-        if (hostname) {
-            await attempt(`the custom domain ${ hostname }`, async () => {
-                for (const domain of await api.listWorkerDomains(hostname)) {
-                    if (domain.service === WORKER) {
-                        // eslint-disable-next-line no-await-in-loop
-                        await api.deleteWorkerDomain(domain.id);
-                    }
-                }
-            });
-        }
-
-        await attempt(`the Worker ${ WORKER }`, () => api.deleteWorker(WORKER));
-
-        await attempt(`the KV namespaces ${ NAMESPACE_TITLES.join(' and ') }`, async () => {
-            for (const namespace of await api.findKvNamespacesByTitle(NAMESPACE_TITLES)) {
-                // eslint-disable-next-line no-await-in-loop
-                await api.deleteKvNamespace(namespace.id);
-            }
-        });
+        const leftBehind = (await deleteRunResources({ api, worker: WORKER, namespaceTitles: NAMESPACE_TITLES, hostname })).map(redact);
 
         for (const line of leftBehind) {
             report(`[${ TITLE }] the clean-up left behind ${ line }`);
         }
 
         assertEqual(0, leftBehind.length, 'what the clean-up could not delete (printed above)');
-    }
-
-    // A step, as a test of its own. One that fails stops the ones after it,
-    // which could only fail for the same reason, and its error shows the
-    // step's last `kixx-dev` run.
-    function step(name, fn) {
-        it(name, async () => {
-            assert(failedStep === null, `Not run: it needs what the step "${ failedStep }" left, and that step failed`);
-
-            lastRun = null;
-
-            try {
-                await fn();
-            } catch (error) {
-                failedStep = name;
-
-                throw describeFailure(error, lastRun);
-            }
-        });
-    }
-
-    // Runs `kixx-dev <args> --json <copy>`, and prints how long it took.
-    async function kixxDev(args, options = {}) {
-        const { input, timeout = LOCAL_TIMEOUT_MS } = options;
-        const started = Date.now();
-
-        let result = null;
-        let failure = null;
-
-        try {
-            result = await runCommand({
-                command: runtime.command,
-                args: [ ...runtime.args, KIXX_DEV, ...args, '--json', projectDirectory ],
-                cwd: projectDirectory,
-                env: childEnvironment,
-                input,
-                timeout,
-            });
-        } catch (error) {
-            failure = error;
-        }
-
-        const milliseconds = Date.now() - started;
-        const shown = `kixx-dev ${ args.join(' ') }`.replaceAll(RUN_ID, '<run id>');
-
-        // A run that was killed at its timeout: what it wrote says how far it
-        // got. The error is a new one with no cause, because the runner
-        // prints a cause with its `stdout` and `stderr` as they are.
-        if (failure) {
-            report(`[${ TITLE }] on ${ RUNTIME }: ${ shown } did not finish in ${ milliseconds } ms`);
-
-            throw new Error(redact([
-                failure.message,
-                `stdout: ${ failure.stdout?.trim() || '(nothing)' }`,
-                `stderr: ${ failure.stderr?.trim() || '(nothing)' }`,
-            ].join('\n')));
-        }
-
-        report(`[${ TITLE }] on ${ RUNTIME }: ${ shown } exited ${ result.exitCode } in ${ milliseconds } ms`);
-
-        let envelope = null;
-
-        try {
-            envelope = JSON.parse(result.stdout);
-        } catch {
-            // Not the one JSON object: describeRun() shows what it wrote.
-        }
-
-        lastRun = { args, envelope, ...result };
-
-        return lastRun;
-    }
-
-    // The data of a run that succeeded.
-    function dataOf(run) {
-        assertEqual(0, run.exitCode, 'the exit code');
-        assertEqual(true, run.envelope?.ok, 'the envelope\'s "ok"');
-        assert(run.envelope.data, 'the envelope has no data');
-
-        return run.envelope.data;
-    }
-
-    // The envelope of a run that was refused.
-    function refusalOf(run, exitCode, errorCode) {
-        assertEqual(exitCode, run.exitCode, 'the exit code');
-        assertEqual(false, run.envelope?.ok, 'the envelope\'s "ok"');
-        assertEqual(errorCode, run.envelope.error?.code, 'the envelope\'s error code');
-        assertEqual(exitCode, run.envelope.error?.exitCode, 'the envelope\'s exit code');
-
-        return run.envelope;
-    }
-
-    // Says which secret showed up, never the secret.
-    function assertShowsNothingHidden(run) {
-        for (const [ what, value ] of secrets) {
-            assertFalsy(run.stdout.includes(value), `kixx-dev wrote ${ what } to stdout`);
-            assertFalsy(run.stderr.includes(value), `kixx-dev wrote ${ what } to stderr`);
-        }
-    }
-
-    // The error of a failed step, with the step's last run: its exit code,
-    // its envelope, and what it printed, with every hidden value taken out.
-    // Never its environment. The new error has no cause, so the runner can't
-    // print the original's message as it was.
-    function describeFailure(error, run) {
-        const lines = [ redact(error.message) ];
-
-        if (run) {
-            lines.push('', 'The step\'s last kixx-dev run:', describeRun(run));
-        }
-
-        const described = new Error(lines.join('\n'));
-
-        described.name = error.name;
-
-        return described;
-    }
-
-    function describeRun({ args, exitCode, stdout, stderr }) {
-        return redact([
-            `kixx-dev ${ args.join(' ') }`,
-            `exit code: ${ exitCode }`,
-            `stdout: ${ stdout.trim() || '(nothing)' }`,
-            `stderr: ${ stderr.trim() || '(nothing)' }`,
-        ].join('\n'));
-    }
-
-    function redact(text) {
-        return hidden.reduce((redacted, value) => redacted.replaceAll(value, '[hidden]'), String(text));
     }
 
     // Adds secrets to the copy's app manifest.
@@ -649,26 +494,6 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 });
 
 
-/**
- * The run's credentials, from the suite's variables. The message names the
- * variables and shows no value.
- * @param {Object} env
- * @returns {{ apiToken: string, accountId: string }}
- */
-function readCredentials(env) {
-    const apiToken = env[TOKEN_VARIABLE]?.trim();
-    const accountId = env[ACCOUNT_VARIABLE]?.trim();
-
-    assert(
-        Boolean(apiToken) && Boolean(accountId),
-        `This test needs ${ TOKEN_VARIABLE } and ${ ACCOUNT_VARIABLE }. See "Environment Variables" in test-app/README.md.`,
-    );
-    assert(/^[0-9a-f]{32}$/.test(accountId), `${ ACCOUNT_VARIABLE } must be 32 lowercase hex characters`);
-    assert(!/\s/.test(apiToken), `${ TOKEN_VARIABLE } must hold no whitespace`);
-
-    return { apiToken, accountId };
-}
-
 // The zone for the custom domain steps, or null to leave them out.
 function readZone(env) {
     const zone = env[ZONE_VARIABLE]?.trim().toLowerCase();
@@ -683,10 +508,6 @@ function readZone(env) {
     );
 
     return zone;
-}
-
-function createSentinel() {
-    return `sentinel-secret-value-${ crypto.randomUUID() }`;
 }
 
 function sortedBy(items, key) {

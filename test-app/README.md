@@ -4,7 +4,7 @@ The integration suite checks Kixx code against the real systems under it: Cloudf
 
 It is apart from the unit suite. `run-tests.js` at the repository root never collects this directory. CI runs it in a job of its own, against a test app started on the runner. What belongs in each suite is in the Testing Guide, `test/README.md`.
 
-> **Status:** The suite checks that the test app is up with production settings, serves its pages from a published Release, takes a publish, refuses and records build writes as protocol 4 says, and guards its Publishing API with the deploy key (`test/all-targets/`), and runs all six probe suites inside it (`test/probe/`). On the local target it also starts servers of its own to check what only a process can show: signals, exit codes, boot failures, a restart, and development mode, and it runs the real `kixx-dev` against one of them: `env create`, `publish`, `release list`, and `release assign` (`test/local/`). The tests run against the local target, on Node.js and on Deno, in CI and with `run-local.js`. `kixx-dev` runs against a server on the local target only; on Cloudflare it provisions (see below). No test app is deployed yet, so the `cloudflare`, `nodejs`, and `deno` targets have never been run, and won't be until the operator runs them: the Cloudflare-only tests (`test/cloudflare/`) are written, and checked against the fakes in the unit suite, but have never met the platform. One of them, `test/cloudflare/kixx-dev-provision.test.js`, needs no deployed test app: it runs `kixx-dev cloudflare provision` and `kixx-dev secrets` against a Cloudflare account (see "Provisioning on Cloudflare"). The unit suite boots the built test app on the Node.js adapters and as a Worker against fakes (`test/skeleton/test-app.test.js`), and the unit tests of the runner, `run-local.js`'s logic, the helpers, the probe, and the plugin are in `test/test-app/`.
+> **Status:** The suite checks that the test app is up with production settings, serves its pages from a published Release, takes a publish, refuses and records build writes as protocol 4 says, and guards its Publishing API with the deploy key (`test/all-targets/`), and runs all six probe suites inside it (`test/probe/`). On the local target it also starts servers of its own to check what only a process can show: signals, exit codes, boot failures, a restart, and development mode, and it runs the real `kixx-dev` against one of them: `env create`, `publish`, `release list`, and `release assign` (`test/local/`). The tests run against the local target, on Node.js and on Deno, in CI and with `run-local.js`. `kixx-dev` runs against a server on the local target only; on Cloudflare it provisions (see below). No test app is deployed yet, so the `cloudflare`, `nodejs`, and `deno` targets have never been run, and won't be until the operator runs them: the Cloudflare-only tests (`test/cloudflare/`) are written, and checked against the fakes in the unit suite, but have never met the platform. Two of them need no deployed test app, because each makes and deletes a throwaway environment of its own on a Cloudflare account: `test/cloudflare/kixx-dev-provision.test.js` runs `kixx-dev cloudflare provision` and `kixx-dev secrets` (see "Provisioning on Cloudflare"), and `test/cloudflare/kixx-dev-deploy.test.js` runs `kixx-dev deploy` and `kixx-dev deploy-key rotate` (see "Deploying on Cloudflare"). The unit suite boots the built test app on the Node.js adapters and as a Worker against fakes (`test/skeleton/test-app.test.js`), and the unit tests of the runner, `run-local.js`'s logic, the helpers, the probe, and the plugin are in `test/test-app/`.
 
 ```
 test-app/
@@ -31,12 +31,15 @@ test-app/
     ├── all-targets/              # Tests that run on every target
     ├── probe/                    # One file per probe suite; they run on every target
     ├── local/                    # Tests that start their own server process, one of them for the real kixx-dev; local target only
-    ├── cloudflare/               # Platform checks and kixx-dev provisioning; Cloudflare target only
+    ├── cloudflare/               # Platform checks, and kixx-dev provisioning and deploying; Cloudflare target only
     └── test-helpers/
         ├── target.js             # getBaseUrl(), getDeployKey(), getTarget(), describeOnTarget(), fetchWithDeployKey()
         ├── publish.js            # publishContent(), stageRelease(): a publish over HTTP
         ├── local-server.js       # startLocalServer(): a test app of a test's own, on a free port
         ├── run-command.js        # runCommand(): a command line tool as a child process
+        ├── long-run.js           # startLongRun(): a command that may outlast one test
+        ├── build-poller.js       # startBuildPoller(), summarizePoll(): polls a site across a deploy
+        ├── kixx-dev-session.js   # createKixxDevSession(): steps, kixx-dev runs, hidden values, and clean-up for the Cloudflare tests
         └── cloudflare-api.js     # createCloudflareApi(): reads and deletes for the Cloudflare tests and clear-cloudflare.js
 ```
 
@@ -167,9 +170,9 @@ node test-app/run-tests.js --local --skip test-app/test/some-file.test.js
 | `INTEGRATION_TESTS_ENVIRONMENT` | Optional. The environment the target's server runs as, which the boot test checks. Defaults to `production`. Set it for a host that runs another environment, such as `deno-host` on a separate Deno host. |
 | `INTEGRATION_TESTS_RATE_LIMIT` | Optional. Set to `1` to run the deploy key's rate-limit test on a target other than `local`, where it always runs. See "What the Suite Covers". |
 | `INTEGRATION_TESTS_DEPLOY_KEY` | The target's deploy key, for tests that call a protected route such as the probe. `run-local.js` sets it. For any other target, set it yourself. |
-| `INTEGRATION_TESTS_CLOUDFLARE_API_TOKEN` | For `test/cloudflare/kixx-dev-provision.test.js`, `deploy-cloudflare.js`, and `clear-cloudflare.js`: a Cloudflare API token with the permissions `usage-docs/kixx-dev/cloudflare.md` lists. A secret. The test fails at once, naming this variable and the next, when either is missing. |
-| `INTEGRATION_TESTS_CLOUDFLARE_ACCOUNT_ID` | For the same test: the Cloudflare account it provisions in, 32 hex characters. Optional for the two scripts: the test app's config records the account. |
-| `INTEGRATION_TESTS_CLOUDFLARE_ZONE` | Optional, for the same test: a zone name, such as `example.com`, active in that account. With it, the test also attaches and checks a custom domain, `it-<run id>.<zone>`. |
+| `INTEGRATION_TESTS_CLOUDFLARE_API_TOKEN` | For `test/cloudflare/kixx-dev-provision.test.js`, `test/cloudflare/kixx-dev-deploy.test.js`, `deploy-cloudflare.js`, and `clear-cloudflare.js`: a Cloudflare API token with the permissions `usage-docs/kixx-dev/cloudflare.md` lists. A secret. Each test fails at once, naming this variable and the next, when either is missing. |
+| `INTEGRATION_TESTS_CLOUDFLARE_ACCOUNT_ID` | For the same two tests: the Cloudflare account they provision in, 32 hex characters. Optional for the two scripts: the test app's config records the account. |
+| `INTEGRATION_TESTS_CLOUDFLARE_ZONE` | Optional, for the provisioning test: a zone name, such as `example.com`, active in that account. With it, the test also attaches and checks a custom domain, `it-<run id>.<zone>`. |
 
 The deploy key and the Cloudflare API token are secrets. Set them in the environment only. Neither has a command-line option, because a secret on the command line leaks into shell history and process listings, and neither ever goes in a tracked file. The runner reads neither.
 
@@ -217,6 +220,7 @@ Every Release a test assigns holds the theme's files, so the theme's pages rende
 | `test/local/kixx-dev-publish.test.js` | `local` | The real `kixx-dev`, as a child process, against a server and a git repository of the test's own: `env create`; a dry run; a pre-stage of another build and of the running one; a content-only publish of an edited page; `release list`; a rollback with `release assign`, and the publish that puts the newer content back; the refusals with exit codes 15, 16, 17, 18, and 21; `release assign` refused for a Release the build never served; a wrong deploy key. See "The real CLI" below. |
 
 | `test/cloudflare/platform-checks.test.js` | `cloudflare` | Every platform check reports what the unit suite's fakes report. See "Platform Checks". |
+| `test/cloudflare/kixx-dev-deploy.test.js` | `cloudflare` | The real `kixx-dev` deploys a throwaway environment on a Cloudflare account: a dry run; a first deploy; a code deploy while a client polls the site and sees no 5xx; a content-only deploy; four refusals; a deploy after provision sets a missing secret; `deploy-key rotate`. See "Deploying on Cloudflare". |
 | `test/cloudflare/kixx-dev-provision.test.js` | `cloudflare` | The real `kixx-dev` provisions a throwaway environment on a Cloudflare account; the result is checked through the Cloudflare API; a second run creates nothing; provision sets a secret on the existing Worker; `secrets set` and `secrets rotate` set one from stdin; two refusals. See "Provisioning on Cloudflare". |
 
 **The `local` tests start their own servers.** They don't use the server `run-local.js` started. Each starts the built test app (`test-app/build/`), or a copy of it in a temporary directory when it edits a file, on a free port, with its own data directory and deploy key, on the runtime the runner runs on: a Node.js run tests Node.js servers and a Deno run tests Deno servers. They register nothing on any other target. They need the build, which `run-local.js` makes; before a bare `run-tests.js --local`, run `node tools/build-test-app.js`. The drain test prints the time it measured from the held response to the exit.
@@ -238,7 +242,7 @@ Every Release a test assigns holds the theme's files, so the theme's pages rende
 
 The other deploy key tests and the boot test make about three failed attempts a run. On a target that doesn't trust `X-Forwarded-For` they count against your own address: more than six runs in 15 minutes reach the limit of 20, and those tests then get 429 until the window ends.
 
-**Provisioning on Cloudflare.** `test/cloudflare/kixx-dev-provision.test.js` runs `devkit/kixx-dev.js` as a child process, on the runtime the runner runs on, against a real Cloudflare account. It provisions a throwaway environment and deploys nothing, so it needs no deployed test app. Until `kixx-dev deploy` deploys the test app, run it alone:
+**Provisioning on Cloudflare.** `test/cloudflare/kixx-dev-provision.test.js` runs `devkit/kixx-dev.js` as a child process, on the runtime the runner runs on, against a real Cloudflare account. It provisions a throwaway environment and deploys nothing, so it needs no deployed test app. To run it alone:
 
 ```
 node test-app/run-tests.js --cloudflare test-app/test/cloudflare/kixx-dev-provision.test.js
@@ -250,6 +254,24 @@ node test-app/run-tests.js --cloudflare test-app/test/cloudflare/kixx-dev-provis
 - **What it prints.** Each `kixx-dev` run's duration, and whether each secret write put its new version live (`deployed`): Cloudflare doesn't document it. When provision's write leaves the new version undeployed, `secrets set` is expected to be refused with exit `22`, which is printed, and `secrets rotate` isn't run.
 - **Its steps run in order**, as in "The real CLI", each with at most two `kixx-dev` runs; a failed step stops the ones after it, and its error shows its last run with every secret and the account id taken out.
 - **It cleans up after itself.** At the end, through `test/test-helpers/cloudflare-api.js`, it deletes the custom domain, the Worker, and the two KV namespaces, each found by the run's own names, so a run that failed half way is cleaned up too. Whatever it couldn't delete is printed by name and fails the block; delete those in the dashboard. It removes its temporary directory. It touches no other Worker, namespace, or domain.
+
+**Deploying on Cloudflare.** `test/cloudflare/kixx-dev-deploy.test.js` runs `devkit/kixx-dev.js` as a child process, on the runtime the runner runs on, against a real Cloudflare account. It provisions and deploys a throwaway environment of its own, so it needs no deployed test app. **It is the operator's to run**: no agent runs it, and CI doesn't. To run it alone:
+
+```
+node test-app/run-tests.js --cloudflare test-app/test/cloudflare/kixx-dev-deploy.test.js
+```
+
+- **It needs** `INTEGRATION_TESTS_CLOUDFLARE_API_TOKEN` and `INTEGRATION_TESTS_CLOUDFLARE_ACCOUNT_ID`, `git` on the `PATH`, and the build (`node tools/build-test-app.js`). It uses no zone, and not the test app's deploy key: provision makes one for the run.
+- **Its project** is a copy of the built test app, made a git repository in a temporary directory whose only remote is a bare repository in another. The environment is `it-<run id>` on `main`, the Worker `kixx-test-app-it-<run id>`, and its namespaces `kixx-test-app-it-<run id>-key-value-store` and `-content-store`. Its site origin is the Worker's workers.dev address.
+- **A deploy spans steps.** Every test gets 10 seconds, and a deploy bundles several hundred modules and may upload content. So one step starts `kixx-dev deploy` without waiting, twelve steps wait for it up to 8 seconds each and pass either way, and one requires that it has ended and checks its `--json` data. `kixx-dev` itself is killed after 120 seconds. A dry run and a refusal that comes after the bundle get four wait steps. So the file reports about a hundred tests, most of them waits that pass at once when the run has already ended.
+- **What it proves, in order.** A dry run of the first deploy reports `code-first` and writes nothing. The first deploy uploads the code first, creates both Durable Object classes, carries `DEPLOY_KEY_HASH` over, and publishes; the home page then answers 200, discovery reports the new build, and the plugin's route answers. A code deploy (`mode: code`) runs while a client polls the home page and discovery about four times a second: **no answer in the whole poll may be a 5xx**, the first build must be seen before the second, and the poll goes on until the second has answered ten times in a row. A content-only deploy (`mode: content`) uploads nothing, leaves the Worker's version as it was, and shows the edit. Refused, each with the Worker's version unchanged: a dirty tree (15), a commit that isn't pushed (16), `--build-id` of the running build (2), and a commit that declares a secret the Worker lacks (2, naming the secret and `kixx-dev cloudflare provision`). After provision sets that secret, the deploy goes through and carries it over. `deploy-key rotate` replaces the key in the copy's `.kixx/secrets.json`; the old key is then refused with 401, the new one passes, and `kixx-dev release list` reads the new one from the file.
+- **It waits between deploys.** After a deploy that uploaded code, it waits until discovery has reported the new build five times in a row before the next deploy starts: `deploy` refuses while the site reports another build than the Worker serves.
+- **What it prints.** Each `kixx-dev` run's duration; whether provision's secret write was put live; and, for the code deploy, how many requests the poll made, how many got a 5xx or no answer, and for how long both builds answered: the measured propagation overlap. A request that got no answer at all is counted and printed, and doesn't fail the run.
+- **What it does not cover:** exit 17 and `--force --reason` (the local publish test covers them, and `deploy` shares that code); exit 24 and Cloudflare's upload refusals (they need a broken platform state; the devkit's unit tests cover them); a deploy that changes the Publishing API protocol (no second protocol exists).
+- **It takes several minutes**, mostly waiting: up to about ten, and less when the deploys are quick.
+- **It cleans up after itself**, also after a failed step: it stops its poller and any `kixx-dev` still running, deletes the Worker and the two KV namespaces through `test/test-helpers/cloudflare-api.js`, each found by the run's own names, and removes its temporary directories. The clean-up refuses any name that doesn't start with `kixx-test-app-it-`. Whatever it couldn't delete is printed by name and fails the block.
+- **If the run is killed,** nothing is cleaned up. Delete the `kixx-test-app-it-<run id>` Worker and its two namespaces in the Cloudflare dashboard. Every throwaway resource of this test and of the provisioning test starts with `kixx-test-app-it-`.
+- No secret value, deploy key, or token is in anything it prints, and its steps stop at the first failure, as in "The real CLI".
 
 ## The Cloudflare Target
 
@@ -340,7 +362,7 @@ The four row-limit checks are measurements. The fake is stricter than the platfo
 - A test that needs a server of its own starts it with `startLocalServer()` from `test/test-helpers/local-server.js`, and closes it in a `finally` or an `after`. Keep such a block flat: kixx-test runs a block's `after` before its child blocks.
 - Every test file is imported into one process, in path order. Don't depend on that order.
 - Drive the target over HTTP, from `getBaseUrl()`.
-- Run a command line tool, such as `kixx-dev` or git, with `runCommand()` from `test/test-helpers/run-command.js`. Give the child a secret in its environment, never as an argument.
+- Run a command line tool, such as `kixx-dev` or git, with `runCommand()` from `test/test-helpers/run-command.js`. A run that can pass a test's 10 seconds is started with `startRun()` of `test/test-helpers/kixx-dev-session.js` and read in a later test. Give the child a secret in its environment, never as an argument.
 - Touch only the test app's own resources.
 - Take credentials from the environment, never from a tracked file. Never print one, and never put one in an assertion message.
 
