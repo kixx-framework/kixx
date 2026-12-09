@@ -116,6 +116,37 @@ describe('publishing/publishing-api-client', ({ it }) => {
         assertEqual('production', capabilities.runningBuildId);
     });
 
+    it('asks again, once, and leaves the memo alone when discovery is fresh', async () => {
+        let runningBuildId = 'build-1';
+        const fetchMock = makeRecordingFetch(() => {
+            if (runningBuildId === null) {
+                return makeResponse(503, { errors: [ { status: '503' } ] });
+            }
+
+            return makeResponse(200, {
+                data: { type: 'PublishingApi', id: 'v1', attributes: { runningBuildId } },
+            });
+        });
+        const client = makeClient(fetchMock);
+
+        assertEqual('build-1', (await client.discover()).runningBuildId);
+
+        runningBuildId = 'build-2';
+
+        assertEqual('build-2', (await client.discover({ fresh: true })).runningBuildId);
+        assertEqual('build-2', (await client.discover({ fresh: true })).runningBuildId);
+        assertEqual('build-1', (await client.discover()).runningBuildId);
+        assertEqual(3, fetchMock.calls.length);
+
+        // A 503 is retried four times by every other request.
+        runningBuildId = null;
+
+        const caught = await catchAsyncError(() => client.discover({ fresh: true }));
+
+        assertEqual(503, caught?.status);
+        assertEqual(4, fetchMock.calls.length);
+    });
+
     it('deduplicates and batches object status requests using the discovered limit', async () => {
         const requestedIds = Array.from({ length: 205 }, (_, index) => `object-${ index }`);
         const fetchMock = makeRecordingFetch((_url, init) => {

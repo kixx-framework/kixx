@@ -133,6 +133,7 @@ describe('readSecretsManifest()', ({ it }) => {
             'BUILD_ID=\n',
             '# @optional\nENVIRONMENT=\n',
             '# @required-outside-development\nBUILD_ID=\n',
+            'BRANCH=\n',
         ];
 
         for (const text of manifests) {

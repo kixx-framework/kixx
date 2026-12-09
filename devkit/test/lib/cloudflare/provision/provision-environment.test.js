@@ -653,6 +653,7 @@ describe('cloudflare/provision/provisionEnvironment() the Worker and its secrets
         const error = await catchAsyncError(project.run);
 
         assertEqual('WorkerVersionNotDeployedError', error?.name);
+        assertMatches('or run "kixx-dev deploy -e production --allow-downtime" to replace it.', error.message);
         assertEqual('WorkerVersionNotDeployed', error.constructor.code);
         assertEqual('my-site', error.data.worker);
         assertEqual('v1', error.data.latestVersionId);
@@ -1028,6 +1029,7 @@ describe('cloudflare/provision/provisionEnvironment() workers.dev and the site o
         );
         assertMatches('cloudflare-config.jsonc and .kixx/config.json are code', code);
         assertMatches('content-only publishes to the environment are refused', code);
+        assertMatches('Push the commit, then run "kixx-dev deploy -e production".', code);
         assert(result.nextSteps.some((step) => step.includes('KIXX_DEPLOY_KEY')), 'no deploy key step');
     });
 

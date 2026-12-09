@@ -278,6 +278,7 @@ describe('cloudflare/readCloudflareEnvironment()', ({ it }) => {
     it('refuses a reserved, malformed, or missing binding name', async () => {
         const cases = [
             [ 'BUILD_ID', 'kixx-dev binds itself' ],
+            [ 'BRANCH', 'kixx-dev binds itself' ],
             [ '1KV', 'a letter or underscore' ],
             [ '', 'is missing' ],
         ];
@@ -306,6 +307,14 @@ describe('cloudflare/readCloudflareEnvironment()', ({ it }) => {
         assertMatches('CONTENT_STORE.durableObject.bindingName', kvAndObject.message);
         assertMatches('KEY_VALUE_STORE.bindingName also binds', kvAndObject.message);
         assertMatches('a secret declared in example.env.secrets', withSecret.message);
+    });
+
+    it('refuses a declared secret named BRANCH, which the deploy binds itself', async () => {
+        const error = await catchRead({ secretsManifest: 'BRANCH=\n' });
+
+        assertEqual('UsageError', error?.name);
+        assertMatches('BRANCH', error.message);
+        assertMatches('is reserved', error.message);
     });
 
     it('refuses a KV name or id used twice in the environment', async () => {

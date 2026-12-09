@@ -8,6 +8,7 @@ import UsageError from '../../lib/usage-error.js';
 import { WorkingTreeDirtyError } from '../../lib/git/errors.js';
 import { BuildPointerConflictError } from '../../lib/publishing/refusals.js';
 import { WorkerVersionNotDeployedError } from '../../lib/cloudflare/errors.js';
+import BundleError from '../../lib/bundler/bundle-error.js';
 import createPlaceholderCommand from '../../lib/placeholder-command.js';
 import loadProjectTooling from '../../lib/project/load-project-tooling.js';
 import captureOutput from '../helpers/capture-output.js';
@@ -827,6 +828,34 @@ describe('runCli()', ({ describe }) => {
             assertEqual(JSON.stringify(data), JSON.stringify(envelope.data));
         });
 
+        it('exits 23 with the diagnostics of a BundleError, and prints them with no stack', async () => {
+            const diagnostics = [
+                { importer: './app/app.js', specifier: './missing.js', line: 3, column: 7, message: 'The module was not found.' },
+            ];
+
+            const Deploy = makeCommand(() => {
+                throw new BundleError(diagnostics);
+            });
+
+            const json = await run([ 'deploy', '--json' ], { deploy: Deploy });
+            const envelope = parseEnvelope(json.stdout);
+
+            assertEqual(23, json.code);
+            assertEqual('BundleFailed', envelope.error.code);
+            assertEqual(23, envelope.error.exitCode);
+            assertEqual(JSON.stringify({ diagnostics }), JSON.stringify(envelope.data));
+            assertEqual('', json.stderr);
+
+            const text = await run([ 'deploy' ], { deploy: Deploy });
+
+            assertEqual(23, text.code);
+            assertEqual('', text.stdout);
+            assertMatches('Bundle failed with 1 diagnostic', text.stderr);
+            assertMatches('./app/app.js:3:7 import "./missing.js": The module was not found.', text.stderr);
+            assertNotMatches('    at ', text.stderr);
+            assertNotMatches('bundle-error.js', text.stderr);
+        });
+
         it('adds the data of a plain refusal to a failure envelope, with exit 2', async () => {
             const Publish = makeCommand(() => {
                 throw new BuildPointerConflictError('Someone else published.', { data: { releaseId: 'abc' } });
@@ -1203,13 +1232,14 @@ describe('runCli()', ({ describe }) => {
             assertEqual('true,true,false', data.commands.map(({ available }) => available).join(','));
             assertEqual('Build the thing', data.commands[0].description);
             assertEqual(
-                '0,1,2,3,3,4,10,11,12,13,14,15,16,17,18,19,20,21,22',
+                '0,1,2,3,3,4,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24',
                 data.exitCodes.map(({ code: exitCode }) => exitCode).join(','),
             );
             assertEqual(
                 'WorkingTreeDirty,CommitNotPushed,LiveCommitNotContained,CodeFingerprintMismatch,'
-                + 'BuildCodeUnknown,BuildCodeMismatch,BuildNotFound,WorkerVersionNotDeployed',
-                data.exitCodes.slice(-8).map(({ name }) => name).join(','),
+                + 'BuildCodeUnknown,BuildCodeMismatch,BuildNotFound,WorkerVersionNotDeployed,BundleFailed,'
+                + 'DeployIncomplete',
+                data.exitCodes.slice(-10).map(({ name }) => name).join(','),
             );
             assert(data.exitCodes.every(({ meaning }) => meaning.length > 0), 'every code has a meaning');
         });

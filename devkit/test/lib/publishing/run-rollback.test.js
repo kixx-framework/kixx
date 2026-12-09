@@ -438,7 +438,8 @@ describe('publishing/run-rollback', ({ describe }) => {
                 `Build "build-1" in ${ SITE } has never served a Release with the id "${ RELEASE_3 }", so "release `
                 + 'assign" can\'t go back to it. "kixx-dev release list -e production" shows what the build has '
                 + 'served. A rollback can\'t go back past a code deploy: to bring back other content, restore it in '
-                + 'git, push, and publish it with "kixx-dev publish -e production".',
+                + 'git, push, and publish it with "kixx-dev publish -e production", or on Cloudflare, when the '
+                + 'commit changes code too, with "kixx-dev deploy -e production".',
                 error.message,
             );
             assertEqual('discover\ngetBuild:build-1\nlistBuildActivations:build-1', scenario.events.join('\n'));

@@ -2,23 +2,12 @@ import process from 'node:process';
 import { ContentCheckFailedError, formatCheckReport } from '../lib/content/check-content.js';
 import { requireOrigin, resolveDeployKey, resolveEnvironment } from '../lib/environments/resolve-environment.js';
 import * as defaultGit from '../lib/git/repository.js';
+import { checkBuildId } from '../lib/publishing/check-build-id.js';
+import { readForceReason } from '../lib/publishing/force-reason.js';
 import PublishingAPIClient from '../lib/publishing/publishing-api-client.js';
 import { renderPublishResult } from '../lib/publishing/render-publish-result.js';
 import defaultRunPublish from '../lib/publishing/run-publish.js';
 import { wrapText } from '../lib/text-wrap.js';
-import UsageError from '../lib/usage-error.js';
-import { isString } from '../lib/vendor/kixx-assert/mod.js';
-
-
-// The server's limit on the reason recorded with an override.
-const MAX_REASON_LENGTH = 2000;
-
-// The server's limit on the build id a Release records. What a build id may
-// hold is the project's own rule: see #checkBuildId().
-const MAX_BUILD_ID_LENGTH = 256;
-
-// The words for the project's rule. Only these change if the rule does.
-const BUILD_ID_CHARACTERS = 'A build id holds only letters, digits, "_", ".", and "-"';
 
 
 export default class PublishCommand {
@@ -107,7 +96,7 @@ export default class PublishCommand {
         const forceReason = readForceReason(options);
 
         if (buildId !== undefined) {
-            await this.#checkBuildId(buildId);
+            await checkBuildId({ buildId, optionName: '--build-id', tooling: this.#tooling });
         }
 
         const environment = resolveEnvironment({ environment: options?.environment, config: this.#config });
@@ -159,60 +148,5 @@ export default class PublishCommand {
 
         return result;
     }
-
-    // The project's own Kixx is the authority on what a build id may hold:
-    // it is the rule its server checks BUILD_ID with when it starts. This
-    // holds no character check of its own, only the length a Release can
-    // record.
-    async #checkBuildId(buildId) {
-        if (buildId.length > MAX_BUILD_ID_LENGTH) {
-            throw new UsageError(
-                `The --build-id value is ${ buildId.length } characters long, and the server records a build id of `
-                + `at most ${ MAX_BUILD_ID_LENGTH }. Choose a shorter one. ${ BUILD_ID_CHARACTERS }.`,
-            );
-        }
-
-        const { isValidBuildId } = await this.#tooling.loadBuildId();
-
-        if (!isValidBuildId(buildId)) {
-            throw new UsageError(
-                `The --build-id value ${ JSON.stringify(buildId) } is not a build id. ${ BUILD_ID_CHARACTERS }, with `
-                + 'no dot at the start and no two dots in a row. The server refuses to start with any other build '
-                + 'id, so content staged under this one could never go live.',
-            );
-        }
-    }
 }
 
-
-// Resolves the reason to record with an override, or null without --force.
-function readForceReason(options) {
-    const force = options?.force === true;
-    const reason = options?.reason;
-
-    if (!force) {
-        if (reason !== undefined) {
-            throw new UsageError(
-                'The --reason option goes with --force: it says why a publish overrides the check that the commit '
-                + 'contains the commit the site is serving. Add --force, or leave --reason out.',
-            );
-        }
-
-        return null;
-    }
-
-    if (!isString(reason) || reason.trim() === '') {
-        throw new UsageError(
-            'The --force option needs --reason "<why>": the reason is recorded with the publish.',
-        );
-    }
-
-    if (reason.trim().length > MAX_REASON_LENGTH) {
-        throw new UsageError(
-            `The --reason value is ${ reason.trim().length } characters long. The server records at most `
-            + `${ MAX_REASON_LENGTH }. Shorten it.`,
-        );
-    }
-
-    return reason.trim();
-}

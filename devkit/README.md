@@ -6,8 +6,9 @@ applications. In this version it creates a project, regenerates a project's
 generated files, runs the app locally with restarts after code changes,
 manages throwaway local instances, checks a project's content, lists its
 routes, and renders one of its pages. It also sets up environments, makes
-deploy keys, publishes content to a running Node.js or Deno site, shows a
-site's release history, and rolls a site back.
+deploy keys, provisions an environment on Cloudflare and deploys to it,
+publishes content to a running site, shows a site's release history, and
+rolls a site back.
 
 Install
 -------
@@ -47,9 +48,10 @@ The Deno permissions:
   tooling from its `kixx/` directory and, for `kixx-dev routes` and
   `kixx-dev render`, your app's modules.
 - `-N` net: the local devserver, and your site's Publishing API, which
-  `kixx-dev publish`, `kixx-dev release list`, and
+  `kixx-dev publish`, `kixx-dev deploy`, `kixx-dev release list`, and
   `kixx-dev release assign` talk to, and the Cloudflare API, which
-  `kixx-dev cloudflare provision` and `kixx-dev secrets` talk to. Later, your site's Admin API.
+  `kixx-dev cloudflare provision`, `kixx-dev secrets`,
+  `kixx-dev deploy-key rotate`, and `kixx-dev deploy` talk to. Later, your site's Admin API.
 - `-E` env: checking your shell for names that collide with an instance's
   dotenv files, the environment your app's process inherits, and the
   `KIXX_DEPLOY_KEY`, `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID`
@@ -57,8 +59,8 @@ The Deno permissions:
 - `--allow-sys=homedir`: find the `~/.kixx` settings layer.
 - `--allow-run`: three things only. `kixx-dev dev` and `kixx-dev local start`
   run your app's `node-server.js` in a child Deno process with `-A`, so this
-  grants it full access. `kixx-dev new` and `kixx-dev publish` run your
-  local `git`, and `new` runs `deno install` to install a new project's dev
+  grants it full access. `kixx-dev new`, `kixx-dev publish`, and
+  `kixx-dev deploy` run your local `git`, and `new` runs `deno install` to install a new project's dev
   dependencies.
 
 No FFI access is needed.
@@ -68,7 +70,9 @@ No FFI access is needed.
 - **The Kixx tooling, in its own process:** `kixx-dev generate`,
   `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, `kixx-dev dev`,
   `kixx-dev local create`, `kixx-dev local start`, `kixx-dev env create`,
-  `kixx-dev deploy-key generate`, `kixx-dev publish`,
+  `kixx-dev deploy-key generate`, `kixx-dev deploy-key rotate`,
+  `kixx-dev cloudflare provision`,
+  `kixx-dev secrets`, `kixx-dev publish`, `kixx-dev deploy`,
   `kixx-dev release list`, and `kixx-dev release assign` load the Kixx
   tooling from your project's `kixx/` directory.
 - **Your app's modules, in its own process:** two commands, and only these,
@@ -114,8 +118,10 @@ problems, `11` to `14` the refusals of `kixx-dev new` (a directory that
 isn't empty, git not ready, a failed install, a failed push), and `15` to
 `21` the refusals of a publish or a rollback (a working tree with changes, a
 commit that isn't pushed or doesn't contain the live one, code that differs
-from the build's, and a build with no code or no Release recorded), and `22`
-a secret change refused because the Worker isn't serving its newest version.
+from the build's, and a build with no code or no Release recorded), `22`
+a secret change, a key rotation, or a deploy refused because the Worker isn't serving its
+newest version, `23` a Worker whose modules can't be bundled, and `24` a
+deploy that put the code live without its content.
 `kixx-dev --help --json` returns the table, and
 [commands.md][commands-doc] documents it.
 
@@ -158,6 +164,9 @@ Commands
   branch it deploys and its site origin.
 - `kixx-dev deploy-key generate` — make a new deploy key and its hash. The
   key is shown once and saved nowhere.
+- `kixx-dev deploy-key rotate -e <env>` — replace an environment's deploy
+  key on Cloudflare: save a new key in `.kixx/secrets.json` and set its hash
+  on the Worker. The key is never printed.
 - `kixx-dev cloudflare provision -e <env>` — create or verify everything an
   environment needs on Cloudflare: its Worker, its KV namespaces, the deploy
   key hash and the required secrets, workers.dev, and the custom domain. It
@@ -171,6 +180,11 @@ Commands
   the content for a build instead, which goes live when the server starts
   with that `BUILD_ID`. It refuses a commit that isn't clean, pushed, and
   up to date with what the site is serving.
+- `kixx-dev deploy -e <env>` — deploy the checked-out commit to an
+  environment on Cloudflare: its code and its content together. When the
+  code has not changed it publishes the content only and uploads nothing.
+  Otherwise it stages the content for a new build, then uploads the code,
+  so pages never answer `503` in between.
 - `kixx-dev release list -e <env>` — show what has been published to an
   environment and what its site is serving.
 - `kixx-dev release assign <release-id> -e <env>` — emergency rollback:
@@ -184,9 +198,7 @@ version, under their own heading. Each has `--help`, and running one exits
 - `add`, `remove`, `upgrade`
 - `agents sync`
 - `local seed`, `local publish`
-- `deploy`
 - `media upload`
-- `deploy-key rotate`
 - `admin invite`, `admin reset`, `admin migrations`, `admin jobs`
 
 The Kixx 6 command names (`kixx dev start`, the `app` commands, the
@@ -208,10 +220,12 @@ Documentation:
 - [render.md][render-doc]: rendering one page.
 - [env.md][env-doc]: environments, their settings, `env create`, and
   `env list`.
-- [deploy-key.md][deploy-key-doc]: the deploy key and its hash, and where
-  each goes.
+- [deploy-key.md][deploy-key-doc]: the deploy key and its hash, where
+  each goes, and replacing the key.
 - [publish.md][publish-doc]: publishing content, pre-staging a build, and
   what to do when a publish is refused.
+- [deploy.md][deploy-doc]: deploying to Cloudflare, and what to do when a
+  deploy is refused.
 - [release.md][release-doc]: the release history, and the emergency
   rollback.
 
@@ -227,6 +241,7 @@ Documentation:
 [env-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/env.md
 [deploy-key-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/deploy-key.md
 [publish-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/publish.md
+[deploy-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/deploy.md
 [release-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/release.md
 
 Development

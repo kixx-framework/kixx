@@ -1,7 +1,12 @@
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches, assertNotMatches } from '../../../lib/vendor/kixx-assert/mod.js';
-import runPublish from '../../../lib/publishing/run-publish.js';
+import runPublish, {
+    checkContainsLiveCommit,
+    connectToSite,
+    prepareCommit,
+    publishPreparedCommit,
+} from '../../../lib/publishing/run-publish.js';
 import PublishingApiError from '../../../lib/publishing/publishing-api-error.js';
 import { UnsupportedServerError } from '../../../lib/publishing/negotiate-capabilities.js';
 import { CommitNotPushedError, GitFetchFailedError, WorkingTreeDirtyError } from '../../../lib/git/errors.js';
@@ -36,6 +41,7 @@ const RESULT_KEYS = [
     'codeFingerprint',
     'forced',
     'forceReason',
+    'reason',
     'unchanged',
     'objects',
     'uploadedResources',
@@ -85,6 +91,7 @@ describe('publishing/run-publish', ({ describe }) => {
                 codeFingerprint: FINGERPRINT,
                 forced: false,
                 forceReason: null,
+                reason: 'publish',
                 unchanged: false,
                 objects: { total: 2, matched: 1, uploaded: 1 },
                 uploadedResources: [ { type: 'PageTemplate', pathname: '/page.html', hash: 'hash-page', size: 12 } ],
@@ -528,7 +535,8 @@ describe('publishing/run-publish', ({ describe }) => {
                 JSON.stringify(error.data),
             );
             assertMatches('is serving content published from the commit bbbbbbbbbbbb, which this commit (aaaaaaaaaaaa) does not contain', error.message);
-            assertMatches('Run "git pull" (or merge origin/main), push, and publish again.', error.message);
+            assertMatches('Run "git pull" (or merge origin/main), push, and run this again.', error.message);
+            assertMatches('To go ahead anyway, add --force --reason "<why>"', error.message);
             assert(error.message.endsWith('add --force --reason "<why>": the override is recorded with the publish.'), 'the override comes last');
             assertEqual('client.discover,client.getBuild:build-1', scenario.requests().join(','));
         });
@@ -1068,6 +1076,346 @@ describe('publishing/run-publish', ({ describe }) => {
                 assertEqual('AssertionError', error?.name, JSON.stringify(overrides));
                 assertEqual(0, scenario.events.length);
             }
+        });
+    });
+
+    describe('the reason sent with the assignment', ({ it }) => {
+        it('is carry-forward for a pre-stage of the Release the running build serves', async () => {
+            const scenario = makeScenario({ buildId: 'build-2', releaseId: 'release-live' });
+
+            const result = await runPublish(scenario.args);
+
+            assertEqual('carry-forward', scenario.client.assignments[0].assignment.reason);
+            assertEqual('prestage', scenario.client.assignments[0].assignment.intent);
+            assertEqual('carry-forward', result.reason);
+            assertEqual(false, result.unchanged);
+        });
+
+        it('is publish for a pre-stage of any other Release, and on a server that runs no build', async () => {
+            const other = makeScenario({ buildId: 'build-2' });
+            const noBuild = makeScenario({ buildId: 'build-2', releaseId: 'release-live', capabilities: { runningBuildId: null } });
+            const noPointer = makeScenario({ buildId: 'build-2', releaseId: 'release-live', builds: {} });
+
+            for (const scenario of [ other, noBuild, noPointer ]) {
+                // eslint-disable-next-line no-await-in-loop
+                const result = await runPublish(scenario.args);
+
+                assertEqual('publish', scenario.client.assignments[0].assignment.reason);
+                assertEqual('publish', result.reason);
+            }
+        });
+
+        it('is publish for every content-only publish, the Release already served included', async () => {
+            const scenario = makeScenario({ releaseId: 'release-live' });
+
+            const result = await runPublish(scenario.args);
+
+            assertEqual('publish', scenario.client.assignments[0].assignment.reason);
+            assertEqual('publish', result.reason);
+            assertEqual(true, result.unchanged);
+        });
+
+        it('is not known on a dry run', async () => {
+            const scenario = makeScenario({ dryRun: true, buildId: 'build-2', releaseId: 'release-live' });
+
+            assertEqual(null, (await runPublish(scenario.args)).reason);
+        });
+    });
+
+    describe('the work of one publish', ({ it }) => {
+        const count = (events, prefix) => events.filter((event) => event.startsWith(prefix)).length;
+
+        it('is five git calls, one compile, and six requests for a content-only publish', async () => {
+            const scenario = makeScenario();
+
+            await runPublish(scenario.args);
+
+            assertEqual(5, count(scenario.events, 'git.'));
+            assertEqual(1, count(scenario.events, 'compile'));
+            assertEqual(6, count(scenario.events, 'client.'));
+            assertEqual(12, scenario.events.length);
+        });
+
+        it('is one more request for a pre-stage: the read of the build to stage', async () => {
+            const scenario = makeScenario({ buildId: 'build-2' });
+
+            await runPublish(scenario.args);
+
+            assertEqual(5, count(scenario.events, 'git.'));
+            assertEqual(1, count(scenario.events, 'compile'));
+            assertEqual(7, count(scenario.events, 'client.'));
+            assertEqual(13, scenario.events.length);
+        });
+    });
+
+    describe('prepareCommit()', ({ it }) => {
+        it('makes the local checks in order, asks nothing of the server, and resolves the commit', async () => {
+            const scenario = makeScenario();
+            const { projectDirectory, tooling, environment, git, onProgress, stderr } = scenario.args;
+
+            const prepared = await prepareCommit({ projectDirectory, tooling, environment, git, onProgress, stderr });
+
+            assertEqual(CHECKS_BEFORE_THE_SERVER.join('\n'), scenario.events.join('\n'));
+            assertEqual('head,originUrl,compilation,entries,fingerprint', Object.keys(prepared).join(','));
+            assertEqual(HEAD, prepared.head);
+            assertEqual(ORIGIN_URL, prepared.originUrl);
+            assert(prepared.compilation === scenario.compilation, 'the compilation');
+            assertEqual('app/app.js,pages/page.html,static-assets/site.css', prepared.entries.map((entry) => entry.path).join(','));
+            assertEqual(FINGERPRINT, prepared.fingerprint);
+            assert(Object.isFrozen(prepared), 'frozen');
+            assertEqual([
+                'Checking the git repository.',
+                'Compiling the content.',
+                'Checking that the commit is on the branch "main" of the git remote "origin".',
+            ].join('\n'), scenario.progress.join('\n'));
+        });
+
+        it('throws what a publish throws, in the same order', async () => {
+            const cases = [
+                [ { dirty: true, problems: [ makeProblem() ], pushed: false }, 'WorkingTreeDirtyError', 2 ],
+                [ { problems: [ makeProblem() ], pushed: false }, 'ContentCheckFailedError', 3 ],
+                [ { pushed: false }, 'CommitNotPushedError', 5 ],
+            ];
+
+            for (const [ options, name, eventCount ] of cases) {
+                const scenario = makeScenario(options);
+                const { projectDirectory, tooling, environment, git } = scenario.args;
+
+                // eslint-disable-next-line no-await-in-loop
+                const error = await catchAsyncError(() => prepareCommit({ projectDirectory, tooling, environment, git }));
+
+                assertEqual(name, error?.name);
+                assertEqual(eventCount, scenario.events.length);
+            }
+        });
+    });
+
+    describe('connectToSite()', ({ it }) => {
+        const connect = (scenario) => {
+            const { tooling, environment, client, onProgress } = scenario.args;
+            return connectToSite({ tooling, environment, client, onProgress, deployKeySource: 'secrets-file' });
+        };
+
+        it('negotiates, then reads the pointer of the running build', async () => {
+            const scenario = makeScenario();
+
+            const connection = await connect(scenario);
+
+            assertEqual('client.discover\nclient.getBuild:build-1', scenario.events.join('\n'));
+            assertEqual('capabilities,runningBuildId,runningBuild', Object.keys(connection).join(','));
+            assertEqual('build-1', connection.runningBuildId);
+            assertEqual('release-live', connection.runningBuild.releaseId);
+            assertEqual(FINGERPRINT, connection.runningBuild.code.fingerprint);
+            assertEqual(100, connection.capabilities.limits.maxObjectStatusIds);
+            assert(Object.isFrozen(connection), 'frozen');
+            assertEqual([
+                `Connecting to the "production" environment at ${ ORIGIN }.`,
+                'Checking the commit against what the site is serving.',
+            ].join('\n'), scenario.progress.join('\n'));
+        });
+
+        it('reads nothing more from a server that runs no build', async () => {
+            const scenario = makeScenario({ capabilities: { runningBuildId: null } });
+
+            const connection = await connect(scenario);
+
+            assertEqual('client.discover', scenario.events.join('\n'));
+            assertEqual(null, connection.runningBuildId);
+            assertEqual(null, connection.runningBuild);
+            assertEqual(1, scenario.progress.length);
+        });
+
+        it('resolves a null pointer for a running build that has none', async () => {
+            const scenario = makeScenario({ builds: {} });
+
+            const connection = await connect(scenario);
+
+            assertEqual('build-1', connection.runningBuildId);
+            assertEqual(null, connection.runningBuild);
+        });
+
+        it('throws a protocol mismatch as it is, by class, before any other request', async () => {
+            const scenario = makeScenario({ capabilities: { buildAssignmentProtocolVersion: 3 } });
+
+            const error = await catchAsyncError(() => connect(scenario));
+
+            assert(error instanceof UnsupportedServerError, 'an UnsupportedServerError');
+            assertEqual('client.discover', scenario.events.join('\n'));
+        });
+
+        it('translates a refusal of the server', async () => {
+            const scenario = makeScenario({ failures: { getBuild: makeApiError(401, 'Unauthorized', { method: 'GET' }) } });
+
+            const error = await catchAsyncError(() => connect(scenario));
+
+            assertEqual('DeployKeyRejectedError', error?.name);
+            assertMatches('secrets.json', error.message);
+            assertNotMatches(DEPLOY_KEY, describeError(error).message);
+        });
+    });
+
+    describe('publishPreparedCommit()', ({ it }) => {
+        // What the two steps before it resolve, made by hand.
+        function makeStepArgs(scenario, overrides) {
+            return {
+                ...scenario.args,
+                prepared: Object.freeze({
+                    head: HEAD,
+                    originUrl: ORIGIN_URL,
+                    compilation: scenario.compilation,
+                    entries: [],
+                    fingerprint: FINGERPRINT,
+                }),
+                connection: Object.freeze({
+                    capabilities: makeCapabilities(),
+                    runningBuildId: 'build-1',
+                    runningBuild: makeBuild(),
+                }),
+                ...overrides,
+            };
+        }
+
+        it('publishes content to the running build without repeating a local check or the connection', async () => {
+            const scenario = makeScenario();
+
+            const result = await publishPreparedCommit(makeStepArgs(scenario));
+
+            assertEqual([
+                'git.containsCommit',
+                'client.getObjectStatus',
+                'client.uploadObject:hash-page',
+                'client.createRelease',
+                'client.assignBuild:build-1',
+            ].join('\n'), scenario.events.join('\n'));
+            assertEqual(RESULT_KEYS.join(','), Object.keys(result).join(','));
+            assertEqual('publish', result.intent);
+            assertEqual('publish', result.reason);
+            assertEqual('release-new', result.releaseId);
+            assertEqual('assignment-1', scenario.client.assignments[0].assignment.expectedAssignmentId);
+            assertEqual(FINGERPRINT, scenario.client.assignments[0].assignment.codeFingerprint);
+            assertEqual('Comparing the content with what the server stores.', scenario.progress[0]);
+        });
+
+        it('pre-stages a build, reading only that build', async () => {
+            const scenario = makeScenario();
+
+            const result = await publishPreparedCommit(makeStepArgs(scenario, { buildId: 'build-2' }));
+
+            assertEqual([
+                'git.containsCommit',
+                'client.getBuild:build-2',
+                'client.getObjectStatus',
+                'client.uploadObject:hash-page',
+                'client.createRelease',
+                'client.assignBuild:build-2',
+            ].join('\n'), scenario.events.join('\n'));
+            assertEqual('prestage', result.intent);
+            assertEqual('build-2', result.buildId);
+            assertEqual(
+                JSON.stringify({ revision: HEAD, fingerprint: FINGERPRINT }),
+                JSON.stringify(scenario.client.assignments[0].assignment.code),
+            );
+            assertEqual(HEAD, scenario.client.assignments[0].assignment.sourceRevision);
+        });
+
+        it('pre-stages through a server that runs no build', async () => {
+            const scenario = makeScenario();
+            const connection = { capabilities: makeCapabilities({ runningBuildId: null }), runningBuildId: null, runningBuild: null };
+
+            const result = await publishPreparedCommit(makeStepArgs(scenario, { buildId: 'build-2', connection }));
+
+            assertEqual(0, scenario.git.calls.containsCommit.length);
+            assertEqual('build-2', result.buildId);
+            assertEqual('Checking the commit against what the site is serving.', scenario.progress[0]);
+        });
+
+        it('writes nothing on a dry run, and refuses a content-only publish with no running build', async () => {
+            const dry = makeScenario();
+            const none = makeScenario();
+            const connection = { capabilities: makeCapabilities({ runningBuildId: null }), runningBuildId: null, runningBuild: null };
+
+            const result = await publishPreparedCommit(makeStepArgs(dry, { dryRun: true }));
+            const error = await catchAsyncError(() => publishPreparedCommit(makeStepArgs(none, { connection })));
+
+            assertEqual(0, dry.writes().length);
+            assertEqual(null, result.releaseId);
+            assertEqual('UsageError', error?.name);
+            assertMatches('reports no running build', error.message);
+            assertEqual(0, none.events.length);
+        });
+
+        it('takes a check its caller made, without asking git, and records the override only when one was used', async () => {
+            const plain = makeScenario();
+            const forced = makeScenario();
+            const connection = { capabilities: makeCapabilities({ runningBuildId: 'build-2' }), runningBuildId: 'build-2', runningBuild: null };
+            const forceArgs = { force: true, forceReason: 'A Studio edit is being replaced.' };
+
+            const unforced = await publishPreparedCommit(makeStepArgs(plain, {
+                ...forceArgs,
+                buildId: 'build-2',
+                connection,
+                liveCommitCheck: { forced: false },
+            }));
+
+            const overridden = await publishPreparedCommit(makeStepArgs(forced, {
+                ...forceArgs,
+                buildId: 'build-2',
+                connection,
+                liveCommitCheck: { forced: true },
+            }));
+
+            assertEqual(0, plain.git.calls.containsCommit.length);
+            assertEqual('Comparing the content with what the server stores.', plain.progress[0]);
+            assertEqual(false, unforced.forced);
+            assertEqual(null, unforced.forceReason);
+            assertEqual(undefined, plain.client.assignments[0].assignment.force);
+
+            assertEqual(0, forced.git.calls.containsCommit.length);
+            assertEqual(true, overridden.forced);
+            assertEqual(true, forced.client.assignments[0].assignment.force);
+            assertEqual('A Studio edit is being replaced.', forced.client.assignments[0].assignment.forceReason);
+        });
+    });
+
+    describe('checkContainsLiveCommit()', ({ it }) => {
+        function check(scenario, overrides) {
+            const { projectDirectory, tooling, environment, git, onProgress, stderr } = scenario.args;
+
+            return checkContainsLiveCommit({
+                projectDirectory,
+                tooling,
+                environment,
+                git,
+                head: HEAD,
+                originUrl: ORIGIN_URL,
+                liveSourceRevision: LIVE,
+                runningBuildId: 'build-1',
+                onProgress,
+                stderr,
+                ...overrides,
+            });
+        }
+
+        it('resolves false when the commit contains the live commit, or there is none', async () => {
+            const scenario = makeScenario();
+
+            assertEqual(false, await check(scenario));
+            assertEqual(false, await check(scenario, { liveSourceRevision: null }));
+            assertEqual(1, scenario.git.calls.containsCommit.length);
+            assertEqual(LIVE, scenario.git.calls.containsCommit[0].commit);
+        });
+
+        it('refuses with exit 17 a commit that does not, and resolves true with force', async () => {
+            const refused = makeScenario({ contained: false });
+            const forced = makeScenario({ contained: false });
+
+            const error = await catchAsyncError(() => check(refused));
+
+            assertEqual('LiveCommitNotContainedError', error?.name);
+            assertEqual(17, describeError(error).exitCode);
+            assertEqual(LIVE, error.data.liveSourceRevision);
+            assertEqual(true, await check(forced, { force: true }));
+            assertMatches('recording the override', forced.progress.join('\n'));
         });
     });
 });

@@ -167,7 +167,9 @@ Any other Release is refused, with exit `2`, and nothing is changed:
   that only earlier builds served was written for other code, and content
   goes live only on the code it was written for. Either redeploy the older
   code, or bring the content back through git: restore it in a commit, push,
-  and publish. See [Undo and restore](publish.md#undo-and-restore).
+  and publish (on Cloudflare, when the commit changes code too, with
+  [`kixx-dev deploy`](deploy.md)). See
+  [Undo and restore](publish.md#undo-and-restore).
 - **An id that names no Release.** Check it against `release list`.
 - **A Release whose last publish recorded no commit.** Only a server running
   in development takes a publish without a commit. There is then no commit

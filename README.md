@@ -54,10 +54,13 @@ kixx/
 ├── test-app/                    # Integration suite, run against a real target (see test-app/README.md)
 │   ├── run-tests.js             # Integration test runner (`node test-app/run-tests.js --local`)
 │   ├── run-local.js             # Builds and starts the test app here, runs the suite, stops it
-│   ├── lib/                     # run-local.js's logic and the server process helper
+│   ├── deploy-cloudflare.js     # Deploys the built test app to its Cloudflare target with kixx-dev (the operator's)
+│   ├── clear-cloudflare.js      # Empties that target (the operator's)
+│   ├── lib/                     # The logic of those three scripts and the server process helper
 │   ├── probe/                   # Runs shared test suites inside a running server
 │   ├── integration-probe/       # The test app's one plugin, which mounts the probe
 │   ├── build/                   # The built test app (git-ignored)
+│   ├── deployed/                # The git repository the Cloudflare target is deployed from (git-ignored)
 │   └── test/                    # Integration tests
 ├── docs/                        # Maintainer guides; start with doc-index.md
 ├── devkit/                      # The `kixx-dev` CLI, published as kixx-dev; stand-alone
@@ -127,11 +130,13 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 - `kixx-dev cloudflare provision` - Create or verify everything an environment needs on Cloudflare: its Worker, KV namespaces, secrets, workers.dev, and custom domain.
 - `kixx-dev secrets set`, `kixx-dev secrets rotate` - Add, replace, or rotate one of your app's secrets on an environment's Worker.
 - `kixx-dev deploy-key generate` - Make a new deploy key and its hash.
+- `kixx-dev deploy-key rotate` - Replace an environment's deploy key on Cloudflare.
 - `kixx-dev publish` - Publish your content to an environment's running site, or stage it for a build.
+- `kixx-dev deploy` - Deploy a commit to an environment on Cloudflare: its code and its content together.
 - `kixx-dev release list` - Show what has been published to an environment and what its site is serving.
 - `kixx-dev release assign` - Emergency rollback: point the running site back at a Release it served before.
 
-The rest of the command tree (`add`, `deploy`, `media upload`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
+The rest of the command tree (`add`, `media upload`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
 
 `devkit/templates/project/` is the project skeleton: every hand-written file of a new project with no plugins. It ships inside the devkit's payload, and holds no core and no generated file.
 

@@ -19,8 +19,9 @@ It checks everything first and changes nothing until every check has passed.
 It never deletes or replaces anything, and it is safe to run again: a second
 run finds what the first one made and reports it as verified.
 
-It doesn't deploy your code. Until the first deploy, the Worker answers
-every request with a placeholder (see [The placeholder](#the-placeholder)).
+It doesn't deploy your code: [`kixx-dev deploy`](deploy.md) does. Until the
+first deploy, the Worker answers every request with a placeholder (see
+[The placeholder](#the-placeholder)).
 
 ## What you need
 
@@ -118,8 +119,9 @@ secret. The key is never printed.
 When a run fails after it saved a new key, the error says so. The next run
 uses the saved key and no longer mentions it, so copy it to CI then.
 
-A Worker that has `DEPLOY_KEY_HASH` is left alone. See
-[deploy-key.md](deploy-key.md) for what the key is for.
+A Worker that has `DEPLOY_KEY_HASH` is left alone. To replace the key, run
+[`kixx-dev deploy-key rotate`](deploy-key.md#kixx-dev-deploy-key-rotate).
+See [deploy-key.md](deploy-key.md) for what the key is for.
 
 ## Secrets
 
@@ -146,8 +148,12 @@ missing secret and the line to add.
 On an existing Worker, the secrets go in one change, and only when the
 Worker serves its newest version: a secret change makes a new version, and
 must not put live a version someone uploaded without deploying. Otherwise
-provisioning exits `22`; deploy or roll back in the Cloudflare dashboard so
-the Worker serves its newest version, then run it again. When the new
+provisioning exits `22`; deploy the newest version in the Cloudflare
+dashboard, then run it again. A rollback doesn't help: it never makes the
+served version the newest. After a rollback, you can instead run
+`kixx-dev deploy -e <env> --allow-downtime`, which uploads a new version
+on top of the one being served; see
+[Recovering a broken Worker](deploy.md#recovering-a-broken-worker). When the new
 version isn't serving after the change, a note says so: the secrets take
 effect at the next deploy, and secret changes are refused until then.
 
@@ -213,7 +219,9 @@ Worker or namespaces.
 Commit what it changed. `cloudflare-config.jsonc` and `.kixx/config.json`
 are code: committing them gives the project a new code fingerprint, so
 content-only publishes to the environment are refused until the code of
-that commit is deployed. `.kixx/secrets.json` is never committed.
+that commit is deployed. Push the commit, then run
+[`kixx-dev deploy -e <environment>`](deploy.md). `.kixx/secrets.json` is
+never committed.
 
 ## A project made for Node.js only
 
@@ -233,7 +241,7 @@ Every refusal happens before anything changes, and says what to fix:
   32 lowercase hexadecimal characters;
 - a `WORKER.name` that is a placeholder, longer than 63 characters, or not
   lowercase letters, digits, and hyphens;
-- a binding name that is reserved (`BUILD_ID`, `ENVIRONMENT`), malformed, or
+- a binding name that is reserved (`BUILD_ID`, `ENVIRONMENT`, `BRANCH`), malformed, or
   used twice;
 - the KV, workers.dev, custom domain, and secret cases above;
 - a `cloudflare-config.jsonc` it can't edit safely; it shows the members to

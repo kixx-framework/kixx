@@ -192,6 +192,18 @@ describe('test app', ({ before, after, describe, it }) => {
         assertEqual('kixx-test-app', config.environments.production.WORKER.name);
     });
 
+    // The ids are the operator's test account's, and not secret.
+    it('records its Cloudflare account and namespace ids', () => {
+        const source = project.readFile('cloudflare-config.jsonc');
+        const config = project.parseJsonc(source);
+        const { KEY_VALUE_STORE, CONTENT_STORE } = config.environments.production;
+
+        assertEqual('caddcea86b70af9ab3fab492f5eb8467', config.accountId);
+        assertEqual('bc35a1b987f84ae482b39fc1aa14b49f', KEY_VALUE_STORE.namespaceId);
+        assertEqual('461b7346f41a4a63b6363b433134fbb9', CONTENT_STORE.kvNamespace.namespaceId);
+        assertFalsy(source.includes('replace-with-'));
+    });
+
     it('holds the plugin, the probe, and the suites the probe runs', () => {
         for (const name of [
             'plugins/integration-probe/plugin.json',

@@ -356,6 +356,7 @@ describe('plugin-manifest', ({ describe }) => {
             { rule: 'a secret name pattern', change: set('secrets.0.name', 'bad-name'), source: 'secrets[0].name', value: '"bad-name"' },
             { rule: 'BUILD_ID is not a secret name', change: set('secrets.0.name', 'BUILD_ID'), source: 'secrets[0].name', value: '"BUILD_ID"' },
             { rule: 'ENVIRONMENT is not a secret name', change: set('secrets.0.name', 'ENVIRONMENT'), source: 'secrets[0].name', value: '"ENVIRONMENT"' },
+            { rule: 'BRANCH is not a secret name', change: set('secrets.0.name', 'BRANCH'), source: 'secrets[0].name', value: '"BRANCH" is reserved' },
             { rule: 'required is a boolean', change: set('secrets.0.required', 'yes'), source: 'secrets[0].required', value: 'must be true, false, or "outsideDevelopment"' },
             { rule: 'required is not another environment', change: set('secrets.0.required', 'outsideProduction'), source: 'secrets[0].required', value: '"outsideProduction"' },
             { rule: 'a secret description is required', change: unset('secrets.0.description'), source: 'secrets[0].description', value: 'is required' },

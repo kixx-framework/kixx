@@ -11,6 +11,7 @@ import { OLDEST_SUPPORTED_PROJECT_VERSION, checkProjectVersion } from '../../lib
 import { loadCloudflareConfig } from '../../lib/cloudflare-config-loader.js';
 import { readSecretsManifest } from '../../lib/read-secrets-manifest.js';
 import { readCloudflareEnvironment } from '../../lib/cloudflare/cloudflare-environment.js';
+import { buildWorkerUpload } from '../../lib/cloudflare/worker-upload.js';
 import defaultFileSystem from '../../lib/file-system.js';
 import { createRestartRule } from '../../lib/devserver/restart-rule.js';
 import runDevServer from '../../lib/devserver/run-dev-server.js';
@@ -407,6 +408,73 @@ describe('project tooling conformance with core', ({ before, after, it }) => {
         assertEqual(null, model.kvNamespaces[0].namespaceId);
         assertEqual('ContentAddressableIndexStore:CA_STORE_DURABLE_OBJECT', model.durableObjects.map(({ className, bindingName }) => `${ className }:${ bindingName }`).join(','));
         assert(model.secretsManifest.requiredOutsideDevelopment.includes('DEPLOY_KEY_HASH'), 'DEPLOY_KEY_HASH');
+    }, TIMEOUT);
+
+    // The model is the project's own: core's manifest, defaults, and secrets
+    // template. The ids are filled in as provisioning records them.
+    it('builds the Worker upload of a project with no plugins from the project\'s own Kixx', async () => {
+        const configFilepath = path.join(projectDirectory, 'cloudflare-config.jsonc');
+        const fileSystem = {
+            ...defaultFileSystem,
+            async readFile(filepath) {
+                const text = await defaultFileSystem.readFile(filepath);
+
+                if (filepath !== configFilepath) {
+                    return text;
+                }
+
+                return text
+                    .replace('replace-with-worker-name', 'my-site')
+                    .replace('replace-with-key-value-namespace-name', 'my-site-key-value-store')
+                    .replace('replace-with-content-namespace-name', 'my-site-content-store')
+                    .replace('replace-with-key-value-namespace-id', 'kv-key-value-id')
+                    .replace('replace-with-content-namespace-id', 'kv-content-id');
+            },
+        };
+
+        const model = await readCloudflareEnvironment({
+            projectDirectory,
+            environment: 'production',
+            tooling: loaded,
+            config: {},
+            secrets: {},
+            env: { CLOUDFLARE_API_TOKEN: 'token', CLOUDFLARE_ACCOUNT_ID: '0123456789abcdef0123456789abcdef' },
+            fileSystem,
+        });
+
+        const secretNames = [ ...model.secretsManifest.requiredOutsideDevelopment, 'UNDECLARED' ];
+
+        const { metadata, modules, summary } = buildWorkerUpload({
+            model,
+            buildId: 'build-1',
+            commit: '0123456789abcdef0123456789abcdef01234567',
+            envars: {},
+            packaged: { mainModule: 'cloudflare-server.js', modules: [ { name: 'cloudflare-server.js', content: 'export default {};' } ] },
+            secretNames,
+        });
+
+        const names = metadata.bindings.map(({ name }) => name);
+        const ofType = (type) => metadata.bindings.filter((binding) => binding.type === type).map(({ name }) => name);
+
+        assertEqual('cloudflare-server.js', metadata.main_module);
+        assertMatches(/^\d{4}-\d{2}-\d{2}$/, metadata.compatibility_date);
+        assertEqual('ContentAddressableIndexStore', Object.keys(metadata.exports).join(','));
+        assertEqual('durable-object', metadata.exports.ContentAddressableIndexStore.type);
+        assertEqual('CA_STORE_KV_STORE,KEY_VALUE_STORE', ofType('kv_namespace').join(','));
+        assertEqual('CA_STORE_DURABLE_OBJECT', ofType('durable_object_namespace').join(','));
+        assertEqual('BRANCH,BUILD_ID,ENVIRONMENT', ofType('plain_text').join(','));
+        assertEqual([ ...secretNames ].sort().join(','), ofType('inherit').join(','));
+        assert(ofType('inherit').includes('DEPLOY_KEY_HASH'), 'DEPLOY_KEY_HASH');
+        assertEqual(0, ofType('secret_text').length);
+        assertEqual([ ...names ].sort().join(','), names.join(','));
+        assertEqual(names.length, new Set(names).size);
+
+        for (const key of [ 'keep_bindings', 'migrations', 'tags' ]) {
+            assertEqual(false, Object.hasOwn(metadata, key), key);
+        }
+
+        assertEqual('application/javascript+module', modules[0].contentType);
+        assertEqual('ContentAddressableIndexStore', summary.durableObjectClasses.join(','));
     }, TIMEOUT);
 
     // The rule is core's: the server checks its own BUILD_ID with it at boot.

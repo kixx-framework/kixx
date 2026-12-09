@@ -1,6 +1,7 @@
-// A small client of the Cloudflare REST API, for the Cloudflare provisioning
-// test: it reads what the test checks and deletes what the test made. It is
-// not a test file: the runner collects only `*.test.js`.
+// A small client of the Cloudflare REST API, for the tests that run kixx-dev
+// against Cloudflare and for clear-cloudflare.js: it reads what a test
+// checks, deletes what a test made, and empties the test app's KV namespaces.
+// It is not a test file: the runner collects only `*.test.js`.
 //
 // It is apart from kixx-dev's own client on purpose: the test checks that
 // client's work, so it doesn't use it.
@@ -21,6 +22,8 @@
 //     GET    /accounts/{account_id}/storage/kv/namespaces
 //     GET    /accounts/{account_id}/storage/kv/namespaces/{namespace_id}
 //     DELETE /accounts/{account_id}/storage/kv/namespaces/{namespace_id}
+//     GET    /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/keys?limit=1000&cursor=<cursor>
+//     POST   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/bulk/delete
 //     GET    /accounts/{account_id}/workers/domains?hostname=<hostname>
 //     DELETE /accounts/{account_id}/workers/domains/{domain_id}
 
@@ -33,6 +36,16 @@ const API_BASE_URL = 'https://api.cloudflare.com/client/v4';
 // pages followed.
 const KV_PAGE_SIZE = 1000;
 const MAX_PAGES = 100;
+
+// Listing a namespace's keys: 1,000 a page at most, and the next page is
+// asked for with the cursor of `result_info`. The reference doesn't say how
+// the last page is marked, so a page with no cursor, or with no key, ends
+// the list. The cap stops a cursor that never ends.
+const KV_KEYS_PAGE_SIZE = 1000;
+const MAX_KEY_PAGES = 10000;
+
+// "Deletes up to 10,000 key-value pairs", in one JSON array of key names.
+const KV_BULK_DELETE_LIMIT = 10000;
 
 const ACCOUNT_ID_PATTERN = /^[0-9a-f]{32}$/;
 
@@ -55,7 +68,7 @@ export function createCloudflareApi(options) {
 
     // Sends one request to a path under the account, and resolves the
     // envelope, or null for a 404 when the caller allows one.
-    async function request(method, pathname, { query = {}, allowNotFound = false } = {}) {
+    async function request(method, pathname, { query = {}, allowNotFound = false, body } = {}) {
         const url = new URL(`${ API_BASE_URL }/accounts/${ accountId }${ pathname }`);
 
         for (const [ name, value ] of Object.entries(query)) {
@@ -65,14 +78,18 @@ export function createCloudflareApi(options) {
         // The path as an error shows it.
         const shown = `${ method } /accounts/{account_id}${ pathname }`;
 
+        const headers = { authorization: `Bearer ${ apiToken }`, accept: 'application/json' };
+        const init = { method, headers, redirect: 'manual' };
+
+        if (body !== undefined) {
+            headers['content-type'] = 'application/json';
+            init.body = JSON.stringify(body);
+        }
+
         let response;
 
         try {
-            response = await sendRequest(url.href, {
-                method,
-                headers: { authorization: `Bearer ${ apiToken }`, accept: 'application/json' },
-                redirect: 'manual',
-            });
+            response = await sendRequest(url.href, init);
         } catch {
             throw new Error(`The Cloudflare API request failed: ${ shown }`);
         }
@@ -187,7 +204,9 @@ export function createCloudflareApi(options) {
         },
 
         /**
-         * Deletes the Worker, and with `force` whatever binds to it.
+         * Deletes the Worker. `force` deletes it even when other Workers
+         * still reference it, and the Durable Object namespaces it
+         * implements go with it.
          * @param {string} scriptName
          * @returns {Promise<boolean>} False when there was no such Worker
          */
@@ -201,6 +220,72 @@ export function createCloudflareApi(options) {
          */
         async deleteKvNamespace(namespaceId) {
             return (await request('DELETE', `/storage/kv/namespaces/${ encodeSegment(namespaceId) }`, { allowNotFound: true })) !== null;
+        },
+
+        /**
+         * Lists every key of a namespace, following the cursor.
+         * @param {string} namespaceId
+         * @returns {Promise<string[]>} The key names, in the order Cloudflare lists them
+         * @throws {Error} When the list doesn't end within the page cap
+         */
+        async listKvKeys(namespaceId) {
+            const pathname = `/storage/kv/namespaces/${ encodeSegment(namespaceId) }/keys`;
+            const names = [];
+
+            let cursor = null;
+
+            for (let page = 1; page <= MAX_KEY_PAGES; page += 1) {
+                const query = { limit: KV_KEYS_PAGE_SIZE };
+
+                if (cursor) {
+                    query.cursor = cursor;
+                }
+
+                const envelope = await request('GET', pathname, { query });
+                const keys = Array.isArray(envelope.result) ? envelope.result : [];
+
+                for (const { name } of keys) {
+                    names.push(name);
+                }
+
+                cursor = envelope.result_info?.cursor;
+
+                if (!isNonEmptyString(cursor) || keys.length === 0) {
+                    return names;
+                }
+            }
+
+            throw new Error(`The Cloudflare API listed more than ${ MAX_KEY_PAGES } pages of keys: GET /accounts/{account_id}${ pathname }`);
+        },
+
+        /**
+         * Deletes keys from a namespace, 10,000 a request. The namespace
+         * stays.
+         * @param {string} namespaceId
+         * @param {string[]} names
+         * @returns {Promise<number>} How many keys the requests covered
+         * @throws {Error} When Cloudflare reports keys it could not delete. The message gives their number, never a name.
+         */
+        async deleteKvKeys(namespaceId, names) {
+            assert(Array.isArray(names) && names.every(isNonEmptyString), 'deleteKvKeys: names must be an array of non-empty strings');
+
+            const pathname = `/storage/kv/namespaces/${ encodeSegment(namespaceId) }/bulk/delete`;
+
+            let deleted = 0;
+
+            for (let start = 0; start < names.length; start += KV_BULK_DELETE_LIMIT) {
+                const batch = names.slice(start, start + KV_BULK_DELETE_LIMIT);
+                const envelope = await request('POST', pathname, { body: batch });
+                const failed = envelope.result?.unsuccessful_keys;
+
+                if (Array.isArray(failed) && failed.length > 0) {
+                    throw new Error(`The Cloudflare API could not delete ${ failed.length } of ${ batch.length } keys: POST /accounts/{account_id}${ pathname }`);
+                }
+
+                deleted += batch.length;
+            }
+
+            return deleted;
         },
 
         /**

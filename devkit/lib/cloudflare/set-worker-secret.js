@@ -96,7 +96,7 @@ export async function setWorkerSecret(args) {
 
         // Cloudflare lists the newest version's secrets, not the served
         // version's, so the list means nothing until the two are the same.
-        await assertServesNewestVersion({ client, workerName });
+        await assertServesNewestVersion({ client, workerName, environment });
 
         const liveNames = await client.listScriptSecretNames(workerName);
         const isSet = liveNames.includes(name);
@@ -159,9 +159,9 @@ function checkName(name, manifest, environment) {
 
     if (name === DEPLOY_KEY_HASH) {
         throw new UsageError(
-            'The deploy key\'s hash, DEPLOY_KEY_HASH, is managed by kixx-dev. '
-            + `"kixx-dev cloudflare provision -e ${ environment }" sets it when the Worker has none, and the Cloudflare `
-            + 'dashboard can replace it.',
+            'The deploy key\'s hash, DEPLOY_KEY_HASH, is managed by kixx-dev. To replace it, with a new deploy key, run '
+            + `"kixx-dev deploy-key rotate -e ${ environment }". To set it on a Worker that has none, run `
+            + `"kixx-dev cloudflare provision -e ${ environment }".`,
         );
     }
 

@@ -94,7 +94,8 @@ export function createCodeFingerprintMismatchError(details) {
     return new CodeFingerprintMismatchError(
         `This commit changes code: its code differs from the code of build "${ buildId }" in ${ site }. `
         + 'Content goes live only on the code it was written for, so this commit\'s code must be deployed '
-        + 'first. On a Node.js or Deno host, pre-stage a new build with '
+        + `first. On Cloudflare, run "kixx-dev deploy -e ${ environment }", which deploys the code and publishes the `
+        + 'content together. On a Node.js or Deno host, pre-stage a new build with '
         + `"kixx-dev publish -e ${ environment } --build-id <new id>", then restart the server with `
         + `BUILD_ID=<new id>.${ stored }`,
         {

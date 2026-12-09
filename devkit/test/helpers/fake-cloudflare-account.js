@@ -15,6 +15,23 @@
  *   `secretWritesDeploy: false` to model a write that only makes a version.
  * - A KV namespace title already in use is a 400.
  * - Attaching a custom domain adds an AAAA record at the hostname.
+ * - A script upload makes one version and deploys it at 100%. Its bindings
+ *   replace the script's: a secret that no `secret_text` or `inherit` binding
+ *   names is gone afterwards (seen 2026-12-08 with `"bindings": []`).
+ * - An `inherit` binding takes the binding of that name from the newest
+ *   version, whatever its type. One that names nothing there is dropped, or,
+ *   with `bindingsInherit: 'strict'`, refuses the upload with error 10057.
+ * - An upload whose `main_module` names no module part is refused with error
+ *   10021.
+ * - An upload with an `exports` map creates a SQLite Durable Object namespace
+ *   for each class the script has none for, named `<script>_<class>`, and is
+ *   refused with error 100402 when the script has a namespace whose class the
+ *   map leaves out. An upload with no `exports` map touches no namespace.
+ * - A refused upload changes nothing, and doesn't create the script.
+ * - A version read (`getScriptVersion()`) answers `resources.bindings` with
+ *   the `text` of each `plain_text` binding and no `text` for a secret, and
+ *   `script_runtime.compatibility_date`. A secret write's version keeps the
+ *   bindings of the version before it.
  *
  * It never returns a secret's value: a script's secrets are names, recorded
  * calls hold `[secret]` in place of each text, and `wasSecretTextSent()`
@@ -36,10 +53,14 @@ const SECRET_PLACEHOLDER = '[secret]';
  * @param {?string} [options.accountSubdomain] - The account's workers.dev subdomain; null for none
  * @param {Array<{ id: string, title: string }>} [options.kvNamespaces]
  * @param {Object<string, Object>} [options.scripts] - Name to `{ versions, deployments, secrets, workersDev }`:
- *     version ids newest first, deployments newest first as `{ id, versions: [ { version_id, percentage } ] }`,
- *     secret names, and whether workers.dev is on. A script with no versions models one with no code.
- *     The secret names are the Worker's, where Cloudflare lists the newest version's (seen 2026-12-08); a
- *     test of a Worker whose newest version isn't served must not rely on them.
+ *     versions newest first, deployments newest first as `{ id, versions: [ { version_id, percentage } ] }`,
+ *     secret names, and whether workers.dev is on. A version is its id, or a record
+ *     `{ id, bindings, exports, annotations, compatibilityDate, mainModule }` for a test that reads what a
+ *     version binds. A script with no versions models one with no code. In `state`, a script's `versions`
+ *     stays the list of ids, and `versionRecords` maps each id to its record.
+ *     The secret names are the Worker's, where Cloudflare lists the newest version's (seen 2026-12-08). For a
+ *     Worker whose newest version isn't served (a rollback), they are the newest version's, and an upload's
+ *     `inherit` bindings resolve against them; the fake keeps no secret names for an older version.
  * @param {Array<Object>} [options.zones] - `{ id, name, status, account: { id } }`; `account` defaults to this one
  * @param {Array<Object>} [options.dnsRecords] - `{ id, zoneId, name, type }`
  * @param {Array<Object>} [options.domains] - `{ id, hostname, service, zone_id, zone_name }`
@@ -94,8 +115,15 @@ export default function createFakeCloudflareAccount(options) {
         return script;
     }
 
-    function addVersion(script, { deploy }) {
+    // A version made without an upload binds what the newest one does.
+    function addVersion(script, { deploy, record }) {
         const versionId = nextId('v');
+        const previous = script.versionRecords.get(script.versions[0]);
+
+        script.versionRecords.set(versionId, {
+            ...(record ?? structuredClone(previous) ?? makeVersionRecord({})),
+            id: versionId,
+        });
         script.versions.unshift(versionId);
 
         if (deploy) {
@@ -160,27 +188,129 @@ export default function createFakeCloudflareAccount(options) {
             return names.sort();
         },
 
-        async uploadScript(name, { metadata, modules }) {
-            if (!state.scripts.has(name)) {
+        async getScriptVersion(name, versionId) {
+            const script = requireScript(name, 'GET');
+            const record = script.versionRecords.get(versionId);
+
+            if (!record) {
+                throw notFound('GET', `workers/scripts/${ name }/versions/${ versionId }`);
+            }
+
+            // A version's secrets are the script's when it is the newest.
+            const secretNames = versionId === script.versions[0] ? Array.from(script.secrets) : [];
+            const bindings = record.bindings.filter((binding) => binding.type !== 'secret_text');
+
+            return {
+                id: versionId,
+                number: script.versions.length - script.versions.indexOf(versionId),
+                metadata: { source: 'api' },
+                resources: {
+                    bindings: [
+                        ...structuredClone(bindings),
+                        ...secretNames.sort().map((secretName) => ({ type: 'secret_text', name: secretName })),
+                    ],
+                    script: { etag: versionId, handlers: [ 'fetch' ] },
+                    script_runtime: { compatibility_date: record.compatibilityDate },
+                },
+            };
+        },
+
+        async uploadScript(name, { metadata, modules }, options) {
+            const strict = options?.bindingsInherit === 'strict';
+            const existing = state.scripts.get(name);
+            const previous = existing?.versionRecords.get(existing.versions[0]);
+            const previousSecrets = existing ? existing.secrets : new Set();
+            const url = accountUrl(`workers/scripts/${ name }`);
+            const refuse = (code, message) => {
+                return new CloudflareApiError(`API error "${ message }"`, {
+                    status: 400,
+                    errors: [ { code, message } ],
+                    method: 'PUT',
+                    url,
+                });
+            };
+
+            if (!modules.some((module) => module.name === metadata?.main_module)) {
+                throw refuse(10021, `Uncaught Error: no such module "${ metadata?.main_module }"`);
+            }
+
+            const sent = Array.isArray(metadata?.bindings) ? metadata.bindings : [];
+            const bindings = [];
+            const secrets = new Set();
+            const texts = [];
+
+            for (const binding of sent) {
+                if (binding.type === 'secret_text') {
+                    secrets.add(binding.name);
+                    texts.push(binding.text);
+                } else if (binding.type !== 'inherit') {
+                    bindings.push(structuredClone(binding));
+                } else if (previousSecrets.has(binding.name)) {
+                    secrets.add(binding.name);
+                } else if (previous?.bindings.some((entry) => entry.name === binding.name)) {
+                    bindings.push(structuredClone(previous.bindings.find((entry) => entry.name === binding.name)));
+                } else if (strict) {
+                    throw refuse(10057, `binding ${ binding.name } cannot be inherited: it is not on the latest version`);
+                }
+            }
+
+            const hasExports = metadata?.exports !== undefined && metadata?.exports !== null;
+            const exportedClasses = hasExports
+                ? Object.keys(metadata.exports).filter((key) => metadata.exports[key]?.type === 'durable-object')
+                : [];
+
+            if (hasExports) {
+                const orphan = state.durableObjectNamespaces.find((namespace) => {
+                    return namespace.script === name && !exportedClasses.includes(namespace.class);
+                });
+
+                if (orphan) {
+                    throw refuse(100402, `exports reconciliation failed: class ${ orphan.class } has a namespace and is not exported`);
+                }
+            }
+
+            // Every check has passed: from here the upload is applied.
+            sentSecretTexts.push(...texts);
+
+            if (!existing) {
                 state.scripts.set(name, makeScript({}));
             }
 
             const script = state.scripts.get(name);
-            const bindings = Array.isArray(metadata?.bindings) ? metadata.bindings : [];
-            const secretBindings = bindings.filter((binding) => binding.type === 'secret_text');
 
-            for (const binding of secretBindings) {
-                sentSecretTexts.push(binding.text);
+            for (const className of exportedClasses) {
+                const has = state.durableObjectNamespaces.some((namespace) => {
+                    return namespace.script === name && namespace.class === className;
+                });
+
+                if (!has) {
+                    state.durableObjectNamespaces.push({
+                        id: nextId('do'),
+                        class: className,
+                        name: `${ name }_${ className }`,
+                        script: name,
+                        use_sqlite: true,
+                    });
+                }
             }
 
-            // An upload's bindings replace the script's.
-            script.secrets = new Set(secretBindings.map((binding) => binding.name));
+            script.secrets = secrets;
             script.uploads.push({
                 metadata: withoutSecretTexts(metadata),
                 modules: modules.map(({ name: moduleName, content, contentType }) => ({ name: moduleName, content, contentType })),
+                bindingsInherit: options?.bindingsInherit ?? null,
             });
 
-            addVersion(script, { deploy: true });
+            addVersion(script, {
+                deploy: true,
+                record: makeVersionRecord({
+                    bindings,
+                    exports: hasExports ? structuredClone(metadata.exports) : null,
+                    annotations: structuredClone(metadata.annotations ?? {}),
+                    compatibilityDate: metadata.compatibility_date ?? null,
+                    mainModule: metadata.main_module,
+                }),
+            });
 
             return { id: name };
         },
@@ -285,12 +415,29 @@ export default function createFakeCloudflareAccount(options) {
 }
 
 function makeScript({ versions = [], deployments = [], secrets = [], workersDev = false }) {
+    const records = versions.map((version) => {
+        return makeVersionRecord(typeof version === 'string' ? { id: version } : version);
+    });
+
     return {
-        versions: [ ...versions ],
+        versions: records.map(({ id }) => id),
+        versionRecords: new Map(records.map((record) => [ record.id, record ])),
         deployments: structuredClone(deployments),
         secrets: new Set(secrets),
         workersDev,
         uploads: [],
+    };
+}
+
+// What a version binds, less its secrets, which the script holds by name.
+function makeVersionRecord({ id = null, bindings = [], exports = null, annotations = {}, compatibilityDate = null, mainModule = null }) {
+    return {
+        id,
+        bindings: structuredClone(bindings).filter((binding) => binding.type !== 'secret_text'),
+        exports: structuredClone(exports),
+        annotations: structuredClone(annotations),
+        compatibilityDate,
+        mainModule,
     };
 }
 
@@ -301,8 +448,8 @@ function recordArgs(method, args) {
     }
 
     if (method === 'uploadScript') {
-        const [ name, upload ] = args;
-        return [ name, { ...upload, metadata: withoutSecretTexts(upload?.metadata) } ];
+        const [ name, upload, ...rest ] = args;
+        return [ name, { ...upload, metadata: withoutSecretTexts(upload?.metadata) }, ...structuredClone(rest) ];
     }
 
     return structuredClone(args);

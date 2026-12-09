@@ -221,7 +221,8 @@ describe('cloudflare/setWorkerSecret()', ({ it }) => {
             [ 'UNDECLARED', 'not declared in example.env.secrets' ],
             [ 'BUILD_ID', 'BUILD_ID is reserved' ],
             [ 'ENVIRONMENT', 'ENVIRONMENT is reserved' ],
-            [ 'DEPLOY_KEY_HASH', 'kixx-dev cloudflare provision -e production" sets it' ],
+            [ 'BRANCH', 'BRANCH is reserved' ],
+            [ 'DEPLOY_KEY_HASH', 'To replace it, with a new deploy key, run "kixx-dev deploy-key rotate -e production".' ],
             [ value, 'is not a name' ],
         ];
 
@@ -271,7 +272,7 @@ describe('cloudflare/setWorkerSecret()', ({ it }) => {
                     scripts: { 'my-site': { ...makeServingScript([ 'DEPLOY_KEY_HASH' ], { servedVersion: 'v0' }), versions: [ 'v1', 'v0' ] } },
                 }),
                 mode: 'rotate',
-                expected: 'deploy the newest version, then run this again',
+                expected: 'deploy the newest version, then run this again, or run "kixx-dev deploy -e production --allow-downtime" to replace it.',
                 name: 'WorkerVersionNotDeployedError',
             },
         ];

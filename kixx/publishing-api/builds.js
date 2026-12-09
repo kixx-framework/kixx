@@ -12,6 +12,7 @@ import { isDevelopmentEnvironment } from '../config/environment.js';
 import { deployKeyActor } from '../deploy-key/mod.js';
 import { assignReleaseThroughGates, findBuildAssignmentProblems } from '../publish-gates/mod.js';
 import { JSON_API_CONTENT_TYPE } from '../http-router/http-router.js';
+import { validateBuildId } from '../utils/build-id.js';
 import { assertJsonApiContentType, parseJsonApiResource } from './json-api.js';
 import { paginationParams } from './releases.js';
 
@@ -53,10 +54,12 @@ export async function listBuilds(context, _request, response) {
  * @param {Object} request - Request carrying the build route id.
  * @param {Object} response - Response to populate.
  * @returns {Promise<Object>} JSON:API Build response.
+ * @throws {BadRequestError} With code `InvalidBuildId` for a build id no server can run.
  * @throws {NotFoundError} When the build is unassigned.
  */
 export async function getBuild(context, request, response) {
-    const buildId = request.pathnameParams.buildId;
+    // No protocol bump: this narrows an input protocol 4 never promised to accept.
+    const buildId = validateBuildId(request.pathnameParams.buildId);
     const store = context.getService('ContentAddressableStore');
     const pointer = await store.getBuildPointer(context, buildId);
     if (!pointer) {
@@ -75,14 +78,18 @@ export async function getBuild(context, request, response) {
  * @param {Object} request - JSON:API Build request with an expected assignment identity.
  * @param {Object} response - Response to populate.
  * @returns {Promise<Object>} Resulting JSON:API Build response, with `liveSourceRevision`.
+ * @throws {BadRequestError} With code `InvalidBuildId` for a build id no server can run.
  * @throws {ValidationError} With code `InvalidBuildAssignment` for a bad or unknown attribute.
  * @throws {PreconditionFailedError} When the pointer precondition is stale.
  * @throws {NotFoundError} With code `BuildNotFound` or `ReleaseNotFound`.
  * @throws {ConflictError} With code `BuildCodeUnknown`, `CodeFingerprintMismatch`, or `BuildCodeMismatch`.
  */
 export async function putBuild(context, request, response) {
+    // The route id is checked before the body, so a build id no server can
+    // run is 400 InvalidBuildId, never a 422 about the body.
+    // No protocol bump: this narrows an input protocol 4 never promised to accept.
+    const buildId = validateBuildId(request.pathnameParams.buildId);
     assertJsonApiContentType(request);
-    const buildId = request.pathnameParams.buildId;
     const { id, attributes } = await parseJsonApiResource(request, 'Build');
     const { releaseId, expectedAssignmentId, reason = 'publish' } = attributes;
     const isDevelopment = isDevelopmentEnvironment(context.config);
@@ -162,10 +169,11 @@ export async function putBuild(context, request, response) {
  * @param {Object} response - Response to populate.
  * @returns {Promise<Object>} Paginated JSON:API Activation collection.
  * @throws {NotFoundError} When the build is unassigned.
- * @throws {BadRequestError} When a pagination parameter is invalid.
+ * @throws {BadRequestError} With code `InvalidBuildId` for a build id no server can run, or when a pagination parameter is invalid.
  */
 export async function listBuildActivations(context, request, response) {
-    const buildId = request.pathnameParams.buildId;
+    // No protocol bump: this narrows an input protocol 4 never promised to accept.
+    const buildId = validateBuildId(request.pathnameParams.buildId);
     const page = paginationParams(request);
     const store = context.getService('ContentAddressableStore');
     const pointer = await store.getBuildPointer(context, buildId);

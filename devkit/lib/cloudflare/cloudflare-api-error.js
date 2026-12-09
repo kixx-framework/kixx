@@ -71,4 +71,14 @@ export default class CloudflareApiError extends Error {
             },
         });
     }
+
+    /**
+     * Whether Cloudflare's error array names this error code. Cloudflare
+     * sends a code as a number, and some endpoints as a string.
+     * @param {number} code - A Cloudflare error code, such as 10057
+     * @returns {boolean}
+     */
+    hasErrorCode(code) {
+        return this.errors.some((detail) => Number(detail?.code) === code);
+    }
 }

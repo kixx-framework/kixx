@@ -159,9 +159,9 @@ Create the environment on Cloudflare:
 
 Note: Committing these changes gives the project a new code fingerprint. An
 environment that is already running then refuses content-only publishes from the
-new commit until its code is deployed again. On a Node.js or Deno host, that
-means pre-staging the content under a new build id and restarting the server
-with it.
+new commit until its code is deployed again. On Cloudflare, "kixx-dev deploy -e
+<environment>" does that. On a Node.js or Deno host, that means pre-staging the
+content under a new build id and restarting the server with it.
 ```
 
 In a project with no `cloudflare-config.jsonc`, the deploy key step says
@@ -196,8 +196,10 @@ The files `env create` writes are part of your project's code, and so is
 one your sites are running. A site only accepts a content-only publish from
 a commit with the code it runs, so after you commit, each running
 environment refuses content-only publishes from the new commit until its
-code is deployed again. On a Node.js or Deno host, deploy by pre-staging
-your content under a new build id and restarting the server with it.
+code is deployed again. On Cloudflare, run
+[`kixx-dev deploy -e <environment>`](deploy.md). On a Node.js or Deno host,
+deploy by pre-staging your content under a new build id and restarting the
+server with it.
 
 ### When it stops
 

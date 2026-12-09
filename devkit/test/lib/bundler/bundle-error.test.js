@@ -1,6 +1,7 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
 import BundleError from '../../../lib/bundler/bundle-error.js';
+import UsageError from '../../../lib/usage-error.js';
 
 describe('BundleError', ({ it }) => {
     it('exposes a defensive copy of its diagnostics', () => {
@@ -8,7 +9,7 @@ describe('BundleError', ({ it }) => {
         const error = new BundleError(diagnostics);
 
         assertEqual('BundleError', error.name);
-        assertEqual('BundleError', error.code);
+        assertEqual('BundleFailed', error.code);
         assert(Object.hasOwn(error, 'name'));
         assert(Object.hasOwn(error, 'code'));
         assertEqual(true, Object.getOwnPropertyDescriptor(error, 'name').enumerable);
@@ -19,6 +20,19 @@ describe('BundleError', ({ it }) => {
         diagnostics.push(makeDiagnostic({ specifier: './later.js' }));
 
         assertEqual(1, error.diagnostics.length);
+    });
+
+    it('is a usage error that carries its distinct diagnostics as data', () => {
+        const diagnostic = makeDiagnostic();
+        const error = new BundleError([ diagnostic, { ...diagnostic, extra: 'left out' }, { ...diagnostic } ]);
+
+        assert(error instanceof UsageError);
+        assertEqual(2, error.data.diagnostics.length);
+        assertEqual(
+            'importer,specifier,line,column,message',
+            Object.keys(error.data.diagnostics[1]).join(','),
+        );
+        assertEqual(JSON.stringify(diagnostic), JSON.stringify(error.data.diagnostics[0]));
     });
 
     it('formats every distinct diagnostic with its source location', () => {

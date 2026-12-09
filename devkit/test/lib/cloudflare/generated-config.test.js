@@ -35,7 +35,7 @@ describe('cloudflare/generated-config', ({ it }) => {
         const text = renderGeneratedConfig({ environment: 'production', cloudflareConfig: CLOUDFLARE_CONFIG });
         const lines = text.split('\n');
 
-        assertEqual('// Generated from cloudflare-config.jsonc by `kixx cloudflare create-worker-version`. Do not edit or commit.', lines[0]);
+        assertEqual('// Generated from cloudflare-config.jsonc by "kixx-dev deploy". Do not edit or commit.', lines[0]);
         assertEqual('export default {', lines[1]);
         assertEqual('    "name": "my-app",', lines[2]);
         assertEqual('};', lines.at(-2));
@@ -59,6 +59,30 @@ describe('cloudflare/generated-config', ({ it }) => {
 
             assertEqual('UsageError', error.name);
             assertMatches(`environments.${ environment }`, error.message);
+        }
+    });
+
+    it('reads an environment by its own key, whatever it is named or holds', () => {
+        const cloudflareConfig = {
+            name: 'my-app',
+            environments: {
+                constructor: { WORKER: { name: 'odd-worker' } },
+                production: { WORKER: { name: 'prod-worker' }, constructor: 'kept' },
+            },
+        };
+
+        const odd = parseModule(renderGeneratedConfig({ environment: 'constructor', cloudflareConfig }));
+        const production = parseModule(renderGeneratedConfig({ environment: 'production', cloudflareConfig }));
+
+        assertEqual('odd-worker', odd.environments.constructor.WORKER.name);
+        assertEqual('kept', production.environments.production.constructor);
+
+        for (const environment of [ 'hasOwnProperty', '__proto__' ]) {
+            assertEqual('UsageError', catchError(() => renderGeneratedConfig({ environment, cloudflareConfig }))?.name);
+        }
+
+        for (const broken of [ null, [], { environments: [] }, { environments: { production: [] } } ]) {
+            assertEqual('UsageError', catchError(() => renderGeneratedConfig({ environment: 'production', cloudflareConfig: broken }))?.name);
         }
     });
 
