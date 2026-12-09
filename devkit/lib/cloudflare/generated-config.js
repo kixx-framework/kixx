@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { isPlainObject } from '../vendor/kixx-assert/mod.js';
+import { isObjectNotNull } from '../vendor/kixx-assert/mod.js';
 import defaultFileSystem from '../file-system.js';
 import UsageError from '../usage-error.js';
 
@@ -27,9 +27,14 @@ const HEADER = '// Generated from cloudflare-config.jsonc by "kixx-dev deploy". 
 export function renderGeneratedConfig(args) {
     const { environment, cloudflareConfig } = args ?? {};
 
-    const environmentConfig = cloudflareConfig?.environments?.[environment];
+    const environments = isRecord(cloudflareConfig) && Object.hasOwn(cloudflareConfig, 'environments')
+        ? cloudflareConfig.environments
+        : undefined;
+    const environmentConfig = isRecord(environments) && Object.hasOwn(environments, environment)
+        ? environments[environment]
+        : undefined;
 
-    if (!Object.hasOwn(cloudflareConfig?.environments ?? {}, environment) || !isPlainObject(environmentConfig)) {
+    if (!isRecord(environmentConfig)) {
         throw new UsageError(`Missing configuration in cloudflare-config.jsonc: environments.${ environment }`);
     }
 
@@ -64,4 +69,15 @@ export async function writeGeneratedConfig(args) {
     await fileSystem.writeFile(filepath, text);
 
     return filepath;
+}
+
+// Not kixx-assert's isPlainObject(): it is false for an object with an own
+// "constructor" key, and "constructor" may name an environment.
+function isRecord(value) {
+    if (!isObjectNotNull(value) || Array.isArray(value)) {
+        return false;
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
 }

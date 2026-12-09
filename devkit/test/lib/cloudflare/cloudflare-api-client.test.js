@@ -359,6 +359,87 @@ describe('cloudflare/cloudflare-api-client', ({ it }) => {
         assertEqual('export default {};', await modulePart.text());
     });
 
+    it('asks for strict inheritance only when told to, as a multipart PUT', async () => {
+        const fetchMock = makeRecordingFetch(() => envelope(true, { id: 'my-site' }));
+        const client = makeClient(fetchMock);
+        const upload = {
+            metadata: { main_module: 'cloudflare-server.js', bindings: [ { type: 'inherit', name: 'DEPLOY_KEY_HASH' } ] },
+            modules: [ { name: 'cloudflare-server.js', content: 'export default {};', contentType: 'application/javascript+module' } ],
+        };
+
+        await client.uploadScript('my-site', upload);
+        await client.uploadScript('my-site', upload, {});
+        await client.uploadScript('my-site', upload, { bindingsInherit: 'strict' });
+
+        const [ plain, empty, strict ] = fetchMock.calls;
+
+        assertEqual(SCRIPT_BASE, plain.url.href);
+        assertEqual(SCRIPT_BASE, empty.url.href);
+        assertEqual(`${ SCRIPT_BASE }?bindings_inherit=strict`, strict.url.href);
+        assertEqual('PUT', strict.init.method);
+        assert(strict.init.body instanceof FormData, 'the body is FormData');
+        assertUndefined(strict.init.headers['content-type']);
+        assertEqual(JSON.stringify(upload.metadata), await strict.init.body.get('metadata').text());
+    });
+
+    it('refuses any other inheritance mode before a request', async () => {
+        const fetchMock = makeRecordingFetch(() => envelope(true, {}));
+        const upload = {
+            metadata: { main_module: 'a.js' },
+            modules: [ { name: 'a.js', content: '', contentType: 'application/javascript+module' } ],
+        };
+
+        for (const bindingsInherit of [ 'loose', true, '', null ]) {
+            // eslint-disable-next-line no-await-in-loop
+            const error = await catchAsyncError(() => makeClient(fetchMock).uploadScript('my-site', upload, { bindingsInherit }));
+
+            assertMatches('bindingsInherit must be "strict"', error?.message);
+        }
+
+        assertEqual(0, fetchMock.calls.length);
+    });
+
+    it('reads one version, and removes the text of every binding that is not plain text', async () => {
+        const sentinel = makeSentinel();
+        const fetchMock = makeRecordingFetch(() => envelope(true, {
+            id: 'v 2',
+            number: 7,
+            metadata: { source: 'api' },
+            resources: {
+                bindings: [
+                    { type: 'plain_text', name: 'BUILD_ID', text: 'build-1' },
+                    { type: 'secret_text', name: 'DEPLOY_KEY_HASH', text: sentinel },
+                    { type: 'secret_key', name: 'SIGNING_KEY', text: sentinel, format: 'raw' },
+                    { type: 'kv_namespace', name: 'KEY_VALUE_STORE', namespace_id: 'kv' },
+                ],
+                script: { etag: 'e' },
+                script_runtime: { compatibility_date: '2026-12-01' },
+            },
+        }));
+
+        const version = await makeClient(fetchMock).getScriptVersion('my-site', 'v 2');
+        const { url, init } = fetchMock.calls[0];
+
+        assertEqual('GET', init.method);
+        assertEqual(`${ SCRIPT_BASE }/versions/v%202`, url.href);
+        assertEqual(7, version.number);
+        assertEqual('build-1', version.resources.bindings[0].text);
+        assertEqual('{"type":"secret_text","name":"DEPLOY_KEY_HASH"}', JSON.stringify(version.resources.bindings[1]));
+        assertEqual('raw', version.resources.bindings[2].format);
+        assertEqual('kv', version.resources.bindings[3].namespace_id);
+        assertEqual('2026-12-01', version.resources.script_runtime.compatibility_date);
+        assertNotMatches(sentinel, JSON.stringify(version));
+    });
+
+    it('returns a version it can\'t read the bindings of as it is, and requires a version id', async () => {
+        const fetchMock = makeRecordingFetch(() => envelope(true, { id: 'v2', resources: {} }));
+        const client = makeClient(fetchMock);
+
+        assertEqual('{"id":"v2","resources":{}}', JSON.stringify(await client.getScriptVersion('my-site', 'v2')));
+        assertMatches('requires a versionId', (await catchAsyncError(() => client.getScriptVersion('my-site'))).message);
+        assertMatches('requires a scriptName', (await catchAsyncError(() => client.getScriptVersion('', 'v2'))).message);
+    });
+
     it('follows KV pages until a short page', async () => {
         const fetchMock = makeRecordingFetch((url) => {
             const page = Number(url.searchParams.get('page'));

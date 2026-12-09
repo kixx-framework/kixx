@@ -26,6 +26,7 @@ import { hashDeployKey } from '../../environments/deploy-key-hash.js';
 import { planGitignore } from '../../environments/gitignore.js';
 import { PROJECT_SECRETS_PATH, readProjectSecrets, writeProjectSecrets } from '../../environments/project-settings.js';
 import { assertServesNewestVersion, putSecrets, readDeploymentAfterWrite } from '../worker-secrets.js';
+import { DEFAULT_COMPATIBILITY_DATE, MODULE_CONTENT_TYPE } from '../worker-upload.js';
 import { assert, isNonEmptyString, isObjectNotNull } from '../../vendor/kixx-assert/mod.js';
 
 
@@ -34,7 +35,7 @@ export const DEPLOY_KEY_HASH = 'DEPLOY_KEY_HASH';
 export const PLACEHOLDER_MODULE_NAME = 'placeholder.js';
 
 // Cloudflare gives an API upload with no date 2021-11-02.
-export const PLACEHOLDER_COMPATIBILITY_DATE = '2026-12-01';
+export const PLACEHOLDER_COMPATIBILITY_DATE = DEFAULT_COMPATIBILITY_DATE;
 
 /**
  * The placeholder Worker: it answers every request with 503 until the first
@@ -312,7 +313,7 @@ export function buildPlaceholderUpload(secrets) {
             bindings,
         },
         modules: [
-            { name: PLACEHOLDER_MODULE_NAME, content: PLACEHOLDER_MODULE, contentType: 'application/javascript+module' },
+            { name: PLACEHOLDER_MODULE_NAME, content: PLACEHOLDER_MODULE, contentType: MODULE_CONTENT_TYPE },
         ],
     };
 }

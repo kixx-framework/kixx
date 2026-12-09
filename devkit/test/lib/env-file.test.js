@@ -15,20 +15,18 @@ describe('env-file', ({ it, describe }) => {
         assertEqual('abc#def', values.TOKEN);
     });
 
-    it('throws a UsageError naming the expected path when the file is missing', async () => {
-        const caught = await catchAsyncError(() => readEnvFile({
+    it('reads a missing file as no values', async () => {
+        const values = await readEnvFile({
             projectDirectory: '/app',
             environment: 'production',
-            fileSystem: createMemoryFileSystem({}),
-        }));
+            fileSystem: createMemoryFileSystem({ '/app/.env.staging': 'NAME=value' }),
+        });
 
-        assert(caught, 'expected an error to be thrown');
-        assertEqual('UsageError', caught.name);
-        assert(caught.message.includes(FILEPATH), 'expected the path');
+        assertEqual('{}', JSON.stringify(values));
     });
 
-    it('drops an authored ENVIRONMENT', async () => {
-        const values = await read('ENVIRONMENT=development\nTRUST_PROXY=false');
+    it('drops an authored ENVIRONMENT and BRANCH', async () => {
+        const values = await read('ENVIRONMENT=development\nTRUST_PROXY=false\nBRANCH=main');
 
         assertEqual('TRUST_PROXY', Object.keys(values).join(','));
     });

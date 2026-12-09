@@ -1,10 +1,11 @@
 import { describe } from 'kixx-test';
-import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
+import { assert, assertEqual, assertMatches, assertNotMatches } from '../../../lib/vendor/kixx-assert/mod.js';
 import {
     assertServesNewestVersion,
     putSecrets,
     readDeployment,
     readDeploymentAfterWrite,
+    readServedWorker,
 } from '../../../lib/cloudflare/worker-secrets.js';
 import CloudflareApiError from '../../../lib/cloudflare/cloudflare-api-error.js';
 import { CloudflareUnreachableError } from '../../../lib/cloudflare/errors.js';
@@ -122,6 +123,113 @@ describe('cloudflare/worker-secrets', ({ describe }) => {
             const caught = await catchAsyncError(() => readDeploymentAfterWrite({ client, workerName: 'my-site' }));
 
             assertEqual('TypeError', caught.name);
+        });
+    });
+
+    describe('readServedWorker()', ({ it }) => {
+        const SERVING = [ { id: 'd', versions: [ { version_id: 'v2', percentage: 100 } ] } ];
+
+        function makeServing(bindings, secrets = [ 'DEPLOY_KEY_HASH', 'API_KEY' ]) {
+            return createFakeCloudflareAccount({
+                scripts: { 'my-site': { versions: [ { id: 'v2', bindings }, 'v1' ], deployments: SERVING, secrets } },
+            });
+        }
+
+        it('returns the served build, its environment, and the secret names', async () => {
+            const client = makeServing([
+                { type: 'plain_text', name: 'ENVIRONMENT', text: 'production' },
+                { type: 'plain_text', name: 'BUILD_ID', text: 'build-7' },
+                { type: 'kv_namespace', name: 'KEY_VALUE_STORE', namespace_id: 'kv' },
+            ]);
+
+            const served = await readServedWorker({ client, workerName: 'my-site' });
+
+            assertEqual('versionId,secretNames,buildId,environment', Object.keys(served).join(','));
+            assertEqual('v2', served.versionId);
+            assertEqual('API_KEY,DEPLOY_KEY_HASH', served.secretNames.join(','));
+            assertEqual('build-7', served.buildId);
+            assertEqual('production', served.environment);
+            assert(Object.isFrozen(served), 'frozen');
+            assertEqual('v2', client.callsTo('getScriptVersion')[0].args[1]);
+        });
+
+        it('returns a null build for the placeholder, which binds only secrets', async () => {
+            const served = await readServedWorker({ client: makeServing([]), workerName: 'my-site' });
+
+            assertEqual('v2', served.versionId);
+            assertEqual(null, served.buildId);
+            assertEqual(null, served.environment);
+            assertEqual('API_KEY,DEPLOY_KEY_HASH', served.secretNames.join(','));
+        });
+
+        it('returns a null version for a Worker that is missing or has no version, after one read', async () => {
+            const missing = createFakeCloudflareAccount();
+            const empty = createFakeCloudflareAccount({ scripts: { 'my-site': {} } });
+
+            for (const client of [ missing, empty ]) {
+                // eslint-disable-next-line no-await-in-loop
+                const served = await readServedWorker({ client, workerName: 'my-site' });
+
+                assertEqual(null, served.versionId);
+                assertEqual(null, served.buildId);
+                assertEqual(0, served.secretNames.length);
+                assertEqual('getLatestScriptVersionId', client.calls.map(({ method }) => method).join(','));
+            }
+        });
+
+        it('refuses with exit 22 when the newest version is not the one served, before it reads a secret name', async () => {
+            const client = makeAccount([ { id: 'd', versions: [ { version_id: 'v1', percentage: 100 } ] } ]);
+
+            const error = await catchAsyncError(() => readServedWorker({ client, workerName: 'my-site' }));
+
+            assertEqual('WorkerVersionNotDeployedError', error?.name);
+            assertEqual('WorkerVersionNotDeployed', error.constructor.code);
+            assertEqual('v2', error.data.latestVersionId);
+            assertEqual('v1', error.data.servedVersionIds.join(','));
+            assertMatches('Cloudflare dashboard', error.message);
+            assertEqual(0, client.callsTo('listScriptSecretNames').length);
+            assertEqual(0, client.callsTo('getScriptVersion').length);
+        });
+
+        it('never returns or reads the text of a binding that is not plain text', async () => {
+            const sentinel = `sentinel-secret-text-${ Math.random().toString(16).slice(2) }`;
+            const account = makeServing([]);
+
+            // A client that hands back what Cloudflare's schema allows: a text on a secret.
+            const client = {
+                ...account,
+                async getScriptVersion() {
+                    return {
+                        id: 'v2',
+                        resources: {
+                            bindings: [
+                                { type: 'secret_text', name: 'BUILD_ID', text: sentinel },
+                                { type: 'secret_text', name: 'ENVIRONMENT', text: sentinel },
+                                { type: 'secret_text', name: 'DEPLOY_KEY_HASH', text: sentinel },
+                                null,
+                            ],
+                        },
+                    };
+                },
+            };
+
+            const served = await readServedWorker({ client, workerName: 'my-site' });
+
+            assertEqual(null, served.buildId);
+            assertEqual(null, served.environment);
+            assertNotMatches(sentinel, JSON.stringify(served));
+        });
+
+        it('fails, and never reads a first deploy, when the version doesn\'t list its bindings', async () => {
+            for (const version of [ { id: 'v2', resources: {} }, { id: 'v2' }, null, { id: 'v2', resources: { bindings: {} } } ]) {
+                const client = { ...makeServing([]), getScriptVersion: async () => version };
+
+                // eslint-disable-next-line no-await-in-loop
+                const error = await catchAsyncError(() => readServedWorker({ client, workerName: 'my-site' }));
+
+                assertEqual('CloudflareApiError', error?.name);
+                assertMatches('can\'t read what the Worker serves', error.message);
+            }
         });
     });
 });

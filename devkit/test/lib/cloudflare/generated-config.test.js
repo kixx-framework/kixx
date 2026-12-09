@@ -62,6 +62,30 @@ describe('cloudflare/generated-config', ({ it }) => {
         }
     });
 
+    it('reads an environment by its own key, whatever it is named or holds', () => {
+        const cloudflareConfig = {
+            name: 'my-app',
+            environments: {
+                constructor: { WORKER: { name: 'odd-worker' } },
+                production: { WORKER: { name: 'prod-worker' }, constructor: 'kept' },
+            },
+        };
+
+        const odd = parseModule(renderGeneratedConfig({ environment: 'constructor', cloudflareConfig }));
+        const production = parseModule(renderGeneratedConfig({ environment: 'production', cloudflareConfig }));
+
+        assertEqual('odd-worker', odd.environments.constructor.WORKER.name);
+        assertEqual('kept', production.environments.production.constructor);
+
+        for (const environment of [ 'hasOwnProperty', '__proto__' ]) {
+            assertEqual('UsageError', catchError(() => renderGeneratedConfig({ environment, cloudflareConfig }))?.name);
+        }
+
+        for (const broken of [ null, [], { environments: [] }, { environments: { production: [] } } ]) {
+            assertEqual('UsageError', catchError(() => renderGeneratedConfig({ environment: 'production', cloudflareConfig: broken }))?.name);
+        }
+    });
+
     it('writes the module into the project directory', async () => {
         const fileSystem = createMemoryFileSystem();
 

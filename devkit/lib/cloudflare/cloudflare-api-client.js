@@ -368,11 +368,26 @@ export default class CloudflareAPIClient {
      * @param {Object} upload
      * @param {Object} upload.metadata - Upload metadata (`main_module`, `compatibility_date`, `bindings`)
      * @param {Array<{ name: string, content: string, contentType: string }>} upload.modules - The module parts
+     * @param {Object} [options]
+     * @param {'strict'} [options.bindingsInherit] - With `strict`, Cloudflare refuses the upload (error 10057)
+     *     when an `inherit` binding names nothing on the newest version. Without it, Cloudflare drops such a
+     *     binding and says nothing.
      * @returns {Promise<Object>} Cloudflare's script result
      * @throws {CloudflareApiError} When Cloudflare rejects the request
      */
-    async uploadScript(scriptName, upload) {
+    async uploadScript(scriptName, upload, options) {
         const url = this.#scriptUrl(scriptName, null, 'uploadScript');
+        const { bindingsInherit } = options ?? {};
+
+        assert(
+            bindingsInherit === undefined || bindingsInherit === 'strict',
+            'CloudflareAPIClient#uploadScript() bindingsInherit must be "strict" when given',
+        );
+
+        if (bindingsInherit) {
+            url.searchParams.set('bindings_inherit', bindingsInherit);
+        }
+
         const { metadata, modules } = upload ?? {};
 
         assert(isPlainObject(metadata), 'CloudflareAPIClient#uploadScript() requires metadata');
@@ -396,6 +411,39 @@ export default class CloudflareAPIClient {
 
         // No content-type header: fetch sets it with the multipart boundary.
         return await this.#fetchResult(url, { method: 'PUT', body: form }, texts);
+    }
+
+    /**
+     * Reads one version of a Worker script: what it binds, and its settings.
+     * Cloudflare's schema lists a `text` for a secret binding too, so the
+     * `text` of every binding that is not `plain_text` is removed here and
+     * never reaches a caller.
+     * @see https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/versions/methods/get
+     * @param {string} scriptName - Worker name
+     * @param {string} versionId - The version's id
+     * @returns {Promise<Object>} `{ id, number, metadata, resources: { bindings, script, script_runtime } }`,
+     *     as Cloudflare answers it, less those texts
+     * @throws {CloudflareApiError} When Cloudflare rejects the request
+     */
+    async getScriptVersion(scriptName, versionId) {
+        assertNonEmptyString(versionId, 'CloudflareAPIClient#getScriptVersion() requires a versionId');
+
+        const url = this.#scriptUrl(scriptName, `versions/${ encodeURIComponent(versionId) }`, 'getScriptVersion');
+        const result = await this.#fetchResult(url, { method: 'GET' });
+
+        if (!isRecord(result) || !isRecord(result.resources) || !Array.isArray(result.resources.bindings)) {
+            return result;
+        }
+
+        const bindings = result.resources.bindings.map((binding) => {
+            if (!isRecord(binding) || binding.type === 'plain_text' || !Object.hasOwn(binding, 'text')) {
+                return binding;
+            }
+
+            return Object.fromEntries(Object.entries(binding).filter(([ key ]) => key !== 'text'));
+        });
+
+        return { ...result, resources: { ...result.resources, bindings } };
     }
 
     /**
