@@ -71,7 +71,8 @@ Every command has `--help` and `--json`. See the
   environment's Worker, with the value from stdin, a prompt, or a dotenv
   file; the version check and exit `22`.
 - [`kixx-dev deploy-key`](kixx-dev/deploy-key.md) — the deploy key and its
-  hash: `kixx-dev deploy-key generate`, and where each of the two goes.
+  hash: `kixx-dev deploy-key generate`, where each of the two goes, and
+  `kixx-dev deploy-key rotate`, which replaces the key on Cloudflare.
 - [`kixx-dev publish`](kixx-dev/publish.md) — publish your content to an
   environment, or stage it for a build; every reason a publish is refused
   and what to do; `--dry-run`, `--force`, use in CI, and undoing a publish.

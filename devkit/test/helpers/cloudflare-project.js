@@ -95,11 +95,13 @@ export const CLOUDFLARE_TOOLING = Object.freeze({
  * @param {Object<string, string>} [args.files] - More files, by path from the project root
  * @param {boolean} [args.cloudflareConfig=true] - Write `cloudflare-config.jsonc`
  * @param {Readable} [args.stdin] - Defaults to an empty stream that is not a terminal
+ * @param {Object} [args.tooling] - The project tooling bag; defaults to `CLOUDFLARE_TOOLING`
  * @returns {Promise<{ code: number, stdout: string, stderr: string, files: Object<string, ?string> }>}
  *     `files` holds `.kixx/config.json` and `.kixx/secrets.json` after the run, or null
  */
 export async function runCloudflareCommand(args) {
     const { argv, commandName, account, env, manifest, files = {}, cloudflareConfig = true, stdin = Readable.from([]) } = args;
+    const tooling = args.tooling ?? CLOUDFLARE_TOOLING;
     const Base = commands[commandName];
 
     class Command extends Base {
@@ -140,7 +142,7 @@ export async function runCloudflareCommand(args) {
             groups,
             version: '7.0.0',
             async loadProjectTooling() {
-                return CLOUDFLARE_TOOLING;
+                return tooling;
             },
         });
 

@@ -50,8 +50,8 @@ The Deno permissions:
 - `-N` net: the local devserver, and your site's Publishing API, which
   `kixx-dev publish`, `kixx-dev deploy`, `kixx-dev release list`, and
   `kixx-dev release assign` talk to, and the Cloudflare API, which
-  `kixx-dev cloudflare provision`, `kixx-dev secrets`, and
-  `kixx-dev deploy` talk to. Later, your site's Admin API.
+  `kixx-dev cloudflare provision`, `kixx-dev secrets`,
+  `kixx-dev deploy-key rotate`, and `kixx-dev deploy` talk to. Later, your site's Admin API.
 - `-E` env: checking your shell for names that collide with an instance's
   dotenv files, the environment your app's process inherits, and the
   `KIXX_DEPLOY_KEY`, `CLOUDFLARE_API_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID`
@@ -70,7 +70,8 @@ No FFI access is needed.
 - **The Kixx tooling, in its own process:** `kixx-dev generate`,
   `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, `kixx-dev dev`,
   `kixx-dev local create`, `kixx-dev local start`, `kixx-dev env create`,
-  `kixx-dev deploy-key generate`, `kixx-dev cloudflare provision`,
+  `kixx-dev deploy-key generate`, `kixx-dev deploy-key rotate`,
+  `kixx-dev cloudflare provision`,
   `kixx-dev secrets`, `kixx-dev publish`, `kixx-dev deploy`,
   `kixx-dev release list`, and `kixx-dev release assign` load the Kixx
   tooling from your project's `kixx/` directory.
@@ -118,7 +119,7 @@ isn't empty, git not ready, a failed install, a failed push), and `15` to
 `21` the refusals of a publish or a rollback (a working tree with changes, a
 commit that isn't pushed or doesn't contain the live one, code that differs
 from the build's, and a build with no code or no Release recorded), `22`
-a secret change or a deploy refused because the Worker isn't serving its
+a secret change, a key rotation, or a deploy refused because the Worker isn't serving its
 newest version, `23` a Worker whose modules can't be bundled, and `24` a
 deploy that put the code live without its content.
 `kixx-dev --help --json` returns the table, and
@@ -163,6 +164,9 @@ Commands
   branch it deploys and its site origin.
 - `kixx-dev deploy-key generate` — make a new deploy key and its hash. The
   key is shown once and saved nowhere.
+- `kixx-dev deploy-key rotate -e <env>` — replace an environment's deploy
+  key on Cloudflare: save a new key in `.kixx/secrets.json` and set its hash
+  on the Worker. The key is never printed.
 - `kixx-dev cloudflare provision -e <env>` — create or verify everything an
   environment needs on Cloudflare: its Worker, its KV namespaces, the deploy
   key hash and the required secrets, workers.dev, and the custom domain. It
@@ -195,7 +199,6 @@ version, under their own heading. Each has `--help`, and running one exits
 - `agents sync`
 - `local seed`, `local publish`
 - `media upload`
-- `deploy-key rotate`
 - `admin invite`, `admin reset`, `admin migrations`, `admin jobs`
 
 The Kixx 6 command names (`kixx dev start`, the `app` commands, the
@@ -217,8 +220,8 @@ Documentation:
 - [render.md][render-doc]: rendering one page.
 - [env.md][env-doc]: environments, their settings, `env create`, and
   `env list`.
-- [deploy-key.md][deploy-key-doc]: the deploy key and its hash, and where
-  each goes.
+- [deploy-key.md][deploy-key-doc]: the deploy key and its hash, where
+  each goes, and replacing the key.
 - [publish.md][publish-doc]: publishing content, pre-staging a build, and
   what to do when a publish is refused.
 - [deploy.md][deploy-doc]: deploying to Cloudflare, and what to do when a

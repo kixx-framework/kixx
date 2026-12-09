@@ -32,7 +32,7 @@ const TREE = [
     [ 'env create', true ], [ 'env list', true ],
     [ 'cloudflare provision', true ],
     [ 'secrets set', true ], [ 'secrets rotate', true ],
-    [ 'deploy-key generate', true ], [ 'deploy-key rotate', false ],
+    [ 'deploy-key generate', true ], [ 'deploy-key rotate', true ],
     [ 'admin invite', false ], [ 'admin reset', false ], [ 'admin migrations', false ], [ 'admin jobs', false ],
 
     // Not in the CLI-5 table: the command a project regenerates with.
@@ -93,9 +93,9 @@ async function readCommandSources() {
 
 describe('the command tree', ({ it }) => {
 
-    it('is the CLI-5 table and generate: 20 working commands and 12 placeholders', () => {
-        assertEqual(20, WORKING.length);
-        assertEqual(12, PLACEHOLDERS.length);
+    it('is the CLI-5 table and generate: 21 working commands and 11 placeholders', () => {
+        assertEqual(21, WORKING.length);
+        assertEqual(11, PLACEHOLDERS.length);
 
         assertEqual(
             TREE.map(([ name ]) => name).toSorted().join('\n'),
@@ -258,6 +258,8 @@ describe('the command tree', ({ it }) => {
                 [ 'env', 'list' ],
                 [ 'deploy-key', 'generate' ],
                 [ 'publish', '-e', 'production' ],
+                [ 'deploy', '-e', 'production' ],
+                [ 'deploy-key', 'rotate', '-e', 'production' ],
                 [ 'release', 'list', '-e', 'production' ],
                 [ 'release', 'assign', 'a-release-id', '-e', 'production' ],
                 [ 'cloudflare', 'provision', '-e', 'production' ],

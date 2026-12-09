@@ -222,7 +222,7 @@ describe('cloudflare/setWorkerSecret()', ({ it }) => {
             [ 'BUILD_ID', 'BUILD_ID is reserved' ],
             [ 'ENVIRONMENT', 'ENVIRONMENT is reserved' ],
             [ 'BRANCH', 'BRANCH is reserved' ],
-            [ 'DEPLOY_KEY_HASH', 'kixx-dev cloudflare provision -e production" sets it' ],
+            [ 'DEPLOY_KEY_HASH', 'To replace it, with a new deploy key, run "kixx-dev deploy-key rotate -e production".' ],
             [ value, 'is not a name' ],
         ];
 

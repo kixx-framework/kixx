@@ -127,6 +127,7 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 - `kixx-dev cloudflare provision` - Create or verify everything an environment needs on Cloudflare: its Worker, KV namespaces, secrets, workers.dev, and custom domain.
 - `kixx-dev secrets set`, `kixx-dev secrets rotate` - Add, replace, or rotate one of your app's secrets on an environment's Worker.
 - `kixx-dev deploy-key generate` - Make a new deploy key and its hash.
+- `kixx-dev deploy-key rotate` - Replace an environment's deploy key on Cloudflare.
 - `kixx-dev publish` - Publish your content to an environment's running site, or stage it for a build.
 - `kixx-dev deploy` - Deploy a commit to an environment on Cloudflare: its code and its content together.
 - `kixx-dev release list` - Show what has been published to an environment and what its site is serving.

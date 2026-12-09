@@ -32,6 +32,7 @@ and both words of a two-word name go together, before the command's options:
 | `secrets set` | Adds or replaces one of your app's secrets on an environment's Worker, with the value from stdin, a prompt, or a dotenv file. See [secrets.md](secrets.md). |
 | `secrets rotate` | Replaces a secret the Worker already has. See [secrets.md](secrets.md). |
 | `deploy-key generate` | Makes a new deploy key and its hash, and shows the key once. See [deploy-key.md](deploy-key.md). |
+| `deploy-key rotate` | Replaces an environment's deploy key on Cloudflare: saves a new key in `.kixx/secrets.json` and sets its hash on the Worker. See [deploy-key.md](deploy-key.md#kixx-dev-deploy-key-rotate). |
 | `publish` | Publishes your content to an environment's running site, or stages it for a build. See [publish.md](publish.md). |
 | `deploy` | Deploys the checked-out commit to an environment on Cloudflare: its code and its content together. Publishes content only when the code has not changed. See [deploy.md](deploy.md). |
 | `release list` | Shows what has been published to an environment and what its site is serving. See [release.md](release.md). |
@@ -52,7 +53,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `local seed` | Create the root admin of a local instance |
 | `local publish` | Publish content to a local instance |
 | `media upload` | Upload media to the site media bucket |
-| `deploy-key rotate` | Rotate the deploy key |
 | `admin invite` | Invite an admin, with the deploy key |
 | `admin reset` | Reset an admin, with the deploy key |
 | `admin migrations` | List and run migrations, with the deploy key |

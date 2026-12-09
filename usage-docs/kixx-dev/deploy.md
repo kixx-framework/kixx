@@ -109,7 +109,8 @@ Cloudflare takes a few seconds to serve the new build everywhere.
   needs; see [cloudflare.md](cloudflare.md#what-you-need).
 - **The environment's deploy key**, in the `KIXX_DEPLOY_KEY` environment
   variable or in `.kixx/secrets.json`. See
-  [the deploy key](env.md#the-deploy-key).
+  [the deploy key](env.md#the-deploy-key). To replace it, run
+  [`kixx-dev deploy-key rotate`](deploy-key.md#kixx-dev-deploy-key-rotate).
 - **A git repository** with your project as its top folder and a remote
   named `origin`, **a clean working tree**, and a commit that is pushed to
   the environment's branch on `origin`.

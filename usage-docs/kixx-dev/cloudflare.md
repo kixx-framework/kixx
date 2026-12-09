@@ -119,8 +119,9 @@ secret. The key is never printed.
 When a run fails after it saved a new key, the error says so. The next run
 uses the saved key and no longer mentions it, so copy it to CI then.
 
-A Worker that has `DEPLOY_KEY_HASH` is left alone. See
-[deploy-key.md](deploy-key.md) for what the key is for.
+A Worker that has `DEPLOY_KEY_HASH` is left alone. To replace the key, run
+[`kixx-dev deploy-key rotate`](deploy-key.md#kixx-dev-deploy-key-rotate).
+See [deploy-key.md](deploy-key.md) for what the key is for.
 
 ## Secrets
 
