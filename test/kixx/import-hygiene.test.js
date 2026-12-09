@@ -39,7 +39,8 @@
 // test-app/integration-probe/, is held to a plugin's rules: platform-neutral
 // outside its adapters/, relative imports only but for node:* in its
 // Node.js adapter, and no node:* reached from its Cloudflare adapter. The
-// built test app in test-app/build/ is never read.
+// built test app in test-app/build/ is never read, nor its deployed copy
+// in test-app/deployed/.
 //
 // The content compiler runs in a command line tool, a server, and a Worker,
 // and a tool loads it through the tooling entry. So nothing either entry
@@ -72,6 +73,10 @@ const PLUGINS_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'plugins/');
 // The build is git-ignored output: a copy of files checked where they live.
 const INTEGRATION_PROBE_DIRECTORY = path.join(TEST_APP_DIRECTORY, 'integration-probe/');
 const TEST_APP_BUILD_DIRECTORY = path.join(TEST_APP_DIRECTORY, 'build/');
+
+// The copy of the build deploy-cloudflare.js keeps as a git repository. It
+// is git-ignored too, and exists only where the operator has deployed.
+const TEST_APP_DEPLOYED_DIRECTORY = path.join(TEST_APP_DIRECTORY, 'deployed/');
 
 // The project skeleton. It holds no core: a project built from it has core
 // at ./kixx/, so its imports of ./kixx/ are resolved to core here.
@@ -623,10 +628,12 @@ describe('import hygiene', ({ it }) => {
 
     it('imports cloudflare:* modules in test-app/ only in its Durable Object shells', () => {
         // The runner, its helpers, the integration tests, and the test-only
-        // plugin. The built test app is skipped: its Cloudflare entry point
-        // is the skeleton's, which CLOUDFLARE_ONLY_MODULES lists.
+        // plugin. The built test app and its deployed copy are skipped:
+        // their Cloudflare entry point is the skeleton's, which
+        // CLOUDFLARE_ONLY_MODULES lists.
         const files = listJavaScriptFiles(TEST_APP_DIRECTORY).filter((filepath) => {
-            return !isInsideDirectory(TEST_APP_BUILD_DIRECTORY, filepath);
+            return !isInsideDirectory(TEST_APP_BUILD_DIRECTORY, filepath)
+                && !isInsideDirectory(TEST_APP_DEPLOYED_DIRECTORY, filepath);
         });
 
         const cloudflareImports = files.flatMap((filepath) => {

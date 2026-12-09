@@ -330,6 +330,7 @@ export default [
             'node_modules/',
             'tmp/',
             'test-app/build/',
+            'test-app/deployed/',
             'test-v6/',
             'reference-app/',
             'devkit/',

@@ -24,6 +24,7 @@ node run-linter.js test-app        # lint the integration suite
 
 - `run-tests.js` runs the unit suite only: Kixx code against fakes, with no network and no credentials.
 - The integration suite lives in `test-app/` and runs against a real target. Agents write its tests. CI runs them against a test app on the runner (`test-app/run-local.js`), and the operator runs them locally and against deployed targets. Never run `test-app/run-tests.js` or `test-app/run-local.js` yourself, and never deploy: push, then read the `integration-local` CI job. See `test-app/README.md`.
+- `test-app/deploy-cloudflare.js` deploys the test app to Cloudflare and `test-app/clear-cloudflare.js` deletes its Worker and KV keys. They are the operator's. Never run either, with any argument. Their logic is in `test-app/lib/`, and a unit test of it never starts `kixx-dev` and never makes a Cloudflare client that can send a request.
 
 **Keep the layers apart.**
 
@@ -37,7 +38,7 @@ node run-linter.js test-app        # lint the integration suite
 - The plugin guide is `plugins/README.md`: manifests, lifecycle modules, generated registries, entry points, and the ports-and-adapters rules.
 - Files named `*.generated.js` and `example.env.secrets` are generated from the plugin manifests. Never edit one. Change a manifest, then regenerate: `node tools/generate-registries.js test/fixtures/project --core ../../../kixx`. A test fails on drift. A real project regenerates with `kixx-dev generate`; the fixture can't, because its core lives outside it. A generated JavaScript file turns lint off for itself.
 - `node tools/build-project.js <directory>` builds a project with no plugins from the skeleton (`devkit/templates/project/`), core, and the 2027 Theme (`themes/2027/`), with the same writer `kixx-dev new` uses (`devkit/lib/scaffold/write-project.js`), and runs the generator. Build one under `tmp/` to try a change in a real project. It replaces a directory it built before and refuses any other directory that isn't empty.
-- `node tools/build-test-app.js` builds the integration suite's test app into `test-app/build/` (git-ignored): the skeleton, core, and the test-only plugin in `test-app/integration-probe/`. Building it runs nothing. Never edit, lint, or commit the build.
+- `node tools/build-test-app.js` builds the integration suite's test app into `test-app/build/` (git-ignored): the skeleton, core, and the test-only plugin in `test-app/integration-probe/`. Building it runs nothing. Never edit, lint, or commit the build, or `test-app/deployed/`, the operator's copy of it.
 - `themes/` holds the starter themes; a theme's `pages/`, `templates/`, `static-assets/`, and `public/` are copied into new projects.
 - Every change must work on Node.js, Deno, and Cloudflare.
 - Vendored code (`kixx/vendor/`, `kixx/errors/`, `kixx/assertions/`, `devkit/lib/vendor/`) is never edited in place. It changes only by following `docs/vendored-code.md`.

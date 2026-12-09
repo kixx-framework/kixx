@@ -54,10 +54,13 @@ kixx/
 ├── test-app/                    # Integration suite, run against a real target (see test-app/README.md)
 │   ├── run-tests.js             # Integration test runner (`node test-app/run-tests.js --local`)
 │   ├── run-local.js             # Builds and starts the test app here, runs the suite, stops it
-│   ├── lib/                     # run-local.js's logic and the server process helper
+│   ├── deploy-cloudflare.js     # Deploys the built test app to its Cloudflare target with kixx-dev (the operator's)
+│   ├── clear-cloudflare.js      # Empties that target (the operator's)
+│   ├── lib/                     # The logic of those three scripts and the server process helper
 │   ├── probe/                   # Runs shared test suites inside a running server
 │   ├── integration-probe/       # The test app's one plugin, which mounts the probe
 │   ├── build/                   # The built test app (git-ignored)
+│   ├── deployed/                # The git repository the Cloudflare target is deployed from (git-ignored)
 │   └── test/                    # Integration tests
 ├── docs/                        # Maintainer guides; start with doc-index.md
 ├── devkit/                      # The `kixx-dev` CLI, published as kixx-dev; stand-alone
