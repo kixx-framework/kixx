@@ -535,7 +535,8 @@ describe('publishing/run-publish', ({ describe }) => {
                 JSON.stringify(error.data),
             );
             assertMatches('is serving content published from the commit bbbbbbbbbbbb, which this commit (aaaaaaaaaaaa) does not contain', error.message);
-            assertMatches('Run "git pull" (or merge origin/main), push, and publish again.', error.message);
+            assertMatches('Run "git pull" (or merge origin/main), push, and run this again.', error.message);
+            assertMatches('To go ahead anyway, add --force --reason "<why>"', error.message);
             assert(error.message.endsWith('add --force --reason "<why>": the override is recorded with the publish.'), 'the override comes last');
             assertEqual('client.discover,client.getBuild:build-1', scenario.requests().join(','));
         });

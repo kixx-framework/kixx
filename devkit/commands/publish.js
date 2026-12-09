@@ -3,16 +3,11 @@ import { ContentCheckFailedError, formatCheckReport } from '../lib/content/check
 import { requireOrigin, resolveDeployKey, resolveEnvironment } from '../lib/environments/resolve-environment.js';
 import * as defaultGit from '../lib/git/repository.js';
 import { checkBuildId } from '../lib/publishing/check-build-id.js';
+import { readForceReason } from '../lib/publishing/force-reason.js';
 import PublishingAPIClient from '../lib/publishing/publishing-api-client.js';
 import { renderPublishResult } from '../lib/publishing/render-publish-result.js';
 import defaultRunPublish from '../lib/publishing/run-publish.js';
 import { wrapText } from '../lib/text-wrap.js';
-import UsageError from '../lib/usage-error.js';
-import { isString } from '../lib/vendor/kixx-assert/mod.js';
-
-
-// The server's limit on the reason recorded with an override.
-const MAX_REASON_LENGTH = 2000;
 
 
 export default class PublishCommand {
@@ -155,35 +150,3 @@ export default class PublishCommand {
     }
 }
 
-
-// Resolves the reason to record with an override, or null without --force.
-function readForceReason(options) {
-    const force = options?.force === true;
-    const reason = options?.reason;
-
-    if (!force) {
-        if (reason !== undefined) {
-            throw new UsageError(
-                'The --reason option goes with --force: it says why a publish overrides the check that the commit '
-                + 'contains the commit the site is serving. Add --force, or leave --reason out.',
-            );
-        }
-
-        return null;
-    }
-
-    if (!isString(reason) || reason.trim() === '') {
-        throw new UsageError(
-            'The --force option needs --reason "<why>": the reason is recorded with the publish.',
-        );
-    }
-
-    if (reason.trim().length > MAX_REASON_LENGTH) {
-        throw new UsageError(
-            `The --reason value is ${ reason.trim().length } characters long. The server records at most `
-            + `${ MAX_REASON_LENGTH }. Shorten it.`,
-        );
-    }
-
-    return reason.trim();
-}

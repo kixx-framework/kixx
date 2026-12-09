@@ -75,6 +75,10 @@ Every command has `--help` and `--json`. See the
 - [`kixx-dev publish`](kixx-dev/publish.md) — publish your content to an
   environment, or stage it for a build; every reason a publish is refused
   and what to do; `--dry-run`, `--force`, use in CI, and undoing a publish.
+- [`kixx-dev deploy`](kixx-dev/deploy.md) — deploy a commit to an
+  environment on Cloudflare, code and content together: the three kinds of
+  deploy, what the upload holds, every reason a deploy is refused and what
+  to do, `--dry-run`, and use in CI.
 - [`kixx-dev release`](kixx-dev/release.md) — `kixx-dev release list`: what
   has been published and what the site is serving; and
   `kixx-dev release assign`: the emergency rollback, which Releases it can

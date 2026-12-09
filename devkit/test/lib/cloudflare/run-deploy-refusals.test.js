@@ -388,6 +388,63 @@ describe('cloudflare/run-deploy, refusals', ({ describe }) => {
             assertNotMatches('nothing live changed', error.message);
         });
 
+        it('says what is live, and keeps the token guidance, when Cloudflare refuses the token for the upload', async () => {
+            for (const status of [ 401, 403 ]) {
+                const scenario = makeDeployScenario();
+
+                scenario.account.failures.uploadScript = new CloudflareApiError('API error "Authentication error"', {
+                    status,
+                    errors: [ { code: 10000, message: 'Authentication error' } ],
+                    method: 'PUT',
+                    url: UPLOAD_URL,
+                    tokenStatus: status === 401 ? 'invalid' : 'valid',
+                });
+
+                // eslint-disable-next-line no-await-in-loop
+                const error = await catchAsyncError(() => runDeploy(scenario.args));
+
+                assertEqual('UsageError', error?.name, String(status));
+                assertEqual(2, describeError(error).exitCode);
+                assertMatches(
+                    `The content is staged under build "${ NEW_BUILD_ID }", the site still serves build "${ RUNNING_BUILD_ID }", and nothing live changed.`,
+                    error.message,
+                );
+                assertMatches('Running "kixx-dev deploy -e production" again is safe.', error.message);
+
+                // The guidance, with where the token came from.
+                assertMatches(
+                    status === 401 ? 'Cloudflare rejected the API token.' : 'The token is missing a permission',
+                    error.message,
+                );
+                assertMatches('The token came from the CLOUDFLARE_API_TOKEN environment variable', error.message);
+                assertMatches('Manage tokens at', error.message);
+                assertNotMatches(TOKEN, scenario.everythingSaid(null, error));
+
+                assertEqual('v1', scenario.servedVersion().id, String(status));
+                assertEqual(1, scenario.account.callsTo('uploadScript').length, 'the upload is never retried');
+                assertEqual(HEAD, scenario.site.state.builds.get(NEW_BUILD_ID).liveSourceRevision);
+            }
+        });
+
+        it('says the Worker is as it was when Cloudflare refuses the token and the code goes first', async () => {
+            const scenario = makeDeployScenario({ worker: 'placeholder', builds: {} });
+
+            scenario.account.failures.uploadScript = new CloudflareApiError('API error "Authentication error"', {
+                status: 403,
+                errors: [ { code: 10000, message: 'Authentication error' } ],
+                method: 'PUT',
+                url: UPLOAD_URL,
+                tokenStatus: 'valid',
+            });
+
+            const error = await catchAsyncError(() => runDeploy(scenario.args));
+
+            assertEqual('UsageError', error?.name);
+            assertMatches('Nothing was uploaded and nothing was published: the my-site Worker is as it was.', error.message);
+            assertMatches('The token is missing a permission', error.message);
+            assertNotMatches('is staged', error.message);
+        });
+
         it('leaves any other failure of Cloudflare as it is', async () => {
             const scenario = makeDeployScenario();
             const failure = makeUploadRefusal(10000, 'Something else');

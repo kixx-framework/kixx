@@ -80,6 +80,9 @@ secret names (Cloudflare lists the newest version's secrets). Deploy the
 newest version in the Cloudflare dashboard, then run it again. A rollback
 doesn't help: it never makes the served version the newest.
 
+[`kixx-dev deploy`](deploy.md) makes the same check, and exits `22` too: it
+carries the secrets over from the newest version.
+
 After the change, the command says whether the new version is serving
 (`deployed`). When it isn't, the secret takes effect at the next deploy,
 and secret changes are refused until then.

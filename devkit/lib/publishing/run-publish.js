@@ -595,7 +595,7 @@ export async function checkContainsLiveCommit(args) {
                     `${ capitalize(site) } is serving content published from the commit ${ short(liveSourceRevision) }, `
                     + `which this commit (${ short(head) }) does not contain. That is usually an edit published `
                     + `from Studio, or by someone else. Run "git pull" (or merge origin/${ branch }), push, and `
-                    + 'publish again. To publish anyway, add --force --reason "<why>": the override is recorded '
+                    + 'run this again. To go ahead anyway, add --force --reason "<why>": the override is recorded '
                     + 'with the publish.',
                     { data: { liveSourceRevision, head, branch, runningBuildId } },
                 );

@@ -32,8 +32,8 @@ const config = readConfig(sourceConfig, environment, {
 
 On Node.js, `readSourceConfigFile` reads the file and parses it with
 `parseJsonc`. The Cloudflare Worker has no filesystem, so its entry point
-imports `cloudflare-config.generated.js`, which the deployment CLI writes at
-build time, and hands it to `createWorker()`
+imports `cloudflare-config.generated.js`, which `kixx-dev deploy` writes
+before it bundles the Worker, and hands it to `createWorker()`
 (`kixx/adapters/cloudflare/server/lib/cloudflare-worker.js`).
 
 It throws if `config.environments` is not a plain object, or if

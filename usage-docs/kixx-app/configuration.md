@@ -425,33 +425,37 @@ count for new admin password hashes. Shipped: 50000.
 
 ## Cloudflare specifics
 
-The Worker does not read dotenv files. The `kixx-dev` CLI builds Worker
-versions from these inputs in the app directory.
-[`kixx-dev cloudflare provision`](../kixx-dev/cloudflare.md) and
-[`kixx-dev secrets`](../kixx-dev/secrets.md) work in this version.
-`kixx-dev deploy` is not available yet (see the
-[command list](../kixx-dev/commands.md)). Apart from what it says about
-those two commands, this section describes what a deploy will read:
+The Worker does not read dotenv files.
+[`kixx-dev deploy`](../kixx-dev/deploy.md) builds each upload from these
+files in the app directory:
 
 ```text
 cloudflare-config.jsonc
 cloudflare-server.js
-.env.<environment>
+.env.<environment>      (optional)
 example.env.secrets
-.kixx/cloudflare-state.<environment>.json   (optional)
 ```
 
-This section summarizes what the app expects.
+[`kixx-dev cloudflare provision`](../kixx-dev/cloudflare.md) creates the
+Worker and its resources before the first deploy, and
+[`kixx-dev secrets`](../kixx-dev/secrets.md) changes a secret. None of the
+three keeps a state file: what they need is in your repository and on
+Cloudflare.
 
 ### Plain bindings
 
-Every value in `.env.<environment>` becomes a plain-text binding. The CLI
-owns two names:
+Every value in `.env.<environment>` becomes a plain-text binding. The file
+is optional. The CLI owns three names:
 
-- `ENVIRONMENT` comes from `--environment`; a value in the plain file is
-  ignored.
-- `BUILD_ID` is generated for each uploaded Worker version. Declaring it in
-  the plain file, or as a secret name, is an error.
+- `BUILD_ID` names the build. `deploy` generates one for each upload, or
+  takes it from `--build-id`. Declaring it in the plain file, or as a secret
+  name, is an error.
+- `ENVIRONMENT` is the environment's name, from `--environment`.
+- `BRANCH` is the environment's git branch.
+
+An `ENVIRONMENT` or `BRANCH` line in the plain file is ignored. A name in
+the file that is also a KV or Durable Object binding, a declared secret, or
+a secret on the Worker is refused.
 
 The CLI's dotenv parser supports `NAME=value`, blank lines, whole-line `#`
 comments, and quoted values. It does not expand variables, strip inline
@@ -466,52 +470,47 @@ from the git-ignored `.env.<environment>.secrets` or a masked prompt. It
 never changes a secret that is already set and never sets an optional one.
 [`kixx-dev secrets set`](../kixx-dev/secrets.md) adds or replaces any
 declared secret, and `kixx-dev secrets rotate` replaces one that is set,
-with the value from stdin, a masked prompt, or a dotenv file. Each new Worker
-version inherits secrets from one exact earlier version: the one
-recorded in `.kixx/cloudflare-state.<environment>.json`, or, without a state
-file, the Worker's latest version. `example.env.secrets` is shared by every
-Cloudflare environment.
+with the value from stdin, a masked prompt, or a dotenv file.
+`example.env.secrets` is shared by every Cloudflare environment.
 
-The source version's secret names must match the manifest:
+Cloudflare puts a secret change live by itself, so a new or changed secret
+needs no deploy.
 
-- Every required name must be set.
-- A `# @required-outside-development` name counts as required: no Worker
-  environment is `development`.
-- An optional (`# @optional`) name is inherited when set, and skipped when
-  not.
-- Any other secret on the Worker fails the build.
+A deploy never sends a secret's value. It reads the names of the secrets on
+the Worker and tells Cloudflare to carry each one over to the new version:
 
-Changing a secret in the dashboard or with Wrangler creates a new Worker
-version, so the recorded version is no longer the latest and the next build
-fails as stale. Delete the state file so the next build adopts the latest
-version, or restore it from the checkout that made that version.
+- Every required name must be set on the Worker, or the deploy is refused
+  before it writes anything. A `# @required-outside-development` name
+  counts as required: no Worker environment is `development`.
+- An optional (`# @optional`) name is carried over when it is set.
+- A secret on the Worker that the manifest doesn't declare is carried over
+  too, and the deploy lists it in a note.
 
-The state file holds no secret values. Keep it with the checkout that deploys
-the environment.
+The secrets are carried over from the Worker's newest version, so a deploy
+and a secret change both go on only when that version is the one being
+served. See [exit `22`](../kixx-dev/secrets.md#the-version-check-and-exit-22).
 
 ### Worker and resource configuration
 
 `cloudflare-config.jsonc` also carries CLI-only blocks per environment:
 
-- `WORKER` — the Worker name plus Worker-level settings (observability,
-  logpush, subdomain). Applied when the CLI creates or updates the Worker.
-- `WORKER_VERSION` — exactly `compatibility_date`, `compatibility_flags`,
-  `limits`, `placement`, and `cache_options`. Any other key is rejected.
-- `DURABLE_OBJECT_MIGRATIONS` — optional rename, delete, and transfer
-  declarations for Durable Object classes.
+- `WORKER` — the Worker's name.
+- `WORKER_VERSION` — optional. Exactly `compatibility_date`,
+  `compatibility_flags`, `limits`, `placement`, `cache_options`, and
+  `observability`, sent to Cloudflare as you wrote them. Any other key is
+  rejected. Without a `compatibility_date`, a deploy uses the default of
+  your `kixx-dev` version.
 
-Resource blocks become bindings: `DOCUMENT_STORE` (D1), `KEY_VALUE_STORE`
-(KV), `CONTENT_STORE` (KV and a Durable Object namespace), `JOB_QUEUE` (a
-SQLite-backed Durable Object namespace), and one R2 binding per
-`OBJECT_STORE.buckets` entry.
+Resource blocks become bindings: `KEY_VALUE_STORE` (KV) and `CONTENT_STORE`
+(KV and a Durable Object namespace), plus what your plugins declare.
 
 **[`kixx-dev cloudflare provision`](../kixx-dev/cloudflare.md) creates the
 KV namespaces** core and your plugins declare, or adopts one that already
 has the recorded `namespaceName`, and records each `namespaceId` in
-`cloudflare-config.jsonc`. D1 databases and R2 buckets are not provisioned
-yet. The Durable Object namespaces are created by Cloudflare when the first
-version is deployed; provisioning checks their binding names and reports
-them.
+`cloudflare-config.jsonc`. The Durable Object namespaces are created by
+Cloudflare when a deploy first declares their classes; provisioning checks
+their binding names and reports them. Renaming or removing a Durable Object
+class is not supported yet.
 
 ### Worker packaging
 
@@ -527,7 +526,7 @@ directory, extensions other than `.js` and `.mjs`, CommonJS, path-casing
 mistakes, and `import()` with a non-literal specifier.
 
 `cloudflare-config.jsonc` is not a module and is never uploaded. Before
-packaging, the CLI writes `cloudflare-config.generated.js` holding the
+packaging, `kixx-dev deploy` writes `cloudflare-config.generated.js` holding the
 top-level fields and only the selected environment. `cloudflare-server.js`
 imports it. Do not edit or commit that generated file; change
 `cloudflare-config.jsonc` instead. It is the one generated file that is not

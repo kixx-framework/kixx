@@ -43,7 +43,7 @@ import UsageError from '../usage-error.js';
 import { assert, isBoolean, isFunction, isNonEmptyString, isObjectNotNull } from '../vendor/kixx-assert/mod.js';
 import { formatBuildId } from './build-id.js';
 import CloudflareAPIClient from './cloudflare-api-client.js';
-import { toCloudflareAuthUsageError } from './cloudflare-auth-guidance.js';
+import { describeCloudflareAuthFailure, toCloudflareAuthUsageError } from './cloudflare-auth-guidance.js';
 import { readCloudflareEnvironment } from './cloudflare-environment.js';
 import { CloudflareUnreachableError, DeployIncompleteError } from './errors.js';
 import { writeGeneratedConfig } from './generated-config.js';
@@ -213,8 +213,17 @@ export default async function runDeploy(args) {
 
     const cloudflare = createCloudflareClient({ accountId: credentials.accountId, apiToken: credentials.apiToken });
 
+    // Where the credentials came from, for the guidance after Cloudflare
+    // refuses the token. Never the token.
+    const credentialSources = {
+        secretsFilepaths,
+        tokenSource: credentials.tokenSource,
+        accountIdSource: credentials.accountIdSource,
+    };
+
     try {
         return await deployPreparedCommit({
+            credentialSources,
             projectDirectory,
             tooling,
             model,
@@ -239,17 +248,14 @@ export default async function runDeploy(args) {
             stderr,
         });
     } catch (error) {
-        throw toCloudflareAuthUsageError(error, {
-            secretsFilepaths,
-            tokenSource: credentials.tokenSource,
-            accountIdSource: credentials.accountIdSource,
-        });
+        throw toCloudflareAuthUsageError(error, credentialSources);
     }
 }
 
 // Steps 4 to 10: everything after the first request to Cloudflare.
 async function deployPreparedCommit(args) {
     const {
+        credentialSources,
         projectDirectory,
         tooling,
         model,
@@ -374,7 +380,14 @@ async function deployPreparedCommit(args) {
         try {
             await cloudflare.uploadScript(workerName, upload, { bindingsInherit: 'strict' });
         } catch (error) {
-            throw describeUploadFailure(error, { mode, buildId, previousBuildId: served.buildId, environment, workerName });
+            throw describeUploadFailure(error, {
+                mode,
+                buildId,
+                previousBuildId: served.buildId,
+                environment,
+                workerName,
+                credentialSources,
+            });
         }
 
         // The upload is done: a read Cloudflare fails must not fail it.
@@ -729,7 +742,9 @@ async function waitForBuild({ client, buildId, origin, wait, intervalMs, limitMs
 }
 
 // The upload failed. Says what Cloudflare said, and what is live.
-function describeUploadFailure(error, { mode, buildId, previousBuildId, environment, workerName }) {
+function describeUploadFailure(error, details) {
+    const { mode, buildId, previousBuildId, environment, workerName, credentialSources } = details;
+
     const again = `Running "kixx-dev deploy -e ${ environment.name }" again is safe.`;
 
     const untouched = mode === 'code'
@@ -749,6 +764,14 @@ function describeUploadFailure(error, { mode, buildId, previousBuildId, environm
 
     if (error?.name !== 'CloudflareApiError') {
         return extendRefusal(error, untouched);
+    }
+
+    // Cloudflare refused the token for this one request. The guidance says
+    // what to fix; what is live comes first, because the content is staged.
+    const guidance = describeCloudflareAuthFailure(error, credentialSources);
+
+    if (guidance) {
+        return new UsageError(`Cloudflare refused the upload. ${ untouched }\n\n${ guidance }`, { cause: error });
     }
 
     const said = quoteCloudflare(error);

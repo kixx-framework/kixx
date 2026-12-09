@@ -1,5 +1,6 @@
 import CheckCommand from './check.js';
 import CloudflareProvisionCommand from './cloudflare/provision.js';
+import DeployCommand from './deploy.js';
 import DeployKeyGenerateCommand from './deploy-key/generate.js';
 import DevCommand from './dev.js';
 import EnvCreateCommand from './env/create.js';
@@ -65,7 +66,7 @@ export default Object.freeze({
     'render': RenderCommand,
 
     'publish': PublishCommand,
-    'deploy': createPlaceholderCommand('Cloudflare: bundle, pre-stage, deploy'),
+    'deploy': DeployCommand,
     'release list': ReleaseListCommand,
     'release assign': ReleaseAssignCommand,
     'media upload': createPlaceholderCommand('Upload media to the site media bucket'),
