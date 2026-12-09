@@ -35,7 +35,7 @@ describe('cloudflare/generated-config', ({ it }) => {
         const text = renderGeneratedConfig({ environment: 'production', cloudflareConfig: CLOUDFLARE_CONFIG });
         const lines = text.split('\n');
 
-        assertEqual('// Generated from cloudflare-config.jsonc by `kixx cloudflare create-worker-version`. Do not edit or commit.', lines[0]);
+        assertEqual('// Generated from cloudflare-config.jsonc by "kixx-dev deploy". Do not edit or commit.', lines[0]);
         assertEqual('export default {', lines[1]);
         assertEqual('    "name": "my-app",', lines[2]);
         assertEqual('};', lines.at(-2));

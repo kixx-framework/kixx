@@ -1,9 +1,6 @@
 import path from 'node:path';
-import { sha256Hex } from '../canonical-hash.js';
 import defaultBundleModules from '../bundler/bundle-modules.js';
 import defaultFileSystem from '../file-system.js';
-
-const TEXT_ENCODER = new TextEncoder();
 
 /**
  * Worker entry module, relative to the project root.
@@ -16,7 +13,7 @@ const WORKER_EXTERNALS = [ 'node:', 'cloudflare:' ];
 
 /**
  * Turns a bundler result into the module list Cloudflare accepts, with
- * wrangler-style names, and a stable digest over that list. Owns the `./`
+ * wrangler-style names. Owns the `./`
  * prefix translation: the bundler's key namespace is unchanged, and this is
  * the adapter boundary where target-specific naming belongs.
  * @module worker-modules
@@ -50,32 +47,13 @@ export function toWorkerModules(bundle) {
 }
 
 /**
- * Hashes a module list independent of order, so a module that merely moves
- * position in the import graph is not a change.
- * @param {WorkerModule[]} modules - Modules to hash.
- * @returns {string} 64-character lowercase hex digest.
- */
-export function hashWorkerModules(modules) {
-    const sorted = modules.slice().sort((a, b) => (a.name < b.name ? -1 : 1));
-
-    // A length delimiter before each source prevents two module sets whose
-    // names and sources concatenate identically from hashing the same.
-    const text = sorted.map((mod) => {
-        const byteLength = TEXT_ENCODER.encode(mod.content).length;
-        return `${ mod.name }\n${ byteLength }\n${ mod.content }\n`;
-    }).join('');
-
-    return sha256Hex(text);
-}
-
-/**
  * Bundles the static import graph rooted at `<project>/cloudflare-server.js`
- * into Cloudflare modules and hashes them.
+ * into Cloudflare modules.
  * @param {Object} args - Options
  * @param {string} args.projectDirectory - Absolute project root
  * @param {import('../file-system.js').FileSystem} [args.fileSystem] - Filesystem adapter
  * @param {Function} [args.bundleModules] - Bundler, for tests
- * @returns {Promise<{ mainModule: string, modules: WorkerModule[], modulesHash: string }>} Packaged modules
+ * @returns {Promise<{ mainModule: string, modules: WorkerModule[] }>} Packaged modules
  * @throws {import('../bundler/bundle-error.js').default} When any reachable module cannot be bundled
  */
 export async function packageWorkerModules(args) {
@@ -91,9 +69,7 @@ export async function packageWorkerModules(args) {
         fileSystem,
     });
 
-    const { mainModule, modules } = toWorkerModules(bundle);
-
-    return { mainModule, modules, modulesHash: hashWorkerModules(modules) };
+    return toWorkerModules(bundle);
 }
 
 function stripPrefix(name) {

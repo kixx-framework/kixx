@@ -31,6 +31,8 @@ import {
     WorkerVersionNotDeployedError,
 } from '../../lib/cloudflare/errors.js';
 
+import BundleError from '../../lib/bundler/bundle-error.js';
+
 
 const COMMANDS_README = new URL('../../commands/README.md', import.meta.url);
 
@@ -74,7 +76,8 @@ describe('exit-codes', ({ describe }) => {
                 '0 Success,1 UnexpectedError,2 UsageError,3 ProjectNotFound,3 UnsupportedProjectVersion,4 CommandNotAvailable,'
                 + '10 ContentCheckFailed,11 DirectoryNotEmpty,12 GitNotReady,13 InstallFailed,14 PushFailed,'
                 + '15 WorkingTreeDirty,16 CommitNotPushed,17 LiveCommitNotContained,18 CodeFingerprintMismatch,'
-                + '19 BuildCodeUnknown,20 BuildCodeMismatch,21 BuildNotFound,22 WorkerVersionNotDeployed',
+                + '19 BuildCodeUnknown,20 BuildCodeMismatch,21 BuildNotFound,22 WorkerVersionNotDeployed,'
+                + '23 BundleFailed',
                 EXIT_CODES.map(({ code, name }) => `${ code } ${ name }`).join(','),
             );
         });
@@ -121,7 +124,8 @@ describe('exit-codes', ({ describe }) => {
                 'UnexpectedError=1,UsageError=2,ProjectNotFound=3,UnsupportedProjectVersion=3,CommandNotAvailable=4,ContentCheckFailed=10,'
                 + 'DirectoryNotEmpty=11,GitNotReady=12,InstallFailed=13,PushFailed=14,'
                 + 'WorkingTreeDirty=15,CommitNotPushed=16,LiveCommitNotContained=17,CodeFingerprintMismatch=18,'
-                + 'BuildCodeUnknown=19,BuildCodeMismatch=20,BuildNotFound=21,WorkerVersionNotDeployed=22',
+                + 'BuildCodeUnknown=19,BuildCodeMismatch=20,BuildNotFound=21,WorkerVersionNotDeployed=22,'
+                + 'BundleFailed=23',
                 Object.entries(EXIT_CODE_BY_ERROR_CODE).map(([ name, code ]) => `${ name }=${ code }`).join(','),
             );
         });
@@ -180,6 +184,17 @@ describe('exit-codes', ({ describe }) => {
                 assertEqual(2, report.exitCode);
                 assertEqual('Try again.', report.message);
             }
+        });
+
+        it('exits 23 for a BundleError, whose name stays its class name', () => {
+            const error = new BundleError([
+                { importer: './a.js', specifier: './b.js', line: 1, column: 0, message: 'Not found.' },
+            ]);
+            const report = describeError(error);
+
+            assertEqual('BundleError', error.name);
+            assertEqual('BundleFailed', report.code);
+            assertEqual(23, report.exitCode);
         });
 
         it('exits 22 for a WorkerVersionNotDeployedError', () => {

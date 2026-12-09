@@ -42,6 +42,7 @@ export const EXIT_CODES = Object.freeze([
     { code: 20, name: 'BuildCodeMismatch', meaning: 'The build id already names other code.' },
     { code: 21, name: 'BuildNotFound', meaning: 'The build has no Release assigned yet.' },
     { code: 22, name: 'WorkerVersionNotDeployed', meaning: 'The Worker\'s newest version is not the one it serves, so a secret change would put that version live.' },
+    { code: 23, name: 'BundleFailed', meaning: 'The Worker\'s modules can\'t be bundled.' },
 ].map((row) => Object.freeze(row)));
 
 const SUCCESS = 'Success';

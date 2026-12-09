@@ -12,12 +12,11 @@ import UsageError from '../usage-error.js';
 
 export const GENERATED_CONFIG_FILE_NAME = 'cloudflare-config.generated.js';
 
-const HEADER = '// Generated from cloudflare-config.jsonc by `kixx cloudflare create-worker-version`. Do not edit or commit.';
+const HEADER = '// Generated from cloudflare-config.jsonc by "kixx-dev deploy". Do not edit or commit.';
 
 /**
  * Renders the generated module text. Only the selected environment is kept,
- * so edits to another environment cannot change this one's `modulesHash` or
- * leak into its bundle. Output is deterministic: source key order, LF line
+ * so another environment's settings never reach this one's bundle. Output is deterministic: source key order, LF line
  * endings, and one trailing newline.
  * @param {Object} args - Options
  * @param {string} args.environment - Selected environment name

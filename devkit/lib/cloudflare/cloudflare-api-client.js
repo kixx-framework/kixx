@@ -6,13 +6,11 @@
 import {
     assert,
     assertNonEmptyString,
-    isBoolean,
     isFunction,
     isNonEmptyString,
     isObjectNotNull,
     isPlainObject,
     isString,
-    isUndefined,
 } from '../vendor/kixx-assert/mod.js';
 import CloudflareApiError from './cloudflare-api-error.js';
 import { CloudflareRateLimitedError, CloudflareUnreachableError } from './errors.js';
@@ -63,10 +61,10 @@ const ACTIVE_TOKEN_STATUS = 'active';
  */
 
 /**
- * Sends authenticated requests to the Cloudflare Workers, KV, D1, R2, zone,
- * and DNS APIs. Besides reads and Worker writes, it creates KV namespaces,
- * uploads a Worker script, sets Worker secrets, enables workers.dev, and
- * attaches custom domains, for `cloudflare provision` and `secrets`.
+ * Sends authenticated requests to the Cloudflare Workers, KV, zone, and DNS
+ * APIs. Besides reads, it creates KV namespaces, uploads a Worker script,
+ * sets Worker secrets, enables workers.dev, and attaches custom domains, for
+ * `cloudflare provision` and `secrets`.
  *
  * Transport rules: a GET is retried on a 5xx or a network failure, three
  * tries in all; a write never is. A 429 throws `CloudflareRateLimitedError`
@@ -172,223 +170,6 @@ export default class CloudflareAPIClient {
         }
 
         return { status: 'unknown', detail: null, errors };
-    }
-
-    /**
-     * Creates a Worker from the supplied configuration.
-     * @param {Object} payload - Worker configuration accepted by Cloudflare
-     * @param {string} payload.name - Worker name
-     * @returns {Promise<Object>} Created Worker result
-     * @throws {CloudflareApiError} When Cloudflare rejects the request
-     */
-    async createWorker(payload) {
-        assert(isPlainObject(payload), 'CloudflareAPIClient#createWorker() requires a payload');
-        assertNonEmptyString(payload.name, 'CloudflareAPIClient#createWorker() requires a payload.name');
-
-        const url = this.#accountUrl('workers/workers');
-
-        return await this.#fetchResult(url, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(payload),
-        });
-    }
-
-    /**
-     * Retrieves Worker metadata, including its Durable Object references.
-     * @param {string} workerId - Worker ID or name
-     * @returns {Promise<Object>} Unwrapped Cloudflare Worker result
-     * @throws {CloudflareApiError} When Cloudflare rejects the request
-     */
-    async getWorker(workerId) {
-        assertNonEmptyString(workerId, 'CloudflareAPIClient#getWorker() requires a workerId');
-
-        return await this.#fetchResult(this.#accountUrl(`workers/workers/${ workerId }`), { method: 'GET' });
-    }
-
-    /**
-     * Replaces a Worker's configuration.
-     * @param {string} workerId - Worker ID or name
-     * @param {Object} payload - Replacement Worker configuration accepted by Cloudflare
-     * @returns {Promise<Object>} Updated Worker result
-     * @throws {CloudflareApiError} When Cloudflare rejects the request
-     */
-    async updateWorker(workerId, payload) {
-        assertNonEmptyString(workerId, 'CloudflareAPIClient#updateWorker() requires a workerId');
-        assert(isPlainObject(payload), 'CloudflareAPIClient#updateWorker() requires a payload');
-
-        return await this.#fetchResult(this.#accountUrl(`workers/workers/${ workerId }`), {
-            method: 'PUT',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(payload),
-        });
-    }
-
-    /**
-     * Lists a page of versions for a Worker, newest first.
-     * @param {string} workerId - Worker ID or name
-     * @param {Object} [options] - Pagination options
-     * @param {number} [options.page=1] - Page number to fetch
-     * @param {number} [options.per_page=3] - Number of versions per page
-     * @returns {Promise<Array<Object>>} Unwrapped Worker version results
-     * @throws {CloudflareApiError} When Cloudflare rejects the request
-     */
-    async listWorkerVersions(workerId, options) {
-        assertNonEmptyString(workerId, 'CloudflareAPIClient#listWorkerVersions() requires a workerId');
-        assert(
-            isUndefined(options) || isPlainObject(options),
-            'CloudflareAPIClient#listWorkerVersions() options must be an object',
-        );
-
-        const { page = 1, per_page = 3 } = options ?? {};
-
-        assert(
-            Number.isInteger(page) && page > 0,
-            'CloudflareAPIClient#listWorkerVersions() options.page must be a positive integer',
-        );
-        assert(
-            Number.isInteger(per_page) && per_page > 0,
-            'CloudflareAPIClient#listWorkerVersions() options.per_page must be a positive integer',
-        );
-
-        const url = this.#accountUrl(`workers/workers/${ workerId }/versions`);
-        url.searchParams.set('page', String(page));
-        url.searchParams.set('per_page', String(per_page));
-
-        return await this.#fetchResult(url, { method: 'GET' });
-    }
-
-    /**
-     * Retrieves one version of a Worker.
-     * @see https://developers.cloudflare.com/api/resources/workers/subresources/beta/subresources/workers/subresources/versions/methods/get
-     * @param {string} workerId - Worker ID or name
-     * @param {string} versionId - Version identifier
-     * @returns {Promise<Object>} Unwrapped Worker version result
-     * @throws {CloudflareApiError} When Cloudflare rejects the request
-     */
-    async getWorkerVersion(workerId, versionId) {
-        assertNonEmptyString(workerId, 'CloudflareAPIClient#getWorkerVersion() requires a workerId');
-        assertNonEmptyString(versionId, 'CloudflareAPIClient#getWorkerVersion() requires a versionId');
-
-        const url = this.#accountUrl(`workers/workers/${ workerId }/versions/${ versionId }`);
-
-        return await this.#fetchResult(url, { method: 'GET' });
-    }
-
-    /**
-     * Creates a Worker version from modules, bindings, and runtime metadata.
-     * @see https://developers.cloudflare.com/api/resources/workers/subresources/beta/subresources/workers/subresources/versions/methods/create
-     * @param {string} workerName - Worker name
-     * @param {Object} version - Version payload accepted by Cloudflare
-     * @param {Object} [options] - Request options
-     * @param {boolean} [options.deploy] - Whether to route all traffic to the new version
-     * @param {boolean} [options.strictBindingsInheritance] - Reject unresolved inherited bindings
-     * @returns {Promise<Object>} Created Worker version result
-     * @throws {CloudflareApiError} When Cloudflare rejects the request
-     */
-    async createWorkerVersion(workerName, version, options) {
-        assertNonEmptyString(workerName, 'CloudflareAPIClient#createWorkerVersion() requires a workerName');
-        assert(isPlainObject(version), 'CloudflareAPIClient#createWorkerVersion() requires a version');
-        assert(
-            isUndefined(options) || isPlainObject(options),
-            'CloudflareAPIClient#createWorkerVersion() options must be an object',
-        );
-        assert(
-            isUndefined(options?.deploy) || isBoolean(options.deploy),
-            'CloudflareAPIClient#createWorkerVersion() options.deploy must be a boolean',
-        );
-        assert(
-            isUndefined(options?.strictBindingsInheritance) || isBoolean(options.strictBindingsInheritance),
-            'CloudflareAPIClient#createWorkerVersion() options.strictBindingsInheritance must be a boolean',
-        );
-
-        const url = this.#accountUrl(`workers/workers/${ workerName }/versions`);
-
-        if (!isUndefined(options?.deploy)) {
-            url.searchParams.set('deploy', String(options.deploy));
-        }
-        if (options?.strictBindingsInheritance) {
-            url.searchParams.set('bindings_inherit', 'strict');
-        }
-
-        return await this.#fetchResult(url, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(version),
-        });
-    }
-
-    /**
-     * Creates a deployment for existing Worker versions. Never sends
-     * Cloudflare's `force` parameter: a refused deployment is surfaced to the
-     * operator rather than overridden.
-     * @see https://developers.cloudflare.com/api/resources/workers/subresources/scripts/subresources/deployments/methods/create
-     * @param {string} workerName - Worker name
-     * @param {Object} deployment - Deployment strategy and versions accepted by Cloudflare
-     * @returns {Promise<Object>} Created deployment result
-     * @throws {CloudflareApiError} When Cloudflare rejects the request
-     */
-    async createDeployment(workerName, deployment) {
-        assertNonEmptyString(workerName, 'CloudflareAPIClient#createDeployment() requires a workerName');
-        assert(isPlainObject(deployment), 'CloudflareAPIClient#createDeployment() requires a deployment');
-
-        return await this.#fetchResult(this.#accountUrl(`workers/scripts/${ workerName }/deployments`), {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify(deployment),
-        });
-    }
-
-    /**
-     * Retrieves a Workers KV namespace.
-     * @param {string} namespaceId - Workers KV namespace identifier
-     * @returns {Promise<Object>} Unwrapped Workers KV namespace result
-     * @throws {CloudflareApiError} When Cloudflare rejects the request; status 404 when it does not exist
-     */
-    async getKVNamespace(namespaceId) {
-        assertNonEmptyString(namespaceId, 'CloudflareAPIClient#getKVNamespace() requires a namespaceId');
-
-        return await this.#fetchResult(this.#accountUrl(`storage/kv/namespaces/${ namespaceId }`), { method: 'GET' });
-    }
-
-    /**
-     * Retrieves a D1 database.
-     * @param {string} databaseId - D1 database identifier
-     * @returns {Promise<Object>} Unwrapped D1 database result
-     * @throws {CloudflareApiError} When Cloudflare rejects the request; status 404 when it does not exist
-     */
-    async getD1Database(databaseId) {
-        assertNonEmptyString(databaseId, 'CloudflareAPIClient#getD1Database() requires a databaseId');
-
-        return await this.#fetchResult(this.#accountUrl(`d1/database/${ databaseId }`), { method: 'GET' });
-    }
-
-    /**
-     * Retrieves an R2 bucket. Bucket names are unique only within a
-     * jurisdiction, so a bucket in `eu` is not found without naming it.
-     * @param {string} bucketName - R2 bucket name
-     * @param {Object} [options] - Lookup options
-     * @param {string} [options.jurisdiction] - Jurisdiction to look in, such as `eu`
-     * @returns {Promise<Object>} Unwrapped R2 bucket result
-     * @throws {CloudflareApiError} When Cloudflare rejects the request; status 404 when it does not exist
-     */
-    async getR2Bucket(bucketName, options) {
-        assertNonEmptyString(bucketName, 'CloudflareAPIClient#getR2Bucket() requires a bucketName');
-        assert(
-            isUndefined(options) || isPlainObject(options),
-            'CloudflareAPIClient#getR2Bucket() options must be an object',
-        );
-
-        const jurisdiction = options?.jurisdiction;
-        const headers = {};
-
-        // R2 selects a jurisdiction by request header rather than by path.
-        if (!isUndefined(jurisdiction)) {
-            assertNonEmptyString(jurisdiction, 'CloudflareAPIClient#getR2Bucket() jurisdiction must be a non-empty string');
-            headers['cf-r2-jurisdiction'] = jurisdiction;
-        }
-
-        return await this.#fetchResult(this.#accountUrl(`r2/buckets/${ bucketName }`), { method: 'GET', headers });
     }
 
     /**

@@ -34,6 +34,7 @@ A subclass that needs its own exit code declares `static code` equal to a name i
 | `BuildCodeMismatchError` | `lib/publishing/refusals.js` | `BuildCodeMismatch` | 20 |
 | `BuildNotFoundError` | `lib/publishing/refusals.js` | `BuildNotFound` | 21 |
 | `WorkerVersionNotDeployedError` | `lib/cloudflare/errors.js` | `WorkerVersionNotDeployed` | 22 |
+| `BundleError` | `lib/bundler/bundle-error.js` | `BundleFailed` | 23 |
 
 Rows 15 to 21 are what a publish refuses. The two modules that hold them are the exception to "beside the code that throws it": several modules throw each one. Their classes take `(message, { cause, data })` and expose a plain-object `data`.
 
@@ -75,10 +76,6 @@ assert(isFunction(fetchImpl), 'AdminAPIClient() requires a fetch function');
 
 Prefix the message with the function name. An `AssertionError` is a defect, never operator input validation.
 
-### Translating assertions at the configuration boundary
-
-When one module owns the value rules (for example `CloudflareWorkerVersion` in `lib/cloudflare/cloudflare-worker-version.js`), validate configuration by running those rules early and converting the `AssertionError` into a `UsageError` that names the config path. See `lib/cloudflare/worker-version-config.js`. Rethrow anything else unchanged. This keeps one copy of each rule while still reporting bad config as config.
-
 Remote API Errors
 -----------------
 
@@ -89,11 +86,12 @@ Each API client throws its own error class, carrying protocol details as propert
 | `AdminApiError` | `lib/admin/admin-api-error.js` | `status`, `errors`, `method`, `url`, `attempts` |
 | `PublishingApiError` | `lib/publishing/publishing-api-error.js` | `status`, `apiCode`, `errors`, `method`, `url`, `attempts`, `retryAfterSeconds` |
 | `CloudflareApiError` | `lib/cloudflare/cloudflare-api-error.js` | `status`, `errors`, `method`, `url`, `tokenStatus` |
-| `BundleError` | `lib/bundler/bundle-error.js` | `diagnostics` |
 
 `status` is `null` for a network failure. The Admin module exports a `createAdminApiError()` factory that maps a server JSON:API error `code` to a typed subclass (`MigrationConcurrencyError`, ...). Add a subclass and a map entry when a command needs to react to a new server code.
 
-All these classes set `name` and `code` to the class name. Branch with `error.name === 'CloudflareApiError'` or `error.code`; reserve `instanceof` for the `UsageError` check in `lib/exit-codes.js`, which must also match subclasses.
+`BundleError` (`lib/bundler/bundle-error.js`) is not an API error but a `UsageError`: the Worker's modules can't be bundled. Its `name` is `BundleError`, its `code` is `BundleFailed` (exit 23), it carries the bundler's `diagnostics`, and its `data` is `{ diagnostics }`, each `{ importer, specifier, line, column, message }`, which the `--json` envelope carries.
+
+The three API error classes set `name` and `code` to the class name. Branch with `error.name === 'CloudflareApiError'` or `error.code`; reserve `instanceof` for the `UsageError` check in `lib/exit-codes.js`, which must also match subclasses.
 
 The Cloudflare client redacts the token, and every secret text the request sends (a secret write's values, an upload's `secret_text` bindings), from the message, `errors`, and `url` of each error it throws, and never attaches a network failure's own error.
 

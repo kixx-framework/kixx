@@ -68,7 +68,7 @@ node devkit/run-linter.js devkit             # lint
 node devkit/kixx-dev.js <command>            # run the CLI from source
 ```
 
-Every kept devkit module's tests are in `devkit/test/`. What is left in `test-v6/devkit/` is nine tests of removed command modules, parked for the sections that rebuild those commands. CI lints the devkit and runs its suite on Node.js and Deno (`devkit-lint`, `devkit-test-node`, `devkit-test-deno`).
+Every kept devkit module's tests are in `devkit/test/`. What is left in `test-v6/devkit/` is six tests of removed command modules, parked for the sections that rebuild those commands. CI lints the devkit and runs its suite on Node.js and Deno (`devkit-lint`, `devkit-test-node`, `devkit-test-deno`).
 
 **Keep it stand-alone.** The devkit ships to npm and JSR on its own.
 
