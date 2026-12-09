@@ -272,7 +272,7 @@ describe('cloudflare/setWorkerSecret()', ({ it }) => {
                     scripts: { 'my-site': { ...makeServingScript([ 'DEPLOY_KEY_HASH' ], { servedVersion: 'v0' }), versions: [ 'v1', 'v0' ] } },
                 }),
                 mode: 'rotate',
-                expected: 'deploy the newest version, then run this again',
+                expected: 'deploy the newest version, then run this again, or run "kixx-dev deploy -e production --allow-downtime" to replace it.',
                 name: 'WorkerVersionNotDeployedError',
             },
         ];

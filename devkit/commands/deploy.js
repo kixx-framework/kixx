@@ -50,6 +50,12 @@ export default class DeployCommand {
             type: 'string',
             description: 'Why --force is used; recorded with the publish',
         },
+        'allow-downtime': {
+            type: 'boolean',
+            description: 'Deploy to a Worker that is broken: one whose running build does not answer (the code is '
+                + 'uploaded first, and pages answer 503 until the content is published), or one rolled back to an '
+                + 'older version in the Cloudflare dashboard (the upload carries the newest version\'s secrets)',
+        },
     };
 
     #projectDirectory;
@@ -111,6 +117,7 @@ export default class DeployCommand {
             environment: options?.environment,
             dryRun: options?.['dry-run'] === true,
             force: forceReason !== null,
+            allowDowntime: options?.['allow-downtime'] === true,
             tooling: this.#tooling,
             config: this.#config,
             secrets: this.#secrets,

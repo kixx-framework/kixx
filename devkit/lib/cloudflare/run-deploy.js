@@ -15,6 +15,11 @@
  *   content is published through the new build. Pages answer 503 in
  *   between.
  *
+ * `allowDowntime` is the one way past two refusals, for a Worker that is
+ * broken: a running build that doesn't answer is replaced `code-first`, and
+ * a Worker rolled back to an older version is deployed to, though the
+ * upload carries the newest version's secrets.
+ *
  * The order is the design. Nothing is written to Cloudflare or to the
  * Publishing API before step 9, so a refused run leaves no trace. The one
  * Cloudflare write is the script upload, sent once and never retried.
@@ -69,8 +74,11 @@ const ANSWERS_IN_A_ROW = 3;
 // A cause's message, inside the message of the error that wraps it.
 const MAX_CAUSE_LENGTH = 600;
 
-const ROLLBACK_NOTE = 'The running build could not take the content, so nothing was changed. A Worker that can\'t '
-    + 'start can be rolled back to an earlier version in the Cloudflare dashboard.';
+const NOTHING_CHANGED_NOTE = 'The running build could not take the content, so nothing was changed.';
+
+const ROLLBACK_NOTE = `${ NOTHING_CHANGED_NOTE } To deploy anyway, run this again with --allow-downtime, which `
+    + 'uploads the code first. Or roll the Worker back to an earlier version in the Cloudflare dashboard, then '
+    + 'deploy with --allow-downtime.';
 
 /**
  * @typedef {Object} DeployResult
@@ -80,7 +88,10 @@ const ROLLBACK_NOTE = 'The running build could not take the content, so nothing 
  * @property {string} worker - The Worker's name
  * @property {boolean} dryRun - True when nothing was written
  * @property {'content'|'code'|'code-first'} mode - What the deploy did, or on a dry run would do
- * @property {null|'first-deploy'|'contract-change'} window - Why the code went first; null in the other two modes
+ * @property {null|'first-deploy'|'contract-change'|'recovery'} window - Why the code went first; null in the other
+ *     two modes. `recovery`: the running build did not answer, and `allowDowntime` was given.
+ * @property {null|{runningBuildUnreachable: boolean, newestVersionNotServed: boolean, servedVersionId: string, newestVersionId: string}} recovery
+ *     What `allowDowntime` let through; null when it was not given or changed nothing
  * @property {string} buildId - The build the content was assigned to: the running build for `content`, else the new one
  * @property {string|null} previousBuildId - The build the Worker served before; null on a first deploy
  * @property {string} sourceRevision - The commit that was deployed
@@ -106,6 +117,8 @@ const ROLLBACK_NOTE = 'The running build could not take the content, so nothing 
  * @param {boolean} [args.dryRun=false]
  * @param {boolean} [args.force=false] - Overrides one check only: "contains the live commit"
  * @param {string} [args.forceReason] - Required with `force`, refused without it
+ * @param {boolean} [args.allowDowntime=false] - Deploys to a Worker whose running build doesn't answer, or that was
+ *     rolled back to an older version. It overrides nothing else.
  * @param {Object} args.tooling - The project tooling bag
  * @param {Object} args.config - The merged `.kixx/config.json`
  * @param {Object} args.secrets - The merged `.kixx/secrets.json`
@@ -135,6 +148,7 @@ export default async function runDeploy(args) {
         dryRun = false,
         force = false,
         forceReason,
+        allowDowntime = false,
         tooling,
         config,
         secrets,
@@ -163,6 +177,7 @@ export default async function runDeploy(args) {
         force ? isNonEmptyString(forceReason) : (forceReason === undefined || forceReason === null),
         'runDeploy() takes a forceReason with force, and only with force',
     );
+    assert(isBoolean(allowDowntime), 'runDeploy() allowDowntime must be a boolean');
     assert(isFunction(onProgress), 'runDeploy() onProgress must be a function');
     assert(isFunction(wait), 'runDeploy() requires a wait function');
     assert(
@@ -241,6 +256,7 @@ export default async function runDeploy(args) {
             dryRun,
             force,
             forceReason,
+            allowDowntime,
             wait,
             buildWaitIntervalMs,
             buildWaitLimitMs,
@@ -273,6 +289,7 @@ async function deployPreparedCommit(args) {
         dryRun,
         force,
         forceReason,
+        allowDowntime,
         wait,
         buildWaitIntervalMs,
         buildWaitLimitMs,
@@ -287,12 +304,24 @@ async function deployPreparedCommit(args) {
     // 4. The Worker, and what it serves.
     onProgress(`Reading the ${ workerName } Worker from Cloudflare.`);
 
-    const served = await readServedWorker({ client: cloudflare, workerName });
+    const served = await readServedWorker({ client: cloudflare, workerName, allowDowntime });
 
     if (served.versionId === null) {
         throw new UsageError(
             `The "${ environment.name }" environment has no Worker on Cloudflare yet (${ workerName }). Create it, `
             + `with its secrets, with "kixx-dev cloudflare provision -e ${ environment.name }".`,
+        );
+    }
+
+    // Only `allowDowntime` lets a rolled-back Worker this far.
+    const newestVersionNotServed = served.newestVersionId !== served.versionId;
+
+    if (newestVersionNotServed) {
+        onProgress(
+            `The ${ workerName } Worker serves version ${ served.versionId }, which is not its newest version `
+            + `(${ served.newestVersionId }). --allow-downtime lets this deploy go on. An upload carries the secrets `
+            + `of version ${ served.newestVersionId }, not those of the version being served, so a secret changed `
+            + 'since the rollback takes effect with this deploy.',
         );
     }
 
@@ -335,11 +364,22 @@ async function deployPreparedCommit(args) {
         served,
         workerName,
         givenBuildId,
+        allowDowntime,
         createClient: () => createPublishingClient({ origin, deployKey }),
     });
 
     const { mode, window, client, connection, liveCommitCheck } = plan;
     const buildId = mode === 'content' ? served.buildId : newBuildId;
+    const runningBuildUnreachable = window === 'recovery';
+
+    const recovery = runningBuildUnreachable || newestVersionNotServed
+        ? {
+            runningBuildUnreachable,
+            newestVersionNotServed,
+            servedVersionId: served.versionId,
+            newestVersionId: served.newestVersionId,
+        }
+        : null;
 
     const result = {
         environment: environment.name,
@@ -349,6 +389,7 @@ async function deployPreparedCommit(args) {
         dryRun,
         mode,
         window,
+        recovery,
         buildId,
         previousBuildId: served.buildId,
         sourceRevision: head,
@@ -539,6 +580,7 @@ async function chooseMode(args) {
         served,
         workerName,
         givenBuildId,
+        allowDowntime,
         createClient,
     } = args;
 
@@ -562,7 +604,19 @@ async function chooseMode(args) {
         connection = await connectToSite({ tooling, environment, client, deployKeySource, onProgress });
     } catch (error) {
         if (!(error instanceof UnsupportedServerError)) {
-            throw describeRunningBuildFailure(error, site);
+            if (!(allowDowntime && isUnansweredRequest(error))) {
+                throw describeRunningBuildFailure(error, site);
+            }
+
+            onProgress(
+                `Build "${ served.buildId }" did not answer in ${ site }: ${ readMessage(error) }\n`
+                + '--allow-downtime lets this deploy go on. The code is uploaded first, and pages answer 503, or '
+                + 'keep failing, until the new build is live and its content is published. Whether the commit '
+                + 'contains the commit the site is serving could not be checked'
+                + `${ force ? ', and the override is recorded' : '' }.`,
+            );
+
+            return { ...none, mode: 'code-first', window: 'recovery', liveCommitCheck: { forced: force } };
         }
 
         onProgress(
@@ -679,14 +733,30 @@ async function checkAgainstOldBuild(args) {
     return { forced };
 }
 
-// The Worker runs a Kixx build, and that build can't be asked. Nothing has
-// been written.
-function describeRunningBuildFailure(error, site) {
-    if (error instanceof ServerUnreachableError || error instanceof ServerOverloadedError) {
-        return extendRefusal(error, ROLLBACK_NOTE);
+// The running build gave no usable answer: no answer at all, an overload,
+// or a 5xx. Never a refused deploy key or another 4xx: the new build would
+// refuse the same request, so uploading first would only take the site down.
+// A 404 from discovery is also "unreachable", and means a wrong site origin.
+function isUnansweredRequest(error) {
+    if (error instanceof ServerUnreachableError) {
+        return error.cause?.name === 'PublishingApiError' && error.cause.status === null;
     }
 
-    if (error?.name === 'PublishingApiError' && Number.isInteger(error.status) && error.status >= 500) {
+    return error instanceof ServerOverloadedError || isServerFailure(error);
+}
+
+function isServerFailure(error) {
+    return error?.name === 'PublishingApiError' && Number.isInteger(error.status) && error.status >= 500;
+}
+
+// The Worker runs a Kixx build, and that build can't be asked. Nothing has
+// been written. The note names --allow-downtime only where it would help.
+function describeRunningBuildFailure(error, site) {
+    if (error instanceof ServerUnreachableError || error instanceof ServerOverloadedError) {
+        return extendRefusal(error, isUnansweredRequest(error) ? ROLLBACK_NOTE : NOTHING_CHANGED_NOTE);
+    }
+
+    if (isServerFailure(error)) {
         return new UsageError(
             `${ capitalize(site) } answered with HTTP status ${ error.status }. ${ ROLLBACK_NOTE }`,
             { cause: error },

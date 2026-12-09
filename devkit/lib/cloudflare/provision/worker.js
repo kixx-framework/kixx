@@ -161,7 +161,7 @@ export async function planWorker(args) {
     }
 
     if (hasVersion) {
-        await assertServesNewestVersion({ client, workerName });
+        await assertServesNewestVersion({ client, workerName, environment });
     }
 
     if (setDeployKeyHash) {

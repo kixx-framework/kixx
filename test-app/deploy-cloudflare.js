@@ -13,7 +13,7 @@
  * `kixx-dev` as CLOUDFLARE_API_TOKEN and KIXX_DEPLOY_KEY, in its environment
  * only. INTEGRATION_TESTS_CLOUDFLARE_ACCOUNT_ID is optional.
  *
- * Usage: node test-app/deploy-cloudflare.js [--dry-run] [--force --reason <text>] [--build-id <id>] [--json]
+ * Usage: node test-app/deploy-cloudflare.js [--dry-run] [--force --reason <text>] [--build-id <id>] [--allow-downtime] [--json]
  *        deno run -A test-app/deploy-cloudflare.js [...]
  *
  * The arguments go to `kixx-dev deploy`. The operator runs this; agents and

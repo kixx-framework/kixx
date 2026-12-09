@@ -32,7 +32,7 @@ describe('cloudflare/worker-secrets', ({ describe }) => {
         it('resolves the newest version when the newest deployment serves only it, at 100%', async () => {
             const client = makeAccount([ { id: 'd', versions: [ { version_id: 'v2', percentage: 100 } ] } ]);
 
-            assertEqual('v2', await assertServesNewestVersion({ client, workerName: 'my-site' }));
+            assertEqual('v2', await assertServesNewestVersion({ client, workerName: 'my-site', environment: 'production' }));
         });
 
         it('refuses with exit 22 and data otherwise', async () => {
@@ -46,14 +46,44 @@ describe('cloudflare/worker-secrets', ({ describe }) => {
                 const client = makeAccount(deployments);
 
                 // eslint-disable-next-line no-await-in-loop
-                const error = await catchAsyncError(() => assertServesNewestVersion({ client, workerName: 'my-site' }));
+                const error = await catchAsyncError(() => {
+                    return assertServesNewestVersion({ client, workerName: 'my-site', environment: 'staging' });
+                });
 
                 assertEqual('WorkerVersionNotDeployedError', error?.name);
                 assertEqual('my-site', error.data.worker);
                 assertEqual('v2', error.data.latestVersionId);
                 assertEqual(deployments[0]?.versions.map(({ version_id }) => version_id).join(',') ?? '', error.data.servedVersionIds.join(','));
-                assertMatches('deploy', error.message);
+                assertMatches('so a secret change would put that version live', error.message);
+                assertMatches('In the Cloudflare dashboard, deploy the newest version, then run this again', error.message);
             }
+        });
+
+        it('names deploy --allow-downtime only when the Worker serves one version', async () => {
+            const rolledBack = makeAccount([ { id: 'd', versions: [ { version_id: 'v1', percentage: 100 } ] } ]);
+            const split = makeAccount([
+                { id: 'd', versions: [ { version_id: 'v2', percentage: 50 }, { version_id: 'v1', percentage: 50 } ] },
+            ]);
+            const neverDeployed = makeAccount([]);
+
+            const read = (client) => {
+                return catchAsyncError(() => assertServesNewestVersion({ client, workerName: 'my-site', environment: 'staging' }));
+            };
+
+            assertMatches(
+                'then run this again, or run "kixx-dev deploy -e staging --allow-downtime" to replace it.',
+                (await read(rolledBack)).message,
+            );
+            assertNotMatches('--allow-downtime', (await read(split)).message);
+            assertNotMatches('--allow-downtime', (await read(neverDeployed)).message);
+        });
+
+        it('requires the environment\'s name', async () => {
+            const client = makeAccount([ { id: 'd', versions: [ { version_id: 'v2', percentage: 100 } ] } ]);
+            const error = await catchAsyncError(() => assertServesNewestVersion({ client, workerName: 'my-site' }));
+
+            assertEqual('AssertionError', error?.name);
+            assertEqual(0, client.calls.length);
         });
     });
 
@@ -144,8 +174,9 @@ describe('cloudflare/worker-secrets', ({ describe }) => {
 
             const served = await readServedWorker({ client, workerName: 'my-site' });
 
-            assertEqual('versionId,secretNames,buildId,environment', Object.keys(served).join(','));
+            assertEqual('versionId,newestVersionId,secretNames,buildId,environment', Object.keys(served).join(','));
             assertEqual('v2', served.versionId);
+            assertEqual('v2', served.newestVersionId);
             assertEqual('API_KEY,DEPLOY_KEY_HASH', served.secretNames.join(','));
             assertEqual('build-7', served.buildId);
             assertEqual('production', served.environment);
@@ -186,9 +217,73 @@ describe('cloudflare/worker-secrets', ({ describe }) => {
             assertEqual('WorkerVersionNotDeployed', error.constructor.code);
             assertEqual('v2', error.data.latestVersionId);
             assertEqual('v1', error.data.servedVersionIds.join(','));
-            assertMatches('Cloudflare dashboard', error.message);
+            assertMatches('so an upload would carry the secrets of a version that isn\'t live', error.message);
+            assertMatches('In the Cloudflare dashboard, deploy the newest version, then run this again.', error.message);
+            assertMatches('Or run this again with --allow-downtime', error.message);
             assertEqual(0, client.callsTo('listScriptSecretNames').length);
             assertEqual(0, client.callsTo('getScriptVersion').length);
+        });
+
+        it('reads a rolled-back Worker with allowDowntime: the served version\'s build, the newest version\'s secrets', async () => {
+            const client = createFakeCloudflareAccount({
+                scripts: {
+                    'my-site': {
+                        versions: [
+                            { id: 'v2', bindings: [ { type: 'plain_text', name: 'BUILD_ID', text: 'build-broken' } ] },
+                            {
+                                id: 'v1',
+                                bindings: [
+                                    { type: 'plain_text', name: 'BUILD_ID', text: 'build-good' },
+                                    { type: 'plain_text', name: 'ENVIRONMENT', text: 'production' },
+                                ],
+                            },
+                        ],
+                        deployments: [ { id: 'd', versions: [ { version_id: 'v1', percentage: 100 } ] } ],
+                        secrets: [ 'DEPLOY_KEY_HASH' ],
+                    },
+                },
+            });
+
+            const served = await readServedWorker({ client, workerName: 'my-site', allowDowntime: true });
+
+            assertEqual('v1', served.versionId);
+            assertEqual('v2', served.newestVersionId);
+            assertEqual('build-good', served.buildId);
+            assertEqual('production', served.environment);
+            assertEqual('DEPLOY_KEY_HASH', served.secretNames.join(','));
+            assertEqual('v1', client.callsTo('getScriptVersion').map(({ args }) => args[1]).join(','));
+        });
+
+        it('refuses a Worker split across two versions, or with nothing deployed, with allowDowntime too', async () => {
+            const cases = [
+                [ { id: 'd', versions: [ { version_id: 'v2', percentage: 50 }, { version_id: 'v1', percentage: 50 } ] } ],
+                [ { id: 'd', versions: [ { version_id: 'v1', percentage: 90 } ] } ],
+                [],
+            ];
+
+            for (const deployments of cases) {
+                for (const allowDowntime of [ true, false ]) {
+                    const client = makeAccount(deployments);
+
+                    // eslint-disable-next-line no-await-in-loop
+                    const error = await catchAsyncError(() => readServedWorker({ client, workerName: 'my-site', allowDowntime }));
+
+                    assertEqual('WorkerVersionNotDeployedError', error?.name);
+                    assertMatches('In the Cloudflare dashboard, deploy the newest version, then run this again.', error.message);
+                    assertNotMatches('--allow-downtime', error.message);
+                    assertEqual(0, client.callsTo('listScriptSecretNames').length);
+                    assertEqual(0, client.callsTo('getScriptVersion').length);
+                }
+            }
+        });
+
+        it('changes nothing for a Worker that serves its newest version, with allowDowntime', async () => {
+            const bindings = [ { type: 'plain_text', name: 'BUILD_ID', text: 'build-7' } ];
+
+            const plain = await readServedWorker({ client: makeServing(bindings), workerName: 'my-site' });
+            const allowed = await readServedWorker({ client: makeServing(bindings), workerName: 'my-site', allowDowntime: true });
+
+            assertEqual(JSON.stringify(plain), JSON.stringify(allowed));
         });
 
         it('never returns or reads the text of a binding that is not plain text', async () => {

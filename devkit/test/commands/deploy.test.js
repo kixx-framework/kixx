@@ -158,10 +158,10 @@ async function catchAsyncError(fn) {
 describe('deploy', ({ describe }) => {
 
     describe('the command contract', ({ it }) => {
-        it('is registered, loads the project\'s tooling, and takes five options and no arguments', () => {
+        it('is registered, loads the project\'s tooling, and takes six options and no arguments', () => {
             assertEqual(DeployCommand, commands.deploy);
             assertEqual(true, DeployCommand.requiresTooling);
-            assertEqual('environment,build-id,dry-run,force,reason', Object.keys(DeployCommand.options).join(','));
+            assertEqual('environment,build-id,dry-run,force,reason,allow-downtime', Object.keys(DeployCommand.options).join(','));
             assertEqual('e', DeployCommand.options.environment.short);
             assertEqual(undefined, DeployCommand.positionals);
 
@@ -170,7 +170,7 @@ describe('deploy', ({ describe }) => {
             assertEqual(undefined, DeployCommand.options.key);
         });
 
-        it('has help that works outside a project and describes the five options', async () => {
+        it('has help that works outside a project and describes the six options', async () => {
             await withTemporaryDirectory(async (directory) => {
                 const run = async (argv) => {
                     const stdout = captureOutput();
@@ -203,8 +203,9 @@ describe('deploy', ({ describe }) => {
 
                 assertEqual(0, json.code);
                 assertEqual(true, data.available);
-                assertEqual('environment,build-id,dry-run,force,reason', data.options.map(({ name }) => name).join(','));
-                assertEqual('string,string,boolean,boolean,string', data.options.map(({ type }) => type).join(','));
+                assertEqual('environment,build-id,dry-run,force,reason,allow-downtime', data.options.map(({ name }) => name).join(','));
+                assertEqual('string,string,boolean,boolean,string,boolean', data.options.map(({ type }) => type).join(','));
+                assertMatches('--allow-downtime', text.stdout);
             });
         });
 
@@ -313,6 +314,17 @@ describe('deploy', ({ describe }) => {
             assertEqual('staging', args.environment);
             assertEqual(true, args.dryRun);
             assertEqual('.not-checked-here', args.buildId);
+            assertEqual(false, args.allowDowntime);
+        });
+
+        it('passes --allow-downtime, and only when it is given', async () => {
+            const subject = makeSubject();
+
+            await subject.command.run({ 'environment': 'production', 'allow-downtime': true });
+            await subject.command.run({ environment: 'production' });
+
+            assertEqual(true, subject.deployArgs[0].allowDowntime);
+            assertEqual(false, subject.deployArgs[1].allowDowntime);
         });
 
         it('passes a missing environment on, for the pipeline to refuse', async () => {

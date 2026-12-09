@@ -132,7 +132,9 @@ What it does, in order:
 
 1. Checks your project's settings, and that the Worker exists and serves
    its newest version (else exit `22`; see
-   [secrets.md](secrets.md#the-version-check-and-exit-22)).
+   [secrets.md](secrets.md#the-version-check-and-exit-22)). After a
+   rollback in the Cloudflare dashboard, run
+   `kixx-dev deploy -e <environment> --allow-downtime` first.
 2. Makes a new key with your project's own Kixx.
 3. Saves the key in your project's `.kixx/secrets.json`, at
    `app.environments.<environment>.deployKey`, in place of any key recorded

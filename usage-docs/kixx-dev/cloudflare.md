@@ -150,7 +150,10 @@ Worker serves its newest version: a secret change makes a new version, and
 must not put live a version someone uploaded without deploying. Otherwise
 provisioning exits `22`; deploy the newest version in the Cloudflare
 dashboard, then run it again. A rollback doesn't help: it never makes the
-served version the newest. When the new
+served version the newest. After a rollback, you can instead run
+`kixx-dev deploy -e <env> --allow-downtime`, which uploads a new version
+on top of the one being served; see
+[Recovering a broken Worker](deploy.md#recovering-a-broken-worker). When the new
 version isn't serving after the change, a note says so: the secrets take
 effect at the next deploy, and secret changes are refused until then.
 

@@ -283,7 +283,7 @@ Both read the Cloudflare API token from `INTEGRATION_TESTS_CLOUDFLARE_API_TOKEN`
 
 ```
 node tools/build-test-app.js
-node test-app/deploy-cloudflare.js [--dry-run] [--force --reason <text>] [--build-id <id>] [--json]
+node test-app/deploy-cloudflare.js [--dry-run] [--force --reason <text>] [--build-id <id>] [--allow-downtime] [--json]
 ```
 
 `deploy-cloudflare.js` deploys the build with the real `kixx-dev deploy -e production`, the way a project is deployed. It also needs the test app's deploy key in `INTEGRATION_TESTS_DEPLOY_KEY`. It does not build. Deno runs it too (`deno run -A`), and then runs `kixx-dev` on Deno.

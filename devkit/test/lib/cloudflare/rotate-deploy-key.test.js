@@ -286,6 +286,7 @@ describe('cloudflare/rotate-deploy-key', ({ describe }) => {
             const error = await catchAsyncError(() => subject.run());
 
             assertEqual(22, describeError(error).exitCode);
+            assertMatches('or run "kixx-dev deploy -e production --allow-downtime" to replace it.', error.message);
             assertEqual(0, account.callsTo('listScriptSecretNames').length);
             assertNothingDone(subject);
         });

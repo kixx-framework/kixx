@@ -24,7 +24,8 @@ const WOULD = Object.freeze({
 /**
  * Formats what a deploy did, or what its dry run would do: the kind of
  * deploy and its build, the facts, the Durable Object classes created, the
- * secrets carried over, a recorded override, and what happens next. The
+ * secrets carried over, a recorded override, what `--allow-downtime` let
+ * through, and what happens next. The
  * result holds no credential and no secret value, and this adds none.
  * @param {import('./run-deploy.js').DeployResult} result - What `runDeploy()` resolved
  * @returns {string} Text for a terminal, ending in a newline
@@ -115,6 +116,10 @@ export function renderDeployResult(result) {
         blocks.push(wrapText(describeOverride(result)));
     }
 
+    for (const sentence of describeRecovery(result)) {
+        blocks.push(wrapText(sentence));
+    }
+
     blocks.push(wrapText(describeOutcome(result)));
 
     return `${ blocks.join('\n\n') }\n`;
@@ -128,6 +133,37 @@ function describeOverride({ dryRun, forceReason }) {
 
     return '--force overrode the check that this commit contains the commit the site was serving. The '
         + `override is recorded with the publish. Reason: ${ forceReason }`;
+}
+
+// What --allow-downtime let through. Version ids are not secret.
+function describeRecovery({ dryRun, recovery, upload }) {
+    const sentences = [];
+
+    if (!recovery) {
+        return sentences;
+    }
+
+    const lets = dryRun ? '--allow-downtime would let this deploy go on' : '--allow-downtime let this deploy go on';
+
+    if (recovery.newestVersionNotServed) {
+        const carried = dryRun ? 'An upload would carry' : 'The upload carried';
+
+        sentences.push(
+            `${ lets }, though the Worker ${ dryRun ? 'serves' : 'served' } version ${ recovery.servedVersionId }, `
+            + `not its newest version (${ recovery.newestVersionId }).`
+            + `${ upload ? ` ${ carried } the secrets of version ${ recovery.newestVersionId }.` : ' No code was uploaded.' }`,
+        );
+    }
+
+    if (recovery.runningBuildUnreachable) {
+        sentences.push(
+            `${ lets }, though the running build did not answer. `
+            + `${ dryRun ? 'The code would go live before its content' : 'The code went live before its content' }, `
+            + 'and whether this commit contains the commit the site was serving could not be checked.',
+        );
+    }
+
+    return sentences;
 }
 
 function describeOutcome({ dryRun, mode, publish, upload, environment }) {

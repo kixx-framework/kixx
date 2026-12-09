@@ -42,6 +42,7 @@ const RESULT_KEYS = [
     'dryRun',
     'mode',
     'window',
+    'recovery',
     'buildId',
     'previousBuildId',
     'sourceRevision',
@@ -83,6 +84,7 @@ describe('cloudflare/run-deploy', ({ describe }) => {
             assertEqual(RESULT_KEYS.join(','), Object.keys(result).join(','));
             assertEqual('content', result.mode);
             assertEqual(null, result.window);
+            assertEqual(null, result.recovery);
             assertEqual(null, result.upload);
             assertEqual(RUNNING_BUILD_ID, result.buildId);
             assertEqual(RUNNING_BUILD_ID, result.previousBuildId);

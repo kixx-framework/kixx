@@ -173,6 +173,8 @@ describe('cloudflare/run-deploy, refusals', ({ describe }) => {
 
             assertEqual('WorkerVersionNotDeployed', error?.code);
             assertEqual(22, describeError(error).exitCode);
+            assertMatches('In the Cloudflare dashboard, deploy the newest version, then run this again.', error.message);
+            assertMatches('Or run this again with --allow-downtime', error.message);
             assertEqual(0, scenario.writes().length);
             assertEqual(0, scenario.site.requests().length);
             assert(!scenario.events.includes('cf.listScriptSecretNames'), 'read the secret names');
@@ -269,7 +271,7 @@ describe('cloudflare/run-deploy, refusals', ({ describe }) => {
             assertEqual(0, scenario.writes().length);
         });
 
-        it('refuses a running build that can\'t be reached, is overloaded, or fails, and says how to roll back', async () => {
+        it('refuses a running build that can\'t be reached, is overloaded, or fails, and names --allow-downtime', async () => {
             const cases = [
                 [ null, 'ServerUnreachableError', 'Could not reach' ],
                 [ 503, 'ServerOverloadedError', 'is overloaded' ],
@@ -284,19 +286,21 @@ describe('cloudflare/run-deploy, refusals', ({ describe }) => {
                 assertEqual(name, error?.name, expected);
                 assertMatches(expected, error.message);
                 assertMatches('The running build could not take the content, so nothing was changed.', error.message);
-                assertMatches('rolled back to an earlier version in the Cloudflare dashboard', error.message);
+                assertMatches('To deploy anyway, run this again with --allow-downtime, which uploads the code first.', error.message);
+                assertMatches('Or roll the Worker back to an earlier version in the Cloudflare dashboard, then deploy with --allow-downtime.', error.message);
                 assertEqual(2, describeError(error).exitCode, expected);
                 assertEqual(0, scenario.writes().length, expected);
             }
         });
 
-        it('refuses a rejected deploy key as a publish does, with no rollback advice', async () => {
+        it('refuses a rejected deploy key as a publish does, with no recovery advice', async () => {
             const scenario = makeDeployScenario({ siteFailures: { getBuild: makeApiError(401) } });
 
             const error = await catchAsyncError(() => runDeploy(scenario.args));
 
             assertEqual('DeployKeyRejectedError', error?.name);
-            assertNotMatches('rolled back', error.message);
+            assertNotMatches('roll the Worker back', error.message);
+            assertNotMatches('--allow-downtime', error.message);
             assert(!error.message.includes(DEPLOY_KEY), 'the message holds the deploy key');
             assertEqual(0, scenario.writes().length);
         });

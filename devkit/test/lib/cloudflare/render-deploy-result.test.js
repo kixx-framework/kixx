@@ -129,6 +129,51 @@ describe('cloudflare/render-deploy-result', ({ it }) => {
         assertMatches('Cloudflare takes a few seconds to serve the new build everywhere.', text);
     });
 
+    it('says what --allow-downtime let through, and nothing when it let nothing through', () => {
+        const rolledBack = { runningBuildUnreachable: false, newestVersionNotServed: true, servedVersionId: 'v1', newestVersionId: 'v2' };
+        const unanswered = { runningBuildUnreachable: true, newestVersionNotServed: false, servedVersionId: 'v1', newestVersionId: 'v1' };
+        const flat = (text) => text.replace(/\s+/g, ' ');
+
+        const none = renderDeployResult(makeResult({ recovery: null }));
+        const afterRollback = flat(renderDeployResult(makeResult({ recovery: rolledBack })));
+        const recovered = flat(renderDeployResult(makeResult({ mode: 'code-first', window: 'recovery', recovery: unanswered })));
+        const both = flat(renderDeployResult(makeResult({
+            mode: 'code-first',
+            window: 'recovery',
+            recovery: { ...rolledBack, runningBuildUnreachable: true },
+        })));
+        const dryRun = flat(renderDeployResult(makeResult({ dryRun: true, publish: null, recovery: rolledBack })));
+        const content = flat(renderDeployResult(makeResult({ mode: 'content', upload: null, recovery: rolledBack })));
+
+        assertEqual(renderDeployResult(makeResult()), none);
+        assertNotMatches('--allow-downtime', none);
+
+        assertMatches(
+            '--allow-downtime let this deploy go on, though the Worker served version v1, not its newest version (v2). '
+            + 'The upload carried the secrets of version v2.',
+            afterRollback,
+        );
+        assertNotMatches('did not answer', afterRollback);
+
+        assertMatches('Deployed code, then content, as build "build-2".', recovered);
+        assertMatches(
+            '--allow-downtime let this deploy go on, though the running build did not answer. The code went live '
+            + 'before its content, and whether this commit contains the commit the site was serving could not be checked.',
+            recovered,
+        );
+        assertNotMatches('newest version', recovered);
+
+        assertMatches('not its newest version (v2)', both);
+        assertMatches('though the running build did not answer', both);
+
+        assertMatches(
+            '--allow-downtime would let this deploy go on, though the Worker serves version v1, not its newest '
+            + 'version (v2). An upload would carry the secrets of version v2.',
+            dryRun,
+        );
+        assertMatches('not its newest version (v2). No code was uploaded.', content);
+    });
+
     it('says first that a dry run is one, and that nothing was written', () => {
         const code = renderDeployResult(makeResult({
             dryRun: true,

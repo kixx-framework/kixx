@@ -29,7 +29,7 @@ import path from 'node:path';
 import { assert, isFunction, isNonEmptyString, isPlainObject } from '../../kixx/assertions/mod.js';
 
 
-export const USAGE = 'Usage: node test-app/deploy-cloudflare.js [--dry-run] [--force --reason <text>] [--build-id <id>] [--json]';
+export const USAGE = 'Usage: node test-app/deploy-cloudflare.js [--dry-run] [--force --reason <text>] [--build-id <id>] [--allow-downtime] [--json]';
 
 export const TOKEN_VARIABLE = 'INTEGRATION_TESTS_CLOUDFLARE_API_TOKEN';
 export const ACCOUNT_VARIABLE = 'INTEGRATION_TESTS_CLOUDFLARE_ACCOUNT_ID';

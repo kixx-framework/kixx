@@ -14,6 +14,7 @@ kixx-dev deploy -e <environment> [options] [directory]
 | `--dry-run` | Run every check, read the Worker, and write nothing to Cloudflare or your site. See [`--dry-run`](#--dry-run). |
 | `--force` | Deploy a commit that doesn't contain the commit the site is serving. Needs `--reason`. See [`--force`](#--force---reason). |
 | `--reason <text>` | Why `--force` is used. It is recorded with the publish. |
+| `--allow-downtime` | Deploy to a Worker that is broken or was rolled back. See [Recovering a broken Worker](#recovering-a-broken-worker). |
 
 The project is found from `directory`, or from the working directory when
 you pass none; see
@@ -139,7 +140,7 @@ The Worker gets these bindings:
 | Each name in `.env.<environment>` | Its value, as plain text. The file is optional. |
 | Each KV namespace | The namespace id recorded in `cloudflare-config.jsonc`. |
 | Each Durable Object class | The classes Kixx and your plugins declare. Cloudflare creates a class's storage the first time a deploy declares it. |
-| Each secret on the Worker | Carried over from the version the Worker serves. |
+| Each secret on the Worker | Carried over from the Worker's newest version, which is normally the one it serves. |
 
 **Secrets are carried over, never sent.** `deploy` reads the names of the
 Worker's secrets and tells Cloudflare to keep each one. It never reads or
@@ -254,8 +255,17 @@ kixx-dev deploy -e production
 Exit `22`. Someone uploaded a version of the Worker without deploying it,
 or rolled the Worker back in the Cloudflare dashboard. `deploy` carries the
 secrets over from the Worker's newest version, so it goes on only when that
-version is the one being served. Deploy the newest version in the
-Cloudflare dashboard, then run `deploy` again.
+version is the one being served. There are two ways on:
+
+- Deploy the newest version in the Cloudflare dashboard, then run `deploy`
+  again.
+- When the Worker serves one version to all of its traffic, as it does
+  after a rollback, run `deploy` again with `--allow-downtime`. See
+  [Recovering a broken Worker](#recovering-a-broken-worker). The message
+  names the option when it applies.
+
+A Worker that splits its traffic between two versions has only the first
+way.
 
 ### The site reports another build
 
@@ -276,8 +286,69 @@ When the Worker runs a Kixx build, `deploy` must stage the content through
 it. If that build can't be reached, answers with a server error, or stays
 overloaded, `deploy` stops and nothing is changed.
 
-A Worker whose code can't start can be rolled back to an earlier version in
-the Cloudflare dashboard.
+When the build is broken, and not just busy, see
+[Recovering a broken Worker](#recovering-a-broken-worker).
+
+### Recovering a broken Worker
+
+A deploy can leave you with a Worker whose code fails: it throws on every
+request, or its Publishing API can't answer. `deploy` then refuses, because
+it can't stage the content through the running build. `--allow-downtime`
+is the way to ship the fix.
+
+```sh
+kixx-dev deploy -e production --allow-downtime
+```
+
+It lets `deploy` go on in two situations, and changes nothing else. When
+neither applies, the option does nothing and prints nothing.
+
+**The running build doesn't answer.** The site can't be reached, stays
+overloaded, or answers with a server error. With the option, `deploy`
+prints a warning and uploads the code first, as it does on a first deploy:
+it waits until the new build answers, then publishes the content through
+it. Your pages answer `503`, or keep failing, from the upload until the
+content is published. Two more things to know:
+
+- `deploy` can't check that your commit contains the commit the site is
+  serving, because only the running build knows it. The warning says so.
+- If the new build never answers, or the publish fails, the command exits
+  `24`. See [The code is live and its content is not](#the-code-is-live-and-its-content-is-not).
+  If the next run is refused because the new build doesn't answer either,
+  fix the code and deploy with `--allow-downtime` again.
+
+**The Worker was rolled back.** You rolled the Worker back to an earlier
+version in the Cloudflare dashboard, so the version it serves is not its
+newest, and every deploy and secret change exits `22`. With the option,
+`deploy` reads the build of the version being served and deploys on top of
+it. There is usually no downtime here, despite the option's name: the
+rolled-back build is healthy, so it takes the content first, as in any
+deploy.
+
+One thing differs. Cloudflare carries secrets over from the Worker's newest
+version, which is the one you rolled back from, not the one being served.
+`deploy` prints a warning that names that version before it writes
+anything. A secret you changed between the broken deploy and the rollback
+takes effect with this deploy.
+
+Both can be true at once: the Worker was rolled back, and the build it
+serves doesn't answer either. `deploy` then uploads the code first.
+
+**What the option never overrides:**
+
+- **A refused deploy key**, or any other request the site answers and
+  refuses. The new build would refuse the same key, so uploading the code
+  first would only take the site down.
+- **A Worker that splits its traffic between two versions.** Neither
+  version is "the one being served". Finish or undo the split in the
+  Cloudflare dashboard.
+- **[The site reports another build](#the-site-reports-another-build).**
+  That check guards against a wrong site origin.
+- Every other refusal: a working tree with changes, a commit that is not
+  pushed, content with problems, a missing secret.
+
+`--dry-run --allow-downtime` reads the same things, says what the deploy
+would do, and writes nothing.
 
 ### Cloudflare refuses the upload
 
@@ -303,7 +374,8 @@ does anything.
 ### The code is live and its content is not
 
 Exit `24`. This can happen only when the code goes first: a first deploy,
-or a Publishing API change. The upload succeeded, and then the new build
+a Publishing API change, or a deploy with `--allow-downtime` to a build
+that didn't answer. The upload succeeded, and then the new build
 never answered at the site origin within a minute, or the publish failed.
 Your pages answer `503`.
 
@@ -360,6 +432,8 @@ kixx-dev deploy -e production
   [refused once](#the-site-reports-another-build); run it again.
 - `deploy` never prompts.
 - Alert on exit `24`: the site is answering `503` until the next run.
+- Don't put `--allow-downtime` in the job that runs on every push. Keep it
+  for a run a person starts.
 
 ## `--json`
 
@@ -374,7 +448,8 @@ stderr.
 | `data.worker` | The Worker's name. |
 | `data.dryRun` | `true` for a dry run. |
 | `data.mode` | `"content"` (content only), `"code"` (content staged, then code), or `"code-first"` (code, then content). |
-| `data.window` | Why the code went first: `"first-deploy"` or `"contract-change"`. `null` in the other two modes. |
+| `data.window` | Why the code went first: `"first-deploy"`, `"contract-change"`, or `"recovery"` (the running build did not answer, and `--allow-downtime` was given). `null` in the other two modes. |
+| `data.recovery` | What `--allow-downtime` let through, or `null` when it was not given or was not needed. See below. |
 | `data.buildId` | The build the content was assigned to: the running build for `"content"`, else the new one. |
 | `data.previousBuildId` | The build the Worker served before. `null` on a first deploy. |
 | `data.sourceRevision` | The commit that was deployed. |
@@ -396,6 +471,15 @@ stderr.
 | `compatibilityDate` | The compatibility date sent. |
 | `plainText` | The names of the plain-text bindings. |
 | `durableObjects` | One `{ "className", "bindingName", "status" }` for each declared class. `status` is `"present"`, `"created"`, or, on a dry run, `"pending"` for a class the upload would create. |
+
+`data.recovery`:
+
+| Field | Value |
+| --- | --- |
+| `runningBuildUnreachable` | `true` when the running build did not answer, so the code went first. |
+| `newestVersionNotServed` | `true` when the Worker served a version that was not its newest (a rollback). |
+| `servedVersionId` | The Worker version that was being served before the deploy. |
+| `newestVersionId` | The Worker's newest version before the deploy: the one whose secrets an upload carries over. The same as `servedVersionId` unless `newestVersionNotServed` is `true`. |
 
 No token, deploy key, or secret value is ever in the output.
 

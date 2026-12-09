@@ -58,8 +58,9 @@ const SECRET_PLACEHOLDER = '[secret]';
  *     `{ id, bindings, exports, annotations, compatibilityDate, mainModule }` for a test that reads what a
  *     version binds. A script with no versions models one with no code. In `state`, a script's `versions`
  *     stays the list of ids, and `versionRecords` maps each id to its record.
- *     The secret names are the Worker's, where Cloudflare lists the newest version's (seen 2026-12-08); a
- *     test of a Worker whose newest version isn't served must not rely on them.
+ *     The secret names are the Worker's, where Cloudflare lists the newest version's (seen 2026-12-08). For a
+ *     Worker whose newest version isn't served (a rollback), they are the newest version's, and an upload's
+ *     `inherit` bindings resolve against them; the fake keeps no secret names for an older version.
  * @param {Array<Object>} [options.zones] - `{ id, name, status, account: { id } }`; `account` defaults to this one
  * @param {Array<Object>} [options.dnsRecords] - `{ id, zoneId, name, type }`
  * @param {Array<Object>} [options.domains] - `{ id, hostname, service, zone_id, zone_name }`

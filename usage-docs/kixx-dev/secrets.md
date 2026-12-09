@@ -81,9 +81,18 @@ secret names (Cloudflare lists the newest version's secrets). Deploy the
 newest version in the Cloudflare dashboard, then run it again. A rollback
 doesn't help: it never makes the served version the newest.
 
+After a rollback there is a second way: run
+`kixx-dev deploy -e <environment> --allow-downtime`. It uploads a new
+version on top of the one being served, and that version is then the
+newest. See
+[Recovering a broken Worker](deploy.md#recovering-a-broken-worker). The
+message names this command when the Worker serves one version to all of
+its traffic, and leaves it out when the traffic is split between two.
+
 [`kixx-dev deploy`](deploy.md) and
 [`kixx-dev deploy-key rotate`](deploy-key.md#kixx-dev-deploy-key-rotate)
-make the same check, and exit `22` too.
+make the same check, and exit `22` too. Only `deploy` has the
+`--allow-downtime` option.
 
 After the change, the command says whether the new version is serving
 (`deployed`). When it isn't, the secret takes effect at the next deploy,

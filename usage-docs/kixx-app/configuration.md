@@ -489,6 +489,9 @@ the Worker and tells Cloudflare to carry each one over to the new version:
 The secrets are carried over from the Worker's newest version, so a deploy
 and a secret change both go on only when that version is the one being
 served. See [exit `22`](../kixx-dev/secrets.md#the-version-check-and-exit-22).
+`kixx-dev deploy --allow-downtime` is the one exception, for a Worker that
+was rolled back: see
+[Recovering a broken Worker](../kixx-dev/deploy.md#recovering-a-broken-worker).
 
 ### Worker and resource configuration
 

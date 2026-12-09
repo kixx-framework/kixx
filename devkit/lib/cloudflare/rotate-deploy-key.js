@@ -102,7 +102,7 @@ export async function rotateDeployKey(args) {
 
         // 3. Cloudflare lists the newest version's secrets, so the list
         // means nothing until that version is the one served.
-        await assertServesNewestVersion({ client, workerName });
+        await assertServesNewestVersion({ client, workerName, environment });
 
         const liveNames = await client.listScriptSecretNames(workerName);
         const action = liveNames.includes(DEPLOY_KEY_HASH) ? 'replaced' : 'added';
