@@ -627,31 +627,41 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
     }
 
     // One refusal of the old key shows one location serves the new version,
-    // not every one: a later request can still reach the old hash. So the
-    // new key must pass several times in a row. Accepted requests don't
-    // count against the rate limit.
-    async function waitForTheNewKeyToPassSteadily() {
-        let inARow = 0;
+    // not every one. This process's requests share one connection, so many
+    // answers in a row from it still show only one location: each kixx-dev
+    // run makes its own. So the check is kixx-dev's own, asked again for a
+    // few seconds. Each refused try counts against this run's Worker's rate
+    // limit, which allows 20 in 15 minutes: the tries are few and far apart.
+    async function tryKixxDevWithTheNewKey() {
+        const deadline = Date.now() + SITE_WAIT_MS;
 
-        facts.newKeySteady ||= await waitFor(async () => {
-            inARow = (await fetchWithKey(ENVIRONMENT_PATH, facts.deployKey)).status === 200 ? inARow + 1 : 0;
+        while (facts.newKeyRun?.exitCode !== 0 && Date.now() < deadline) {
+            // eslint-disable-next-line no-await-in-loop
+            facts.newKeyRun = await kixxDev([ 'release', 'list', '-e', ENVIRONMENT ], { timeout: CLOUDFLARE_TIMEOUT_MS });
 
-            return inARow >= STEADY_ANSWERS;
-        }, SITE_WAIT_MS, 400);
+            if (facts.newKeyRun.exitCode !== 0 && Date.now() + 2000 < deadline) {
+                // eslint-disable-next-line no-await-in-loop
+                await new Promise((resolve) => {
+                    setTimeout(resolve, 2000);
+                });
+            }
+        }
     }
 
     for (let wait = 1; wait <= STEADY_WAIT_STEPS; wait += 1) {
-        step(`the new key passes steadily (wait ${ wait } of ${ STEADY_WAIT_STEPS })`, waitForTheNewKeyToPassSteadily);
+        step(`kixx-dev passes with the new key (wait ${ wait } of ${ STEADY_WAIT_STEPS })`, tryKixxDevWithTheNewKey);
     }
 
     step('the old key is refused, the new key passes, and kixx-dev reads the new one from the file', async () => {
         assert(facts.oldKeyRefused, 'a request with the old deploy key was not answered 401 within the wait');
-        assert(facts.newKeySteady, `a request with the new deploy key was not answered 200 ${ STEADY_ANSWERS } times in a row within the wait`);
+        assertEqual(200, (await fetchWithKey(ENVIRONMENT_PATH, facts.deployKey)).status, 'a request with the new deploy key');
 
-        const run = await kixxDev([ 'release', 'list', '-e', ENVIRONMENT ], { timeout: CLOUDFLARE_TIMEOUT_MS });
+        // The runs were in the steps before, so the failure names the last one here.
+        const lastTry = facts.newKeyRun?.envelope?.error?.message ?? 'it never ran';
 
-        dataOf(run);
-        assertShowsNothingHidden(run);
+        assertEqual(0, facts.newKeyRun?.exitCode, `kixx-dev release list with the new key; its last try: ${ lastTry }`);
+        dataOf(facts.newKeyRun);
+        assertShowsNothingHidden(facts.newKeyRun);
     });
 
     // A run that may take longer than a block: one step starts it, `waits`
