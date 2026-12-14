@@ -626,9 +626,27 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         step(`the old key stops working (wait ${ wait } of ${ STEADY_WAIT_STEPS })`, waitForTheOldKeyToBeRefused);
     }
 
+    // One refusal of the old key shows one location serves the new version,
+    // not every one: a later request can still reach the old hash. So the
+    // new key must pass several times in a row. Accepted requests don't
+    // count against the rate limit.
+    async function waitForTheNewKeyToPassSteadily() {
+        let inARow = 0;
+
+        facts.newKeySteady ||= await waitFor(async () => {
+            inARow = (await fetchWithKey(ENVIRONMENT_PATH, facts.deployKey)).status === 200 ? inARow + 1 : 0;
+
+            return inARow >= STEADY_ANSWERS;
+        }, SITE_WAIT_MS, 400);
+    }
+
+    for (let wait = 1; wait <= STEADY_WAIT_STEPS; wait += 1) {
+        step(`the new key passes steadily (wait ${ wait } of ${ STEADY_WAIT_STEPS })`, waitForTheNewKeyToPassSteadily);
+    }
+
     step('the old key is refused, the new key passes, and kixx-dev reads the new one from the file', async () => {
         assert(facts.oldKeyRefused, 'a request with the old deploy key was not answered 401 within the wait');
-        assertEqual(200, (await fetchWithKey(ENVIRONMENT_PATH, facts.deployKey)).status, 'a request with the new deploy key');
+        assert(facts.newKeySteady, `a request with the new deploy key was not answered 200 ${ STEADY_ANSWERS } times in a row within the wait`);
 
         const run = await kixxDev([ 'release', 'list', '-e', ENVIRONMENT ], { timeout: CLOUDFLARE_TIMEOUT_MS });
 
