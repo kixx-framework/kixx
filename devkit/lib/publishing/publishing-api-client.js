@@ -27,6 +27,9 @@ const MAX_ATTEMPTS = 4;
 const RETRY_BASE_DELAY_MS = 100;
 // A 503 means the server is overloaded; a fast retry only adds to the load.
 const OVERLOADED_RETRY_BASE_DELAY_MS = 1000;
+// A 404 that isn't JSON never reached the app: a new workers.dev address
+// routes to its Worker only after some seconds.
+const UNROUTED_RETRY_BASE_DELAY_MS = 1000;
 // Bounds a server's Retry-After so one bad hint cannot stall a publish.
 const MAX_RETRY_AFTER_MS = 30000;
 // Spreads out concurrent uploads that all received the same Retry-After.
@@ -453,6 +456,11 @@ export default class PublishingAPIClient {
             return;
         }
 
+        if (response.status === 404) {
+            await this.#waitBeforeRetry(attempt, UNROUTED_RETRY_BASE_DELAY_MS);
+            return;
+        }
+
         await this.#waitBeforeRetry(attempt);
     }
 
@@ -467,7 +475,7 @@ export default class PublishingAPIClient {
 
         if (!response.ok) {
             const errors = redactValue(readErrors(document), this.#deployKey);
-            const message = this.#formatFailure(response.status, method, url, errors, text);
+            const message = this.#formatFailure(response.status, method, url, errors, text, document);
             const retryAfterMs = this.#readRetryAfter(response);
 
             throw new PublishingApiError(message, {
@@ -494,11 +502,16 @@ export default class PublishingAPIClient {
         };
     }
 
-    #formatFailure(status, method, url, errors, text) {
+    #formatFailure(status, method, url, errors, text, document) {
         let message = `Publishing API returned HTTP ${ status } from ${ method } ${ url.href }`;
 
         if (errors.length > 0) {
             message += `\n${ errors.map(formatJsonApiError).join('\n') }`;
+        } else if (document === null && isHtml(text)) {
+            // Not ours: a platform's error page. Its markup helps no one.
+            message += status === 404
+                ? ': an HTML page, not a Publishing API answer. The request did not reach the app.'
+                : ': an HTML page, not a Publishing API answer.';
         } else if (text) {
             message += `\n${ text }`;
         }
@@ -603,6 +616,12 @@ function isRetryable(status, document) {
         return readErrors(document)[0]?.code !== TOO_MANY_FAILED_ATTEMPTS;
     }
 
+    // Every Publishing API answer is JSON. A 404 that isn't is likely the
+    // platform's, from before the request reached the app.
+    if (status === 404) {
+        return document === null;
+    }
+
     return status >= 500;
 }
 
@@ -627,6 +646,10 @@ function formatJsonApiError(error, index) {
     }
 
     return parts.join(' ');
+}
+
+function isHtml(text) {
+    return /^\s*</.test(text);
 }
 
 function parseJson(text) {
