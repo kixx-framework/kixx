@@ -786,17 +786,28 @@ function describeRunningBuildFailure(error, site) {
 // Asks the site, with no retry and no memo, until the new build answers a
 // few times in a row. This finds a moment when this client's requests reach
 // the new code. It does not show that every location serves it.
+//
+// An answer counts only when the new build can also read its own record.
+// Discovery touches no storage, and a first deploy creates the content
+// store's Durable Object class, which may fail for some seconds.
 async function waitForBuild({ client, buildId, origin, wait, intervalMs, limitMs }) {
     const maxAsks = Math.max(ANSWERS_IN_A_ROW, Math.floor(limitMs / intervalMs));
     let inARow = 0;
     let last = 'it never answered';
 
     for (let asked = 1; asked <= maxAsks; asked += 1) {
+        let reading = false;
+
         try {
             // eslint-disable-next-line no-await-in-loop
             const capabilities = await client.discover({ fresh: true });
 
             if (capabilities?.runningBuildId === buildId) {
+                // Null (never assigned) is an answer too: the read worked.
+                reading = true;
+                // eslint-disable-next-line no-await-in-loop
+                await client.getBuild(buildId, { fresh: true });
+
                 inARow += 1;
 
                 if (inARow === ANSWERS_IN_A_ROW) {
@@ -813,7 +824,14 @@ async function waitForBuild({ client, buildId, origin, wait, intervalMs, limitMs
             }
 
             inARow = 0;
-            last = error.status === null ? 'its last request got no answer' : `its last answer was HTTP status ${ error.status }`;
+
+            if (reading) {
+                last = error.status === null
+                    ? 'it answered, and its last read of the build\'s record got no answer'
+                    : `it answered, but its last read of the build's record was HTTP status ${ error.status }`;
+            } else {
+                last = error.status === null ? 'its last request got no answer' : `its last answer was HTTP status ${ error.status }`;
+            }
         }
 
         if (asked < maxAsks) {
@@ -823,8 +841,8 @@ async function waitForBuild({ client, buildId, origin, wait, intervalMs, limitMs
     }
 
     throw new UsageError(
-        `The site at ${ origin } did not report build "${ buildId }" within ${ Math.round((maxAsks * intervalMs) / 1000) } `
-        + `seconds: ${ last }.`,
+        `The site at ${ origin } did not answer steadily as build "${ buildId }" within `
+        + `${ Math.round((maxAsks * intervalMs) / 1000) } seconds: ${ last }.`,
     );
 }
 

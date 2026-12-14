@@ -40,10 +40,13 @@ describe('cloudflare/run-deploy, code first', ({ describe }) => {
                 'cf.getLatestScriptVersionId',
                 'cf.listScriptDeployments',
                 'site.discover:fresh',
+                `site.getBuild:${ NEW_BUILD_ID }:fresh`,
                 'wait',
                 'site.discover:fresh',
+                `site.getBuild:${ NEW_BUILD_ID }:fresh`,
                 'wait',
                 'site.discover:fresh',
+                `site.getBuild:${ NEW_BUILD_ID }:fresh`,
                 'site.discover',
                 `site.getBuild:${ NEW_BUILD_ID }`,
                 'site.getObjectStatus',
@@ -116,13 +119,15 @@ describe('cloudflare/run-deploy, code first', ({ describe }) => {
         it('starts counting again when an answer is not the new build\'s', async () => {
             let asked = 0;
 
-            // The third answer still comes from a location serving the placeholder.
+            // The third discovery still comes from a location serving the
+            // placeholder. Each discovery of the new build is followed by a
+            // read of its record, so that is the fifth request.
             const scenario = makeDeployScenario({
                 worker: 'placeholder',
                 builds: {},
                 readRunningBuildId(served) {
                     asked += 1;
-                    return asked === 3 ? undefined : served;
+                    return asked === 5 ? undefined : served;
                 },
             });
 
@@ -130,6 +135,42 @@ describe('cloudflare/run-deploy, code first', ({ describe }) => {
 
             assertEqual(6, scenario.events.filter((event) => event === 'site.discover:fresh').length);
             assertEqual('code-first', result.mode);
+        });
+
+        it('counts an answer only when the new build can read its record', async () => {
+            // A first deploy creates the content store's Durable Object
+            // class, which may fail for some seconds.
+            const scenario = makeDeployScenario({
+                worker: 'placeholder',
+                builds: {},
+                siteFailures: { getBuild: { error: makeApiError(500), once: true } },
+            });
+
+            const result = await runDeploy(scenario.args);
+
+            assertEqual('code-first', result.mode);
+            assertEqual(NEW_BUILD_ID, result.publish.buildId);
+            assertEqual(4, scenario.events.filter((event) => event === 'site.discover:fresh').length);
+            assertEqual(4, scenario.events.filter((event) => event === `site.getBuild:${ NEW_BUILD_ID }:fresh`).length);
+        });
+
+        it('says the code is live when the new build can never read its record', async () => {
+            const scenario = makeDeployScenario({
+                worker: 'placeholder',
+                builds: {},
+                siteFailures: { getBuild: makeApiError(500) },
+                args: { buildWaitLimitMs: 5000 },
+            });
+
+            const error = await catchAsyncError(() => runDeploy(scenario.args));
+
+            assert(error instanceof DeployIncompleteError, 'a DeployIncompleteError');
+            assertEqual('waiting', error.data.stage);
+            assertMatches(
+                'within 5 seconds: it answered, but its last read of the build\'s record was HTTP status 500',
+                error.message,
+            );
+            assertEqual(0, scenario.site.writes().length);
         });
 
         it('stops after the Cloudflare reads on a dry run', async () => {
@@ -164,10 +205,13 @@ describe('cloudflare/run-deploy, code first', ({ describe }) => {
                 'cf.getLatestScriptVersionId',
                 'cf.listScriptDeployments',
                 'site.discover:fresh',
+                `site.getBuild:${ NEW_BUILD_ID }:fresh`,
                 'wait',
                 'site.discover:fresh',
+                `site.getBuild:${ NEW_BUILD_ID }:fresh`,
                 'wait',
                 'site.discover:fresh',
+                `site.getBuild:${ NEW_BUILD_ID }:fresh`,
                 'site.discover',
                 `site.getBuild:${ NEW_BUILD_ID }`,
                 'site.getObjectStatus',

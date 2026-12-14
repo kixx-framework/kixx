@@ -927,6 +927,21 @@ describe('publishing/publishing-api-client', ({ it }) => {
         assertEqual(1, fetchMock.calls.length);
     });
 
+    it('asks once for a build when fresh, and still resolves null for one never assigned', async () => {
+        const failing = makeRecordingFetch(() => makeResponse(500, { errors: [] }));
+        const caught = await catchAsyncError(() => makeClient(failing).getBuild('next', { fresh: true }));
+
+        assertEqual(500, caught.status);
+        assertEqual(1, failing.calls.length);
+
+        const unassigned = makeRecordingFetch(() => makeResponse(404, {
+            errors: [ { status: '404', code: 'BuildNotFound' } ],
+        }));
+
+        assertEqual(null, await makeClient(unassigned).getBuild('next', { fresh: true }));
+        assertEqual(1, unassigned.calls.length);
+    });
+
     it('throws for every other failure to get a build', async () => {
         for (const [ status, errors, attempts ] of [
             [ 404, [], 1 ],

@@ -259,16 +259,21 @@ export default class PublishingAPIClient {
 
     /**
      * Gets one build.
+     *
+     * With `fresh`, it asks once, with no retry: for a caller that waits for
+     * a new deploy's storage to answer.
      * @param {string} buildId - Build id
+     * @param {Object} [options]
+     * @param {boolean} [options.fresh=false]
      * @returns {Promise<BuildRecord|null>} Null for a build that has never been assigned a Release
      */
-    async getBuild(buildId) {
+    async getBuild(buildId, options) {
         assertNonEmptyString(buildId, 'getBuild() requires a build id');
 
         let response;
 
         try {
-            response = await this.#request(`builds/${ encodeURIComponent(buildId) }`);
+            response = await this.#request(`builds/${ encodeURIComponent(buildId) }`, { retry: options?.fresh !== true });
         } catch (error) {
             if (error.status === 404 && error.apiCode === BUILD_NOT_FOUND) {
                 return null;

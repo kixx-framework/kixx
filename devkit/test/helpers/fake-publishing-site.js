@@ -112,8 +112,8 @@ export default function createFakePublishingSite(options) {
             };
         },
 
-        async getBuild(buildId) {
-            begin('getBuild', buildId, 'GET', `builds/${ buildId }`);
+        async getBuild(buildId, getOptions) {
+            begin('getBuild', getOptions?.fresh ? `${ buildId }:fresh` : buildId, 'GET', `builds/${ buildId }`);
 
             const pointer = state.builds.get(buildId);
 

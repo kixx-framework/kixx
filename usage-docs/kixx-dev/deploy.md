@@ -54,8 +54,11 @@ This happens in two cases, and `deploy` detects each by itself:
 
 In both, `deploy` prints a warning, uploads the code, waits until the new
 build answers at your site origin, and publishes the content through it.
-Your pages answer `503` from the upload until the content is published,
-usually a few seconds.
+It waits for the new build to answer three times in a row, and to read its
+own storage each time: Cloudflare takes a few seconds to set up a new
+workers.dev address or a new Durable Object class everywhere. Your pages
+answer `503` from the upload until the content is published, usually a few
+seconds.
 
 ```
 $ kixx-dev deploy -e production
