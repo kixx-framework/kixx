@@ -113,9 +113,18 @@ const NEW_BUILD_ANSWERS = 10;
 const NEW_BUILD_WAIT_STEPS = 4;
 
 // Before the next deploy starts, the site must report the build this many
-// times in a row.
+// times in a row. A new Worker version takes a while to reach every
+// location: the poll measured both builds answering for 0.4 to 18.8 seconds
+// across runs on 2026-12-14. So the wait (also for a rotated key's version)
+// is longer than that.
 const STEADY_ANSWERS = 5;
-const STEADY_WAIT_STEPS = 2;
+const STEADY_WAIT_STEPS = 5;
+
+// The new key's kixx-dev tries, and the pause between two. Each refused try
+// counts against the Worker's limit of 20 in 15 minutes, so the worst case
+// stays near 10.
+const NEW_KEY_WAIT_STEPS = 5;
+const NEW_KEY_RETRY_MS = 3000;
 
 // A content-only deploy gives the running build a new Release, and an
 // isolate that read the build just before keeps its old Release for up to
@@ -653,17 +662,17 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
             // eslint-disable-next-line no-await-in-loop
             facts.newKeyRun = await kixxDev([ 'release', 'list', '-e', ENVIRONMENT ], { timeout: CLOUDFLARE_TIMEOUT_MS });
 
-            if (facts.newKeyRun.exitCode !== 0 && Date.now() + 2000 < deadline) {
+            if (facts.newKeyRun.exitCode !== 0 && Date.now() + NEW_KEY_RETRY_MS < deadline) {
                 // eslint-disable-next-line no-await-in-loop
                 await new Promise((resolve) => {
-                    setTimeout(resolve, 2000);
+                    setTimeout(resolve, NEW_KEY_RETRY_MS);
                 });
             }
         }
     }
 
-    for (let wait = 1; wait <= STEADY_WAIT_STEPS; wait += 1) {
-        step(`kixx-dev passes with the new key (wait ${ wait } of ${ STEADY_WAIT_STEPS })`, tryKixxDevWithTheNewKey);
+    for (let wait = 1; wait <= NEW_KEY_WAIT_STEPS; wait += 1) {
+        step(`kixx-dev passes with the new key (wait ${ wait } of ${ NEW_KEY_WAIT_STEPS })`, tryKixxDevWithTheNewKey);
     }
 
     step('the old key is refused, the new key passes, and kixx-dev reads the new one from the file', async () => {
