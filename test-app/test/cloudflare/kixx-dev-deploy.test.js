@@ -117,6 +117,13 @@ const NEW_BUILD_WAIT_STEPS = 4;
 const STEADY_ANSWERS = 5;
 const STEADY_WAIT_STEPS = 2;
 
+// A content-only deploy gives the running build a new Release, and an
+// isolate that read the build just before keeps its old Release for up to
+// CONTENT_STORE.indexCacheTtlSeconds (10 by default; see
+// usage-docs/kixx-app/configuration.md). So the edit is waited for longer
+// than that, over several steps.
+const EDIT_WAIT_STEPS = 3;
+
 // Every resource the run makes is named with its id.
 const RUN_ID = createRunId();
 
@@ -471,11 +478,18 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         },
     });
 
+    let editShown = false;
+
+    async function waitForTheEdit() {
+        editShown ||= await waitFor(async () => (await getPage('/about')).text.includes(EDIT_MARKER), SITE_WAIT_MS);
+    }
+
+    for (let wait = 1; wait <= EDIT_WAIT_STEPS; wait += 1) {
+        step(`the page shows the edit (wait ${ wait } of ${ EDIT_WAIT_STEPS })`, waitForTheEdit);
+    }
+
     step('the page shows the edit', async () => {
-        assert(
-            await waitFor(async () => (await getPage('/about')).text.includes(EDIT_MARKER), SITE_WAIT_MS),
-            'GET /about does not show the edit',
-        );
+        assert(editShown, `GET /about does not show the edit within ${ EDIT_WAIT_STEPS } waits`);
     });
 
     // 7. The refusals. Each leaves the Worker's newest version as it was.
