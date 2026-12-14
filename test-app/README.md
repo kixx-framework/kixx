@@ -342,18 +342,19 @@ So a failing check on Cloudflare names a fake that differs from the platform. Fi
 |---|---|---|---|
 | `kv-put-array-buffer-view` | Does `put` take a typed array, and store only its window on the buffer? | Yes: the view's bytes | No |
 | `kv-get-empty-array` | `get([])` | Rejects | No |
-| `kv-put-expiration-and-ttl` | A `put` with both `expiration` and `expirationTtl` | Rejects | No |
+| `kv-put-expiration-and-ttl` | A `put` with both `expiration` and `expirationTtl` | Stores it, expiring at the sooner | No |
 | `kv-put-expiration-under-60-seconds` | An `expiration` a whole second, 59 to 60 seconds away | Rejects | Yes, but not how exactly it counts |
+| `kv-put-expiration-30-seconds` | An `expiration` 30 seconds away | Rejects | Yes |
 | `kv-put-twice-within-a-second` | A second `put` to one key at once | Rejects with `KV PUT failed: 429 Too Many Requests` | Yes |
 | `environment-bindings` | Does the environment `fetch()` gets hold the names the module-scope `env` held at boot? Names only. | The same names | No |
-| `sql-too-few-bindings` | Two placeholders, one binding | Binds `NULL` (the fake doesn't model it) | No |
+| `sql-too-few-bindings` | Two placeholders, one binding | Rejects with `Wrong number of parameter bindings for SQL query.` | No |
 | `sql-unsupported-binding-type` | A boolean binding | Rejects | No |
 | `sql-blob-2000001-bytes`, `-4194304-`, `-8000000-`, `-8388609-` | A row holding a BLOB of that size | Rejects with `SQLITE_TOOBIG`: the fake's limit is 2,000,000 bytes | The limits page gives 8 MB |
 | `sql-transaction-rollback` | Does `transactionSync` roll back when its callback throws? | Yes | Yes |
 
-The four row-limit checks are measurements. The fake is stricter than the platform on purpose, so a size the platform accepts doesn't fail the test: its observation is printed, and the largest size accepted is the measurement to record.
+Seven checks are measurements: the four row-limit checks, `kv-put-expiration-under-60-seconds`, `kv-put-twice-within-a-second`, and `sql-unsupported-binding-type`. The fake is stricter than the platform on purpose, so an answer the platform gives that the fake wouldn't doesn't fail the test: its observation is printed to record. For the row limits, the largest size accepted is the measurement. The 59-to-60-second expiration is answered by timing (Cloudflare rejected it once and stored it once), so `kv-put-expiration-30-seconds` is the check that holds the platform to the rule.
 
-**What a run leaves behind.** Every key a check writes carries a 60 to 120 second expiration, so none stays. The `sql.exec` checks share one Durable Object instance, `integration-probe-platform-checks`, with one empty table. A check removes the rows it wrote.
+**What a run leaves behind.** Every key a check writes carries a 30 to 120 second expiration, so none stays. The `sql.exec` checks share one Durable Object instance, `integration-probe-platform-checks`, with one empty table. A check removes the rows it wrote.
 
 ## Writing an Integration Test
 

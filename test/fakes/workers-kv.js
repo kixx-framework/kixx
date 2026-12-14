@@ -26,6 +26,10 @@
  *   within a second was stored (measured 2026-12-14), but the documentation
  *   says it "will cause" a 429, so the fake keeps the stricter rule.
  * - A key is gone from the moment its expiration is reached.
+ * - The 60-second minimum for `expiration` is counted in milliseconds. On
+ *   Cloudflare a whole second 59 to 60 seconds away was rejected once and
+ *   stored once (2026-12-14): the platform seems to count whole seconds, on
+ *   its own clock. Milliseconds is the stricter reading.
  *
  * Where the documentation is silent:
  *

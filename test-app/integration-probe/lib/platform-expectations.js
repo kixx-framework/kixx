@@ -40,7 +40,15 @@ export const PLATFORM_EXPECTATIONS = Object.freeze({
         value: Object.freeze({ stored: true }),
         documented: false,
     }),
-    'kv-put-expiration-under-60-seconds': Object.freeze({ outcome: 'rejected', documented: true }),
+
+    // Cloudflare rejected this target in one run and stored it in the next
+    // (2026-12-14): it seems to count whole seconds, on its own clock, when
+    // the write arrives. The fake counts milliseconds, so it always rejects.
+    'kv-put-expiration-under-60-seconds': Object.freeze({ outcome: 'rejected', measurement: true, documented: true }),
+
+    // The same rule, far from the edge: this one must always reject.
+    'kv-put-expiration-30-seconds': Object.freeze({ outcome: 'rejected', documented: true }),
+
 
     // Cloudflare stored the second write. The fake keeps the documented 429,
     // which the content store must survive.

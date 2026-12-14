@@ -129,6 +129,16 @@ describe('integration-probe: platform checks against the fakes', ({ describe, it
             }
         });
 
+        it('aim the far expiration 30 seconds away, so no timing can let it through', async () => {
+            const { checks, context, namespace } = makeSubject();
+
+            const observation = await checks['kv-put-expiration-30-seconds'](context);
+            const { expiration } = namespace.calls.at(-1).options;
+
+            assertEqual(30, expiration - Math.floor(NOW / 1000));
+            assertEqual('rejected', observation.outcome);
+        });
+
         it('report the second write only: a first write that fails is thrown', async () => {
             const { checks, context } = makeSubject();
 
@@ -263,6 +273,7 @@ describe('integration-probe: platform checks against the fakes', ({ describe, it
 
             assertEqual(
                 [
+                    'kv-put-expiration-under-60-seconds',
                     'kv-put-twice-within-a-second',
                     'sql-unsupported-binding-type',
                     'sql-blob-2000001-bytes',

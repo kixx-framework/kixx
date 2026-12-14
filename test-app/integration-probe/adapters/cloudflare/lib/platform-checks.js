@@ -99,6 +99,21 @@ export function createPlatformChecks({ now, createId, bootEnvironmentNames }) {
             });
         },
 
+        // Documented, as above, with a target far from the edge, so the
+        // answer can't depend on timing (the check above can: on Cloudflare
+        // it was rejected on 2026-12-14 and stored later that day).
+        'kv-put-expiration-30-seconds'(context) {
+            const namespace = getNamespace(context);
+            const key = createKey('thirty');
+            const expiration = Math.floor(now() / 1000) + 30;
+
+            return observe(async () => {
+                await namespace.put(key, 'thirty', { expiration });
+
+                return { stored: true };
+            });
+        },
+
         // Documented: one write a second to a key, and a second one "will
         // cause rate limiting (429) errors to be thrown", with the message
         // "KV PUT failed: 429 Too Many Requests" in the page's example. The
