@@ -146,7 +146,7 @@ node test-app/run-tests.js --base-url <url>    # any other target
 deno run -A test-app/run-tests.js --local      # the same runner on Deno
 ```
 
-Use one target option, or none and set `INTEGRATION_TESTS_BASE_URL` yourself. `--nodejs` and `--deno` are the test app on a host, run by Node.js and by Deno. The `cloudflare` URL is the `kixx-test-app` Worker's address on the operator's test account. The `nodejs` URL is carried over from v6, and the `deno` URL is a placeholder that follows it. The operator confirms each of those two when a test app is first deployed to it.
+Use one target option, or none and set `INTEGRATION_TESTS_BASE_URL` yourself. `--nodejs` and `--deno` are the test app on a host, run by Node.js and by Deno. The `cloudflare` URL is the `kixx-test-app` Worker's address on the operator's test account. The `nodejs` and `deno` URLs are the two environments of the operator's test host, one server that runs the test app under Node.js and under Deno side by side.
 
 The runner works from any directory, for example `node kixx/test-app/run-tests.js --local` from the directory above the repository. Pathname arguments resolve from where you are.
 
