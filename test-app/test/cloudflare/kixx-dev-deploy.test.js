@@ -295,11 +295,15 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
             // The placeholder answers every route with 503. A workers.dev
             // address can take a while to answer at all, and no answer
-            // proves nothing either way.
+            // proves nothing either way. Until it reaches the Worker,
+            // Cloudflare itself answers 404: the placeholder never does.
             const page = await getPage('/');
 
             if (page.status === null) {
                 say('the placeholder did not answer yet at the workers.dev address');
+            } else if (page.status === 404) {
+                const start = page.text.replace(/\s+/g, ' ').trim().slice(0, 200);
+                say(`the workers.dev address does not reach the Worker yet: Cloudflare answered 404 (${ start })`);
             } else {
                 assertEqual(503, page.status, 'the placeholder\'s answer for /');
             }
