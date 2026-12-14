@@ -22,17 +22,26 @@
  * - A value is at most 25 MiB (26,214,400 bytes).
  * - One write per second to a key. A `put` less than 1,000 ms after the last
  *   `put` to the same key rejects with `KV PUT failed: 429 Too Many
- *   Requests`, and the value stays as it was.
+ *   Requests`, and the value stays as it was. On Cloudflare a second write
+ *   within a second was stored (measured 2026-12-14), but the documentation
+ *   says it "will cause" a 429, so the fake keeps the stricter rule.
  * - A key is gone from the moment its expiration is reached.
+ * - The 60-second minimum for `expiration` is counted in milliseconds. On
+ *   Cloudflare a whole second 59 to 60 seconds away was rejected once and
+ *   stored once (2026-12-14): the platform seems to count whole seconds, on
+ *   its own clock. Milliseconds is the stricter reading.
  *
  * Where the documentation is silent:
  *
  * - `put` accepts a view (`ArrayBufferView`) as well as an `ArrayBuffer`. The
  *   documentation lists only `ArrayBuffer`. This is the one place the fake
  *   may accept more than the platform; confirm it on Cloudflare.
- * - `get([])`, a `put` with both `expiration` and `expirationTtl`, and an
- *   argument of the wrong type all reject. The fake takes the stricter
- *   reading.
+ * - `get([])` and an argument of the wrong type reject. The fake takes the
+ *   stricter reading. Cloudflare rejects `get([])` too (measured 2026-12-14).
+ * - A `put` with both `expiration` and `expirationTtl` is stored, as on
+ *   Cloudflare (measured 2026-12-14). Each is checked as it is alone, and the
+ *   key expires at the sooner of the two. Which one the platform keeps isn't
+ *   measured; the sooner is the stricter reading.
  * - A `json` read of a value that isn't JSON rejects with `SyntaxError`.
  *
  * What it doesn't model:
@@ -345,9 +354,7 @@ function readExpiration(options, writtenAt) {
         assertMetadataSize(metadata);
     }
 
-    if (expiration !== undefined && expirationTtl !== undefined) {
-        throw new TypeError('put() accepts expiration or expirationTtl, not both');
-    }
+    const expiresAt = [];
 
     if (expirationTtl !== undefined) {
         assertNumber(expirationTtl, 'expirationTtl');
@@ -355,7 +362,7 @@ function readExpiration(options, writtenAt) {
         if (!(expirationTtl >= MIN_EXPIRATION_SECONDS)) {
             throw new Error(`expirationTtl must be at least ${ MIN_EXPIRATION_SECONDS } seconds; received ${ expirationTtl }`);
         }
-        return writtenAt + (expirationTtl * 1000);
+        expiresAt.push(writtenAt + (expirationTtl * 1000));
     }
 
     if (expiration !== undefined) {
@@ -364,10 +371,11 @@ function readExpiration(options, writtenAt) {
         if (!(expiration * 1000 >= writtenAt + (MIN_EXPIRATION_SECONDS * 1000))) {
             throw new Error(`expiration must be at least ${ MIN_EXPIRATION_SECONDS } seconds in the future; received ${ expiration }`);
         }
-        return expiration * 1000;
+        expiresAt.push(expiration * 1000);
     }
 
-    return null;
+    // Both given: the sooner (see the module comment).
+    return expiresAt.length === 0 ? null : Math.min(...expiresAt);
 }
 
 function assertMetadataSize(metadata) {

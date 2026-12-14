@@ -1,6 +1,8 @@
 import CheckCommand from './check.js';
 import CloudflareProvisionCommand from './cloudflare/provision.js';
+import DeployCommand from './deploy.js';
 import DeployKeyGenerateCommand from './deploy-key/generate.js';
+import DeployKeyRotateCommand from './deploy-key/rotate.js';
 import DevCommand from './dev.js';
 import EnvCreateCommand from './env/create.js';
 import EnvListCommand from './env/list.js';
@@ -65,7 +67,7 @@ export default Object.freeze({
     'render': RenderCommand,
 
     'publish': PublishCommand,
-    'deploy': createPlaceholderCommand('Cloudflare: bundle, pre-stage, deploy'),
+    'deploy': DeployCommand,
     'release list': ReleaseListCommand,
     'release assign': ReleaseAssignCommand,
     'media upload': createPlaceholderCommand('Upload media to the site media bucket'),
@@ -76,7 +78,7 @@ export default Object.freeze({
     'secrets set': SecretsSetCommand,
     'secrets rotate': SecretsRotateCommand,
     'deploy-key generate': DeployKeyGenerateCommand,
-    'deploy-key rotate': createPlaceholderCommand('Rotate the deploy key'),
+    'deploy-key rotate': DeployKeyRotateCommand,
 
     'admin invite': createPlaceholderCommand('Invite an admin, with the deploy key'),
     'admin reset': createPlaceholderCommand('Reset an admin, with the deploy key'),

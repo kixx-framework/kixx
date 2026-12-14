@@ -16,6 +16,10 @@
 //   failed.
 // - `documented`: whether Cloudflare's documentation settles the answer
 //   (read 2026-11-27). Where it doesn't, the first run on Cloudflare does.
+//
+// The first run on Cloudflare (2026-12-14) found four differences. Each
+// fake was fixed or, where it stays stricter on purpose, its check made a
+// measurement. The comments below say which.
 
 const TOO_BIG = Object.freeze({
     outcome: 'rejected',
@@ -31,11 +35,27 @@ export const PLATFORM_EXPECTATIONS = Object.freeze({
         documented: false,
     }),
     'kv-get-empty-array': Object.freeze({ outcome: 'rejected', documented: false }),
-    'kv-put-expiration-and-ttl': Object.freeze({ outcome: 'rejected', documented: false }),
-    'kv-put-expiration-under-60-seconds': Object.freeze({ outcome: 'rejected', documented: true }),
+    'kv-put-expiration-and-ttl': Object.freeze({
+        outcome: 'resolved',
+        value: Object.freeze({ stored: true }),
+        documented: false,
+    }),
+
+    // Cloudflare rejected this target in one run and stored it in the next
+    // (2026-12-14): it seems to count whole seconds, on its own clock, when
+    // the write arrives. The fake counts milliseconds, so it always rejects.
+    'kv-put-expiration-under-60-seconds': Object.freeze({ outcome: 'rejected', measurement: true, documented: true }),
+
+    // The same rule, far from the edge: this one must always reject.
+    'kv-put-expiration-30-seconds': Object.freeze({ outcome: 'rejected', documented: true }),
+
+
+    // Cloudflare stored the second write. The fake keeps the documented 429,
+    // which the content store must survive.
     'kv-put-twice-within-a-second': Object.freeze({
         outcome: 'rejected',
         messageIncludes: 'KV PUT failed: 429 Too Many Requests',
+        measurement: true,
         documented: true,
     }),
     'environment-bindings': Object.freeze({
@@ -44,14 +64,15 @@ export const PLATFORM_EXPECTATIONS = Object.freeze({
         documented: false,
     }),
 
-    // The fake doesn't model a binding count that differs from the
-    // placeholders: node:sqlite binds the missing one as NULL.
     'sql-too-few-bindings': Object.freeze({
-        outcome: 'resolved',
-        value: Object.freeze({ first: 'one', second: null }),
+        outcome: 'rejected',
+        messageIncludes: 'Wrong number of parameter bindings for SQL query.',
         documented: false,
     }),
-    'sql-unsupported-binding-type': Object.freeze({ outcome: 'rejected', documented: false }),
+
+    // Cloudflare binds `true` as the text "true". The fake keeps rejecting
+    // it: node:sqlite, under the Node.js target, refuses a boolean.
+    'sql-unsupported-binding-type': Object.freeze({ outcome: 'rejected', measurement: true, documented: false }),
 
     // S06 OP3: the fake keeps a 2,000,000-byte row limit, and the limits
     // page gives 8 MB. The platform's answers are the measurement.

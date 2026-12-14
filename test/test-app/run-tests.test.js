@@ -1,8 +1,10 @@
+import fs from 'node:fs';
 import process from 'node:process';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { describe } from 'kixx-test';
 import { assertEqual, assertMatches } from 'kixx-assert';
+import { NAMED_TARGET_BASE_URLS } from '../../test-app/lib/targets.js';
 
 
 const RUNNER = fileURLToPath(new URL('../../test-app/run-tests.js', import.meta.url));
@@ -11,6 +13,13 @@ const TIMEOUT = 10000;
 
 
 describe('test-app/run-tests.js', ({ it }) => {
+
+    // The Cloudflare address is the test app's Worker on the operator's test
+    // account.
+    it('names the test app\'s Worker as the Cloudflare target', () => {
+        assertEqual('https://kixx-test-app.kixx.workers.dev/', NAMED_TARGET_BASE_URLS.get('cloudflare'));
+        assertMatches("import { NAMED_TARGET_BASE_URLS } from './lib/targets.js';", fs.readFileSync(RUNNER, 'utf8'));
+    });
 
     // Only invocations that fail before any test file is imported are
     // exercised, so nothing here ever contacts a target.

@@ -4,6 +4,7 @@ import UsageError from '../../../lib/usage-error.js';
 import {
     CloudflareRateLimitedError,
     CloudflareUnreachableError,
+    DeployIncompleteError,
     WorkerVersionNotDeployedError,
 } from '../../../lib/cloudflare/errors.js';
 
@@ -12,6 +13,7 @@ describe('cloudflare/errors', ({ it }) => {
     it('makes each a UsageError with its own code', () => {
         const cases = [
             [ WorkerVersionNotDeployedError, 'WorkerVersionNotDeployed' ],
+            [ DeployIncompleteError, 'DeployIncomplete' ],
             [ CloudflareUnreachableError, 'CloudflareUnreachableError' ],
             [ CloudflareRateLimitedError, 'CloudflareRateLimitedError' ],
         ];

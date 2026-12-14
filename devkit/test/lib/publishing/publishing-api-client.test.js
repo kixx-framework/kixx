@@ -116,6 +116,37 @@ describe('publishing/publishing-api-client', ({ it }) => {
         assertEqual('production', capabilities.runningBuildId);
     });
 
+    it('asks again, once, and leaves the memo alone when discovery is fresh', async () => {
+        let runningBuildId = 'build-1';
+        const fetchMock = makeRecordingFetch(() => {
+            if (runningBuildId === null) {
+                return makeResponse(503, { errors: [ { status: '503' } ] });
+            }
+
+            return makeResponse(200, {
+                data: { type: 'PublishingApi', id: 'v1', attributes: { runningBuildId } },
+            });
+        });
+        const client = makeClient(fetchMock);
+
+        assertEqual('build-1', (await client.discover()).runningBuildId);
+
+        runningBuildId = 'build-2';
+
+        assertEqual('build-2', (await client.discover({ fresh: true })).runningBuildId);
+        assertEqual('build-2', (await client.discover({ fresh: true })).runningBuildId);
+        assertEqual('build-1', (await client.discover()).runningBuildId);
+        assertEqual(3, fetchMock.calls.length);
+
+        // A 503 is retried four times by every other request.
+        runningBuildId = null;
+
+        const caught = await catchAsyncError(() => client.discover({ fresh: true }));
+
+        assertEqual(503, caught?.status);
+        assertEqual(4, fetchMock.calls.length);
+    });
+
     it('deduplicates and batches object status requests using the discovered limit', async () => {
         const requestedIds = Array.from({ length: 205 }, (_, index) => `object-${ index }`);
         const fetchMock = makeRecordingFetch((_url, init) => {
@@ -225,6 +256,47 @@ describe('publishing/publishing-api-client', ({ it }) => {
         // 429 keeps the fast backoff; a bare 503 backs off from 1 s.
         assertEqual(100, waits[0]);
         assertEqual(2000, waits[1]);
+    });
+
+    it('retries a 404 that is not JSON, backing off from 1 s, before succeeding', async () => {
+        // A new workers.dev address answers with the platform's HTML page
+        // until it routes to the Worker.
+        const responses = [ makeHtmlResponse(404), makeHtmlResponse(404), makeObjectResponse(201) ];
+        const waits = [];
+        const fetchMock = makeRecordingFetch(() => responses.shift());
+        const client = makeClient(fetchMock, {
+            wait: async (milliseconds) => waits.push(milliseconds),
+            random: () => 0.5,
+        });
+
+        const result = await client.uploadObject('object-id', 'x', { maxObjectBytes: 1 });
+
+        assertEqual(true, result.created);
+        assertEqual(3, fetchMock.calls.length);
+        assertEqual(1000, waits[0]);
+        assertEqual(2000, waits[1]);
+    });
+
+    it('does not retry a 404 the Publishing API answered', async () => {
+        const fetchMock = makeRecordingFetch(() => makeResponse(404, {
+            errors: [ { status: '404', code: 'NOT_FOUND_ERROR' } ],
+        }));
+        const client = makeClient(fetchMock);
+
+        const caught = await catchAsyncError(() => client.uploadObject('object-id', 'x', { maxObjectBytes: 1 }));
+
+        assertEqual(404, caught.status);
+        assertEqual(1, fetchMock.calls.length);
+    });
+
+    it('does not retry a 404 that is not JSON on a request that must not be sent twice', async () => {
+        const fetchMock = makeRecordingFetch(() => makeHtmlResponse(404));
+        const client = makeClient(fetchMock);
+
+        const caught = await catchAsyncError(() => client.discover({ fresh: true }));
+
+        assertEqual(404, caught.status);
+        assertEqual(1, fetchMock.calls.length);
     });
 
     it('waits for a Retry-After delay plus jitter on a 503', async () => {
@@ -572,7 +644,22 @@ describe('publishing/publishing-api-client', ({ it }) => {
         assertEqual(404, caught.status);
         assertEqual(null, caught.apiCode);
         assertEqual(null, caught.retryAfterSeconds);
-        assertMatches('<html>Not Found</html>', caught.message);
+        assertEqual(4, caught.attempts);
+
+        // A platform's HTML page is named, not quoted.
+        assertMatches('an HTML page, not a Publishing API answer. The request did not reach the app.', caught.message);
+        assertEqual(false, caught.message.includes('<html>'));
+
+        // A body that is neither JSON nor HTML is still quoted.
+        const plain = makeClient(async () => ({
+            ok: false,
+            status: 500,
+            async text() {
+                return 'upstream timed out';
+            },
+        }));
+
+        assertMatches('upstream timed out', (await catchAsyncError(() => plain.discover())).message);
     });
 
     it('has one transport error class, with no subclass', () => {
@@ -838,6 +925,21 @@ describe('publishing/publishing-api-client', ({ it }) => {
 
         assertEqual(null, await client.getBuild('next'));
         assertEqual(1, fetchMock.calls.length);
+    });
+
+    it('asks once for a build when fresh, and still resolves null for one never assigned', async () => {
+        const failing = makeRecordingFetch(() => makeResponse(500, { errors: [] }));
+        const caught = await catchAsyncError(() => makeClient(failing).getBuild('next', { fresh: true }));
+
+        assertEqual(500, caught.status);
+        assertEqual(1, failing.calls.length);
+
+        const unassigned = makeRecordingFetch(() => makeResponse(404, {
+            errors: [ { status: '404', code: 'BuildNotFound' } ],
+        }));
+
+        assertEqual(null, await makeClient(unassigned).getBuild('next', { fresh: true }));
+        assertEqual(1, unassigned.calls.length);
     });
 
     it('throws for every other failure to get a build', async () => {
@@ -1151,6 +1253,17 @@ function makeObjectResponse(status) {
 
 function makeBuildResponse(buildId, attributes) {
     return makeResponse(200, { data: { type: 'Build', id: buildId, attributes } });
+}
+
+function makeHtmlResponse(status) {
+    return {
+        ok: false,
+        status,
+        headers: { get: () => null },
+        async text() {
+            return '<!DOCTYPE html>\n<html><head><title>Page not found</title></head></html>';
+        },
+    };
 }
 
 function makeResponse(status, document, headers) {

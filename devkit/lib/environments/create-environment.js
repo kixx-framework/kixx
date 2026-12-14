@@ -76,8 +76,8 @@ export const CLOUDFLARE_ENVIRONMENT_BLOCK = `{
 // covers each one.
 const FINGERPRINT_NOTE = 'Committing these changes gives the project a new code fingerprint. An environment that is '
     + 'already running then refuses content-only publishes from the new commit until its code is deployed again. '
-    + 'On a Node.js or Deno host, that means pre-staging the content under a new build id and restarting the '
-    + 'server with it.';
+    + 'On Cloudflare, "kixx-dev deploy -e <environment>" does that. On a Node.js or Deno host, that means '
+    + 'pre-staging the content under a new build id and restarting the server with it.';
 
 
 /**

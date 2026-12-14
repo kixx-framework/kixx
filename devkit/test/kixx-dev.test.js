@@ -47,7 +47,7 @@ describe('kixx-dev.js entry point', ({ it }) => {
         assertMatches(/^Usage: kixx-dev <command>/, stdout);
         assertMatches(/^ {2}generate {2}/m, stdout);
         assertMatches(/^ {2}dev {2}/m, stdout);
-        assertMatches(/^Not available in this version:\n(?: .*\n)* {2}deploy {2}/m, stdout);
+        assertMatches(/^Not available in this version:\n(?: .*\n)* {2}media upload {2}/m, stdout);
         assertMatches(/^ {2}local create {2}/m, stdout);
         assertMatches(/^ {6}--json {2}/m, stdout);
     }, { timeout: TIMEOUT });
@@ -74,8 +74,9 @@ describe('kixx-dev.js entry point', ({ it }) => {
     }, { timeout: TIMEOUT });
 
     it('exits 4 for a command that is not available, with one envelope under --json', async () => {
-        const text = await runEntryPoint([ 'deploy', '-e', 'production' ]);
-        const json = await runEntryPoint([ 'deploy', '-e', 'production', '--json' ]);
+        // A placeholder runs nothing, wherever it is run.
+        const text = await runEntryPoint([ 'media', 'upload', '-e', 'production' ]);
+        const json = await runEntryPoint([ 'media', 'upload', '-e', 'production', '--json' ]);
 
         assertEqual(4, text.code);
         assertEqual('', text.stdout);

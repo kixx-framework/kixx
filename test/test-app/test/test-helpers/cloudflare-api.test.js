@@ -19,7 +19,7 @@ function createFakeFetch(responses) {
     const queue = [ ...responses ];
 
     async function fakeFetch(url, init) {
-        requests.push({ url, method: init.method, headers: init.headers, redirect: init.redirect });
+        requests.push({ url, method: init.method, headers: init.headers, redirect: init.redirect, body: init.body });
 
         const next = queue.shift();
 
@@ -192,6 +192,74 @@ describe('test-app/test/test-helpers/cloudflare-api.js', ({ it }) => {
         const { api } = createApi([ { status: 204 } ]);
 
         assertEqual(true, await api.deleteWorkerDomain('domain-1'));
+    });
+
+    it('listKvKeys() follows the cursor until a page has none', async () => {
+        const { api, requests } = createApi([
+            { body: envelope([ { name: 'a' }, { name: 'b' } ], { result_info: { count: 2, cursor: 'cursor-1' } }) },
+            { body: envelope([ { name: 'c', expiration: 1 } ], { result_info: { count: 1, cursor: 'cursor 2' } }) },
+            { body: envelope([ { name: 'd' } ], { result_info: { count: 1, cursor: '' } }) },
+        ]);
+
+        assertEqual('a,b,c,d', (await api.listKvKeys('ns-1')).join(','));
+
+        assertEqual(3, requests.length);
+        assertEqual('GET', requests[0].method);
+        assertEqual(`${ BASE }/storage/kv/namespaces/ns-1/keys?limit=1000`, requests[0].url);
+        assertEqual(`${ BASE }/storage/kv/namespaces/ns-1/keys?limit=1000&cursor=cursor-1`, requests[1].url);
+        assertEqual(`${ BASE }/storage/kv/namespaces/ns-1/keys?limit=1000&cursor=cursor+2`, requests[2].url);
+        assertEqual(undefined, requests[0].body);
+    });
+
+    it('listKvKeys() ends at an empty page, and at a page with no result_info', async () => {
+        const empty = createApi([ { body: envelope([], { result_info: { count: 0, cursor: 'still-a-cursor' } }) } ]);
+        const bare = createApi([ { body: envelope([ { name: 'a' } ]) } ]);
+
+        assertEqual(0, (await empty.api.listKvKeys('ns-1')).length);
+        assertEqual(1, empty.requests.length);
+        assertEqual('a', (await bare.api.listKvKeys('ns-1')).join(','));
+        assertEqual(1, bare.requests.length);
+    });
+
+    it('deleteKvKeys() sends the names as a JSON array, 10,000 a request', async () => {
+        const names = Array.from({ length: 10001 }, (_, index) => `key-${ index }`);
+
+        const { api, requests } = createApi([
+            { body: envelope({ successful_key_count: 10000, unsuccessful_keys: [] }) },
+            { body: envelope({ successful_key_count: 1, unsuccessful_keys: [] }) },
+        ]);
+
+        assertEqual(10001, await api.deleteKvKeys('ns-1', names));
+
+        assertEqual(2, requests.length);
+        assertEqual('POST', requests[0].method);
+        assertEqual(`${ BASE }/storage/kv/namespaces/ns-1/bulk/delete`, requests[0].url);
+        assertEqual('application/json', requests[0].headers['content-type']);
+        assertEqual(`Bearer ${ API_TOKEN }`, requests[0].headers.authorization);
+        assertEqual(10000, JSON.parse(requests[0].body).length);
+        assertEqual('["key-10000"]', requests[1].body);
+    });
+
+    it('deleteKvKeys() sends nothing for no names', async () => {
+        const { api, requests } = createApi([]);
+
+        assertEqual(0, await api.deleteKvKeys('ns-1', []));
+        assertEqual(0, requests.length);
+    });
+
+    it('deleteKvKeys() rejects when Cloudflare reports keys it could not delete, and names none', async () => {
+        const { api } = createApi([
+            { body: envelope({ successful_key_count: 1, unsuccessful_keys: [ 'a-key-name' ] }) },
+        ]);
+
+        const error = await catchRejection(api.deleteKvKeys('ns-1', [ 'a-key-name', 'another' ]));
+
+        assert(error, 'expected a rejection');
+        assertEqual(
+            'The Cloudflare API could not delete 1 of 2 keys: POST /accounts/{account_id}/storage/kv/namespaces/ns-1/bulk/delete',
+            error.message,
+        );
+        assertShowsNoCredential(error);
     });
 
     it('encodes each path segment', async () => {

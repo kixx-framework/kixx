@@ -286,19 +286,22 @@ files, so a helper module is never collected as a suite.
   path remotes, and set a timeout above the default.
 - `fake-run-process.js`: a recording `runProcess()` with a canned result for
   each command, for code that runs git or the package installer.
-- `fake-cloudflare-client.js`: a recording Cloudflare client for the
-  `lib/cloudflare/` tests; any endpoint outside its allowed set throws, and
-  `forbiddenCalls()` reports it.
-
 - `fake-parsers.js`: stand-ins for the `parseJsonc()` and
   `parseSecretsManifest()` a command takes from the project's tooling. They
   read only what these tests write. The conformance tests use core's.
+- `fake-publishing-site.js`: a stateful fake of one site's Publishing API
+  behind the client's method names. It runs whatever build its
+  `readRunningBuildId()` answers, and enforces the server's rules for a build
+  write.
+- `deploy-scenario.js`: `makeDeployScenario()` builds one deploy with
+  everything `runDeploy()` talks to: a project in a memory file system, the
+  fake Cloudflare account, the fake site running the build that account's
+  Worker serves, and stand-ins for git, the bundler, and the tooling. Every
+  collaborator records what it was asked in one `events` list, in order.
 
-Fixtures: `lib-cloudflare-config.jsonc` (a copy of the v6 `lib/` config, which
-still holds blocks the devkit no longer reads) and `worker-project/` (the three
-text files of a minimal project: `cloudflare-config.jsonc`, `.env.production`,
-and `example.env.secrets`). Tests read them as text and never write there.
-Delete a fixture when its last test goes.
+No fixture files exist today. A test that needs one puts it in
+`devkit/test/fixtures/`, reads it as text, and never writes there. Delete a
+fixture when its last test goes.
 
 Useful mock APIs:
 

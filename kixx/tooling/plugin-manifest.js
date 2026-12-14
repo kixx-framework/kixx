@@ -38,8 +38,8 @@ const CONFIG_PATH_PATTERN = /^[A-Z][A-Z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*$/;
 const CORE_NAME = 'kixx';
 const RESERVED_PLUGIN_NAMES = [ CORE_NAME, 'app' ];
 
-// The platform sets these two variables itself, so no secret may take one.
-const RESERVED_SECRET_NAMES = [ 'BUILD_ID', 'ENVIRONMENT' ];
+// The deploy sets these three variables itself, so no secret may take one.
+const RESERVED_SECRET_NAMES = [ 'BUILD_ID', 'ENVIRONMENT', 'BRANCH' ];
 
 // The `required` value for a secret every environment but development needs.
 const REQUIRED_OUTSIDE_DEVELOPMENT = 'outsideDevelopment';

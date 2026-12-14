@@ -1,7 +1,8 @@
 /**
  * Cloudflare failures a script handles differently, as the errors a command
- * throws. `WorkerVersionNotDeployedError` has a row in `lib/exit-codes.js`;
- * the other two exit 2 with their class name as `error.code`.
+ * throws. `WorkerVersionNotDeployedError` and `DeployIncompleteError` each
+ * have a row in `lib/exit-codes.js`; the other two exit 2 with their class
+ * name as `error.code`.
  *
  * Each takes `(message, { cause, data })`. A plain-object `data` goes into
  * the `--json` failure envelope, so never put a secret in it.
@@ -29,6 +30,16 @@ class CloudflareRefusal extends UsageError {
  */
 export class WorkerVersionNotDeployedError extends CloudflareRefusal {
     static code = 'WorkerVersionNotDeployed';
+}
+
+/**
+ * A deploy that uploads the code before the content put the code live, and
+ * then could not publish the content: pages answer 503 until the deploy is
+ * run again. `data`: `{ buildId, versionId, stage }`, where `stage` is
+ * `waiting` (the new build never answered) or `publishing`.
+ */
+export class DeployIncompleteError extends CloudflareRefusal {
+    static code = 'DeployIncomplete';
 }
 
 /**

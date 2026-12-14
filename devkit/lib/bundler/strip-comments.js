@@ -2,6 +2,10 @@ import { parseJavaScript } from '../parse-javascript.js';
 
 /**
  * Parses an ES module and removes its comments without changing line numbers.
+ *
+ * A comment that holds line breaks keeps exactly those. Any other comment
+ * becomes one space, so the tokens on either side of it stay apart:
+ * an empty block comment between `a` and `b` gives `a b`, never `ab`.
  * @param {string} source - Module source text.
  * @returns {{ ast: Object, source: string }} Parsed AST and comment-stripped source.
  * @throws {SyntaxError} When source is not valid ES module syntax.
@@ -25,7 +29,7 @@ export default function stripComments(source) {
 
     for (const comment of orderedComments) {
         strippedSource += source.slice(position, comment.start);
-        strippedSource += source.slice(comment.start, comment.end).replaceAll(/[^\n]/g, '');
+        strippedSource += replaceComment(source.slice(comment.start, comment.end));
         position = comment.end;
     }
 
@@ -35,4 +39,10 @@ export default function stripComments(source) {
         ast,
         source: strippedSource,
     };
+}
+
+function replaceComment(text) {
+    const lineBreaks = text.replaceAll(/[^\n]/g, '');
+
+    return lineBreaks.length > 0 ? lineBreaks : ' ';
 }

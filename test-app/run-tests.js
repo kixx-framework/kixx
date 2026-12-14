@@ -22,6 +22,7 @@ import { EOL } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runTests } from 'kixx-test';
 import { isNonEmptyString } from 'kixx-assert';
+import { NAMED_TARGET_BASE_URLS } from './lib/targets.js';
 
 
 const USAGE = 'Usage: node test-app/run-tests.js [--skip <path>] ' +
@@ -49,18 +50,6 @@ const TARGET_OPTION_NAMES = [
     'nodejs',
     'deno',
 ];
-
-// The cloudflare URL is carried over from v6. The nodejs and deno URLs are
-// the test host that the planning repository's test-host/ tool provisions.
-// The operator confirms each one when a test app is first deployed to that
-// target. The local target is the test app running on this machine with
-// production settings, not in development mode.
-const NAMED_TARGET_BASE_URLS = new Map([
-    [ 'local', 'http://localhost:2026/' ],
-    [ 'cloudflare', 'https://kixx-test-app.kixx.workers.dev/' ],
-    [ 'nodejs', 'https://nodejs-test.kixxframework.dev/' ],
-    [ 'deno', 'https://deno-test.kixxframework.dev/' ],
-]);
 
 
 // Signals an invocation problem the user can correct: a bad flag, a pathname

@@ -100,6 +100,16 @@ export default function translateApiError(error, context) {
         );
     }
 
+    // Only a server newer than 7.0.0-alpha.2 answers this. A command checks
+    // a build id itself before any request, and never relies on it.
+    if (status === 400 && apiCode === 'InvalidBuildId') {
+        return new UsageError(
+            `${ capitalize(site) } refused ${ build }: a build id holds only letters, digits, "_", ".", and "-", `
+            + 'and does not start with ".".',
+            buildOptions,
+        );
+    }
+
     if (status === 404 && apiCode === 'BuildNotFound') {
         return new BuildNotFoundError(
             `${ capitalize(build) } has no Release assigned yet in ${ site }.`,

@@ -8,6 +8,24 @@ const PLACEHOLDER_UPLOAD = Object.freeze({
     modules: [ { name: 'placeholder.js', content: 'export default {};', contentType: 'application/javascript+module' } ],
 });
 
+const DEPLOY_UPLOAD = Object.freeze({
+    metadata: {
+        main_module: 'cloudflare-server.js',
+        compatibility_date: '2026-12-01',
+        bindings: [],
+        exports: { Index: { type: 'durable-object', storage: 'sqlite' } },
+        annotations: { 'workers/tag': 'build-1' },
+    },
+    modules: [ { name: 'cloudflare-server.js', content: 'export default {};', contentType: 'application/javascript+module' } ],
+});
+
+// A Worker serving its one version, with two secrets.
+const SERVING_SCRIPT = Object.freeze({
+    versions: [ 'v1' ],
+    deployments: [ { id: 'd1', versions: [ { version_id: 'v1', percentage: 100 } ] } ],
+    secrets: [ 'A', 'B' ],
+});
+
 async function catchAsyncError(fn) {
     try {
         await fn();
@@ -87,6 +105,160 @@ describe('test helper: fake Cloudflare account', ({ it }) => {
         assertEqual('v1', deployment.versions[0].version_id);
     });
 
+    it('keeps the secrets an upload inherits and drops the ones it leaves out', async () => {
+        const account = createFakeCloudflareAccount({ scripts: { 'my-site': SERVING_SCRIPT } });
+
+        await account.uploadScript('my-site', {
+            ...DEPLOY_UPLOAD,
+            metadata: { ...DEPLOY_UPLOAD.metadata, bindings: [ { type: 'inherit', name: 'A' } ] },
+        }, { bindingsInherit: 'strict' });
+
+        assertEqual('A', (await account.listScriptSecretNames('my-site')).join(','));
+
+        await account.uploadScript('my-site', { ...DEPLOY_UPLOAD, metadata: { ...DEPLOY_UPLOAD.metadata, bindings: [] } });
+
+        assertEqual('', (await account.listScriptSecretNames('my-site')).join(','));
+    });
+
+    it('refuses a strict upload whose inherit binding names nothing, and changes nothing', async () => {
+        const account = createFakeCloudflareAccount({ scripts: { 'my-site': SERVING_SCRIPT } });
+        const upload = {
+            ...DEPLOY_UPLOAD,
+            metadata: { ...DEPLOY_UPLOAD.metadata, bindings: [ { type: 'inherit', name: 'A' }, { type: 'inherit', name: 'GONE' } ] },
+        };
+
+        const error = await catchAsyncError(() => account.uploadScript('my-site', upload, { bindingsInherit: 'strict' }));
+
+        assertEqual('CloudflareApiError', error?.name);
+        assertEqual(10057, error.errors[0].code);
+        assertEqual('v1', await account.getLatestScriptVersionId('my-site'));
+        assertEqual('A,B', (await account.listScriptSecretNames('my-site')).join(','));
+        assertEqual(0, account.state.durableObjectNamespaces.length);
+        assertEqual(0, account.state.scripts.get('my-site').uploads.length);
+
+        const missing = await catchAsyncError(() => account.uploadScript('new-site', upload, { bindingsInherit: 'strict' }));
+
+        assertEqual(10057, missing.errors[0].code);
+        assertEqual(false, account.state.scripts.has('new-site'));
+    });
+
+    it('drops an inherit binding that names nothing when the upload is not strict', async () => {
+        const account = createFakeCloudflareAccount({ scripts: { 'my-site': SERVING_SCRIPT } });
+
+        await account.uploadScript('my-site', {
+            ...DEPLOY_UPLOAD,
+            metadata: { ...DEPLOY_UPLOAD.metadata, bindings: [ { type: 'inherit', name: 'GONE' }, { type: 'inherit', name: 'B' } ] },
+        });
+
+        const version = await account.getScriptVersion('my-site', await account.getLatestScriptVersionId('my-site'));
+
+        assertEqual('B', (await account.listScriptSecretNames('my-site')).join(','));
+        assertEqual('B', version.resources.bindings.map(({ name }) => name).join(','));
+    });
+
+    it('creates a SQLite namespace for each exported class it has none for', async () => {
+        const account = createFakeCloudflareAccount({
+            scripts: { 'my-site': SERVING_SCRIPT },
+            durableObjectNamespaces: [ { id: 'do-other', class: 'Sessions', name: 'other_Sessions', script: 'other', use_sqlite: true } ],
+        });
+
+        await account.uploadScript('my-site', DEPLOY_UPLOAD);
+        await account.uploadScript('my-site', DEPLOY_UPLOAD);
+
+        const own = (await account.listDurableObjectNamespaces()).filter(({ script }) => script === 'my-site');
+
+        assertEqual('Index', own.map((namespace) => namespace.class).join(','));
+        assertEqual(true, own[0].use_sqlite);
+        assertEqual('my-site_Index', own[0].name);
+    });
+
+    it('refuses an upload whose exports leave out a class the script has a namespace for', async () => {
+        const account = createFakeCloudflareAccount({
+            scripts: { 'my-site': SERVING_SCRIPT },
+            durableObjectNamespaces: [ { id: 'do-1', class: 'Removed', name: 'my-site_Removed', script: 'my-site', use_sqlite: true } ],
+        });
+
+        const error = await catchAsyncError(() => account.uploadScript('my-site', DEPLOY_UPLOAD));
+
+        assertEqual(100402, error?.errors[0].code);
+        assertEqual('v1', await account.getLatestScriptVersionId('my-site'));
+        assertEqual('Removed', account.state.durableObjectNamespaces.map((namespace) => namespace.class).join(','));
+
+        // With no exports map, as the placeholder is uploaded, no namespace is touched.
+        await account.uploadScript('my-site', PLACEHOLDER_UPLOAD);
+
+        assertEqual(1, account.state.durableObjectNamespaces.length);
+    });
+
+    it('refuses an upload whose main module is not among its modules', async () => {
+        const account = createFakeCloudflareAccount();
+
+        const error = await catchAsyncError(() => account.uploadScript('my-site', {
+            ...DEPLOY_UPLOAD,
+            metadata: { ...DEPLOY_UPLOAD.metadata, main_module: 'missing.js' },
+        }));
+
+        assertEqual(10021, error?.errors[0].code);
+        assertEqual(false, account.state.scripts.has('my-site'));
+    });
+
+    it('answers a version with its plain text and with no text for a secret', async () => {
+        const account = createFakeCloudflareAccount({ scripts: { 'my-site': SERVING_SCRIPT } });
+        const sentinel = makeSentinel();
+
+        await account.uploadScript('my-site', {
+            ...DEPLOY_UPLOAD,
+            metadata: {
+                ...DEPLOY_UPLOAD.metadata,
+                bindings: [
+                    { type: 'plain_text', name: 'BUILD_ID', text: 'build-1' },
+                    { type: 'inherit', name: 'A' },
+                    { type: 'secret_text', name: 'NEW', text: sentinel },
+                ],
+            },
+        }, { bindingsInherit: 'strict' });
+
+        const versionId = await account.getLatestScriptVersionId('my-site');
+        const version = await account.getScriptVersion('my-site', versionId);
+        const record = account.state.scripts.get('my-site').versionRecords.get(versionId);
+
+        assertEqual(versionId, version.id);
+        assertEqual(2, version.number);
+        assertEqual(
+            '{"type":"plain_text","name":"BUILD_ID","text":"build-1"},{"type":"secret_text","name":"A"},{"type":"secret_text","name":"NEW"}',
+            version.resources.bindings.map((binding) => JSON.stringify(binding)).join(','),
+        );
+        assertEqual('2026-12-01', version.resources.script_runtime.compatibility_date);
+        assertEqual('cloudflare-server.js', record.mainModule);
+        assertEqual('build-1', record.annotations['workers/tag']);
+        assertEqual('Index', Object.keys(record.exports).join(','));
+        assertEqual('strict', account.callsTo('uploadScript')[0].args[2].bindingsInherit);
+        assertEqual('strict', account.state.scripts.get('my-site').uploads[0].bindingsInherit);
+        assertNotMatches(sentinel, JSON.stringify(version));
+        assertNotMatches(sentinel, JSON.stringify(account.calls));
+        assertNotMatches(sentinel, JSON.stringify(Array.from(account.state.scripts.get('my-site').versionRecords)));
+    });
+
+    it('keeps a version\'s bindings across a secret write, and answers 404 for an unknown version', async () => {
+        const account = createFakeCloudflareAccount({
+            scripts: {
+                'my-site': {
+                    ...SERVING_SCRIPT,
+                    versions: [ { id: 'v1', bindings: [ { type: 'plain_text', name: 'BUILD_ID', text: 'build-1' } ] } ],
+                },
+            },
+        });
+
+        await account.patchScriptSecrets('my-site', { C: 'c' });
+
+        const version = await account.getScriptVersion('my-site', await account.getLatestScriptVersionId('my-site'));
+        const error = await catchAsyncError(() => account.getScriptVersion('my-site', 'nope'));
+
+        assertEqual('BUILD_ID,A,B,C', version.resources.bindings.map(({ name }) => name).join(','));
+        assertEqual('v1', account.state.scripts.get('my-site').versions[1]);
+        assertEqual(404, error.status);
+    });
+
     it('answers 404 for a missing script', async () => {
         const account = createFakeCloudflareAccount();
 
@@ -94,6 +266,7 @@ describe('test helper: fake Cloudflare account', ({ it }) => {
             () => account.listScriptDeployments('nope'),
             () => account.listScriptSecretNames('nope'),
             () => account.patchScriptSecrets('nope', { A: 'a' }),
+            () => account.getScriptVersion('nope', 'v1'),
             () => account.getScriptSubdomain('nope'),
             () => account.enableScriptSubdomain('nope'),
         ]) {

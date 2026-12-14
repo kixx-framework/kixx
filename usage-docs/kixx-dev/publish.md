@@ -100,8 +100,10 @@ This stores the content, assigns it to the build `v13`, and records this
 commit's code as that build's code. Nothing changes on the running site.
 The content goes live when your server starts with `BUILD_ID=v13`.
 
-Use it whenever the commit changes code, and for the first publish to a new
-site.
+Use it on a Node.js or Deno host whenever the commit changes code, and for
+the first publish to a new site. On Cloudflare,
+[`kixx-dev deploy`](deploy.md) stages the content and uploads the code in
+one step.
 
 Run it again with the same commit and the same build id as often as you
 like. A build id names the code of one commit: staging another commit under
@@ -198,6 +200,8 @@ git push
 kixx-dev publish -e production
 ```
 
+The message says "run this again": the command you ran, `publish` here.
+
 `publish` compares your commit with the commit of the content the running
 build is serving, using your local git. In a shallow clone, such as a CI
 checkout, it fetches the history it needs from `origin`.
@@ -209,9 +213,13 @@ config file, a plugin, a file in `.kixx/`, or Kixx itself. The running build
 was started from other code, and content must not go live on code it wasn't
 written for.
 
-Deploy the code: stage the commit under a new build id and restart the
-server with it, as in
-[Deploying on a Node.js or Deno host](#deploying-on-a-nodejs-or-deno-host).
+Deploy the code:
+
+- **On Cloudflare**, run [`kixx-dev deploy -e <environment>`](deploy.md). It
+  deploys the code and publishes the content together.
+- **On a Node.js or Deno host**, stage the commit under a new build id and
+  restart the server with it, as in
+  [Deploying on a Node.js or Deno host](#deploying-on-a-nodejs-or-deno-host).
 
 `--force` does not override this.
 
@@ -343,6 +351,7 @@ stderr.
 | `data.codeFingerprint` | The fingerprint of that commit's code. |
 | `data.forced` | `true` only when an override was recorded. On a dry run, when it would be. |
 | `data.forceReason` | The recorded reason, or `null`. |
+| `data.reason` | What the build's history records the publish as: `"publish"`, or `"carry-forward"` when `--build-id` staged the Release the site is already serving, so only the code changes. `null` on a dry run. |
 | `data.unchanged` | `true` when the build was already serving this Release. Always `false` on a dry run. |
 | `data.objects` | `{ "total", "matched", "uploaded" }`: the Release's content objects, how many the server already had, and how many were uploaded. On a dry run, `uploaded` is how many would be. |
 | `data.uploadedResources` | One `{ "type", "pathname", "hash", "size" }` for each object counted in `uploaded`. |

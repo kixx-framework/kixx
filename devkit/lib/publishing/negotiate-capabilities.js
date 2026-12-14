@@ -26,8 +26,17 @@ export const BUILD_ASSIGNMENT_PROTOCOL_VERSION = 4;
  *
  * A usage failure, because the fix is the user's: upgrade the deployed app's
  * Kixx, or use the `kixx-dev` that matches it.
+ *
+ * `differences` holds one sentence for each value that differs, for a caller
+ * that words the failure itself.
  */
-export class UnsupportedServerError extends UsageError {}
+export class UnsupportedServerError extends UsageError {
+    constructor(message, options) {
+        super(message, options);
+
+        this.differences = Object.freeze([ ...(options?.differences ?? []) ]);
+    }
+}
 
 /**
  * @typedef {Object} ExpectedContract
@@ -117,6 +126,7 @@ export default async function negotiateCapabilities(client, expected) {
             'The deployed app and this project don\'t agree on the Publishing API, so nothing was sent.\n'
             + `${ differences.map((difference) => `- ${ difference }`).join('\n') }\n`
             + 'Upgrade the deployed app\'s Kixx, or use the kixx-dev that matches it.',
+            { differences },
         );
     }
 

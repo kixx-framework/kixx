@@ -27,6 +27,9 @@ const MAX_ATTEMPTS = 4;
 const RETRY_BASE_DELAY_MS = 100;
 // A 503 means the server is overloaded; a fast retry only adds to the load.
 const OVERLOADED_RETRY_BASE_DELAY_MS = 1000;
+// A 404 that isn't JSON never reached the app: a new workers.dev address
+// routes to its Worker only after some seconds.
+const UNROUTED_RETRY_BASE_DELAY_MS = 1000;
 // Bounds a server's Retry-After so one bad hint cannot stall a publish.
 const MAX_RETRY_AFTER_MS = 30000;
 // Spreads out concurrent uploads that all received the same Retry-After.
@@ -128,9 +131,18 @@ export default class PublishingAPIClient {
      * Memoized for the life of the client. Discovery reports immutable
      * properties of one running deploy, and every write path negotiates them,
      * so repeated calls must not cost repeated round trips.
+     *
+     * With `fresh`, it asks once, with no retry, and neither reads nor
+     * writes the memo: for a caller that waits for another deploy to answer.
+     * @param {Object} [options]
+     * @param {boolean} [options.fresh=false]
      * @returns {Promise<Object>} Discovery attributes and enforced limits
      */
-    async discover() {
+    async discover(options) {
+        if (options?.fresh === true) {
+            return await this.#requestDiscovery({ retry: false });
+        }
+
         if (!this.#discovery) {
             // Cache the promise, not the result, so concurrent callers share
             // one in-flight request instead of racing two.
@@ -247,16 +259,21 @@ export default class PublishingAPIClient {
 
     /**
      * Gets one build.
+     *
+     * With `fresh`, it asks once, with no retry: for a caller that waits for
+     * a new deploy's storage to answer.
      * @param {string} buildId - Build id
+     * @param {Object} [options]
+     * @param {boolean} [options.fresh=false]
      * @returns {Promise<BuildRecord|null>} Null for a build that has never been assigned a Release
      */
-    async getBuild(buildId) {
+    async getBuild(buildId, options) {
         assertNonEmptyString(buildId, 'getBuild() requires a build id');
 
         let response;
 
         try {
-            response = await this.#request(`builds/${ encodeURIComponent(buildId) }`);
+            response = await this.#request(`builds/${ encodeURIComponent(buildId) }`, { retry: options?.fresh !== true });
         } catch (error) {
             if (error.status === 404 && error.apiCode === BUILD_NOT_FOUND) {
                 return null;
@@ -323,8 +340,8 @@ export default class PublishingAPIClient {
         return buildRecord(response.data);
     }
 
-    async #requestDiscovery() {
-        const response = await this.#request('');
+    async #requestDiscovery(options) {
+        const response = await this.#request('', options);
         return response.data.attributes;
     }
 
@@ -444,6 +461,11 @@ export default class PublishingAPIClient {
             return;
         }
 
+        if (response.status === 404) {
+            await this.#waitBeforeRetry(attempt, UNROUTED_RETRY_BASE_DELAY_MS);
+            return;
+        }
+
         await this.#waitBeforeRetry(attempt);
     }
 
@@ -458,7 +480,7 @@ export default class PublishingAPIClient {
 
         if (!response.ok) {
             const errors = redactValue(readErrors(document), this.#deployKey);
-            const message = this.#formatFailure(response.status, method, url, errors, text);
+            const message = this.#formatFailure(response.status, method, url, errors, text, document);
             const retryAfterMs = this.#readRetryAfter(response);
 
             throw new PublishingApiError(message, {
@@ -485,11 +507,16 @@ export default class PublishingAPIClient {
         };
     }
 
-    #formatFailure(status, method, url, errors, text) {
+    #formatFailure(status, method, url, errors, text, document) {
         let message = `Publishing API returned HTTP ${ status } from ${ method } ${ url.href }`;
 
         if (errors.length > 0) {
             message += `\n${ errors.map(formatJsonApiError).join('\n') }`;
+        } else if (document === null && isHtml(text)) {
+            // Not ours: a platform's error page. Its markup helps no one.
+            message += status === 404
+                ? ': an HTML page, not a Publishing API answer. The request did not reach the app.'
+                : ': an HTML page, not a Publishing API answer.';
         } else if (text) {
             message += `\n${ text }`;
         }
@@ -594,6 +621,12 @@ function isRetryable(status, document) {
         return readErrors(document)[0]?.code !== TOO_MANY_FAILED_ATTEMPTS;
     }
 
+    // Every Publishing API answer is JSON. A 404 that isn't is likely the
+    // platform's, from before the request reached the app.
+    if (status === 404) {
+        return document === null;
+    }
+
     return status >= 500;
 }
 
@@ -618,6 +651,10 @@ function formatJsonApiError(error, index) {
     }
 
     return parts.join(' ');
+}
+
+function isHtml(text) {
+    return /^\s*</.test(text);
 }
 
 function parseJson(text) {

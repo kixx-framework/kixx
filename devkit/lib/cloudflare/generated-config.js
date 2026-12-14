@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { isPlainObject } from '../vendor/kixx-assert/mod.js';
+import { isObjectNotNull } from '../vendor/kixx-assert/mod.js';
 import defaultFileSystem from '../file-system.js';
 import UsageError from '../usage-error.js';
 
@@ -12,12 +12,11 @@ import UsageError from '../usage-error.js';
 
 export const GENERATED_CONFIG_FILE_NAME = 'cloudflare-config.generated.js';
 
-const HEADER = '// Generated from cloudflare-config.jsonc by `kixx cloudflare create-worker-version`. Do not edit or commit.';
+const HEADER = '// Generated from cloudflare-config.jsonc by "kixx-dev deploy". Do not edit or commit.';
 
 /**
  * Renders the generated module text. Only the selected environment is kept,
- * so edits to another environment cannot change this one's `modulesHash` or
- * leak into its bundle. Output is deterministic: source key order, LF line
+ * so another environment's settings never reach this one's bundle. Output is deterministic: source key order, LF line
  * endings, and one trailing newline.
  * @param {Object} args - Options
  * @param {string} args.environment - Selected environment name
@@ -28,9 +27,14 @@ const HEADER = '// Generated from cloudflare-config.jsonc by `kixx cloudflare cr
 export function renderGeneratedConfig(args) {
     const { environment, cloudflareConfig } = args ?? {};
 
-    const environmentConfig = cloudflareConfig?.environments?.[environment];
+    const environments = isRecord(cloudflareConfig) && Object.hasOwn(cloudflareConfig, 'environments')
+        ? cloudflareConfig.environments
+        : undefined;
+    const environmentConfig = isRecord(environments) && Object.hasOwn(environments, environment)
+        ? environments[environment]
+        : undefined;
 
-    if (!Object.hasOwn(cloudflareConfig?.environments ?? {}, environment) || !isPlainObject(environmentConfig)) {
+    if (!isRecord(environmentConfig)) {
         throw new UsageError(`Missing configuration in cloudflare-config.jsonc: environments.${ environment }`);
     }
 
@@ -65,4 +69,15 @@ export async function writeGeneratedConfig(args) {
     await fileSystem.writeFile(filepath, text);
 
     return filepath;
+}
+
+// Not kixx-assert's isPlainObject(): it is false for an object with an own
+// "constructor" key, and "constructor" may name an environment.
+function isRecord(value) {
+    if (!isObjectNotNull(value) || Array.isArray(value)) {
+        return false;
+    }
+
+    const prototype = Object.getPrototypeOf(value);
+    return prototype === Object.prototype || prototype === null;
 }

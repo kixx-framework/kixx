@@ -129,6 +129,16 @@ describe('integration-probe: platform checks against the fakes', ({ describe, it
             }
         });
 
+        it('aim the far expiration 30 seconds away, so no timing can let it through', async () => {
+            const { checks, context, namespace } = makeSubject();
+
+            const observation = await checks['kv-put-expiration-30-seconds'](context);
+            const { expiration } = namespace.calls.at(-1).options;
+
+            assertEqual(30, expiration - Math.floor(NOW / 1000));
+            assertEqual('rejected', observation.outcome);
+        });
+
         it('report the second write only: a first write that fails is thrown', async () => {
             const { checks, context } = makeSubject();
 
@@ -257,13 +267,35 @@ describe('integration-probe: platform checks against the fakes', ({ describe, it
             assertMatches('No platform expectation is named toString', thrown?.message);
         });
 
-        it('marks only the row-limit checks as measurements', () => {
+        // Each is a fake stricter than Cloudflare on purpose.
+        it('marks only the checks where the fake is stricter on purpose as measurements', () => {
             const measurements = PLATFORM_CHECK_NAMES.filter((name) => PLATFORM_EXPECTATIONS[name].measurement);
 
             assertEqual(
-                'sql-blob-2000001-bytes,sql-blob-4194304-bytes,sql-blob-8000000-bytes,sql-blob-8388609-bytes',
+                [
+                    'kv-put-expiration-under-60-seconds',
+                    'kv-put-twice-within-a-second',
+                    'sql-unsupported-binding-type',
+                    'sql-blob-2000001-bytes',
+                    'sql-blob-4194304-bytes',
+                    'sql-blob-8000000-bytes',
+                    'sql-blob-8388609-bytes',
+                ].join(','),
                 measurements.join(','),
             );
+        });
+
+        // What Cloudflare reported on 2026-12-14, for each check whose
+        // expectation that run changed.
+        it('accepts what Cloudflare reported for the checks the first run settled', () => {
+            const reported = {
+                'sql-too-few-bindings': { outcome: 'rejected', errorName: 'Error', message: 'Wrong number of parameter bindings for SQL query.' },
+                'kv-put-expiration-and-ttl': { outcome: 'resolved', value: { stored: true } },
+            };
+
+            for (const [ name, observation ] of Object.entries(reported)) {
+                assertEqual('', comparePlatformObservation(name, observation).join('; '), name);
+            }
         });
     });
 

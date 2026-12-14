@@ -539,6 +539,82 @@ describe('Publishing API builds', ({ after, describe }) => {
         });
     });
 
+    describe('a build id no server can run', ({ it }) => {
+
+        // Each fails isValidBuildId(): two dots, a leading dot, a slash, a
+        // control character, a space, and nothing.
+        const BAD_BUILD_IDS = [ '..', '.hidden', 'a/b', 'build\u0000', 'build 1', '' ];
+
+        // A context with no services: the routes must refuse before they
+        // ask for the store.
+        const storeless = {
+            config: {},
+            getService(name) {
+                throw new Error(`getService("${ name }") was called`);
+            },
+        };
+
+        it('answers 400 InvalidBuildId from GET before any store call', async () => {
+            for (const buildId of BAD_BUILD_IDS) {
+                // eslint-disable-next-line no-await-in-loop
+                const error = await catchError(() => getBuild(storeless, getRequest(buildId), new ServerResponse()));
+
+                assertEqual(400, error.httpStatusCode, JSON.stringify(buildId));
+                assertEqual('InvalidBuildId', error.code, JSON.stringify(buildId));
+            }
+        });
+
+        it('answers 400 InvalidBuildId from the Activations list before any store call', async () => {
+            for (const buildId of BAD_BUILD_IDS) {
+                // eslint-disable-next-line no-await-in-loop
+                const error = await catchError(() => listBuildActivations(storeless, getRequest(buildId), new ServerResponse()));
+
+                assertEqual(400, error.httpStatusCode, JSON.stringify(buildId));
+                assertEqual('InvalidBuildId', error.code, JSON.stringify(buildId));
+            }
+        });
+
+        it('answers 400 InvalidBuildId from PUT before the body is read', async () => {
+            for (const buildId of BAD_BUILD_IDS) {
+                const request = buildRequest(buildId, {});
+                let bodyRead = false;
+
+                request.json = async () => {
+                    bodyRead = true;
+                    return {};
+                };
+
+                // eslint-disable-next-line no-await-in-loop
+                const error = await catchError(() => putBuild(storeless, request, new ServerResponse()));
+
+                assertEqual(400, error.httpStatusCode, JSON.stringify(buildId));
+                assertEqual('InvalidBuildId', error.code, JSON.stringify(buildId));
+                assertEqual(false, bodyRead, JSON.stringify(buildId));
+            }
+        });
+
+        it('answers InvalidBuildId, not a 422 about the body, for a bad id with a bad body', async () => {
+            const { context } = await setup();
+
+            const error = await putError(context, '..', { releaseId: 'nope', reason: 'nope' }, { id: 'other' });
+
+            assertEqual(400, error.httpStatusCode);
+            assertEqual('InvalidBuildId', error.code);
+        });
+
+        it('still takes an id with a dot, an underscore, and a hyphen', async () => {
+            const { context, releaseId } = await setup();
+            const buildId = `2026-12-08T17-03-11Z-4fK9aB2c.v_${ buildCount }`;
+
+            await assign(context, buildId, { releaseId, expectedAssignmentId: null });
+
+            const read = readDocument(await getBuild(context, getRequest(buildId), new ServerResponse())).data;
+
+            assertEqual(buildId, read.id);
+            assertEqual(1, (await activations(context, buildId)).length);
+        });
+    });
+
     describe('GET /builds/:buildId/activations', ({ it }) => {
 
         it('reports each Activation with the deploy key as actor, newest first', async () => {

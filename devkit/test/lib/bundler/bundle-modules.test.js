@@ -14,7 +14,7 @@ describe('bundleModules', ({ it }) => {
 
         assertEqual('./index.js', bundle.entry);
         assertModuleNames([ './index.js', './a.js', './shared.js', './b.js' ], bundle.modules);
-        assertEqual('\nimport "./a.js";\nexport * from "./b.js";', bundle.modules.get('./index.js').source);
+        assertEqual(' \nimport "./a.js";\nexport * from "./b.js";', bundle.modules.get('./index.js').source);
     });
 
     it('finds nested literal dynamic imports and reports computed imports', async () => {

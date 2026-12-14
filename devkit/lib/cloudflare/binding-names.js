@@ -5,11 +5,11 @@
  */
 
 /**
- * Binding names the deploy tool owns. `ENVIRONMENT` comes from
- * `--environment`; `BUILD_ID` is generated per upload.
+ * Binding names the deploy sets itself. `ENVIRONMENT` is the environment's
+ * name, `BRANCH` is its git branch, and `BUILD_ID` names the build.
  * @type {ReadonlyArray<string>}
  */
-export const RESERVED_NAMES = Object.freeze([ 'BUILD_ID', 'ENVIRONMENT' ]);
+export const RESERVED_NAMES = Object.freeze([ 'BUILD_ID', 'ENVIRONMENT', 'BRANCH' ]);
 
 /**
  * A letter or underscore, then letters, digits, or underscores.

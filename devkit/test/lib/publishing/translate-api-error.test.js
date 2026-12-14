@@ -200,6 +200,19 @@ describe('publishing/translate-api-error', ({ it }) => {
         }
     });
 
+    it('turns a 400 InvalidBuildId into a plain UsageError that names the build id', () => {
+        const error = makeApiError(400, 'InvalidBuildId');
+        const translated = translateApiError(error, CONTEXT);
+
+        assert(translated instanceof UsageError);
+        assertEqual('UsageError', translated.name);
+        assertEqual(2, getExitCodeForError(translated));
+        assertEqual(error, translated.cause);
+        assertMatches('refused build "build-7"', translated.message);
+        assertMatches('letters, digits, "_", ".", and "-"', translated.message);
+        assertMatches('"staging" environment at https://staging.example.com', translated.message);
+    });
+
     it('turns a 404 BuildNotFound from the Activations list into BuildNotFound too', () => {
         const error = makeApiError(404, 'BuildNotFound', { method: 'GET', url: `${ BUILD_URL }/activations?limit=20` });
 
@@ -255,6 +268,8 @@ describe('publishing/translate-api-error', ({ it }) => {
             [ 429, 'TOO_MANY_REQUESTS_ERROR' ],
             [ 429, null ],
             [ 400, 'InvalidCursor' ],
+            [ 400, null ],
+            [ 422, 'InvalidBuildId' ],
             [ 400, 'BuildNotFound' ],
             [ 403, null ],
             [ 500, null ],

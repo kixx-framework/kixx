@@ -128,6 +128,10 @@ describe('publishing/build-refusals', ({ describe }) => {
 
             assertEqual(18, describeError(error).exitCode);
             assertMatches(`This commit changes code: its code differs from the code of build "build-1" in ${ SITE }.`, error.message);
+            assertMatches(
+                'On Cloudflare, run "kixx-dev deploy -e production", which deploys the code and publishes the content together.',
+                error.message,
+            );
             assertMatches('"kixx-dev publish -e production --build-id <new id>", then restart the server with BUILD_ID=<new id>.', error.message);
             assertEqual(
                 JSON.stringify({

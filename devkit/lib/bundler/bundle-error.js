@@ -1,3 +1,6 @@
+import UsageError from '../usage-error.js';
+
+
 /**
  * @typedef {Object} Diagnostic
  * @property {string|null} importer - Module key that contains the problem, or null for an entry-level problem.
@@ -7,7 +10,14 @@
  * @property {string} message - Complete human-readable explanation of the problem.
  */
 
-export default class BundleError extends Error {
+/**
+ * The Worker's modules can't be bundled. Reported like a usage error, with no
+ * stack, and exits 23. `name` stays `BundleError`; `code` is `BundleFailed`.
+ * `data`, which goes into the `--json` envelope: `{ diagnostics }`.
+ */
+export default class BundleError extends UsageError {
+
+    static code = 'BundleFailed';
 
     /**
      * @param {Diagnostic[]} diagnostics - Problems found while crawling a module graph.
@@ -19,26 +29,11 @@ export default class BundleError extends Error {
 
         this.diagnostics = [ ...diagnostics ];
 
-        Object.defineProperties(this, {
-            /**
-             * Error type for programmatic error handling.
-             * @name name
-             * @type {string}
-             */
-            name: {
-                enumerable: true,
-                value: this.constructor.name,
-            },
-            /**
-             * Stable error code for programmatic error handling.
-             * @name code
-             * @type {string}
-             */
-            code: {
-                enumerable: true,
-                value: this.constructor.name,
-            },
-        });
+        this.data = {
+            diagnostics: uniqueDiagnostics.map(({ importer, specifier, line, column, message }) => {
+                return { importer, specifier, line, column, message };
+            }),
+        };
     }
 }
 

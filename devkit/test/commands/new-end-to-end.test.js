@@ -69,7 +69,7 @@ describe('kixx-dev new, end to end with real git', ({ it }) => {
                 JSON.stringify(JSON.parse(await fsp.readFile(path.join(projectDirectory, '.kixx', 'config.json'), 'utf8'))),
             );
 
-            for (const ignored of [ '.kixx/secrets.json', '.kixx/instances/a/instance.json', '.kixx/cloudflare-state.production.json' ]) {
+            for (const ignored of [ '.kixx/secrets.json', '.kixx/instances/a/instance.json', '.kixx/anything-else.json' ]) {
                 assertEqual(ignored, (await git([ 'check-ignore', ignored ], projectDirectory, env)).trim());
             }
 

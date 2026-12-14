@@ -17,16 +17,17 @@ const BARE_VALUE_PATTERN = /^[A-Za-z0-9_\-./:@+,]*$/;
 const DEFAULT_RESERVED_NAMES = Object.freeze([ 'BUILD_ID' ]);
 
 /**
- * Reads and parses `<project>/.env.<environment>`. An authored `ENVIRONMENT`
- * is dropped: the Node.js server needs it in this file, but a Worker takes it
- * from `--environment`.
+ * Reads and parses `<project>/.env.<environment>`. The file is optional, as
+ * it is for the server: a missing one holds no values. An authored
+ * `ENVIRONMENT` or `BRANCH` is dropped: the Node.js server needs
+ * `ENVIRONMENT` in this file, but a Worker is given both by the deploy.
  * @param {Object} args
  * @param {string} args.projectDirectory - Absolute path to the project root
  * @param {string} args.environment - Environment name, such as `production`
  * @param {import('./file-system.js').FileSystem} [args.fileSystem]
  * @returns {Promise<Object<string, string>>} Parsed values, including empty strings
- * @throws {UsageError} When the file is missing, or a line is malformed, has an
- *     invalid or duplicate name, or declares `BUILD_ID`
+ * @throws {UsageError} When a line is malformed, has an invalid or duplicate
+ *     name, or declares `BUILD_ID`
  */
 export async function readEnvFile(args) {
     const {
@@ -37,18 +38,14 @@ export async function readEnvFile(args) {
 
     const filepath = path.join(projectDirectory, `.env.${ environment }`);
 
-    // Required even though the server treats it as optional: a missing file
-    // is far more likely a mistyped environment than an environment with no
-    // values, and the resulting Worker would fail long after this succeeds.
-    let text;
-    try {
-        text = await fileSystem.readFile(filepath);
-    } catch (cause) {
-        throw new UsageError(`Missing environment file: ${ filepath }`, { cause });
+    if (!await fileSystem.isFile(filepath)) {
+        return Object.create(null);
     }
 
-    const values = parseEnvFile(text, filepath);
+    const values = parseEnvFile(await fileSystem.readFile(filepath), filepath);
+
     delete values.ENVIRONMENT;
+    delete values.BRANCH;
 
     return values;
 }

@@ -32,7 +32,9 @@ and both words of a two-word name go together, before the command's options:
 | `secrets set` | Adds or replaces one of your app's secrets on an environment's Worker, with the value from stdin, a prompt, or a dotenv file. See [secrets.md](secrets.md). |
 | `secrets rotate` | Replaces a secret the Worker already has. See [secrets.md](secrets.md). |
 | `deploy-key generate` | Makes a new deploy key and its hash, and shows the key once. See [deploy-key.md](deploy-key.md). |
+| `deploy-key rotate` | Replaces an environment's deploy key on Cloudflare: saves a new key in `.kixx/secrets.json` and sets its hash on the Worker. See [deploy-key.md](deploy-key.md#kixx-dev-deploy-key-rotate). |
 | `publish` | Publishes your content to an environment's running site, or stages it for a build. See [publish.md](publish.md). |
+| `deploy` | Deploys the checked-out commit to an environment on Cloudflare: its code and its content together. Publishes content only when the code has not changed. See [deploy.md](deploy.md). |
 | `release list` | Shows what has been published to an environment and what its site is serving. See [release.md](release.md). |
 | `release assign` | Emergency rollback: points the running site back at a Release it served before. See [release.md](release.md). |
 
@@ -50,16 +52,14 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `agents sync` | Regenerate harness files |
 | `local seed` | Create the root admin of a local instance |
 | `local publish` | Publish content to a local instance |
-| `deploy` | Cloudflare: bundle, pre-stage, deploy |
 | `media upload` | Upload media to the site media bucket |
-| `deploy-key rotate` | Rotate the deploy key |
 | `admin invite` | Invite an admin, with the deploy key |
 | `admin reset` | Reset an admin, with the deploy key |
 | `admin migrations` | List and run migrations, with the deploy key |
 | `admin jobs` | Inspect background jobs, with the deploy key |
 
 The commands of Kixx 6 (`kixx dev start`, `kixx app publish`, the
-`kixx cloudflare` Worker commands, and the old `kixx admin` commands) are
+Cloudflare Worker commands, and the old `kixx admin` commands) are
 gone. They have no alias.
 
 ## `generate`
@@ -95,8 +95,9 @@ wrote /home/you/my-site/example.env.secrets
 
 ## Where a command runs
 
-`generate`, `dev`, `check`, `routes`, `render`, `publish`, and the `local`,
-`env`, `deploy-key`, and `release` commands need a Kixx project. (`new`
+`generate`, `dev`, `check`, `routes`, `render`, `publish`, `deploy`, and the
+`local`, `env`, `cloudflare`, `secrets`, `deploy-key`, and `release`
+commands need a Kixx project. (`new`
 doesn't: it runs anywhere, and its `<dir>` is where the project goes.) Run
 them anywhere inside your project, or pass a directory in the project as
 the last argument:
@@ -220,8 +221,8 @@ $ kixx-dev generate --json
 A command that is not available in this version (exit `4`):
 
 ```
-$ kixx-dev deploy --json
-{"ok":false,"command":"deploy","error":{"code":"CommandNotAvailable","exitCode":4,"message":"The \"deploy\" command is not available in this version of kixx-dev."}}
+$ kixx-dev media upload --json
+{"ok":false,"command":"media upload","error":{"code":"CommandNotAvailable","exitCode":4,"message":"The \"media upload\" command is not available in this version of kixx-dev."}}
 ```
 
 A content check that found a problem (exit `10`). The failure carries
@@ -285,6 +286,8 @@ Each number means the same thing for every command.
 | `20` | `BuildCodeMismatch` | The build id already names other code. |
 | `21` | `BuildNotFound` | The build has no Release assigned yet. |
 | `22` | `WorkerVersionNotDeployed` | The Worker's newest version is not the one it serves, so a secret change would put that version live. |
+| `23` | `BundleFailed` | The Worker's modules can't be bundled. |
+| `24` | `DeployIncomplete` | The code was deployed, but its content was not assigned: pages answer 503 until the deploy is run again. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an

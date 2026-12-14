@@ -180,7 +180,8 @@ export default async function runRollback(args) {
             `Build "${ buildId }" in ${ site } has never served a Release with the id ${ JSON.stringify(releaseId) }, `
             + `so "release assign" can't go back to it. "kixx-dev release list -e ${ name }" shows what the build has `
             + 'served. A rollback can\'t go back past a code deploy: to bring back other content, restore it in '
-            + `git, push, and publish it with "kixx-dev publish -e ${ name }".`,
+            + `git, push, and publish it with "kixx-dev publish -e ${ name }", or on Cloudflare, when the commit `
+            + `changes code too, with "kixx-dev deploy -e ${ name }".`,
         );
     }
 

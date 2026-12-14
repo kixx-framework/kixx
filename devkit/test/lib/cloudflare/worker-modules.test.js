@@ -1,6 +1,6 @@
 import { describe } from 'kixx-test';
-import { assert, assertEqual, assertNotEqual } from '../../../lib/vendor/kixx-assert/mod.js';
-import { hashWorkerModules, packageWorkerModules, toWorkerModules } from '../../../lib/cloudflare/worker-modules.js';
+import { assert, assertEqual } from '../../../lib/vendor/kixx-assert/mod.js';
+import { packageWorkerModules, toWorkerModules } from '../../../lib/cloudflare/worker-modules.js';
 
 
 describe('cloudflare/worker-modules', ({ it }) => {
@@ -59,52 +59,6 @@ describe('cloudflare/worker-modules', ({ it }) => {
         assert(caught, 'expected an error to be thrown');
     });
 
-    it('hashes two module arrays identically regardless of order', () => {
-        const a = [
-            { name: 'cloudflare-server.js', content: 'one' },
-            { name: 'lib/helper.js', content: 'two' },
-        ];
-        const b = [
-            { name: 'lib/helper.js', content: 'two' },
-            { name: 'cloudflare-server.js', content: 'one' },
-        ];
-
-        assertEqual(hashWorkerModules(a), hashWorkerModules(b));
-    });
-
-    it('changes the digest when one byte of one module changes', () => {
-        const a = [ { name: 'cloudflare-server.js', content: 'one' } ];
-        const b = [ { name: 'cloudflare-server.js', content: 'onf' } ];
-
-        assertNotEqual(hashWorkerModules(a), hashWorkerModules(b));
-    });
-
-    it('changes the digest when a module is renamed', () => {
-        const a = [ { name: 'cloudflare-server.js', content: 'one' } ];
-        const b = [ { name: 'cloudflare-worker.js', content: 'one' } ];
-
-        assertNotEqual(hashWorkerModules(a), hashWorkerModules(b));
-    });
-
-    it('changes the digest when a module is added', () => {
-        const a = [ { name: 'cloudflare-server.js', content: 'one' } ];
-        const b = [
-            { name: 'cloudflare-server.js', content: 'one' },
-            { name: 'lib/helper.js', content: 'two' },
-        ];
-
-        assertNotEqual(hashWorkerModules(a), hashWorkerModules(b));
-    });
-
-    it('distinguishes module sets whose names and sources concatenate ambiguously', () => {
-        // Without a length delimiter, "a" + "\n" + "b\nc" + "\n" equals
-        // "a\nb" + "\n" + "c" + "\n". The length delimiter must keep these apart.
-        const a = [ { name: 'a', content: 'b\nc' } ];
-        const b = [ { name: 'a\nb', content: 'c' } ];
-
-        assertNotEqual(hashWorkerModules(a), hashWorkerModules(b));
-    });
-
     it('packages the graph rooted at cloudflare-server.js with Workers externals', async () => {
         const calls = [];
         const fileSystem = {};
@@ -123,7 +77,7 @@ describe('cloudflare/worker-modules', ({ it }) => {
         assertEqual(fileSystem, calls[0].fileSystem);
         assertEqual('cloudflare-server.js', result.mainModule);
         assertEqual('cloudflare-server.js,b.js', result.modules.map((mod) => mod.name).join(','));
-        assertEqual(hashWorkerModules(result.modules), result.modulesHash);
+        assertEqual('mainModule,modules', Object.keys(result).join(','));
     });
 });
 

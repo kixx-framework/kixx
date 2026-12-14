@@ -107,6 +107,11 @@ describe('publishing/negotiate-capabilities', ({ it }) => {
 
         assertEqual('UnsupportedServerError', caught.name);
         assertEqual(
+            'Content contract: the server reports 1, and this project\'s Kixx writes 2.',
+            caught.differences.join('\n'),
+        );
+        assert(Object.isFrozen(caught.differences), 'the differences are frozen');
+        assertEqual(
             [
                 'The deployed app and this project don\'t agree on the Publishing API, so nothing was sent.',
                 '- Content contract: the server reports 1, and this project\'s Kixx writes 2.',

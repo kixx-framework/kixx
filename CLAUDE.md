@@ -24,6 +24,7 @@ node run-linter.js test-app        # lint the integration suite
 
 - `run-tests.js` runs the unit suite only: Kixx code against fakes, with no network and no credentials.
 - The integration suite lives in `test-app/` and runs against a real target. Agents write its tests. CI runs them against a test app on the runner (`test-app/run-local.js`), and the operator runs them locally and against deployed targets. Never run `test-app/run-tests.js` or `test-app/run-local.js` yourself, and never deploy: push, then read the `integration-local` CI job. See `test-app/README.md`.
+- `test-app/deploy-cloudflare.js` deploys the test app to Cloudflare and `test-app/clear-cloudflare.js` deletes its Worker and KV keys. They are the operator's. Never run either, with any argument. Their logic is in `test-app/lib/`, and a unit test of it never starts `kixx-dev` and never makes a Cloudflare client that can send a request.
 
 **Keep the layers apart.**
 
@@ -37,7 +38,7 @@ node run-linter.js test-app        # lint the integration suite
 - The plugin guide is `plugins/README.md`: manifests, lifecycle modules, generated registries, entry points, and the ports-and-adapters rules.
 - Files named `*.generated.js` and `example.env.secrets` are generated from the plugin manifests. Never edit one. Change a manifest, then regenerate: `node tools/generate-registries.js test/fixtures/project --core ../../../kixx`. A test fails on drift. A real project regenerates with `kixx-dev generate`; the fixture can't, because its core lives outside it. A generated JavaScript file turns lint off for itself.
 - `node tools/build-project.js <directory>` builds a project with no plugins from the skeleton (`devkit/templates/project/`), core, and the 2027 Theme (`themes/2027/`), with the same writer `kixx-dev new` uses (`devkit/lib/scaffold/write-project.js`), and runs the generator. Build one under `tmp/` to try a change in a real project. It replaces a directory it built before and refuses any other directory that isn't empty.
-- `node tools/build-test-app.js` builds the integration suite's test app into `test-app/build/` (git-ignored): the skeleton, core, and the test-only plugin in `test-app/integration-probe/`. Building it runs nothing. Never edit, lint, or commit the build.
+- `node tools/build-test-app.js` builds the integration suite's test app into `test-app/build/` (git-ignored): the skeleton, core, and the test-only plugin in `test-app/integration-probe/`. Building it runs nothing. Never edit, lint, or commit the build, or `test-app/deployed/`, the operator's copy of it.
 - `themes/` holds the starter themes; a theme's `pages/`, `templates/`, `static-assets/`, and `public/` are copied into new projects.
 - Every change must work on Node.js, Deno, and Cloudflare.
 - Vendored code (`kixx/vendor/`, `kixx/errors/`, `kixx/assertions/`, `devkit/lib/vendor/`) is never edited in place. It changes only by following `docs/vendored-code.md`.
@@ -68,7 +69,7 @@ node devkit/run-linter.js devkit             # lint
 node devkit/kixx-dev.js <command>            # run the CLI from source
 ```
 
-Every kept devkit module's tests are in `devkit/test/`. What is left in `test-v6/devkit/` is nine tests of removed command modules, parked for the sections that rebuild those commands. CI lints the devkit and runs its suite on Node.js and Deno (`devkit-lint`, `devkit-test-node`, `devkit-test-deno`).
+Every kept devkit module's tests are in `devkit/test/`. What is left in `test-v6/devkit/` is six tests of removed command modules, parked for the sections that rebuild those commands. CI lints the devkit and runs its suite on Node.js and Deno (`devkit-lint`, `devkit-test-node`, `devkit-test-deno`).
 
 **Keep it stand-alone.** The devkit ships to npm and JSR on its own.
 
@@ -76,7 +77,7 @@ Every kept devkit module's tests are in `devkit/test/`. What is left in `test-v6
 - At run time the devkit takes framework logic from the project it runs in, never from a copy of its own. `devkit/lib/project/load-project-tooling.js` imports the project's `kixx/tooling/mod.js` and two adapter modules, and is the only module with a dynamic `import()`. A command declares `requiresTooling` and takes the result as its `tooling` argument. That result also holds `loadVirtualHosts()` and `loadApplication()`, which import the project's app modules (`virtual-hosts.js`, `node-registry.generated.js`, `app/app.js`, and core's build step) only when a command calls one, and `loadDeployKey()`, `loadBuildId()`, `loadConfigReader()`, and `loadSecretNames()`, which import core's `kixx/deploy-key/mod.js`, `kixx/utils/build-id.js`, `kixx/config/read-config.js`, and `kixx/config/secrets-manifest.js` the same way. Never use `instanceof` on something project code made or threw: match `error.name`.
 - A command may require only what 7.0.0-alpha.2 exported, until `kixx-dev upgrade` exists: a project scaffolded from that version can't take a new core export. `devkit/test/conformance/project-tooling.test.js` fails when `REQUIRED_TOOLING_EXPORTS` names anything else.
 - `devkit/test/import-hygiene.test.js` enforces both rules.
-- No agent calls the Cloudflare API. The devkit's tests use the fake account in `devkit/test/helpers/fake-cloudflare-account.js`. Run `cloudflare provision` and `secrets` only with `--help`. The test that runs them against Cloudflare (`test-app/test/cloudflare/kixx-dev-provision.test.js`) is the operator's to run.
+- No agent calls the Cloudflare API. The devkit's tests use the fake account in `devkit/test/helpers/fake-cloudflare-account.js`. Run `cloudflare provision`, `secrets`, `deploy`, and `deploy-key rotate` only with `--help`. The tests that run them against Cloudflare (`test-app/test/cloudflare/kixx-dev-provision.test.js` and `kixx-dev-deploy.test.js`) are the operator's to run.
 - `kixx-dev routes` and `kixx-dev render` import a project's app code into the CLI's process, so try them only against a built project (`tmp/core-only`).
 - This repository's root holds `kixx/plugin.json`, so from inside it `kixx-dev` finds the repository root as the project. Never run `kixx-dev generate` or `kixx-dev env create` here outside a built project (`tmp/core-only`, for example): `generate` would write five generated files at the repository root, and `env create` edits the project it finds. Always pass the project directory.
 - No runtime dependencies. Use `node:` built-ins, or vendor the code into `devkit/lib/vendor/` by following `docs/vendored-code.md` (and never edit vendored code in place).

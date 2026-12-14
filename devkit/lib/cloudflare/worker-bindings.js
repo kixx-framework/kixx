@@ -1,301 +1,148 @@
-import { isNonEmptyString, isPlainObject, isUndefined } from '../vendor/kixx-assert/mod.js';
-import UsageError from '../usage-error.js';
-import { readObjectStoreBuckets } from './object-store-buckets.js';
-import { BINDING_NAME_PATTERN, RESERVED_NAMES } from './binding-names.js';
-
 /**
- * Assembles one environment's config blocks, `.env.<env>` values, and
- * inherited secret names into a validated, name-sorted array of Cloudflare
- * binding definitions.
+ * The bindings of a Worker upload, from the model
+ * `readCloudflareEnvironment()` returns.
  *
- * The result never contains `BUILD_ID`. It is the bindings hash input, and
- * `BUILD_ID` is generated only after the change decision; adding it here
- * would make every build look changed.
- * @module worker-bindings
+ * Secrets are carried by name as `inherit` bindings: this module never
+ * holds a secret's value and never emits a `secret_text` binding.
+ * @module cloudflare/worker-bindings
  */
 
-// Re-exported, so this module's importers are unchanged.
-export { RESERVED_NAMES };
+import UsageError from '../usage-error.js';
+import { BINDING_NAME_RULE, RESERVED_NAMES, isBindingName } from './binding-names.js';
+import { assertNonEmptyString, isNonEmptyString, isObjectNotNull, isString } from '../vendor/kixx-assert/mod.js';
+
 
 /**
  * @param {Object} args
- * @param {Object} args.environmentConfig - `environments.<env>` from `cloudflare-config.jsonc`
- * @param {string} args.environment - Environment name, bound as `ENVIRONMENT`
+ * @param {import('./cloudflare-environment.js').CloudflareEnvironment} args.model
+ * @param {string} args.buildId - Bound as `BUILD_ID`
  * @param {Object<string, string>} [args.envars] - Values from `.env.<env>`, bound as `plain_text`
- * @param {string[]} [args.inheritedSecretNames] - `inheritedNames` from `compareDeclaredSecrets()`
- * @param {string} [args.secretVersionId] - Exact version the secrets are inherited from; required with any inherited name
- * @returns {Array<Object>} Binding definitions accepted by `CloudflareWorkerVersion#addBinding()`, sorted by name
- * @throws {UsageError} When a config block is malformed or a binding name
- *     collides across two sources, naming the config path or source
+ * @param {string[]} [args.secretNames] - The names of the secrets on the Worker, each carried by an `inherit` binding
+ * @returns {Array<Object>} Cloudflare binding definitions, sorted by name
+ * @throws {UsageError} When a KV namespace has no recorded id, or a name from `.env.<env>` or a secret
+ *     on the Worker can't be bound
  */
 export function buildWorkerBindings(args) {
-    const {
-        environmentConfig,
-        environment,
-        envars = {},
-        inheritedSecretNames = [],
-        secretVersionId,
-    } = args ?? {};
+    const { model, buildId, envars = {}, secretNames = [] } = args ?? {};
 
-    const prefix = `environments.${ environment }`;
+    assertNonEmptyString(buildId, 'buildWorkerBindings() requires a buildId');
 
-    const entries = [
-        ...documentStoreBindings(environmentConfig, prefix),
-        ...keyValueStoreBindings(environmentConfig, prefix),
-        ...contentStoreKeyValueBindings(environmentConfig, prefix),
-        ...contentStoreDurableObjectBindings(environmentConfig, prefix),
-        ...jobQueueBindings(environmentConfig, prefix),
-        ...objectStoreBindings(environmentConfig, environment),
-        ...nameOnlyBindings(environmentConfig, prefix, 'IMAGES', 'images'),
-        environmentBinding(environment),
-        ...envarsBindings(environment, envars),
-        ...secretBindings(inheritedSecretNames, secretVersionId),
-    ];
+    const { name: environmentName, branch } = model.environment;
+    const provision = `kixx-dev cloudflare provision -e ${ environmentName }`;
+    const envFileName = `.env.${ environmentName }`;
 
-    checkCollisions(entries);
+    // Binding name to what binds it, for the collision messages.
+    const owners = new Map();
+    const bindings = [];
 
-    return entries
-        .map((entry) => entry.binding)
-        .sort((a, b) => (a.name < b.name ? -1 : 1));
-}
-
-/**
- * The Durable Object namespace bindings alone. They need no resource IDs, so
- * the Durable Object deployment policy can be checked even when a D1, KV, or
- * R2 ID is missing, and all problems reported together.
- * @param {Object} args
- * @param {Object} args.environmentConfig - `environments.<env>` from `cloudflare-config.jsonc`
- * @param {string} args.environment - Environment name, used in config paths
- * @returns {Array<Object>} `durable_object_namespace` bindings, in config order
- * @throws {UsageError} When a binding name or class name is missing or invalid
- */
-export function buildDurableObjectBindings(args) {
-    const { environmentConfig, environment } = args ?? {};
-    const prefix = `environments.${ environment }`;
-
-    return [
-        ...contentStoreDurableObjectBindings(environmentConfig, prefix),
-        ...jobQueueBindings(environmentConfig, prefix),
-    ].map((entry) => entry.binding);
-}
-
-function documentStoreBindings(environmentConfig, prefix) {
-    const block = readBlock(environmentConfig, prefix, 'DOCUMENT_STORE');
-
-    if (!block) {
-        return [];
-    }
-
-    return [ {
-        source: `${ prefix }.DOCUMENT_STORE`,
-        binding: {
-            type: 'd1',
-            name: requireBindingName(block.bindingName, `${ prefix }.DOCUMENT_STORE.bindingName`),
-            id: requireString(block.databaseId, `${ prefix }.DOCUMENT_STORE.databaseId`),
-        },
-    } ];
-}
-
-function keyValueStoreBindings(environmentConfig, prefix) {
-    const block = readBlock(environmentConfig, prefix, 'KEY_VALUE_STORE');
-
-    if (!block) {
-        return [];
-    }
-
-    return [ {
-        source: `${ prefix }.KEY_VALUE_STORE`,
-        binding: {
-            type: 'kv_namespace',
-            name: requireBindingName(block.bindingName, `${ prefix }.KEY_VALUE_STORE.bindingName`),
-            namespace_id: requireString(block.namespaceId, `${ prefix }.KEY_VALUE_STORE.namespaceId`),
-        },
-    } ];
-}
-
-function contentStoreKeyValueBindings(environmentConfig, prefix) {
-    const block = readBlock(environmentConfig, prefix, 'CONTENT_STORE');
-
-    if (!block) {
-        return [];
-    }
-
-    const path = `${ prefix }.CONTENT_STORE`;
-
-    return [ {
-        source: path,
-        binding: {
-            type: 'kv_namespace',
-            name: requireBindingName(block.kvBindingName, `${ path }.kvBindingName`),
-            namespace_id: requireString(block.kvNamespaceId, `${ path }.kvNamespaceId`),
-        },
-    } ];
-}
-
-function contentStoreDurableObjectBindings(environmentConfig, prefix) {
-    const block = readBlock(environmentConfig, prefix, 'CONTENT_STORE');
-
-    if (!block) {
-        return [];
-    }
-
-    const path = `${ prefix }.CONTENT_STORE`;
-
-    return [ {
-        source: path,
-        binding: {
-            type: 'durable_object_namespace',
-            name: requireBindingName(block.durableObjectBindingName, `${ path }.durableObjectBindingName`),
-            class_name: requireString(block.durableObjectClassName, `${ path }.durableObjectClassName`),
-        },
-    } ];
-}
-
-// Only the Durable Object namespace is a binding. Every other JOB_QUEUE key
-// is runtime configuration read by the application.
-function jobQueueBindings(environmentConfig, prefix) {
-    const block = readBlock(environmentConfig, prefix, 'JOB_QUEUE');
-
-    if (!block) {
-        return [];
-    }
-
-    const path = `${ prefix }.JOB_QUEUE`;
-
-    return [ {
-        source: path,
-        binding: {
-            type: 'durable_object_namespace',
-            name: requireBindingName(block.durableObjectBindingName, `${ path }.durableObjectBindingName`),
-            class_name: requireString(block.durableObjectClassName, `${ path }.durableObjectClassName`),
-        },
-    } ];
-}
-
-function objectStoreBindings(environmentConfig, environment) {
-    return readObjectStoreBuckets({ environmentConfig, environment }).map((bucket) => {
-        const binding = {
-            type: 'r2_bucket',
-            name: requireBindingName(bucket.bindingName, `${ bucket.configPath }.bindingName`),
-            bucket_name: bucket.bucketName,
-        };
-
-        // A bucket outside the default jurisdiction is invisible to a binding
-        // that does not name it.
-        if (bucket.jurisdiction) {
-            binding.jurisdiction = bucket.jurisdiction;
-        }
-
-        return { source: bucket.configPath, binding };
-    });
-}
-
-// A binding with only a name, such as IMAGES. Every other key in the block is
-// application configuration.
-function nameOnlyBindings(environmentConfig, prefix, configKey, type) {
-    const block = readBlock(environmentConfig, prefix, configKey);
-
-    if (!block) {
-        return [];
-    }
-
-    return [ {
-        source: `${ prefix }.${ configKey }`,
-        binding: { type, name: requireBindingName(block.bindingName, `${ prefix }.${ configKey }.bindingName`) },
-    } ];
-}
-
-// The Worker selects its config section with ENVIRONMENT, so the value comes
-// from --environment, never from a dotenv file that may have been copied
-// from another environment.
-function environmentBinding(environment) {
-    return {
-        source: '--environment',
-        binding: { type: 'plain_text', name: 'ENVIRONMENT', text: environment },
+    const add = (binding, owner) => {
+        owners.set(binding.name, owner);
+        bindings.push(binding);
     };
-}
 
-function envarsBindings(environment, envars) {
-    const source = `.env.${ environment }`;
-
-    // readEnvFile() drops ENVIRONMENT and rejects BUILD_ID with a line number;
-    // this guards callers that build envars some other way.
-    for (const name of RESERVED_NAMES) {
-        if (Object.hasOwn(envars, name)) {
-            throw new UsageError(`${ source } may not declare "${ name }"; the deploy tool owns that name`);
-        }
-    }
-
-    return Object.keys(envars).map((name) => ({
-        source,
-        binding: { type: 'plain_text', name, text: envars[name] },
-    }));
-}
-
-function secretBindings(names, versionId) {
-    if (names.length > 0 && !isNonEmptyString(versionId)) {
-        throw new Error('buildWorkerBindings: secretVersionId is required to inherit secrets');
-    }
-
-    return names.map((name) => ({
-        source: 'example.env.secrets',
-        binding: { type: 'inherit', name, version_id: versionId },
-    }));
-}
-
-function checkCollisions(entries) {
-    const byName = new Map();
-
-    for (const entry of entries) {
-        const { name } = entry.binding;
-        const existing = byName.get(name);
-
-        if (existing) {
+    for (const { bindingName, namespaceId, config } of model.kvNamespaces) {
+        if (!isNonEmptyString(namespaceId)) {
             throw new UsageError(
-                `Duplicate Worker binding name "${ name }" from both ${ existing.source } and ${ entry.source }`,
+                `environments.${ environmentName }.${ config }.namespaceId in ${ model.configFilepath } records no `
+                + `KV namespace id. Run "${ provision }" to find or create the namespace and record its id.`,
             );
         }
 
-        byName.set(name, entry);
+        add({ type: 'kv_namespace', name: bindingName, namespace_id: namespaceId }, `${ config }.bindingName`);
     }
+
+    for (const { bindingName, className, config } of model.durableObjects) {
+        add({ type: 'durable_object_namespace', name: bindingName, class_name: className }, `${ config }.bindingName`);
+    }
+
+    add({ type: 'plain_text', name: 'BUILD_ID', text: buildId }, null);
+    add({ type: 'plain_text', name: 'ENVIRONMENT', text: environmentName }, null);
+    add({ type: 'plain_text', name: 'BRANCH', text: branch }, null);
+
+    const declaredSecretNames = new Set([
+        ...model.secretsManifest.required,
+        ...model.secretsManifest.optional,
+        ...model.secretsManifest.requiredOutsideDevelopment,
+    ]);
+    const workerSecretNames = Array.from(new Set(secretNames));
+
+    for (const name of Object.keys(envars)) {
+        const value = envars[name];
+        const subject = `"${ name }" in ${ envFileName }`;
+
+        if (!isBindingName(name)) {
+            throw new UsageError(`${ subject } can't be bound to the Worker: a name is ${ BINDING_NAME_RULE }.`);
+        }
+
+        if (RESERVED_NAMES.includes(name)) {
+            throw new UsageError(`${ subject } is a name kixx-dev binds itself. Remove it from ${ envFileName }.`);
+        }
+
+        if (owners.has(name)) {
+            throw new UsageError(
+                `${ subject } is also the binding name of ${ owners.get(name) } in ${ model.configFilepath }. `
+                + 'Rename one of them.',
+            );
+        }
+
+        // The value is never quoted: a secret's value may have been put here by mistake.
+        if (declaredSecretNames.has(name)) {
+            throw new UsageError(
+                `${ subject } is also a secret declared in example.env.secrets. A secret is never kept in `
+                + `${ envFileName }: remove it from that file.`,
+            );
+        }
+
+        if (workerSecretNames.includes(name)) {
+            throw new UsageError(
+                `${ subject } is also the name of a secret on the ${ model.workerName } Worker. `
+                + `Rename it in ${ envFileName }, or delete that secret in the Cloudflare dashboard.`,
+            );
+        }
+
+        if (!isString(value)) {
+            throw new UsageError(`${ subject } must have a text value.`);
+        }
+
+        add({ type: 'plain_text', name, text: value }, envFileName);
+    }
+
+    for (const name of workerSecretNames) {
+        const subject = `The ${ model.workerName } Worker has a secret named "${ name }"`;
+
+        if (!isBindingName(name)) {
+            throw new UsageError(`${ subject }, which can't be carried to a new version: a name is ${ BINDING_NAME_RULE }.`);
+        }
+
+        if (owners.has(name)) {
+            const owner = owners.get(name);
+            const other = owner
+                ? `${ owner } in ${ model.configFilepath } also binds. Rename that binding`
+                : 'kixx-dev binds itself. Delete that secret in the Cloudflare dashboard';
+
+            throw new UsageError(`${ subject }, which ${ other }, then run this again.`);
+        }
+
+        add({ type: 'inherit', name }, null);
+    }
+
+    return bindings.sort(compareNames);
 }
 
-function readBlock(environmentConfig, prefix, configKey) {
-    const block = environmentConfig[configKey];
-
-    if (isUndefined(block)) {
-        return null;
+function compareNames(a, b) {
+    if (a.name === b.name) {
+        return 0;
     }
 
-    if (!isPlainObject(block)) {
-        throw configError(`${ prefix }.${ configKey } must be an object`);
-    }
-
-    return block;
+    return a.name < b.name ? -1 : 1;
 }
 
-function requireBindingName(value, configPath) {
-    const name = requireString(value, configPath);
-
-    if (!BINDING_NAME_PATTERN.test(name)) {
-        throw configError(`${ configPath } must be a letter or underscore followed by letters, digits, or underscores`);
-    }
-
-    if (RESERVED_NAMES.includes(name)) {
-        throw configError(`${ configPath } "${ name }" is reserved by the deploy tool`);
-    }
-
-    return name;
-}
-
-function requireString(value, configPath) {
-    if (!isNonEmptyString(value)) {
-        throw configError(`${ configPath } is required and must be a non-empty string`);
-    }
-
-    return value;
-}
-
-function configError(detail) {
-    return new UsageError(`Invalid cloudflare-config.jsonc: ${ detail }`);
+/**
+ * The names of an upload's bindings of one type, in the bindings' order.
+ * @param {Array<Object>} bindings
+ * @param {string} type - Such as `plain_text` or `inherit`
+ * @returns {string[]}
+ */
+export function bindingNamesOfType(bindings, type) {
+    return bindings.filter((binding) => isObjectNotNull(binding) && binding.type === type).map(({ name }) => name);
 }

@@ -34,12 +34,14 @@ A subclass that needs its own exit code declares `static code` equal to a name i
 | `BuildCodeMismatchError` | `lib/publishing/refusals.js` | `BuildCodeMismatch` | 20 |
 | `BuildNotFoundError` | `lib/publishing/refusals.js` | `BuildNotFound` | 21 |
 | `WorkerVersionNotDeployedError` | `lib/cloudflare/errors.js` | `WorkerVersionNotDeployed` | 22 |
+| `BundleError` | `lib/bundler/bundle-error.js` | `BundleFailed` | 23 |
+| `DeployIncompleteError` | `lib/cloudflare/errors.js` | `DeployIncomplete` | 24 |
 
 Rows 15 to 21 are what a publish refuses. The two modules that hold them are the exception to "beside the code that throws it": several modules throw each one. Their classes take `(message, { cause, data })` and expose a plain-object `data`.
 
 Those two modules also hold five plain subclasses, which exit `2` with their class name as `code`: `GitFetchFailedError` (`lib/git/errors.js`), and `DeployKeyRejectedError`, `ServerUnreachableError`, `ServerOverloadedError`, and `BuildPointerConflictError` (`lib/publishing/refusals.js`). A script handles each differently: a failed fetch, an unreachable server, and an overloaded one are worth trying again, a rejected key needs the right key, and a pointer conflict means someone else published. Every other exit `2` failure of a publish is a plain `UsageError`. An `error.code` is a stable interface, so add a class only when a script would handle the failure differently.
 
-`lib/cloudflare/errors.js` holds `WorkerVersionNotDeployedError` (exit 22: a secret change would put live a Worker version nobody deployed; its `data` is `{ worker, latestVersionId, servedVersionIds }`) and two plain subclasses that exit `2`, both worth trying again: `CloudflareUnreachableError` (a network failure after the retries) and `CloudflareRateLimitedError` (a `429`; `data.retryAfterSeconds` holds the wait, or `null`). The Cloudflare client throws the two plain ones. All three take `(message, { cause, data })`.
+`lib/cloudflare/errors.js` holds `WorkerVersionNotDeployedError` (exit 22: a secret change would put live a Worker version nobody deployed; its `data` is `{ worker, latestVersionId, servedVersionIds }`; `assertServesNewestVersion()` takes the environment's name and its message names `kixx-dev deploy -e <env> --allow-downtime` only when the Worker serves one version at 100%, and `deploy`'s own message names the option under the same condition) and two plain subclasses that exit `2`, both worth trying again: `CloudflareUnreachableError` (a network failure after the retries) and `CloudflareRateLimitedError` (a `429`; `data.retryAfterSeconds` holds the wait, or `null`). The Cloudflare client throws the two plain ones. It also holds `DeployIncompleteError` (exit 24: a deploy that uploads the code before the content put the code live and then could not publish; its `data` is `{ buildId, versionId, stage }`, where `stage` is `waiting` or `publishing`). All four take `(message, { cause, data })`.
 
 `PageNotFoundError` (`lib/inspect/render-page.js`) is a plain subclass: it exits `2`, and its `code` is its class name. `render` throws it when the project's renderer throws an error named `NotFoundError`.
 
@@ -75,10 +77,6 @@ assert(isFunction(fetchImpl), 'AdminAPIClient() requires a fetch function');
 
 Prefix the message with the function name. An `AssertionError` is a defect, never operator input validation.
 
-### Translating assertions at the configuration boundary
-
-When one module owns the value rules (for example `CloudflareWorkerVersion` in `lib/cloudflare/cloudflare-worker-version.js`), validate configuration by running those rules early and converting the `AssertionError` into a `UsageError` that names the config path. See `lib/cloudflare/worker-version-config.js`. Rethrow anything else unchanged. This keeps one copy of each rule while still reporting bad config as config.
-
 Remote API Errors
 -----------------
 
@@ -89,11 +87,12 @@ Each API client throws its own error class, carrying protocol details as propert
 | `AdminApiError` | `lib/admin/admin-api-error.js` | `status`, `errors`, `method`, `url`, `attempts` |
 | `PublishingApiError` | `lib/publishing/publishing-api-error.js` | `status`, `apiCode`, `errors`, `method`, `url`, `attempts`, `retryAfterSeconds` |
 | `CloudflareApiError` | `lib/cloudflare/cloudflare-api-error.js` | `status`, `errors`, `method`, `url`, `tokenStatus` |
-| `BundleError` | `lib/bundler/bundle-error.js` | `diagnostics` |
 
 `status` is `null` for a network failure. The Admin module exports a `createAdminApiError()` factory that maps a server JSON:API error `code` to a typed subclass (`MigrationConcurrencyError`, ...). Add a subclass and a map entry when a command needs to react to a new server code.
 
-All these classes set `name` and `code` to the class name. Branch with `error.name === 'CloudflareApiError'` or `error.code`; reserve `instanceof` for the `UsageError` check in `lib/exit-codes.js`, which must also match subclasses.
+`BundleError` (`lib/bundler/bundle-error.js`) is not an API error but a `UsageError`: the Worker's modules can't be bundled. Its `name` is `BundleError`, its `code` is `BundleFailed` (exit 23), it carries the bundler's `diagnostics`, and its `data` is `{ diagnostics }`, each `{ importer, specifier, line, column, message }`, which the `--json` envelope carries.
+
+The three API error classes set `name` and `code` to the class name. Branch with `error.name === 'CloudflareApiError'` or `error.code`; reserve `instanceof` for the `UsageError` check in `lib/exit-codes.js`, which must also match subclasses.
 
 The Cloudflare client redacts the token, and every secret text the request sends (a secret write's values, an upload's `secret_text` bindings), from the message, `errors`, and `url` of each error it throws, and never attaches a network failure's own error.
 
@@ -132,6 +131,7 @@ API clients retry only when repeating the request is safe:
 - Writes that are not idempotent retry on 429 only. A 5xx or network failure surfaces immediately, because the write may have landed (an Admin API migration batch).
 - Idempotent Publishing API writes (object `PUT`, Release `POST`) retry like reads: repeating them stores the same bytes or returns the same Release.
 - Publishing API build assignment never retries: a write that was applied, but whose answer was lost, fails its precondition when sent again. The client makes no read to find out. Running the same command again is safe, because an assignment that names the Release the build already serves moves nothing.
+- The Publishing API client also retries a `404` whose body isn't JSON, waiting from 1 s, wherever it would retry a 5xx. Every Publishing API answer is JSON, so that `404` is the platform's: a new workers.dev address answers with Cloudflare's HTML page for some seconds before it routes to the Worker. Its error message names an HTML page and doesn't quote it.
 - A Publishing API `429` whose code is `TooManyFailedAttempts` never retries, on any request. The server is counting requests with a wrong deploy key, so waiting and sending the same key again can't help, and each try counts.
 
 - The Cloudflare client (`lib/cloudflare/cloudflare-api-client.js`) retries a `GET` on a 5xx or a network failure, three tries in all, waiting 250 ms and then 1 s. It never retries a write, and never retries a `429` on any request: Cloudflare then blocks the token for five minutes, so the client throws `CloudflareRateLimitedError` with the `retry-after` wait at once. Each Cloudflare command is safe to run again instead.

@@ -78,7 +78,13 @@ To deploy on a Node.js or Deno host, for the first publish to a new site and for
 
 To see what was published and what the site is serving, run `kixx-dev release list -e production`. In an emergency, `kixx-dev release assign <release-id> -e production` points the running site back at a Release it served before.
 
-`kixx-dev deploy`, which deploys the app to Cloudflare, is not available in this version.
+To deploy on Cloudflare, create the environment's Worker once with `kixx-dev cloudflare provision -e production` (it makes the deploy key and sets its hash when you have none), commit and push what it changed, then run:
+
+```
+kixx-dev deploy -e production
+```
+
+It deploys the checked-out commit: its code and its content together. When the commit changes only content, it publishes the content and uploads no code.
 
 Every command explains itself with `--help`.
 

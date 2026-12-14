@@ -321,7 +321,7 @@ function describeCommitSteps(files, environment) {
         steps.push(
             `${ code.join(' and ') } ${ code.length === 1 ? 'is' : 'are' } code: committing ${ code.length === 1 ? 'it' : 'them' } `
             + 'gives the project a new code fingerprint, so content-only publishes to the environment are refused '
-            + 'until the code of that commit is deployed.',
+            + `until the code of that commit is deployed. Push the commit, then run "kixx-dev deploy -e ${ environment }".`,
         );
     }
 

@@ -23,10 +23,9 @@ import UsageError from '../../usage-error.js';
 import { collectSecretValues } from '../../read-secret-value.js';
 import { findDeployKey } from '../../environments/resolve-environment.js';
 import { hashDeployKey } from '../../environments/deploy-key-hash.js';
-import { planGitignore } from '../../environments/gitignore.js';
-import { PROJECT_SECRETS_PATH, readProjectSecrets, writeProjectSecrets } from '../../environments/project-settings.js';
+import { generateAndSaveDeployKey, planKeySave } from '../deploy-key-save.js';
 import { assertServesNewestVersion, putSecrets, readDeploymentAfterWrite } from '../worker-secrets.js';
-import { assert, isNonEmptyString, isObjectNotNull } from '../../vendor/kixx-assert/mod.js';
+import { DEFAULT_COMPATIBILITY_DATE, MODULE_CONTENT_TYPE } from '../worker-upload.js';
 
 
 export const DEPLOY_KEY_HASH = 'DEPLOY_KEY_HASH';
@@ -34,7 +33,7 @@ export const DEPLOY_KEY_HASH = 'DEPLOY_KEY_HASH';
 export const PLACEHOLDER_MODULE_NAME = 'placeholder.js';
 
 // Cloudflare gives an API upload with no date 2021-11-02.
-export const PLACEHOLDER_COMPATIBILITY_DATE = '2026-12-01';
+export const PLACEHOLDER_COMPATIBILITY_DATE = DEFAULT_COMPATIBILITY_DATE;
 
 /**
  * The placeholder Worker: it answers every request with 503 until the first
@@ -54,8 +53,6 @@ export const PLACEHOLDER_MODULE = `export default {
 };
 `;
 
-// The server stores a key as its SHA-256, in lowercase hex.
-const HASH_PATTERN = /^[0-9a-f]{64}$/;
 
 
 /**
@@ -164,7 +161,7 @@ export async function planWorker(args) {
     }
 
     if (hasVersion) {
-        await assertServesNewestVersion({ client, workerName });
+        await assertServesNewestVersion({ client, workerName, environment });
     }
 
     if (setDeployKeyHash) {
@@ -221,26 +218,7 @@ export async function saveDeployKey(args) {
         return [];
     }
 
-    const { generateDeployKey } = await tooling.loadDeployKey();
-    const { key, hash } = (await generateDeployKey()) ?? {};
-
-    // The message must never hold what was made: it may be a key.
-    assert(
-        isNonEmptyString(key) && isNonEmptyString(hash) && HASH_PATTERN.test(hash),
-        'The project\'s generateDeployKey() did not resolve a key and a 64-character lowercase hex hash',
-    );
-
-    const { gitignore, data, environment, exists } = plan.keySave;
-    const files = [];
-
-    if (gitignore.write) {
-        await gitignore.write();
-        files.push({ path: gitignore.path, action: gitignore.action });
-    }
-
-    data.app.environments[environment].deployKey = key;
-    await writeProjectSecrets({ projectDirectory, data, fileSystem });
-    files.push({ path: PROJECT_SECRETS_PATH, action: exists ? 'updated' : 'created' });
+    const { key, hash, files } = await generateAndSaveDeployKey({ keySave: plan.keySave, tooling, projectDirectory, fileSystem });
 
     plan.deployKey = key;
     plan.deployKeyHash = hash;
@@ -312,44 +290,7 @@ export function buildPlaceholderUpload(secrets) {
             bindings,
         },
         modules: [
-            { name: PLACEHOLDER_MODULE_NAME, content: PLACEHOLDER_MODULE, contentType: 'application/javascript+module' },
+            { name: PLACEHOLDER_MODULE_NAME, content: PLACEHOLDER_MODULE, contentType: MODULE_CONTENT_TYPE },
         ],
     };
-}
-
-// Checks, before any write, that the key can be saved: `.gitignore` can
-// cover `.kixx/`, and the project's secrets file has room at the path.
-async function planKeySave({ projectDirectory, environment, fileSystem }) {
-    const gitignore = await planGitignore({ projectDirectory, fileSystem });
-    const { filepath, exists, data } = await readProjectSecrets({ projectDirectory, fileSystem });
-
-    const keys = [ 'app', 'environments', environment ];
-    let current = data;
-
-    for (const [ index, key ] of keys.entries()) {
-        const next = Object.hasOwn(current, key) ? current[key] : undefined;
-
-        if (next === undefined || next === null) {
-            current[key] = {};
-        } else if (!isObjectNotNull(next) || Array.isArray(next)) {
-            throw new UsageError(
-                `Unable to save a new deploy key in ${ filepath }: the value at "${ keys.slice(0, index + 1).join('.') }" `
-                + 'is not an object. Nothing was written. Fix the file, then run the command again.',
-            );
-        }
-
-        current = current[key];
-    }
-
-    const recorded = Object.hasOwn(current, 'deployKey') ? current.deployKey : undefined;
-
-    if (recorded !== undefined && recorded !== null && recorded !== '') {
-        throw new UsageError(
-            `Unable to save a new deploy key in ${ filepath }: app.environments.${ environment }.deployKey already holds `
-            + 'a value that is not a deploy key. Nothing was written. Remove it, or replace it with the environment\'s '
-            + 'deploy key, then run the command again.',
-        );
-    }
-
-    return { gitignore, data, environment, exists };
 }
