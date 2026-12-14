@@ -21,6 +21,10 @@
  *   one.
  * - `transactionSync(callback)` commits when the callback returns and rolls
  *   back when it throws. A nested call rolls back only itself.
+ * - The number of values must equal the statement's parameters. Too few or
+ *   too many throws `Wrong number of parameter bindings for SQL query.`, the
+ *   platform's message for too few (measured on Cloudflare, 2026-12-14; too
+ *   many is assumed to fail the same way). An `EXPLAIN` query isn't counted.
  * - Limits: 100 bindings per query, a 100 KB statement, and a 2 MB row,
  *   string, or BLOB. The statement limit is counted as 100,000 UTF-8 bytes.
  *   The row limit is counted as 2,000,000 bytes across one statement's string
@@ -47,9 +51,10 @@
  *   returns a thenable. The platform commits. The fake fails so that an async
  *   callback is caught.
  * - A binding must be a string, number, `null`, `undefined`, `ArrayBuffer`, or
- *   view. Anything else throws `TypeError`. The documentation doesn't say what
- *   the platform does with other types, and `node:sqlite` binds some of them
- *   as `NULL` without an error.
+ *   view. Anything else throws `TypeError`. The platform bound `true` as the
+ *   text `"true"` (measured 2026-12-14), but `node:sqlite` refuses a boolean,
+ *   so code that binds one breaks the Node.js target. `node:sqlite` binds some
+ *   other types as `NULL` without an error.
  *
  * What it doesn't model:
  *
@@ -58,11 +63,8 @@
  * - The key-value storage API, the async `storage.transaction()`, and alarms.
  * - The 10 GB limit per object and the limit of 100 columns per table.
  * - Lazy cursors. Rows are read eagerly when `exec` runs.
- * - A binding count that doesn't match the statement's placeholders.
- *   `node:sqlite` binds a missing one as `NULL`. The documentation doesn't say
- *   what the platform does.
- * - The platform's error messages. Apart from the `SQLITE_TOOBIG` prefix, the
- *   messages are the fake's own.
+ * - The platform's error messages. Apart from the `SQLITE_TOOBIG` prefix and
+ *   the binding count's message, the messages are the fake's own.
  *
  * Documentation, checked 2026-11-24:
  *
@@ -94,7 +96,14 @@ const COMMENT_PATTERN = /--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g;
 // the comments first, as its own step, keeps a block comment from stretching
 // over a real statement to reach a later semicolon.
 const EMPTY_FIRST_STATEMENT_PATTERN = /^\s*(?:;|$)/;
+const EXPLAIN_PATTERN = /^\s*EXPLAIN\b/i;
 const TRANSACTION_STATEMENT_PATTERN = /^\s*(BEGIN|COMMIT|END|ROLLBACK|SAVEPOINT|RELEASE)\b/i;
+
+// Cloudflare's message for a value count that differs from the parameters.
+const WRONG_BINDING_COUNT_MESSAGE = 'Wrong number of parameter bindings for SQL query.';
+
+// node:sqlite's message for a value beyond the statement's parameters.
+const OUT_OF_RANGE_PATTERN = /column index out of range/;
 
 const textEncoder = new TextEncoder();
 
@@ -153,6 +162,7 @@ export function createFakeDurableObjectStorage(options) {
             // nothing.
             const statement = database.prepare(query);
             assertSingleStatement(query, statement);
+            assertParameterCount(query, withoutComments, values);
 
             const rows = statement.all(...values).map(toPlainRow);
             return createCursor(rows);
@@ -183,6 +193,33 @@ export function createFakeDurableObjectStorage(options) {
         depth -= 1;
         database.exec(isOuter ? 'COMMIT' : `RELEASE ${ savepoint }`);
         return result;
+    }
+
+    // node:sqlite has no parameter count, and binds a missing value as NULL.
+    // EXPLAIN compiles the statement and runs nothing, so binding to it asks
+    // SQLite for the count with no side effect: it refuses a value beyond the
+    // last parameter. An EXPLAIN query can't be wrapped again, so it isn't
+    // counted.
+    function assertParameterCount(query, withoutComments, values) {
+        if (EXPLAIN_PATTERN.test(withoutComments)) {
+            return;
+        }
+
+        const accepts = (candidate) => {
+            try {
+                database.prepare(`EXPLAIN ${ query }`).all(...candidate);
+                return true;
+            } catch (error) {
+                if (OUT_OF_RANGE_PATTERN.test(error.message)) {
+                    return false;
+                }
+                throw error;
+            }
+        };
+
+        if (!accepts(values) || accepts([ ...values, null ])) {
+            throw new Error(WRONG_BINDING_COUNT_MESSAGE);
+        }
     }
 
     return {

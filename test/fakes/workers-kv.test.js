@@ -511,13 +511,33 @@ describe('createFakeKVNamespace', ({ describe }) => {
             assert(caught, 'expected the near expiration to reject');
         });
 
-        it('rejects both expiration and expirationTtl', async () => {
+        // Measured on Cloudflare (2026-12-14): the platform stores the key.
+        it('accepts both expiration and expirationTtl, and expires the key at the sooner', async () => {
+            const clock = makeClock();
+            const kv = createFakeKVNamespace({ now: clock.now });
+            const nowSeconds = START / 1000;
+
+            await kv.put('ttl-sooner', 'value', { expiration: nowSeconds + 120, expirationTtl: 60 });
+            await kv.put('expiration-sooner', 'value', { expiration: nowSeconds + 60, expirationTtl: 120 });
+            clock.advance(59999);
+            const before = [ await kv.get('ttl-sooner'), await kv.get('expiration-sooner') ];
+            clock.advance(1);
+
+            assertEqual('value,value', before.join(','));
+            assertEqual(null, await kv.get('ttl-sooner'));
+            assertEqual(null, await kv.get('expiration-sooner'));
+        });
+
+        it('checks each of expiration and expirationTtl when both are given', async () => {
             const kv = createFakeKVNamespace({ now: makeClock().now });
+            const nowSeconds = START / 1000;
 
-            const caught = await catchAsyncError(() => kv.put('a', 'value', { expiration: (START / 1000) + 60, expirationTtl: 60 }));
+            const shortTtl = await catchAsyncError(() => kv.put('a', 'value', { expiration: nowSeconds + 120, expirationTtl: 59 }));
+            const nearExpiration = await catchAsyncError(() => kv.put('a', 'value', { expiration: nowSeconds + 59, expirationTtl: 120 }));
 
-            assert(caught, 'expected the put to reject');
-            assertEqual('TypeError', caught.name);
+            assertMatches('at least 60 seconds', shortTtl?.message);
+            assertMatches('at least 60 seconds in the future', nearExpiration?.message);
+            assertEqual(null, await kv.get('a'));
         });
 
         it('accepts metadata of 1,024 bytes as JSON and rejects 1,025', async () => {

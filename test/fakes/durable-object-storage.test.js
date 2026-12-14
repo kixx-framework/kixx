@@ -100,6 +100,8 @@ describe('createFakeDurableObjectStorage', ({ describe }) => {
             assertEqual(null, readValue(storage, 'u'));
         });
 
+        // Stricter than Cloudflare on purpose: the platform binds `true` as
+        // "true", and node:sqlite, under the Node.js target, refuses it.
         it('rejects a binding that is not a string, number, null, undefined, ArrayBuffer, or view', () => {
             const storage = makeStorage();
 
@@ -166,6 +168,44 @@ describe('createFakeDurableObjectStorage', ({ describe }) => {
             assertEqual(100, n);
             assert(caught, 'expected 101 bindings to throw');
             assertMatches('101 bindings', caught.message);
+        });
+
+        // Measured on Cloudflare (2026-12-14): node:sqlite binds a missing
+        // value as NULL, and the platform throws this.
+        it('rejects too few or too many values with the platform\'s message, before anything runs', () => {
+            const storage = makeStorage();
+
+            const tooFew = catchError(() => storage.sql.exec('INSERT INTO t (k, v) VALUES (?, ?)', 'few'));
+            const tooMany = catchError(() => storage.sql.exec('INSERT INTO t (k, v) VALUES (?, ?)', 'many', 'v', 'extra'));
+            const noneWanted = catchError(() => storage.sql.exec('SELECT 1 AS n', 'extra'));
+
+            for (const caught of [ tooFew, tooMany, noneWanted ]) {
+                assert(caught, 'expected a wrong value count to throw');
+                assertEqual('Wrong number of parameter bindings for SQL query.', caught.message);
+            }
+
+            assertEqual(0, countRows(storage));
+        });
+
+        it('counts parameters as SQLite does: numbered ones, and none in a literal or comment', () => {
+            const storage = makeStorage();
+
+            const numbered = storage.sql.exec('SELECT ?2 AS second', 'first', 'second').one();
+            const literal = storage.sql.exec("SELECT '?' AS mark -- ?\n").one();
+            const short = catchError(() => storage.sql.exec('SELECT ?2 AS second', 'first'));
+
+            assertEqual('second', numbered.second);
+            assertEqual('?', literal.mark);
+            assert(short, 'expected ?2 with one value to throw');
+            assertEqual('Wrong number of parameter bindings for SQL query.', short.message);
+        });
+
+        it('counts without running the statement', () => {
+            const storage = makeStorage();
+
+            storage.sql.exec('INSERT INTO t (k, v) VALUES (?, ?)', 'once', 'v');
+
+            assertEqual('once', readKeys(storage));
         });
 
         it('accepts a statement of 100,000 bytes and rejects a longer one', () => {
