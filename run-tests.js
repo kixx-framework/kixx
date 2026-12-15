@@ -7,7 +7,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { runTests } from 'kixx-test';
 
 
-const USAGE = 'Usage: node run-tests.js [--skip <path>] [pathname ...]';
+const USAGE = 'Usage: node run-tests.js [--all] [--list] [--skip <path>] [pathname ...]';
 
 const ROOT_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 
@@ -17,6 +17,10 @@ const TEST_ROOT = path.join(ROOT_DIRECTORY, 'test');
 // Matches the *.test.js project naming convention. The leading `\.` keeps a
 // module like `latest.js` from being collected as a test file.
 const TEST_FILE_PATTERN = /\.test\.js$/;
+
+// A slow test file is still a test file. A run with no pathname argument
+// leaves it out unless --all is given, so the everyday run stays fast.
+const SLOW_TEST_FILE_PATTERN = /\.slow\.test\.js$/;
 
 
 // Signals an invocation problem the user can correct: a bad flag or a pathname
@@ -74,9 +78,24 @@ async function main() {
 
     // An empty selection must fail, so CI never reports a missing suite as a
     // passing one.
+    const selection = selectTestFiles(testFiles, {
+        pathnameGiven: testPaths.length > 0,
+        all: Boolean(args.values.all),
+    });
+
+    testFiles = selection.kept;
+
     if (testFiles.length === 0) {
         const searched = testPaths.length > 0 ? testPaths.join(', ') : TEST_ROOT;
         throw new CommandLineError(`No test files found under ${ searched }`, false);
+    }
+
+    const leftOutNotice = formatLeftOutNotice(selection.leftOut);
+
+    if (args.values.list) {
+        const lines = testFiles.map(({ filepath }) => toRootRelative(filepath));
+        write(lines.join(EOL) + EOL + leftOutNotice);
+        return;
     }
 
     for (const file of testFiles) {
@@ -158,7 +177,7 @@ async function main() {
             message = `${ prefix }Passed with no errors`;
         }
 
-        message += EOL;
+        message += EOL + leftOutNotice;
 
         write(message, () => {
             process.exit(exitCode);
@@ -177,6 +196,8 @@ function parseCommandLineArguments() {
             allowPositionals: true,
             options: {
                 skip: { type: 'string', multiple: true },
+                all: { type: 'boolean' },
+                list: { type: 'boolean' },
             },
         });
     } catch (cause) {
@@ -185,6 +206,49 @@ function parseCommandLineArguments() {
         // report the message rather than a Node internal stack trace.
         throw new CommandLineError(cause.message, true);
     }
+}
+
+// Slow files are left out only of a run with no pathname argument and no
+// --all. Naming a pathname always runs everything under it, so a focused run
+// never skips a file silently. --skip has already been applied.
+function selectTestFiles(testFiles, { pathnameGiven, all }) {
+    if (pathnameGiven || all) {
+        return { kept: testFiles, leftOut: [] };
+    }
+
+    const kept = [];
+    const leftOut = [];
+
+    for (const file of testFiles) {
+        if (SLOW_TEST_FILE_PATTERN.test(file.filepath)) {
+            leftOut.push(file);
+        } else {
+            kept.push(file);
+        }
+    }
+
+    return { kept, leftOut };
+}
+
+function formatLeftOutNotice(leftOut) {
+    if (leftOut.length === 0) {
+        return '';
+    }
+
+    const noun = leftOut.length === 1 ? 'file' : 'files';
+    const lines = [
+        `${ EOL }Left out ${ leftOut.length } slow test ${ noun }:`,
+        ...leftOut.map(({ filepath }) => `  ${ toRootRelative(filepath) }`),
+        'Run every test with: node run-tests.js --all',
+    ];
+
+    return lines.join(EOL) + EOL;
+}
+
+// Repository-relative with forward slashes, so output reads the same on
+// every platform.
+function toRootRelative(filepath) {
+    return path.relative(ROOT_DIRECTORY, filepath).split(path.sep).join('/');
 }
 
 async function assertTestRootExists(testRoot) {

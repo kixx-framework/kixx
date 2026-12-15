@@ -31,18 +31,24 @@ A unit test never tests the platform. It makes no request off the machine.
 
 A test that runs git builds its repository in a temporary directory, isolates git from the user's and the system's configuration, and makes no commit or remote call. `test/kixx/code-fingerprint/git-tree.test.js` is the example. One test commits and pushes, because that is what its module does: `test/test-app/lib/deploy-test-app.test.js`. Its repositories and its bare remote are in one temporary directory, so it still uses no network, and its `spawn` starts git and nothing else.
 
+
 ## Running the Unit Suite
 
 Install the dev dependencies once with `npm install` at the repository root. Then, from the repository root:
 
 ```
-node run-tests.js                    # full suite on Node.js
-deno run -A run-tests.js             # full suite on Deno
-node run-tests.js test/kixx/logger   # a subtree or file
+node run-tests.js                    # every test but the slow ones, on Node.js
+deno run -A run-tests.js             # every test but the slow ones, on Deno
+node run-tests.js --all              # every test, slow ones included; what CI runs
+deno run -A run-tests.js --all       # the same on Deno
+node run-tests.js test/kixx/logger   # a subtree or file, slow files included
 node run-tests.js --skip test/kixx   # skip a subtree
+node run-tests.js --list             # print the files a run would import; run nothing
 ```
 
 Pathnames resolve from your working directory and must be inside `test/`. The runner then changes directory to the repository root before importing tests, and exits 1 when the selection holds no test files.
+
+A test file named `*.slow.test.js` is slow. A run with no pathname argument leaves slow files out, unless `--all` is given, and ends by naming each file it left out and the `--all` command. A run that names a pathname runs every test file under it, slow ones included. `--skip` applies first, in every case. `--list` honors the same rules and prints the same notice. Mark a file slow only with the operator's agreement: CI runs everything, but the everyday local run stops covering it.
 
 ## File Conventions
 
