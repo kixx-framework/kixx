@@ -65,6 +65,10 @@
  * - Lazy cursors. Rows are read eagerly when `exec` runs.
  * - The platform's error messages. Apart from the `SQLITE_TOOBIG` prefix and
  *   the binding count's message, the messages are the fake's own.
+ * - What the platform does when SQLite ends a transaction itself (a
+ *   `RAISE(ROLLBACK)` trigger, `SQLITE_FULL`, an I/O error). The fake throws
+ *   SQLite's error, leaves nothing committed, and keeps `transactionSync`
+ *   usable; that hasn't been checked on Cloudflare.
  *
  * Documentation, checked 2026-11-24:
  *
@@ -186,7 +190,13 @@ export function createFakeDurableObjectStorage(options) {
             }
         } catch (error) {
             depth -= 1;
-            database.exec(isOuter ? 'ROLLBACK' : `ROLLBACK TO ${ savepoint }; RELEASE ${ savepoint }`);
+
+            // Some errors make SQLite end the whole transaction itself
+            // (SQLITE_FULL, an I/O error, RAISE(ROLLBACK)). Rolling back then
+            // would throw, and replace the original error.
+            if (database.isTransaction) {
+                database.exec(isOuter ? 'ROLLBACK' : `ROLLBACK TO ${ savepoint }; RELEASE ${ savepoint }`);
+            }
             throw error;
         }
 

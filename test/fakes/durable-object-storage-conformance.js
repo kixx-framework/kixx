@@ -52,6 +52,15 @@ export default function durableObjectStorageConformance(describe, makeStorageSub
         return storage;
     }
 
+    // Inserting the key 'abort' makes SQLite roll back and end the whole
+    // transaction on its own, as SQLITE_FULL or an I/O error can.
+    function makeStorageWithRollbackTrigger() {
+        const storage = makeStorage();
+        storage.sql.exec(`CREATE TRIGGER t_abort BEFORE INSERT ON t WHEN NEW.k = 'abort'
+            BEGIN SELECT RAISE(ROLLBACK, 'aborted by trigger'); END`);
+        return storage;
+    }
+
     describe('sql.exec', ({ it }) => {
         it('returns BLOBs as standalone ArrayBuffers in plain-object rows', () => {
             const storage = makeStorage();
@@ -505,6 +514,45 @@ export default function durableObjectStorageConformance(describe, makeStorageSub
             });
 
             assertEqual('kept,outer', readKeys(storage));
+        });
+
+        it('throws the original error when SQLite ends the transaction itself', () => {
+            const storage = makeStorageWithRollbackTrigger();
+
+            const caught = catchError(() => storage.transactionSync(() => {
+                storage.sql.exec('INSERT INTO t (k) VALUES (?)', 'a');
+                storage.sql.exec('INSERT INTO t (k) VALUES (?)', 'abort');
+            }));
+
+            assert(caught, 'expected an error');
+            assertMatches('aborted by trigger', caught.message);
+            assertEqual(0, countRows(storage));
+
+            storage.transactionSync(() => storage.sql.exec('INSERT INTO t (k) VALUES (?)', 'b'));
+            assertEqual('b', readKeys(storage));
+        });
+
+        it('throws the original error when SQLite ends a nested transaction itself', () => {
+            const storage = makeStorageWithRollbackTrigger();
+
+            const caught = catchError(() => storage.transactionSync(() => {
+                storage.sql.exec('INSERT INTO t (k) VALUES (?)', 'outer');
+                storage.transactionSync(() => {
+                    storage.sql.exec('INSERT INTO t (k) VALUES (?)', 'inner');
+                    storage.sql.exec('INSERT INTO t (k) VALUES (?)', 'abort');
+                });
+            }));
+
+            assert(caught, 'expected an error');
+            assertMatches('aborted by trigger', caught.message);
+            assertEqual(0, countRows(storage));
+
+            // Both levels still work: the nesting depth was restored.
+            storage.transactionSync(() => {
+                storage.sql.exec('INSERT INTO t (k) VALUES (?)', 'b');
+                storage.transactionSync(() => storage.sql.exec('INSERT INTO t (k) VALUES (?)', 'c'));
+            });
+            assertEqual('b,c', readKeys(storage));
         });
 
         it('rolls back and throws TypeError for a thenable-returning callback', () => {

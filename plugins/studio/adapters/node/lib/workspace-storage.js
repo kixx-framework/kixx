@@ -132,7 +132,13 @@ export default class WorkspaceStorage {
             }
         } catch (error) {
             this.#depth -= 1;
-            this.#database.exec(isOuter ? 'ROLLBACK' : `ROLLBACK TO ${ savepoint }; RELEASE ${ savepoint }`);
+
+            // Some errors make SQLite end the whole transaction itself
+            // (SQLITE_FULL, an I/O error, RAISE(ROLLBACK)). Rolling back then
+            // would throw, and replace the original error.
+            if (this.#database.isTransaction) {
+                this.#database.exec(isOuter ? 'ROLLBACK' : `ROLLBACK TO ${ savepoint }; RELEASE ${ savepoint }`);
+            }
             throw error;
         }
 
