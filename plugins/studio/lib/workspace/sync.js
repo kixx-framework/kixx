@@ -142,8 +142,8 @@ export async function cloneWorkspace(context, syncOptions) {
  * every other path keeps O's version. O then replaces S as the base: remote
  * changes are `diffTrees(tree(O), tree(R))` and the stop error reports
  * `baseCommit` O. When L adds nothing to O and the remote has not moved,
- * nothing is pushed and the workspace becomes synced at O. `committed` lists the changes relative to O;
- * `previousCommit` stays S. Any `onto`, including S itself, stops counting
+ * nothing is pushed and the workspace becomes synced at O. `committed`
+ * lists the changes relative to O; `previousCommit` stays S. Any `onto`, including S itself, stops counting
  * paths a previous sync deferred as remote changes, so their VFS version is
  * committed. Before the snapshot, `onto` must equal
  * `refs/remotes/origin/<branch>`, then be stored; after it, before any

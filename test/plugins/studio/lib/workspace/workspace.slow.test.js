@@ -32,7 +32,6 @@ import {
 } from './workspace-scenarios.js';
 
 
-// WARNING: also update HOOK_REQUEST_KINDS in test/workerd/harness/git-session.js.
 const REQUEST_KINDS = [
     { when: 'upload-pack-post', method: 'POST', suffix: '/git-upload-pack' },
     { when: 'receive-pack-discovery', method: 'GET', suffix: '/info/refs?service=git-receive-pack' },
@@ -63,7 +62,7 @@ function classifyRequest(url, init) {
     return kind === undefined ? null : kind.when;
 }
 
-// A Node subject: the workspace over the shim, with hooks applied by
+// A Node subject: the workspace over the fake, with hooks applied by
 // wrapping remote.fetch. An array `options.retainCommits` (shared scenarios
 // pass data) becomes a function returning the list `setRetainCommits`
 // replaces; a function passes through for Node-only tests.
@@ -307,7 +306,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
         return makeNodeSubject({ url, branch: 'main', identity: IDENTITY, ...extra });
     }
 
-    describe('over the shim', ({ describe }) => {
+    describe('over the fake', ({ describe }) => {
         workspaceScenarios(describe, (args) => makeNodeSubject(args));
     });
 
@@ -586,7 +585,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
         assertEqual('hook,sync,status', order.join(','));
     }, { timeout: 20000 });
 
-    describe('sync on the shim', ({ it }) => {
+    describe('sync on the fake', ({ it }) => {
         // A base remote with an ignored build directory and a src tree.
         async function createSyncRemote() {
             const remote = await createRemote({ 'a.txt': 'a\n', 'src/main.js': 'main\n', 'src/util.js': 'util\n', '.gitignore': 'build/\n*.log\n' });
@@ -922,7 +921,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
         }, { timeout: 20000 });
     });
 
-    describe('commit reads on the shim', ({ it }) => {
+    describe('commit reads on the fake', ({ it }) => {
         const OID = 'a'.repeat(40);
         const BAD_OIDS = [ undefined, 42, 'a'.repeat(39), 'A'.repeat(40), [ 'a'.repeat(40) ] ];
 
@@ -1023,7 +1022,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
         }, { timeout: 20000 });
     });
 
-    describe('retainCommits on the shim', ({ it }) => {
+    describe('retainCommits on the fake', ({ it }) => {
         const START = 1700000000000;
         const GRACE = 600000;
 

@@ -1,9 +1,9 @@
 /**
- * Shared workspace scenarios. Each host (Node over the SQLite shim, workerd
- * over DO SQLite) runs this suite from inside its own top-level `describe`,
- * against a local git server this suite starts. Every case runs the
- * workspace invariant checker on each subject afterwards.
- * @module test/lib/workspace/workspace-scenarios
+ * Shared workspace scenarios. Each host (today `workspace.slow.test.js`,
+ * over the fake Durable Object storage) runs this suite from inside its own
+ * top-level `describe`, against a local git server this suite starts. Every
+ * case runs the workspace invariant checker on each subject afterwards.
+ * @module test/plugins/studio/lib/workspace/workspace-scenarios
  */
 
 import { Buffer } from 'node:buffer';
@@ -37,8 +37,8 @@ export const IDENTITY = { name: 'Workspace Agent', email: 'agent@example.com' };
 
 /**
  * The keys of `error.data` when `sync()` rejects with
- * `Conflict` (`'diverged'`), sorted. `test/lib/docs.test.js` checks that
- * `lib/workspace/README.md` names each.
+ * `Conflict` (`'diverged'`), sorted. `docs.test.js` checks that
+ * `plugins/studio/lib/workspace/README.md` names each.
  * @type {string[]}
  */
 export const DIVERGED_DATA_FIELDS = [ 'baseCommit', 'conflicts', 'localCommit', 'reason', 'remoteCommit' ];
@@ -52,8 +52,8 @@ export const DIVERGED_CONFLICT_FIELDS = [ 'baseMode', 'baseOid', 'localMode', 'l
 
 /**
  * The keys of `error.data` when `sync({ onto })` rejects with
- * `InvalidArgument` (`'stale-onto'`), sorted. `test/lib/docs.test.js` checks
- * that `lib/workspace/README.md` names each.
+ * `InvalidArgument` (`'stale-onto'`), sorted. `docs.test.js` checks that
+ * `plugins/studio/lib/workspace/README.md` names each.
  * @type {string[]}
  */
 export const STALE_ONTO_DATA_FIELDS = [ 'actual', 'expected', 'reason' ];

@@ -16,7 +16,7 @@ Each runner imports test files first, which register top-level `describe` blocks
 | Checks | Kixx code only. Every platform service under it is replaced by a fake. | Kixx code working with the real systems under it: Cloudflare, and Node.js and Deno hosts. |
 | Lives in | `test/` | `test-app/test/` |
 | Runs with | `run-tests.js` | `test-app/run-tests.js`, pointed at a test app that is already running or deployed |
-| Needs | Node.js or Deno, git, and the dev dependencies. No network, credentials, account, emulator (wrangler, miniflare, workerd), container, or database server. | A running or deployed test app, and credentials for a deployed one. |
+| Needs | Node.js or Deno, git (with `git-http-backend`, which ships with it), and the dev dependencies. No network, credentials, account, emulator (wrangler, miniflare, workerd), container, or database server. | A running or deployed test app, and credentials for a deployed one. |
 | Takes | Seconds | Minutes |
 | Runs | On every change, in CI, and by agents | In CI on every push, against a test app started on the runner. By the operator, locally and against deployed targets, before each release and after a change to platform-facing code. Agents write its tests and never run them. |
 
@@ -51,9 +51,11 @@ Pathnames resolve from your working directory and must be inside `test/`. The ru
 
 A test file named `*.slow.test.js` is slow. A run with no pathname argument leaves slow files out, unless `--all` is given, and ends by naming each file it left out and the `--all` command. A run that names a pathname runs every test file under it, slow ones included. `--skip` applies first, in every case. `--list` honors the same rules and prints the same notice. Mark a file slow only with the operator's agreement: CI runs everything, but the everyday local run stops covering it.
 
+Today the one slow file is `test/plugins/studio/lib/workspace/workspace.slow.test.js`, the workspace engine's scenarios (OP6 of S21). A run with no arguments takes about 20 seconds on a laptop; `--all` takes about 70, on Node.js and Deno alike, and about a minute on CI.
+
 ## File Conventions
 
-- Put unit tests under `test/`, mirroring the source tree: `kixx/logger/logger.js` is tested by `test/kixx/logger/logger.test.js`, adapters by `test/kixx/adapters/<platform>/<name>/…`, and plugins (once they exist) by `test/plugins/<name>/…`.
+- Put unit tests under `test/`, mirroring the source tree: `kixx/logger/logger.js` is tested by `test/kixx/logger/logger.test.js`, adapters by `test/kixx/adapters/<platform>/<name>/…`, and plugins by `test/plugins/<name>/…`: `plugins/studio/lib/engine-errors.js` is tested by `test/plugins/studio/lib/engine-errors.test.js`. A plugin's test helpers sit in `test/plugins/<name>/helpers/`, each with its own test; the studio plugin's are `git-fixtures.js` and `git-server.js`.
 - Unit tests for code under `test-app/` (the integration runner, the probe, and the test app's plugin) live in `test/test-app/`, mirroring that tree: `test-app/probe/probe-handler.js` is tested by `test/test-app/probe/probe-handler.test.js`. They are unit tests. They run with `run-tests.js` and never contact a target. `test/test-app/lib/` tests `run-local.js`'s logic and the server process helper with the fake clock, `spawn`, and `fetch` in `test/test-app/lib/process-fakes.js`, so no process is started. It also tests the logic of `deploy-cloudflare.js` (with real git in a temporary directory and a fake child in place of `kixx-dev`) and of `clear-cloudflare.js` (with a client that records calls and sends nothing). `test/test-app/test/test-helpers/run-command.test.js` is the one that starts a process: running a command is all its helper does, so it runs the current runtime with a one-line script. `test/test-app/integration-probe/` runs each port's conformance suite through the plugin's factories: the Node.js ones over SQLite in a temporary directory, the Cloudflare ones over the fakes.
 - Unit tests for the scripts' shared code in `tools/lib/` live in `test/tools/`: `tools/lib/assemble-project.js` is tested by `test/tools/assemble-project.test.js`. A test that assembles a project builds it in a temporary directory, removes it afterwards, and shares one assembly among the tests of a `describe`.
 - Integration tests live in `test-app/test/`.
@@ -276,8 +278,11 @@ Every port has one, and both of its adapters run it:
 | Key/value store | `test/kixx/key-value-store/key-value-store-conformance.js` |
 | Logger writer | `test/kixx/logger/logger-writer-conformance.js` |
 | Server request | `test/kixx/http-router/server-request-conformance.js` |
+| Workspace storage (`plugins/studio/lib/workspace-storage-interface.js`) | `test/fakes/durable-object-storage-conformance.js` |
 
-The content source is the one port whose implementations aren't a Node.js and a Cloudflare adapter: they are the in-memory source in core (`kixx/content-compiler/memory-content-source.js`) and the Node.js adapter.
+The content source is the one port whose implementations aren't a Node.js and a Cloudflare adapter: they are the in-memory source in core (`kixx/content-compiler/memory-content-source.js`) and the Node.js adapter. The workspace storage port has no Cloudflare adapter, because on Cloudflare it is a SQLite Durable Object's own `ctx.storage`: its suite runs against the fake Durable Object storage (from the fake's own test) and the studio plugin's Node.js adapter (`test/plugins/studio/adapters/node/lib/workspace-storage.test.js`).
+
+The studio plugin's workspace engine has four shared suites of the same form, for its own internal contracts: `test/plugins/studio/lib/vfs/vfs-conformance.js`, `test/plugins/studio/lib/workspace/workspace-scenarios.js`, and `test/plugins/studio/lib/git/stores/object-store-conformance.js` and `ref-store-conformance.js`.
 
 Two golden suites have the same form. Neither is a port:
 

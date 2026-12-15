@@ -1,9 +1,9 @@
 VFS
 ===
 
-A virtual file system on Durable Object SQLite. The directory tree lives in SQLite tables; file bytes are git blobs in an `ObjectStore`, normally the git library's SQLite object store on the same database, so each file's bytes are stored once and a sync can commit them without copying. Every mutation bumps a rev, and `changesSince(rev)` reports what changed, which is how the workspace library finds local changes.
+A virtual file system on SQLite. The directory tree lives in SQLite tables; file bytes are git blobs in an `ObjectStore`, normally the git library's SQLite object store on the same database, so each file's bytes are stored once and a sync can commit them without copying. Every mutation bumps a rev, and `changesSince(rev)` reports what changed, which is how the workspace library finds local changes.
 
-See [the libraries overview](../README.md) for vendoring and runtime requirements. Import everything from `vfs/index.js`; other modules are internal (the workspace library uses some of them).
+See [the library overview](../README.md) for runtime requirements and storage. Import everything from `vfs/index.js`; other modules are internal (the workspace library uses some of them).
 
 Most applications reach the VFS as `workspace.fs` (see [workspace](../workspace/README.md)) rather than creating one.
 
@@ -11,8 +11,8 @@ Example
 -------
 
 ```js
-import { createSqliteObjectStore } from './vendor/cloudflare-workers-fs/git/index.js';
-import { createVirtualFileSystem } from './vendor/cloudflare-workers-fs/vfs/index.js';
+import { createSqliteObjectStore } from './lib/git/index.js';
+import { createVirtualFileSystem } from './lib/vfs/index.js';
 
 // Inside a Durable Object; `ctx` is its state.
 const objects = createSqliteObjectStore(ctx.storage);
@@ -48,7 +48,7 @@ try {
 `createVirtualFileSystem(storage, options)`
 -------------------------------------------
 
-Creates a VFS over a Durable Object's `ctx.storage`, creating or upgrading the `vfs_` tables first (see [schema upgrades](../README.md#storage-and-schema-upgrades)). The VFS keeps no cache: several instances over one storage share all state.
+Creates a VFS over the storage port (a Durable Object's `ctx.storage`, or `WorkspaceStorage` on Node.js and Deno), creating or upgrading the `vfs_` tables first (see [schema upgrades](../README.md#storage-and-schema-upgrades)). The VFS keeps no cache: several instances over one storage share all state.
 
 - `options.objects` (required): the `ObjectStore` that holds file bytes (see [store contracts](../git/README.md#store-contracts)). Use the git repo's store so a sync shares the blobs.
 - `options.maxFileSize`: the largest file `writeFile` accepts, in bytes; a positive integer. Default 16777216 (16 MiB).

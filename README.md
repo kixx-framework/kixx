@@ -42,12 +42,14 @@ kixx/
 │   ├── vendor/                  # Third-party code, vendored unmodified: acorn, marked, path-to-regexp, templating
 │   └── document-store/, jobs/, object-store/, permissions/
 │                                # Leaving core in later sections (see test/kixx/import-hygiene.test.js)
-├── plugins/                     # First-party plugins; today only README.md, the plugin guide
+├── plugins/                     # First-party plugins, and README.md, the plugin guide
+│   └── studio/                  # The workspace engine (git, vfs, workspace); no plugin.json yet, so not shipped
 ├── themes/                      # Starter themes, whose content is copied into new projects
 │   └── 2027/                    # The 2027 Theme: pages/, templates/, static-assets/, public/
-├── test/                        # Unit tests mirroring kixx/ (and later plugins/)
+├── test/                        # Unit tests mirroring kixx/ and plugins/
 │   ├── fakes/                   # Shared fakes of platform services (KV, Durable Objects)
 │   ├── fixtures/                # A small project that boots from generated registries
+│   ├── plugins/                 # Unit tests mirroring plugins/; the studio engine's need git with git-http-backend
 │   ├── skeleton/                # Assembles the skeleton, core, and theme into a project, and the test app, and boots them
 │   ├── test-app/                # Unit tests for the integration runner and the probe
 │   └── tools/                   # Unit tests for tools/lib/

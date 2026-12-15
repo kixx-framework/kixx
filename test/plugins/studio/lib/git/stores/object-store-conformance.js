@@ -1,7 +1,7 @@
 /**
  * Shared ObjectStore contract tests. Every ObjectStore implementation runs
  * this suite from inside its own top-level `describe`.
- * @module test/lib/git/stores/object-store-conformance
+ * @module test/plugins/studio/lib/git/stores/object-store-conformance
  */
 
 import { assert, assertEqual } from 'kixx-assert';

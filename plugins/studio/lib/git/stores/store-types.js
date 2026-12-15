@@ -1,8 +1,8 @@
 /**
  * Storage contracts for the git core. This module has no runtime code; it
  * documents the interfaces every store implementation must satisfy. The
- * shared conformance suites under `test/lib/git/stores/` in the source
- * repository are the executable form of these contracts.
+ * shared conformance suites under `test/plugins/studio/lib/git/stores/` are
+ * the executable form of these contracts.
  * @module git/stores/store-types
  */
 

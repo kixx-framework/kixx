@@ -76,11 +76,11 @@ function makeFailingStorage(storage, fragment) {
 
 describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
 
-    describe('over the shim with the SQLite object store', ({ describe }) => {
+    describe('over the fake with the SQLite object store', ({ describe }) => {
         vfsConformance(describe, makeSubject);
     });
 
-    describe('over the shim with the memory object store', ({ describe }) => {
+    describe('over the fake with the memory object store', ({ describe }) => {
         vfsConformance(describe, (options) => {
             const storage = createFakeDurableObjectStorage();
             const objects = createMemoryObjectStore();

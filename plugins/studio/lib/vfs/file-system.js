@@ -137,8 +137,8 @@ import {
  *   rev and then inode
  */
 
-// WARNING: the source repository's reference app duplicates this default in
-// worker/http/workspace-handler.js; keep them equal.
+// WARNING: an HTTP layer that caps upload bodies at this size duplicates
+// it (workspace/README.md, "Serving over HTTP"); keep them equal.
 const DEFAULT_MAX_FILE_SIZE = 16 * 1024 * 1024;
 
 const textEncoder = new TextEncoder();

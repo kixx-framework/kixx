@@ -1,8 +1,9 @@
 /**
- * Shared virtual file system contract tests. Each VFS host (Node over the
- * SQLite shim, workerd over DO SQLite) runs this suite from inside its own
- * top-level `describe`. Every case runs the invariant checker afterwards.
- * @module test/lib/vfs/vfs-conformance
+ * Shared virtual file system contract tests. Each VFS host (the fake Durable
+ * Object storage, the Node.js workspace storage adapter) runs this suite from
+ * inside its own top-level `describe`. Every case runs the invariant checker
+ * afterwards.
+ * @module test/plugins/studio/lib/vfs/vfs-conformance
  */
 
 import { assert, assertEqual } from 'kixx-assert';

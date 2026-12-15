@@ -78,6 +78,12 @@ kixx/publish-gates/README.md
 
 The server's publish rules (CONT-4, CONT-5, CONT-6): the `prestage` and `publish` intents, the field table, `findBuildAssignmentProblems()` and `findReleaseProvenanceProblems()`, `assignReleaseThroughGates()` and its error codes (`BuildNotFound`, `BuildCodeUnknown`, `CodeFingerprintMismatch`), what `force` does and doesn't do, the development rule (`isDevelopmentEnvironment()`), and how Studio calls the gates in-process.
 
+### Studio Plugin and Workspace Engine
+
+plugins/studio/README.md, plugins/studio/lib/README.md, plugins/studio/lib/git/README.md, plugins/studio/lib/vfs/README.md, plugins/studio/lib/workspace/README.md
+
+The studio plugin directory (no `plugin.json` yet, so nothing installs or ships it), its layout, the engine's style exception and web-platform-only rule, and running its tests. The engine's guide: how `git`, `vfs`, and `workspace` depend on each other, the storage port (`workspace-storage-interface.js`) with its Node.js adapter and a SQLite Durable Object's own storage on Cloudflare, `toKixxError()`, `computeCommitCodeFingerprint()`, runtime requirements, and schema versions. Then each library's API: the git client (clone, fetch, commits from edits, push, stores and their contracts), the virtual file system, and the workspace (`sync()`, the conflict stop, resolving with `onto`, history reads, concurrency).
+
 ### Static Assets
 
 kixx/static-assets/README.md

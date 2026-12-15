@@ -46,6 +46,7 @@ node run-linter.js test-app        # lint the integration suite
 - `themes/` holds the starter themes; a theme's `pages/`, `templates/`, `static-assets/`, and `public/` are copied into new projects.
 - Every change must work on Node.js, Deno, and Cloudflare.
 - Vendored code (`kixx/vendor/`, `kixx/errors/`, `kixx/assertions/`, `devkit/lib/vendor/`) is never edited in place. It changes only by following `docs/vendored-code.md`.
+- The workspace engine (`plugins/studio/lib/git/`, `vfs/`, `workspace/`) is web-platform-only and self-contained: it imports nothing outside those three directories. Don't restyle it; it keeps its factory functions. Convert its errors with `toKixxError()` (`plugins/studio/lib/engine-errors.js`) at the edge. See `plugins/studio/README.md`.
 
 **v6 material.**
 

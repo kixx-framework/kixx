@@ -1,18 +1,18 @@
 Workspace
 =========
 
-One [VFS](../vfs/README.md) joined to one branch of a git remote, on the same Durable Object SQLite database. Applications read and write files through `workspace.fs` at any time; `sync()` commits the local changes, pulls the remote's and pushes. A conflicting sync stops: it rejects with the details and changes nothing, and the caller resolves the conflict itself and commits it on the remote tip with `sync({ onto })`.
+One [VFS](../vfs/README.md) joined to one branch of a git remote, on the same SQLite database. Applications read and write files through `workspace.fs` at any time; `sync()` commits the local changes, pulls the remote's and pushes. A conflicting sync stops: it rejects with the details and changes nothing, and the caller resolves the conflict itself and commits it on the remote tip with `sync({ onto })`.
 
-See [the libraries overview](../README.md) for vendoring and runtime requirements. Import everything from `workspace/index.js`; other modules are internal.
+See [the library overview](../README.md) for runtime requirements and storage. Import everything from `workspace/index.js`; other modules are internal.
 
 Examples
 --------
 
-A Durable Object that owns one workspace:
+On Cloudflare, a Durable Object that owns one workspace. In Kixx this code belongs in the plain class a Durable Object shell delegates to (see `plugins/README.md` at the repository root):
 
 ```js
 import { DurableObject } from 'cloudflare:workers';
-import { createWorkspace } from './vendor/cloudflare-workers-fs/workspace/index.js';
+import { createWorkspace } from './lib/workspace/index.js';
 
 export class WorkspaceObject extends DurableObject {
     #workspace = null;
@@ -30,6 +30,17 @@ export class WorkspaceObject extends DurableObject {
         return this.#workspace;
     }
 }
+```
+
+On Node.js and Deno, the same workspace over a SQLite file:
+
+```js
+import WorkspaceStorage from './adapters/node/lib/workspace-storage.js';
+import { createWorkspace } from './lib/workspace/index.js';
+
+const storage = new WorkspaceStorage({ path: 'data/workspace.sqlite' });
+const ws = createWorkspace(storage, { remote: { url, headers }, branch: 'main', identity });
+// storage.close() when the workspace is no longer used.
 ```
 
 Clone, edit, inspect and sync:
@@ -80,7 +91,7 @@ try {
 `createWorkspace(storage, options)`
 -----------------------------------
 
-Creates a workspace over a Durable Object's `ctx.storage`. Synchronously creates or upgrades the `git_`, `vfs_` and `ws_` tables (see [schema upgrades](../README.md#storage-and-schema-upgrades)) and records the branch on first use. Nothing touches the network until `sync()`.
+Creates a workspace over the storage port (a Durable Object's `ctx.storage`, or `WorkspaceStorage` on Node.js and Deno). Synchronously creates or upgrades the `git_`, `vfs_` and `ws_` tables (see [schema upgrades](../README.md#storage-and-schema-upgrades)) and records the branch on first use. Nothing touches the network until `sync()`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
@@ -367,7 +378,7 @@ Keep one workspace instance per Durable Object and reuse it. Within an instance 
 Serving over HTTP
 -----------------
 
-An HTTP layer that accepts file uploads must cap request bodies at the workspace's `maxFileSize`, so an over-size upload is refused before it is buffered; the VFS's `EFBIG` is the backstop. The source repository's reference app (`worker/http/`) serves this library over HTTP and duplicates the 16 MiB default; pass the same value to both when changing it.
+An HTTP layer that accepts file uploads must cap request bodies at the workspace's `maxFileSize`, so an over-size upload is refused before it is buffered; the VFS's `EFBIG` is the backstop. Such a layer duplicates the 16 MiB default; pass the same value to both when changing it.
 
 Storage
 -------

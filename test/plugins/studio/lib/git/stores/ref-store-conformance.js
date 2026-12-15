@@ -1,7 +1,7 @@
 /**
  * Shared RefStore contract tests. Every RefStore implementation runs this
  * suite from inside its own top-level `describe`.
- * @module test/lib/git/stores/ref-store-conformance
+ * @module test/plugins/studio/lib/git/stores/ref-store-conformance
  */
 
 import { assertEqual } from 'kixx-assert';

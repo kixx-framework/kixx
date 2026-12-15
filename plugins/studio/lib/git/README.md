@@ -3,9 +3,9 @@ git
 
 A dependency-free git client core over smart HTTP (protocol v1). It shallow-clones one branch at depth 1, fetches new remote tips, builds commits from path edits without an index or working tree, and pushes them back. A push the remote refuses throws a typed error, so a caller can fetch, rebuild its edits on the new tip and push again.
 
-Storage is pluggable: every command takes a `repo` of an object store and a ref store. In-memory and Durable Object SQLite stores are included.
+Storage is pluggable: every command takes a `repo` of an object store and a ref store. In-memory and SQLite stores are included; the SQLite stores take the storage port described in [the library overview](../README.md).
 
-See [the libraries overview](../README.md) for vendoring and runtime requirements. Import everything from `git/index.js`; other modules are internal.
+See [the library overview](../README.md) for runtime requirements and storage. Import everything from `git/index.js`; other modules are internal.
 
 Examples
 --------
@@ -19,7 +19,7 @@ import {
     createMemoryObjectStore,
     createMemoryRefStore,
     pushBranch,
-} from './vendor/cloudflare-workers-fs/git/index.js';
+} from './lib/git/index.js';
 
 const url = 'https://example.com/owner/repo.git';
 const headers = { authorization: `Basic ${ btoa(`x-access-token:${ token }`) }` };
@@ -44,7 +44,7 @@ await pushBranch(repo, { url, headers, branch });
 Recover from a remote that moved, then push again:
 
 ```js
-import { diffTrees, fetchBranch, readCommit, writeCommit, writeTreeWithEdits } from './vendor/cloudflare-workers-fs/git/index.js';
+import { diffTrees, fetchBranch, readCommit, writeCommit, writeTreeWithEdits } from './lib/git/index.js';
 
 try {
     await pushBranch(repo, { url, branch: 'main' });
@@ -90,7 +90,7 @@ import {
     pruneShallowRecord,
     pruneSqliteObjects,
     resolveRef,
-} from './vendor/cloudflare-workers-fs/git/index.js';
+} from './lib/git/index.js';
 
 // Inside a Durable Object; `ctx` is its state.
 const repo = {
@@ -254,7 +254,7 @@ Empty in-memory stores. Bytes are kept and returned without copying. They run an
 
 ### `createSqliteObjectStore(storage, options)`
 
-An `ObjectStore` on Durable Object SQLite (`storage` is `ctx.storage`). Objects are stored inflated, split into rows of at most `chunkSize` bytes under the 2 MB row limit. A write is one transaction and stamps the object's `touched_at` with `now()`, even when the object was already stored; `pruneSqliteObjects` uses it as the grace period. Reads return new arrays.
+An `ObjectStore` on SQLite. `storage` is the storage port: a Durable Object's `ctx.storage`, or `WorkspaceStorage` on Node.js and Deno. Objects are stored inflated, split into rows of at most `chunkSize` bytes under the 2 MB row limit. A write is one transaction and stamps the object's `touched_at` with `now()`, even when the object was already stored; `pruneSqliteObjects` uses it as the grace period. Reads return new arrays.
 
 - `options.chunkSize`: default and maximum 1048576 (1 MiB); at least 1.
 - `options.now`: milliseconds since the epoch; default `Date.now`.
@@ -291,7 +291,7 @@ Another backend can replace the included stores by meeting these contracts (`git
 - `delete(name, expected)`: removes the entry; unconditional when `expected` is `undefined`. Resolves `false` when missing or different.
 - Compare and set must be atomic with respect to every other caller of the same store. A lost race resolves `false`, never throws.
 
-The source repository's conformance suites (`test/lib/git/stores/`) are the executable form of these contracts.
+The shared conformance suites in `test/plugins/studio/lib/git/stores/` are the executable form of these contracts.
 
 Constants
 ---------
