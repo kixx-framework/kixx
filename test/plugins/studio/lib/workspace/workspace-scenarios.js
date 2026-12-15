@@ -10,11 +10,12 @@ import { Buffer } from 'node:buffer';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { assert, assertEqual } from 'kixx-assert';
-import { MODES, readCommit, readTree } from '../../../../../plugins/studio/lib/git/index.js';
+import { EMPTY_TREE_OID, MODES, readCommit, readTree } from '../../../../../plugins/studio/lib/git/index.js';
 import { compareUtf8 } from '../../../../../plugins/studio/lib/workspace/paths.js';
 import { startGitServer } from '../../helpers/git-server.js';
 import {
     createBareRepo,
+    createEmptyBareRepo,
     fsckStrict,
     makeScratchDirectory,
     pushOtherWriterCommit,
@@ -396,6 +397,55 @@ async function assertFastForwardHistory(gitDir) {
         const error = await catchAsyncError(() => runGit([ '--git-dir', gitDir, 'merge-base', '--is-ancestor', older, newer ]));
         assertEqual(null, error, `reflog entry ${ older } is an ancestor of ${ newer }`);
     }
+}
+
+// Another writer creates the branch on an empty repository: a commit made
+// in a scratch repository, pushed into it. Resolves the new tip.
+async function pushFirstCommit(gitDir, files) {
+    const root = await makeScratchDirectory('ws-first-');
+    try {
+        const { gitDir: sourceDir } = await createBareRepo(root, 'source', { files, date: FIXED_DATE });
+        await runGit([ '--git-dir', sourceDir, 'push', '-q', gitDir, `${ BRANCH }:refs/heads/${ BRANCH }` ]);
+    } finally {
+        await fsp.rm(root, { recursive: true, force: true });
+    }
+    return await revParse(gitDir, BRANCH);
+}
+
+// A hook that lets the server apply the receive-pack POST, then loses its
+// response: the workspace sees a 502.
+function loseReceivePackResponse() {
+    return {
+        when: 'receive-pack-post',
+        nth: 1,
+        run: async ({ url, init }) => {
+            const response = await globalThis.fetch(url, init);
+            await response.arrayBuffer();
+            return new Response('lost', { status: 502 });
+        },
+    };
+}
+
+// What a failed first sync must leave: no refs, no synced state, and the
+// VFS as it was.
+async function assertFirstSyncFailedCleanly(subject, entriesBefore) {
+    for (const name of [ 'HEAD', `refs/heads/${ BRANCH }`, `refs/remotes/origin/${ BRANCH }` ]) {
+        assertEqual(null, await subject.readRef(name), name);
+    }
+    assertGitError('NotFound', 'not-cloned', await catchAsyncError(() => subject.status()));
+    assertEqual(entriesBefore, describeEntries(await listVfsFiles(subject.fs)), 'VFS entries');
+}
+
+// What a successful first sync must leave: the branch, tracking ref and
+// HEAD at the synced commit, a clean status, and no broken invariant.
+async function assertSyncedAt(subject, commit) {
+    assertEqual(commit, await subject.readRef(`refs/heads/${ BRANCH }`), 'branch ref');
+    assertEqual(commit, await subject.readRef(`refs/remotes/origin/${ BRANCH }`), 'tracking ref');
+    assertEqual(`ref: refs/heads/${ BRANCH }`, await subject.readRef('HEAD'), 'HEAD');
+    const status = await subject.status();
+    assertEqual(commit, status.commit, 'status commit');
+    assertEqual(0, status.changes.length, 'status changes');
+    assertEqual('', (await subject.check()).join('\n'), 'invariants');
 }
 
 async function captureRefs(subject) {
@@ -838,7 +888,8 @@ async function pushRandomOtherWriterCommit(gitDir, random, options) {
  *   `when` (`'upload-pack-post'`, `'receive-pack-discovery'` or
  *   `'receive-pack-post'`) within this sync, the subject awaits `run()` (a
  *   Node-side function) and then the `vfsCalls` (`[{ method, args }]`) on
- *   the workspace `fs`.
+ *   the workspace `fs`. `run` receives `{ url, init }`; when it returns a
+ *   `Response`, that answers the request instead of forwarding it.
  * @property {function(): Promise<Object>} status
  * @property {function(string=): Promise<string>} diff
  * @property {function(): Promise<Object>} prune
@@ -892,10 +943,13 @@ export function workspaceScenarios(describe, makeSubject) {
             }
         });
 
+        // `files` null creates an empty repository: no commits, no refs.
         async function createRemote(files, options) {
             repoCount += 1;
             const name = `repo${ repoCount }`;
-            const { gitDir } = await createBareRepo(scratch, name, { ...options, files, date: FIXED_DATE });
+            const { gitDir } = files === null
+                ? await createEmptyBareRepo(scratch, name)
+                : await createBareRepo(scratch, name, { ...options, files, date: FIXED_DATE });
             return { gitDir, url: `${ server.url }/${ name }.git` };
         }
 
@@ -1119,6 +1173,343 @@ export function workspaceScenarios(describe, makeSubject) {
             assertGitError('Conflict', 'workspace-not-empty', await catchAsyncError(() => subject.sync()));
             assertGitError('NotFound', 'not-cloned', await catchAsyncError(() => subject.status()));
             assertEqual('local.txt', (await subject.fs.readdir('/')).join(','));
+        });
+
+        itChecked('creates the branch on an empty remote from an empty VFS', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+
+            const result = await subject.sync();
+            const tip = await revParse(gitDir, BRANCH);
+
+            assertEqual(SYNC_RESULT_KEYS, Object.keys(result).sort().join(','), 'result keys');
+            assertEqual(true, result.isCloned);
+            assertEqual(true, result.isPushed);
+            assertEqual(tip, result.commit);
+            assertEqual(null, result.previousCommit);
+            assertEqual(1, result.attempts);
+            assertEqual(0, result.committed.length);
+            assertEqual(0, result.pulled.length);
+            assertEqual('', result.pruned.retainSkipped.join(','));
+
+            assertEqual(EMPTY_TREE_OID, await revParse(gitDir, `${ BRANCH }^{tree}`));
+            assertEqual('', await readCommitField(gitDir, BRANCH, '%P'));
+            assertEqual('Initial commit', await readCommitField(gitDir, BRANCH, '%B'));
+            await fsckStrict(gitDir);
+            await assertOnlyBranchRef(gitDir);
+
+            assertEqual(`ref: refs/heads/${ BRANCH }`, await subject.readRef('HEAD'));
+            assertEqual(tip, await subject.readRef(`refs/heads/${ BRANCH }`));
+            assertEqual(tip, await subject.readRef(`refs/remotes/origin/${ BRANCH }`));
+
+            const status = await subject.status();
+            assertEqual(tip, status.commit);
+            assertEqual(0, status.changes.length);
+        });
+
+        itChecked('pushes the draft as the first commit of an empty remote, leaving ignored files untracked', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+            const { fs } = subject;
+            await fs.writeFile('/README.md', '# Draft\n');
+            await fs.mkdir('/bin');
+            await fs.mkdir('/src/lib', { recursive: true });
+            await fs.writeFile('/bin/run.sh', '#!/bin/sh\n');
+            await fs.setExecutable('/bin/run.sh', true);
+            await fs.writeFile('/src/lib/util.js', 'util\n');
+            await fs.writeFile('/.gitignore', '*.log\n');
+            await fs.writeFile('/debug.log', 'ignored\n');
+
+            const result = await subject.sync();
+            const tip = await revParse(gitDir, BRANCH);
+            const vfsFiles = await listVfsFiles(fs);
+
+            assertEqual(true, result.isCloned);
+            assertEqual(true, result.isPushed);
+            assertEqual(tip, result.commit);
+            assertEqual([
+                '/.gitignore added',
+                '/README.md added',
+                '/bin/run.sh added',
+                '/src/lib/util.js added',
+            ].join(','), result.committed.map((change) => `${ change.path } ${ change.status }`).join(','));
+
+            assertEqual(describeEntries(withoutPaths(vfsFiles, [ '/debug.log' ])), describeEntries(await listRemoteTree(gitDir, BRANCH)));
+            assertEqual('100755', (await listRemoteTree(gitDir, BRANCH)).get('/bin/run.sh').mode);
+            assertEqual('ignored\n', await readText(fs, '/debug.log'));
+            assertEqual([
+                'Initial commit',
+                '',
+                'A .gitignore',
+                'A README.md',
+                'A bin/run.sh',
+                'A src/lib/util.js',
+            ].join('\n'), await readCommitField(gitDir, BRANCH, '%B'));
+            assertEqual(`${ IDENTITY.name } <${ IDENTITY.email }>`, await readCommitField(gitDir, BRANCH, '%an <%ae>'));
+            await fsckStrict(gitDir);
+            await assertOnlyBranchRef(gitDir);
+
+            const status = await subject.status();
+            assertEqual(0, status.changes.length);
+            assertEqual(0, status.deferred.length);
+
+            // The first prune keeps the root commit and adds no shallow
+            // boundary.
+            const pruned = await subject.prune();
+            assertEqual(0, pruned.shallowAdded);
+            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listStoredTree(subject, tip)));
+        });
+
+        itChecked('pushes and pulls normally after creating the branch on an empty remote', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+            await subject.fs.writeFile('/a.txt', 'a\n');
+            const first = await subject.sync();
+
+            const second = await syncEdits(subject, { '/a.txt': 'a local\n' });
+            assertEqual(true, second.isPushed);
+            assertEqual(first.commit, await readCommitField(gitDir, BRANCH, '%P'));
+
+            const otherTip = await pushOtherWriterCommit(gitDir, { files: { 'b.txt': 'b\n' }, date: FIXED_DATE });
+            const third = await subject.sync();
+            assertEqual(otherTip, third.commit);
+            assertEqual('/b.txt added', third.pulled.map((change) => `${ change.path } ${ change.status }`).join(','));
+            assertEqual('b\n', await readText(subject.fs, '/b.txt'));
+
+            const parents = await listParents(gitDir, BRANCH);
+            assertEqual(3, parents.length);
+            assertLinearHistory(parents);
+            assertEqual(first.commit, parents[2].join(','));
+            const merges = await runGit([ '--git-dir', gitDir, 'rev-list', '--count', '--min-parents=2', BRANCH ]);
+            assertEqual('0', Buffer.from(merges.stdout).toString('utf8').trim());
+            await fsckStrict(gitDir);
+            assertEqual(0, (await subject.status()).changes.length);
+        });
+
+        itChecked('keeps a write made during the initial push as a local change', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+            await subject.fs.writeFile('/a.txt', 'a\n');
+
+            const result = await subject.sync({}, [ {
+                when: 'receive-pack-post',
+                nth: 1,
+                vfsCalls: [ { method: 'writeFile', args: [ '/during.txt', 'during\n' ] } ],
+            } ]);
+
+            assertEqual('/a.txt', Array.from((await listRemoteTree(gitDir, BRANCH)).keys()).join(','));
+            assertEqual(result.commit, (await subject.status()).commit);
+            assertEqual('/during.txt added', (await subject.status()).changes.map((change) => `${ change.path } ${ change.status }`).join(','));
+
+            const next = await subject.sync();
+            assertEqual(true, next.isPushed);
+            assertEqual('during\n', await readRemoteText(gitDir, BRANCH, '/during.txt'));
+            assertEqual(0, (await subject.status()).changes.length);
+        });
+
+        itChecked('rejects branch-not-found when the remote has only other branches', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'x.txt': 'x\n' }, { branch: 'other' });
+            const subject = await newSubject(url);
+
+            assertGitError('NotFound', 'branch-not-found', await catchAsyncError(() => subject.sync()));
+            await assertFirstSyncFailedCleanly(subject, '');
+            const { stdout } = await runGit([ '--git-dir', gitDir, 'for-each-ref', '--format=%(refname)' ]);
+            assertEqual('refs/heads/other', Buffer.from(stdout).toString('utf8').trim());
+        });
+
+        itChecked('rejects workspace-not-empty with a remote-not-empty cause when a non-empty VFS meets a remote with the branch', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n' });
+            const tip = await revParse(gitDir, BRANCH);
+            const subject = await newSubject(url);
+            await subject.fs.writeFile('/local.txt', 'local\n');
+            const before = describeEntries(await listVfsFiles(subject.fs));
+
+            const error = await catchAsyncError(() => subject.sync());
+
+            assertGitError('Conflict', 'workspace-not-empty', error);
+            assertGitError('PushRejected', 'remote-not-empty', error.cause);
+            assertEqual(tip, error.cause.data.actual);
+            await assertFirstSyncFailedCleanly(subject, before);
+            assertEqual(tip, await revParse(gitDir, BRANCH));
+        });
+
+        itChecked('rejects remote-not-empty when another writer creates the branch first, then clones', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+            const record = {};
+
+            const error = await catchAsyncError(() => subject.sync({}, [ {
+                when: 'receive-pack-discovery',
+                nth: 1,
+                run: async () => {
+                    record.tip = await pushFirstCommit(gitDir, { 'theirs.txt': 'theirs\n' });
+                },
+            } ]));
+
+            assertGitError('PushRejected', 'remote-not-empty', error);
+            assertEqual(record.tip, error.data.actual);
+            await assertFirstSyncFailedCleanly(subject, '');
+            assertEqual(record.tip, await revParse(gitDir, BRANCH));
+
+            const clone = await subject.sync();
+            assertEqual(true, clone.isCloned);
+            assertEqual(false, clone.isPushed);
+            assertEqual(record.tip, clone.commit);
+            assertEqual('theirs\n', await readText(subject.fs, '/theirs.txt'));
+        });
+
+        itChecked('adopts an initial commit whose push response was lost', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+            await subject.fs.writeFile('/a.txt', 'a\n');
+
+            const lost = await catchAsyncError(() => subject.sync({}, [ loseReceivePackResponse() ]));
+            assertGitError('HttpError', undefined, lost);
+            assertEqual(502, lost.data.status);
+            await assertFirstSyncFailedCleanly(subject, describeEntries(await listVfsFiles(subject.fs)));
+            const tip = await revParse(gitDir, BRANCH);
+
+            const result = await subject.sync();
+
+            assertEqual(true, result.isCloned);
+            assertEqual(false, result.isPushed);
+            assertEqual(tip, result.commit);
+            assertEqual(1, result.attempts);
+            assertEqual(tip, await subject.readRef(`refs/heads/${ BRANCH }`));
+            assertEqual(tip, await subject.readRef(`refs/remotes/origin/${ BRANCH }`));
+            assertEqual(`ref: refs/heads/${ BRANCH }`, await subject.readRef('HEAD'));
+            assertEqual(tip, (await subject.status()).commit);
+            assertEqual(0, (await subject.status()).changes.length);
+            assertEqual(tip, await revParse(gitDir, BRANCH));
+            await assertOnlyBranchRef(gitDir);
+        });
+
+        itChecked('adopts a lost initial commit and pushes a child when the VFS changed after the lost push', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+            await subject.fs.writeFile('/a.txt', 'a\n');
+            await catchAsyncError(() => subject.sync({}, [ loseReceivePackResponse() ]));
+            const lostTip = await revParse(gitDir, BRANCH);
+
+            await subject.fs.writeFile('/a.txt', 'a changed\n');
+            const result = await subject.sync();
+
+            assertEqual(true, result.isCloned);
+            assertEqual(true, result.isPushed);
+            assertEqual(null, result.previousCommit);
+            assertEqual(1, result.attempts);
+            assertEqual('/a.txt modified', result.committed.map((change) => `${ change.path } ${ change.status }`).join(','));
+            assertEqual(result.commit, await revParse(gitDir, BRANCH));
+            assertEqual(`${ result.commit },${ lostTip }|${ lostTip }`, (await listParents(gitDir, BRANCH)).map((line) => line.join(',')).join('|'));
+            assertEqual('a changed\n', await readRemoteText(gitDir, BRANCH, '/a.txt'));
+            assertEqual('Update 1 file\n\nM a.txt', await readCommitField(gitDir, BRANCH, '%B'));
+            await fsckStrict(gitDir);
+            await assertOnlyBranchRef(gitDir);
+            await assertSyncedAt(subject, result.commit);
+        });
+
+        itChecked('adopts a lost initial commit and pushes an added file as a child', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+            await subject.fs.writeFile('/a.txt', 'a\n');
+            await catchAsyncError(() => subject.sync({}, [ loseReceivePackResponse() ]));
+            const lostTip = await revParse(gitDir, BRANCH);
+
+            await subject.fs.writeFile('/b.txt', 'b\n');
+            const result = await subject.sync();
+
+            assertEqual(true, result.isPushed);
+            assertEqual('/b.txt added', result.committed.map((change) => `${ change.path } ${ change.status }`).join(','));
+            const parents = await listParents(gitDir, BRANCH);
+            assertLinearHistory(parents);
+            assertEqual(`${ result.commit },${ lostTip }|${ lostTip }`, parents.map((line) => line.join(',')).join('|'));
+            assertEqual('/a.txt,/b.txt', Array.from((await listRemoteTree(gitDir, BRANCH)).keys()).join(','));
+            await fsckStrict(gitDir);
+            await assertSyncedAt(subject, result.commit);
+
+            // The workspace syncs on as if it had synced normally.
+            await subject.fs.writeFile('/c.txt', 'c\n');
+            const next = await subject.sync();
+            assertEqual(true, next.isPushed);
+            assertEqual(result.commit, next.previousCommit);
+            assertEqual('c\n', await readRemoteText(gitDir, BRANCH, '/c.txt'));
+            await assertSyncedAt(subject, next.commit);
+        });
+
+        itChecked('adopts a lost initial commit and pushes a deletion and a modification as one child', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+            await subject.fs.writeFile('/a.txt', 'a\n');
+            await subject.fs.writeFile('/b.txt', 'b\n');
+            await catchAsyncError(() => subject.sync({}, [ loseReceivePackResponse() ]));
+            const lostTip = await revParse(gitDir, BRANCH);
+
+            await subject.fs.rm('/a.txt');
+            await subject.fs.writeFile('/b.txt', 'b changed\n');
+            const result = await subject.sync({ message: 'Fix the draft' });
+
+            assertEqual(true, result.isPushed);
+            assertEqual('/a.txt deleted,/b.txt modified', result.committed.map((change) => `${ change.path } ${ change.status }`).join(','));
+            assertEqual(`${ result.commit },${ lostTip }|${ lostTip }`, (await listParents(gitDir, BRANCH)).map((line) => line.join(',')).join('|'));
+            assertEqual('/b.txt', Array.from((await listRemoteTree(gitDir, BRANCH)).keys()).join(','));
+            assertEqual('b changed\n', await readRemoteText(gitDir, BRANCH, '/b.txt'));
+            assertEqual('Fix the draft', await readCommitField(gitDir, BRANCH, '%B'));
+            await fsckStrict(gitDir);
+            await assertSyncedAt(subject, result.commit);
+        });
+
+        itChecked('rejects workspace-not-empty after a lost initial push when another writer built on it', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+            await subject.fs.writeFile('/a.txt', 'a\n');
+            await catchAsyncError(() => subject.sync({}, [ loseReceivePackResponse() ]));
+            const theirs = await pushOtherWriterCommit(gitDir, { files: { 'theirs.txt': 'theirs\n' }, date: FIXED_DATE });
+
+            const before = describeEntries(await listVfsFiles(subject.fs));
+            const error = await catchAsyncError(() => subject.sync());
+
+            assertGitError('Conflict', 'workspace-not-empty', error);
+            assertGitError('PushRejected', 'remote-not-empty', error.cause);
+            assertEqual(theirs, error.cause.data.actual);
+            await assertFirstSyncFailedCleanly(subject, before);
+            assertEqual(theirs, await revParse(gitDir, BRANCH));
+        });
+
+        itChecked('leaves no refs when the push of a child of an adopted commit fails', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+            await subject.fs.writeFile('/a.txt', 'a\n');
+            await catchAsyncError(() => subject.sync({}, [ loseReceivePackResponse() ]));
+            const lostTip = await revParse(gitDir, BRANCH);
+            await subject.fs.writeFile('/b.txt', 'b\n');
+            const before = describeEntries(await listVfsFiles(subject.fs));
+            const record = {};
+
+            // The second discovery is pushBranch's, after the adoption.
+            const error = await catchAsyncError(() => subject.sync({}, [ {
+                when: 'receive-pack-discovery',
+                nth: 2,
+                run: async () => {
+                    record.tip = await pushOtherWriterCommit(gitDir, { files: { 'theirs.txt': 'theirs\n' }, date: FIXED_DATE });
+                },
+            } ]));
+
+            assertGitError('PushRejected', 'remote-moved', error);
+            assertEqual(lostTip, error.data.expected);
+            assertEqual(record.tip, error.data.actual);
+            await assertFirstSyncFailedCleanly(subject, before);
+            assertEqual(record.tip, await revParse(gitDir, BRANCH));
+        });
+
+        itChecked('uses the message and identity given to the first sync of an empty remote', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote(null);
+            const subject = await newSubject(url);
+            await subject.fs.writeFile('/a.txt', 'a\n');
+
+            await subject.sync({ message: 'Start the site', identity: { name: 'Other Person', email: 'other@example.com' } });
+
+            assertEqual('Start the site', await readCommitField(gitDir, BRANCH, '%B'));
+            assertEqual('Other Person <other@example.com>|Other Person <other@example.com>', await readCommitField(gitDir, BRANCH, '%an <%ae>|%cn <%ce>'));
         });
 
         itChecked('refuses a symlink, then clones once the remote removes it', async ({ createRemote, newSubject }) => {

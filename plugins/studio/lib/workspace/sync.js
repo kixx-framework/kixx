@@ -25,14 +25,15 @@ import {
     diffTrees,
     fetchBranch,
     pushBranch,
+    pushInitialCommit,
     readCommit,
     readTree,
     writeCommit,
     writeTreeWithEdits,
 } from '../git/index.js';
-import { isRootEmpty, listChanges } from '../vfs/tree.js';
+import { isRootEmpty, listChanges, listFilesAt } from '../vfs/tree.js';
 import { applyRemoteChanges, assertStorableEntry, listCloneFiles } from './apply.js';
-import { buildLocalChanges, fromTreeChange, listTreeFilesAt, takeSnapshot, toTreeEdits } from './local-changes.js';
+import { buildInitialChanges, buildLocalChanges, fromTreeChange, listTreeFilesAt, takeSnapshot, toTreeEdits } from './local-changes.js';
 import { compareUtf8, listAncestors, toGitPath } from './paths.js';
 import { pruneWorkspace } from './prune.js';
 
@@ -52,7 +53,9 @@ const STATUS_LETTERS = { added: 'A', modified: 'M', deleted: 'D' };
  * @property {import('../vfs/file-system.js').SqliteStorage} storage
  * @property {import('../git/stores/store-types.js').Repo} repo - The SQLite
  *   object and ref stores
- * @property {{url: string, headers: (HeadersInit|undefined), fetch: (Function|undefined)}} network
+ * @property {{url: string, headers: (HeadersInit|undefined), fetch: (Function|undefined)}} network -
+ *   The remote; within a sync, `fetch` is that sync's backoff wrapper
+ *   (`git/protocol/backoff.js`) over `remote.fetch`
  * @property {string} branch - The short branch name
  * @property {import('./workspace.js').Identity} identity - The workspace
  *   identity
@@ -64,18 +67,45 @@ const STATUS_LETTERS = { added: 'A', modified: 'M', deleted: 'D' };
 
 
 /**
- * Clones the branch into an empty VFS and records the synced state, in one
- * transaction with the population.
+ * The first sync: clones the branch into an empty VFS, or, when the remote
+ * has no refs at all, pushes the draft as the branch's first commit. Either
+ * way records the synced state in one transaction.
+ *
+ * With an empty VFS it clones; a remote with no refs (`'empty-repository'`)
+ * takes the initial-commit path with no files. With a non-empty VFS it goes
+ * straight to that path, which only an empty remote accepts. The path
+ * commits every VFS file at r1 except ignored ones as a root commit
+ * (default message `Initial commit` and the `A <path>` lines), pushes it
+ * with {@link pushInitialCommit}, and records it as synced at r1. Writes
+ * made after r1 stay local changes for the next sync.
+ *
+ * When the push finds the remote not empty and the remote branch is X, a
+ * root commit this store holds (an earlier initial push whose response was
+ * lost), X is adopted. When tree(X) equals the tree just built, X is
+ * recorded as if this sync had pushed it, with `isPushed: false` and every
+ * file in `committed`. Otherwise (the draft changed after the lost push)
+ * the built tree is committed as a child of X (default message from
+ * {@link formatCommitMessage}) and pushed with {@link pushBranch}; the
+ * result has `isPushed: true` and the changes from tree(X) in `committed`.
  * @param {SyncContext} context
  * @param {Object} [syncOptions] - The options of the `sync()` call
+ * @param {string} [syncOptions.message] - The message of the commit this
+ *   sync makes: the initial commit, or the child of an adopted commit
+ * @param {import('./workspace.js').Identity} [syncOptions.identity] - The
+ *   initial commit's author; the workspace identity when omitted
  * @param {string} [syncOptions.onto] - Must be absent: there is no
  *   remote-tracking commit to match yet
  * @returns {Promise<import('./workspace.js').SyncResult>}
  * @throws {GitError} `InvalidArgument` (`'stale-onto'`, `data.expected`
  *   `null`, `data.actual` the given `onto`) when `onto` is given, before
- *   anything is cloned; `Conflict` (`'workspace-not-empty'`) when the VFS is
- *   not empty; `Unsupported` as {@link assertStorableEntry}, after deleting
- *   the refs the clone created; any clone error
+ *   anything is cloned; `Conflict` (`'workspace-not-empty'`, with the
+ *   `PushRejected` `'remote-not-empty'` as `cause`) when the VFS is not
+ *   empty and the remote has refs; `PushRejected` (`'remote-not-empty'`)
+ *   when the VFS is empty and another writer created a ref after the clone
+ *   found none; `Unsupported` as {@link assertStorableEntry}; any clone or
+ *   push error, including a `pushBranch` error after an adoption (for
+ *   example `'remote-moved'` when the remote moved past X). A failure leaves no refs and changes nothing in the VFS or
+ *   the `ws_` tables
  */
 export async function cloneWorkspace(context, syncOptions) {
     const { onto } = syncOptions ?? {};
@@ -88,20 +118,29 @@ export async function cloneWorkspace(context, syncOptions) {
         throw createStaleOntoError(null, onto);
     }
 
-    // One synchronous block: the emptiness check and r1 describe the same
-    // rev.
-    if (!isRootEmpty(sql)) {
-        throw new GitError('Conflict', 'The first sync needs an empty workspace', {
-            data: { reason: 'workspace-not-empty' },
-        });
-    }
+    // One synchronous block: the emptiness check, r1 and the file list
+    // describe the same rev.
+    const isVfsEmpty = isRootEmpty(sql);
     const { rev } = listChanges(sql, Number.MAX_SAFE_INTEGER);
+    const files = isVfsEmpty ? [] : listFilesAt(sql, '/');
 
     // A clone that crashed before population left refs behind, and
     // cloneRepo refuses a store with refs. Its objects are reused.
     await deleteCloneRefs(repo.refs, branch);
 
-    const { oid } = await cloneRepo(repo, { ...network, branch });
+    if (!isVfsEmpty) {
+        return await pushDraftAsInitialCommit(context, syncOptions, { rev, files, isVfsEmpty });
+    }
+
+    let oid;
+    try {
+        ({ oid } = await cloneRepo(repo, { ...network, branch }));
+    } catch (error) {
+        if (error.name === 'GitError' && error.code === 'NotFound' && error.data?.reason === 'empty-repository') {
+            return await pushDraftAsInitialCommit(context, syncOptions, { rev, files, isVfsEmpty });
+        }
+        throw error;
+    }
 
     let changes;
     try {
@@ -377,6 +416,148 @@ export async function syncWorkspace(context, syncOptions) {
     };
 }
 
+// The initial-commit path of cloneWorkspace: commits the VFS files at r1
+// (minus ignored ones) as a root commit, pushes it to the empty remote, and
+// records it as synced at r1. Every failure deletes the refs first.
+async function pushDraftAsInitialCommit(context, syncOptions, { rev, files, isVfsEmpty }) {
+    const { message, identity: identityOverride } = syncOptions ?? {};
+    const { storage, repo, network, branch, now } = context;
+    const { objects, refs } = repo;
+    const identity = identityOverride ?? context.identity;
+    const ref = `refs/heads/${ branch }`;
+
+    let committed;
+    let commit;
+    let isPushed = false;
+
+    try {
+        const changes = await buildInitialChanges(objects, files);
+        const tree = await writeTreeWithEdits(objects, null, toTreeEdits(changes));
+        const author = toSignature(identity, now());
+
+        commit = await writeCommit(objects, {
+            tree,
+            parents: [],
+            author,
+            message: message ?? formatInitialCommitMessage(changes),
+        });
+        committed = changes;
+        await setBranchRef(refs, ref, commit);
+
+        try {
+            await pushInitialCommit(repo, { ...network, branch });
+            isPushed = true;
+        } catch (error) {
+            const adopted = await findAdoptableCommit(objects, error);
+            if (adopted === null) {
+                throw error;
+            }
+
+            ({ commit, committed, isPushed } = await adoptInitialCommit(context, {
+                adopted,
+                tree,
+                author,
+                message,
+                initialChanges: changes,
+            }));
+        }
+
+        await createRef(refs, 'HEAD', `ref: ${ ref }`);
+    } catch (error) {
+        await deleteCloneRefs(refs, branch);
+
+        if (!isVfsEmpty && isRemoteNotEmpty(error)) {
+            throw new GitError('Conflict', 'The first sync needs an empty workspace or an empty remote', {
+                data: { reason: 'workspace-not-empty' },
+                cause: error,
+            });
+        }
+        throw error;
+    }
+
+    const applied = applyRemoteChanges(storage, { changes: [], rev, commit, now: now() });
+
+    return {
+        isCloned: true,
+        commit,
+        previousCommit: null,
+        isPushed,
+        committed: committed.map(toPathStatus),
+        pulled: [],
+        deferred: [],
+        replacedUntracked: [],
+        attempts: 1,
+        pruned: { objects: 0, shallowAdded: 0, shallowRemoved: 0, retainSkipped: [], tombstones: applied.tombstones },
+    };
+}
+
+// Adopts X, the root commit an earlier initial push left on the remote, as
+// the remote-tracking commit. When tree(X) is T (the tree just built from the
+// VFS at r1), X is the synced commit, as a successful push would have made
+// it; its files count as committed. Otherwise the draft changed after the
+// lost push: T is committed as a child of X and pushed, and the changes from
+// tree(X) to T are committed. A failure is left to the caller's cleanup.
+async function adoptInitialCommit(context, { adopted, tree, author, message, initialChanges }) {
+    const { repo, network, branch } = context;
+    const { objects, refs } = repo;
+    const ref = `refs/heads/${ branch }`;
+
+    await createRef(refs, `refs/remotes/origin/${ branch }`, adopted);
+
+    const adoptedTree = (await readCommit(objects, adopted)).tree;
+    if (adoptedTree === tree) {
+        await setBranchRef(refs, ref, adopted);
+        return { commit: adopted, committed: initialChanges, isPushed: false };
+    }
+
+    const changes = (await diffTrees(objects, adoptedTree, tree)).map(fromTreeChange);
+    const child = await writeCommit(objects, {
+        tree,
+        parents: [ adopted ],
+        author,
+        message: message ?? formatCommitMessage(changes),
+    });
+    await setBranchRef(refs, ref, child);
+    await pushBranch(repo, { ...network, branch });
+
+    return { commit: child, committed: changes, isPushed: true };
+}
+
+// An initial push whose response was lost left the remote branch at a root
+// commit this store holds. Only this workspace could have built and stored
+// it, so it can be adopted whatever its tree. Returns its oid, or null when
+// the error is anything else.
+async function findAdoptableCommit(objects, error) {
+    const actual = isRemoteNotEmpty(error) ? error.data.actual : null;
+    if (actual === null) {
+        return null;
+    }
+
+    let remoteCommit;
+    try {
+        remoteCommit = await readCommit(objects, actual);
+    } catch (readError) {
+        if (readError.name === 'GitError' && (readError.code === 'NotFound' || readError.code === 'ParseError')) {
+            return null;
+        }
+        throw readError;
+    }
+
+    return remoteCommit.parents.length === 0 ? actual : null;
+}
+
+function isRemoteNotEmpty(error) {
+    return error?.name === 'GitError' && error.code === 'PushRejected' && error.data?.reason === 'remote-not-empty';
+}
+
+async function createRef(refs, name, value) {
+    if (!await refs.update(name, value, null)) {
+        throw new GitError('Conflict', `Ref ${ name } was created during the first sync`, {
+            data: { ref: name, expected: null, actual: await refs.read(name) },
+        });
+    }
+}
+
 /**
  * Splits local changes against remote changes to the same base S. A
  * local change identical to a remote one (same path, oid and mode) is
@@ -434,17 +615,36 @@ export function partitionLocalChanges(localChanges, remoteChanges) {
  */
 export function formatCommitMessage(changes) {
     const count = changes.length;
+    return `Update ${ count } ${ count === 1 ? 'file' : 'files' }\n\n${ listMessageLines(changes).join('\n') }\n`;
+}
+
+/**
+ * Formats the default message of a first commit: `Initial commit`, then,
+ * when files are committed, a blank line and the lines
+ * {@link formatCommitMessage} writes; a final newline.
+ * @param {import('./local-changes.js').LocalChange[]} changes - May be empty
+ * @returns {string}
+ */
+export function formatInitialCommitMessage(changes) {
+    if (changes.length === 0) {
+        return 'Initial commit\n';
+    }
+    return `Initial commit\n\n${ listMessageLines(changes).join('\n') }\n`;
+}
+
+
+// One `A|M|D <git path>` line for each of the first 20 changes, then
+// `... and <k> more` when there are more.
+function listMessageLines(changes) {
     const lines = changes
         .slice(0, MAX_MESSAGE_LINES)
         .map((change) => `${ STATUS_LETTERS[change.status] } ${ toGitPath(change.path) }`);
 
-    if (count > MAX_MESSAGE_LINES) {
-        lines.push(`... and ${ count - MAX_MESSAGE_LINES } more`);
+    if (changes.length > MAX_MESSAGE_LINES) {
+        lines.push(`... and ${ changes.length - MAX_MESSAGE_LINES } more`);
     }
-
-    return `Update ${ count } ${ count === 1 ? 'file' : 'files' }\n\n${ lines.join('\n') }\n`;
+    return lines;
 }
-
 
 // Turns local changes against tree(S) into changes against tree(O): the
 // written paths win over O, and every other path keeps O's version. A write

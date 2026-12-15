@@ -150,6 +150,8 @@ function makeItChecked(it, makeSubject) {
 /**
  * @typedef {Object} VfsSubject
  * @property {import('../../../../../plugins/studio/lib/vfs/file-system.js').VirtualFileSystem} vfs
+ * @property {import('../../../../../plugins/studio/lib/git/stores/store-types.js').ObjectStore} objects -
+ *   The store the VFS writes blobs to; grep cases wrap its `read`
  * @property {function(): Promise<string[]>} checkInvariants - Resolves the
  *   invariant checker's violations for this subject's storage
  */
@@ -929,6 +931,400 @@ export function vfsConformance(describe, makeSubject) {
                     assertEqual(formatSnapshot(current), formatSnapshot(rebuilt), `from rev ${ snapshot.rev }`);
                 }
             }, { timeout: 30000 });
+        });
+
+        describe('glob', ({ it }) => {
+            const itChecked = makeItChecked(it, makeSubject);
+
+            async function writeFiles(vfs, paths) {
+                for (const path of paths) {
+                    const parent = path.slice(0, path.lastIndexOf('/')) || '/';
+                    await vfs.mkdir(parent, { recursive: true });
+                    await vfs.writeFile(path, path);
+                }
+            }
+
+            async function globPaths(vfs, pattern, options) {
+                return (await vfs.glob(pattern, options)).paths.join(' ');
+            }
+
+            async function assertBadPattern(vfs, pattern) {
+                const caught = await assertRejects('EINVAL', '/', 'glob', () => vfs.glob(pattern));
+                assertEqual('bad-pattern', caught.data.reason);
+                assertEqual(pattern, caught.data.pattern);
+            }
+
+            itChecked('matches *.js at the top level only and **/*.js at any depth', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a.js', '/b.txt', '/src/c.js', '/src/lib/d.js' ]);
+
+                assertEqual('/a.js', await globPaths(vfs, '*.js'));
+                assertEqual('/a.js /src/c.js /src/lib/d.js', await globPaths(vfs, '**/*.js'));
+            });
+
+            itChecked('matches everything below a directory with a trailing /**', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/src/a.js', '/src/lib/b.js', '/srcx/c.js', '/top.js' ]);
+
+                assertEqual('/src/a.js /src/lib/b.js', await globPaths(vfs, 'src/**'));
+                assertEqual('/src/a.js /src/lib/b.js /srcx/c.js /top.js', await globPaths(vfs, '**'));
+            });
+
+            itChecked('matches zero or more directories with /**/', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a/b', '/a/x/b', '/a/x/y/b', '/a/x/c', '/b' ]);
+
+                assertEqual('/a/b /a/x/b /a/x/y/b', await globPaths(vfs, 'a/**/b'));
+            });
+
+            itChecked('never crosses a slash with ?, a class or a negated class', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a/b', '/axb', '/b', '/c', '/d' ]);
+
+                assertEqual('/axb', await globPaths(vfs, 'a?b'));
+                assertEqual('/b /c', await globPaths(vfs, '[a-c]'));
+                assertEqual('/b /c /d', await globPaths(vfs, '[!a]'));
+                assertEqual('/axb', await globPaths(vfs, 'a[!a]b'));
+            });
+
+            itChecked('treats a ** that is not between slashes as *', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/ab', '/axyb', '/ax/b' ]);
+
+                assertEqual('/ab /axyb', await globPaths(vfs, 'a**b'));
+            });
+
+            itChecked('matches an escaped * literally', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a*b', '/axb' ]);
+
+                assertEqual('/a*b', await globPaths(vfs, 'a\\*b'));
+            });
+
+            itChecked('ignores a leading slash', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a.js', '/src/b.js' ]);
+
+                assertEqual('/a.js', await globPaths(vfs, '/*.js'));
+                assertEqual('/src/b.js', await globPaths(vfs, '/src/*.js'));
+            });
+
+            itChecked('counts a name outside the BMP as one character for ?', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/\u{1F600}.txt', '/ab.txt' ]);
+
+                assertEqual('/\u{1F600}.txt', await globPaths(vfs, '?.txt'));
+            });
+
+            itChecked('matches case-sensitively', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/A.js', '/a.js', '/a.JS' ]);
+
+                assertEqual('/a.js', await globPaths(vfs, 'a.js'));
+                assertEqual('/A.js /a.js', await globPaths(vfs, '*.js'));
+            });
+
+            itChecked('treats braces literally', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a', '/b', '/{a,b}' ]);
+
+                assertEqual('/{a,b}', await globPaths(vfs, '{a,b}'));
+            });
+
+            itChecked('matches files only, and nothing in an empty VFS', async ({ vfs }) => {
+                const empty = await vfs.glob('**');
+                assertEqual(0, empty.paths.length);
+                assertEqual(false, empty.truncated);
+
+                await vfs.mkdir('/dir/sub', { recursive: true });
+                await vfs.writeFile('/dir/file', 'x');
+
+                assertEqual('/dir/file', await globPaths(vfs, '**'));
+                assertEqual('', await globPaths(vfs, 'dir'));
+                assertEqual('/dir/file', await globPaths(vfs, 'dir/*'));
+            });
+
+            itChecked('returns paths in UTF-8 byte order', async ({ vfs }) => {
+                // UTF-16 order would put U+1F600 (a surrogate pair) first.
+                await writeFiles(vfs, [ '/\u{1F600}', '/�', '/a' ]);
+
+                assertEqual('/a /� /\u{1F600}', await globPaths(vfs, '*'));
+            });
+
+            itChecked('stops at maxResults and says it was truncated', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a.js', '/b.js', '/c.js', '/d.txt' ]);
+
+                const truncated = await vfs.glob('*.js', { maxResults: 2 });
+                assertEqual('/a.js /b.js', truncated.paths.join(' '));
+                assertEqual(true, truncated.truncated);
+
+                await vfs.rm('/c.js');
+                const exact = await vfs.glob('*.js', { maxResults: 2 });
+                assertEqual('/a.js /b.js', exact.paths.join(' '));
+                assertEqual(false, exact.truncated);
+            });
+
+            itChecked('rejects a bad pattern with EINVAL bad-pattern', async ({ vfs }) => {
+                await assertBadPattern(vfs, '');
+                await assertBadPattern(vfs, '/');
+                await assertBadPattern(vfs, '[');
+                await assertBadPattern(vfs, 'a\\');
+                await assertBadPattern(vfs, 'a'.repeat(4097));
+
+                assertEqual(0, (await vfs.glob('a'.repeat(4096))).paths.length);
+            });
+
+            itChecked('matches a many-wildcard pattern without backtracking', async ({ vfs }) => {
+                // A regex for this pattern backtracks for minutes on the
+                // 200-character name; the matcher is linear in each.
+                const pattern = '*a'.repeat(20) + '*b';
+                const name = 'a'.repeat(200);
+                await writeFiles(vfs, [ `/${ name }`, `/${ name }b` ]);
+
+                const start = Date.now();
+                assertEqual(`/${ name }b`, await globPaths(vfs, pattern));
+                const elapsed = Date.now() - start;
+                assert(elapsed < 1000, `took ${ elapsed } ms`);
+            });
+
+            itChecked('rejects a non-string pattern or a bad maxResults with TypeError', async ({ vfs }) => {
+                for (const pattern of [ undefined, null, 1, [ '*' ] ]) {
+                    const caught = await catchAsyncError(() => vfs.glob(pattern));
+                    assertEqual('TypeError', caught?.name, String(pattern));
+                }
+                for (const maxResults of [ 0, -1, 1.5, '2', null ]) {
+                    const caught = await catchAsyncError(() => vfs.glob('*', { maxResults }));
+                    assertEqual('TypeError', caught?.name, String(maxResults));
+                }
+            });
+        });
+
+        describe('grep', ({ it }) => {
+            const itChecked = makeItChecked(it, makeSubject);
+
+            async function writeFiles(vfs, files) {
+                for (const [ path, data ] of Object.entries(files)) {
+                    const parent = path.slice(0, path.lastIndexOf('/')) || '/';
+                    await vfs.mkdir(parent, { recursive: true });
+                    await vfs.writeFile(path, data);
+                }
+            }
+
+            function formatMatches(result) {
+                return result.matches.map(({ path, line, text }) => `${ path }:${ line }:${ text }`).join('\n');
+            }
+
+            // Wraps the store's read during one call, so a test sees, or
+            // changes, every read that call makes. Resolves the oids read.
+            async function withReads(objects, fn, onRead) {
+                const read = objects.read;
+                const oids = [];
+                objects.read = async (oid) => {
+                    oids.push(oid);
+                    return onRead ? onRead(oid, () => read.call(objects, oid)) : read.call(objects, oid);
+                };
+                try {
+                    return { result: await fn(), oids };
+                } finally {
+                    objects.read = read;
+                }
+            }
+
+            async function assertBadPattern(vfs, pattern, options, path = '/') {
+                const caught = await assertRejects('EINVAL', path, 'grep', () => vfs.grep(pattern, options));
+                assertEqual('bad-pattern', caught.data.reason);
+                return caught;
+            }
+
+            itChecked('matches a regex, or a literal with fixedStrings, and ignores case on request', async ({ vfs }) => {
+                await writeFiles(vfs, { '/a.txt': 'abc\na.c\nABC\nx+y\n' });
+
+                assertEqual('/a.txt:1:abc\n/a.txt:2:a.c', formatMatches(await vfs.grep('a.c')));
+                assertEqual('/a.txt:2:a.c', formatMatches(await vfs.grep('a.c', { fixedStrings: true })));
+                assertEqual('/a.txt:4:x+y', formatMatches(await vfs.grep('x+y', { fixedStrings: true })));
+                assertEqual('', formatMatches(await vfs.grep('.', { fixedStrings: true, path: '/a.txt', glob: 'none' })));
+                assertEqual('/a.txt:1:abc\n/a.txt:2:a.c\n/a.txt:3:ABC', formatMatches(await vfs.grep('a.c', { ignoreCase: true })));
+                assertEqual('/a.txt:1:abc\n/a.txt:3:ABC', formatMatches(await vfs.grep('ABC', { ignoreCase: true, fixedStrings: true })));
+            });
+
+            itChecked('matches only dots with a literal dot', async ({ vfs }) => {
+                await writeFiles(vfs, { '/a.txt': 'abc\n.\nx-y [z] (w) {v} |u| /t/ ^s$ \\r\n' });
+
+                assertEqual('/a.txt:2:.', formatMatches(await vfs.grep('.', { fixedStrings: true })));
+                assertEqual(1, (await vfs.grep('x-y [z] (w) {v} |u| /t/ ^s$ \\r', { fixedStrings: true })).matches.length);
+            });
+
+            itChecked('numbers lines from 1, drops a \\r before \\n, and searches a last line with no newline', async ({ vfs }) => {
+                await writeFiles(vfs, { '/a.txt': 'one\r\ntwo\r\n\r\nthree end' });
+
+                assertEqual('/a.txt:1:one\n/a.txt:4:three end', formatMatches(await vfs.grep('(e|end)$')));
+                assertEqual('/a.txt:3:', formatMatches(await vfs.grep('^$')));
+            });
+
+            itChecked('reads UTF-8 and matches code points with the u flag', async ({ vfs }) => {
+                await writeFiles(vfs, { '/a.txt': 'caf\u00E9\nx\u{1F600}y\nxy\n' });
+
+                assertEqual('/a.txt:1:caf\u00E9', formatMatches(await vfs.grep('caf\u00E9')));
+                assertEqual('/a.txt:2:x\u{1F600}y', formatMatches(await vfs.grep('^x.y$')));
+                assertEqual('/a.txt:2:x\u{1F600}y', formatMatches(await vfs.grep('\\u{1F600}')));
+            });
+
+            itChecked('returns files in UTF-8 byte order and lines in file order', async ({ vfs }) => {
+                await writeFiles(vfs, {
+                    '/\u{1F600}': 'hit\n',
+                    '/\uFFFD': 'hit\n',
+                    '/b/c': 'hit 1\nmiss\nhit 3\n',
+                    '/a': 'hit\n',
+                });
+
+                assertEqual('/a:1:hit\n/b/c:1:hit 1\n/b/c:3:hit 3\n/\uFFFD:1:hit\n/\u{1F600}:1:hit', formatMatches(await vfs.grep('hit')));
+            });
+
+            itChecked('searches below a directory path or one file, and rejects a missing path', async ({ vfs }) => {
+                await writeFiles(vfs, { '/a.txt': 'hit\n', '/src/b.txt': 'hit\n', '/src/lib/c.txt': 'hit\n' });
+
+                assertEqual('/src/b.txt:1:hit\n/src/lib/c.txt:1:hit', formatMatches(await vfs.grep('hit', { path: '/src' })));
+                assertEqual('/src/b.txt:1:hit', formatMatches(await vfs.grep('hit', { path: '/src/b.txt' })));
+                await assertRejects('ENOENT', '/missing', 'grep', () => vfs.grep('hit', { path: '/missing' }));
+                await assertRejects('ENOTDIR', '/a.txt/x', 'grep', () => vfs.grep('hit', { path: '/a.txt/x' }));
+            });
+
+            itChecked('filters files by a glob over the root-relative path', async ({ vfs }) => {
+                await writeFiles(vfs, { '/a.js': 'hit\n', '/a.txt': 'hit\n', '/src/b.js': 'hit\n', '/src/c.txt': 'hit\n' });
+
+                assertEqual('/a.js:1:hit\n/src/b.js:1:hit', formatMatches(await vfs.grep('hit', { glob: '**/*.js' })));
+                assertEqual('/src/b.js:1:hit', formatMatches(await vfs.grep('hit', { path: '/src', glob: 'src/*.js' })));
+                assertEqual('', formatMatches(await vfs.grep('hit', { path: '/src', glob: '*.js' })));
+            });
+
+            itChecked('filters by a many-wildcard glob without backtracking', async ({ vfs }) => {
+                const name = 'a'.repeat(200);
+                await writeFiles(vfs, { [`/${ name }`]: 'hit\n', [`/${ name }b`]: 'hit\n' });
+
+                const start = Date.now();
+                const result = await vfs.grep('hit', { glob: '*a'.repeat(20) + '*b' });
+                const elapsed = Date.now() - start;
+                assertEqual(`/${ name }b:1:hit`, formatMatches(result));
+                assert(elapsed < 1000, `took ${ elapsed } ms`);
+            });
+
+            itChecked('skips a file with a NUL in its first 8,000 bytes and searches one with a later NUL', async ({ vfs }) => {
+                const early = textEncoder.encode('hit\n\0\n');
+                const late = new Uint8Array(8002);
+                late.fill(0x20);
+                late.set(textEncoder.encode('hit\n'), 0);
+                late[8000] = 0;
+
+                await writeFiles(vfs, { '/early.bin': early, '/late.bin': late });
+
+                assertEqual('/late.bin:1:hit', formatMatches(await vfs.grep('hit')));
+            });
+
+            itChecked('skips a file over maxFileBytes without reading its blob', async ({ vfs, objects }) => {
+                await writeFiles(vfs, { '/big.txt': 'hit hit hit\n', '/small.txt': 'hit\n' });
+                const bigOid = (await vfs.stat('/big.txt')).oid;
+                const smallOid = (await vfs.stat('/small.txt')).oid;
+
+                const { result, oids } = await withReads(objects, () => vfs.grep('hit', { maxFileBytes: 4 }));
+
+                assertEqual('/small.txt:1:hit', formatMatches(result));
+                assertEqual(false, result.truncated);
+                assertEqual(smallOid, oids.join(' '));
+                assert(!oids.includes(bigOid), 'the large blob is never read');
+            });
+
+            itChecked('stops before the file that would pass maxBytes', async ({ vfs, objects }) => {
+                await writeFiles(vfs, { '/a.txt': 'hit\n', '/b.txt': 'hit\n', '/c.txt': 'hit\n' });
+
+                const { result, oids } = await withReads(objects, () => vfs.grep('hit', { maxBytes: 9 }));
+
+                assertEqual('/a.txt:1:hit\n/b.txt:1:hit', formatMatches(result));
+                assertEqual(true, result.truncated);
+                assertEqual('max-bytes', result.truncatedBy);
+                assertEqual(2, oids.length);
+
+                const exact = await vfs.grep('hit', { maxBytes: 12 });
+                assertEqual(3, exact.matches.length);
+                assertEqual(false, exact.truncated);
+                assertEqual(null, exact.truncatedBy);
+            });
+
+            itChecked('stops at maxMatches only when another match follows', async ({ vfs }) => {
+                await writeFiles(vfs, { '/a.txt': 'hit 1\nhit 2\n', '/b.txt': 'hit 3\n' });
+
+                const below = await vfs.grep('hit', { maxMatches: 4 });
+                assertEqual(3, below.matches.length);
+                assertEqual(false, below.truncated);
+
+                const at = await vfs.grep('hit', { maxMatches: 3 });
+                assertEqual(3, at.matches.length);
+                assertEqual(false, at.truncated);
+                assertEqual(null, at.truncatedBy);
+
+                const above = await vfs.grep('hit', { maxMatches: 2 });
+                assertEqual('/a.txt:1:hit 1\n/a.txt:2:hit 2', formatMatches(above));
+                assertEqual(true, above.truncated);
+                assertEqual('max-matches', above.truncatedBy);
+            });
+
+            itChecked('cuts a long line to 500 code units without splitting a surrogate pair', async ({ vfs }) => {
+                const plain = `hit${ 'x'.repeat(600) }`;
+                const astral = `hit${ 'x'.repeat(496) }\u{1F600}tail`;
+                const exact = `hit${ 'x'.repeat(497) }`;
+                await writeFiles(vfs, { '/a.txt': `${ plain }\n${ astral }\n${ exact }\n` });
+
+                const [ first, second, third ] = (await vfs.grep('hit')).matches;
+
+                assertEqual(plain.slice(0, 500), first.text);
+                assertEqual(true, first.isTextTruncated);
+                assertEqual(499, second.text.length);
+                assertEqual(astral.slice(0, 499), second.text);
+                assertEqual(true, second.isTextTruncated);
+                assertEqual(exact, third.text);
+                assertEqual(false, third.isTextTruncated);
+
+                // The whole line is searched, not just the returned text.
+                assertEqual(1, (await vfs.grep('tail$')).matches.length);
+            });
+
+            itChecked('rejects an invalid regex, an empty pattern, an overlong pattern, or a bad glob', async ({ vfs }) => {
+                await vfs.mkdir('/src');
+
+                const invalid = await assertBadPattern(vfs, '(');
+                assertEqual('(', invalid.data.pattern);
+                assertEqual('SyntaxError', invalid.cause?.name);
+
+                await assertBadPattern(vfs, '\\-');
+                await assertBadPattern(vfs, '');
+                await assertBadPattern(vfs, 'a'.repeat(4097), { fixedStrings: true });
+                await assertBadPattern(vfs, 'a', { glob: '[', path: '/src' }, '/src');
+                await assertBadPattern(vfs, 'a', { glob: '' });
+
+                assertEqual(0, (await vfs.grep('a'.repeat(4096))).matches.length);
+            });
+
+            itChecked('rejects every bad option with TypeError', async ({ vfs }) => {
+                const cases = [
+                    [ 1, {} ],
+                    [ null, {} ],
+                    [ 'a', { path: 1 } ],
+                    [ 'a', { glob: 1 } ],
+                    [ 'a', { glob: null } ],
+                    [ 'a', { ignoreCase: 'yes' } ],
+                    [ 'a', { fixedStrings: 1 } ],
+                    [ 'a', { maxMatches: 0 } ],
+                    [ 'a', { maxMatches: 1.5 } ],
+                    [ 'a', { maxBytes: -1 } ],
+                    [ 'a', { maxBytes: '1' } ],
+                    [ 'a', { maxFileBytes: 0 } ],
+                    [ 'a', { maxFileBytes: null } ],
+                ];
+
+                for (const [ pattern, options ] of cases) {
+                    const caught = await catchAsyncError(() => vfs.grep(pattern, options));
+                    assertEqual('TypeError', caught?.name, `${ String(pattern) } ${ JSON.stringify(options) }`);
+                }
+            });
+
+            itChecked('skips a file whose blob disappears after the listing', async ({ vfs, objects }) => {
+                await writeFiles(vfs, { '/a.txt': 'hit\n', '/b.txt': 'hit hit\n', '/c.txt': 'hit\n' });
+                const goneOid = (await vfs.stat('/b.txt')).oid;
+
+                const { result } = await withReads(objects, () => vfs.grep('hit'), (oid, read) => (oid === goneOid ? null : read()));
+
+                assertEqual('/a.txt:1:hit\n/c.txt:1:hit', formatMatches(result));
+                assertEqual(false, result.truncated);
+            });
         });
 
         describe('concurrency', ({ it }) => {

@@ -168,6 +168,35 @@ describe('git/protocol/discover', ({ before, after, describe }) => {
             }
         });
 
+        it('gives HttpError with retryAfterSeconds for 429 and 503 only', async () => {
+            const cases = [
+                [ 429, { 'Retry-After': '7' }, 7 ],
+                [ 503, {}, null ],
+                [ 503, { 'Retry-After': 'later' }, null ],
+                [ 429, { 'Retry-After': new Date(Date.now() + 1500).toUTCString() }, 'positive' ],
+            ];
+
+            for (const [ status, headers, expected ] of cases) {
+                const { fakeFetch, requests } = makeFakeFetch('busy', { status, headers });
+                const caught = await catchAsyncError(() => discoverRefs({ url: 'https://example.com/r.git', service: 'git-upload-pack', fetch: fakeFetch }));
+
+                assertGitError('HttpError', null, caught);
+                assertEqual(1, requests.length);
+                assertEqual(status, caught.data.status);
+                if (expected === 'positive') {
+                    // An HTTP-date has one-second resolution, so 1 or 2 seconds remain.
+                    assert(caught.data.retryAfterSeconds >= 1 && caught.data.retryAfterSeconds <= 2, `got ${ caught.data.retryAfterSeconds }`);
+                } else {
+                    assertEqual(expected, caught.data.retryAfterSeconds);
+                }
+            }
+
+            const { fakeFetch } = makeFakeFetch('broken', { status: 500, headers: { 'Retry-After': '7' } });
+            const caught = await catchAsyncError(() => discoverRefs({ url: 'https://example.com/r.git', service: 'git-upload-pack', fetch: fakeFetch }));
+            assertEqual(500, caught.data.status);
+            assertEqual(false, Object.hasOwn(caught.data, 'retryAfterSeconds'));
+        });
+
         it('gives HttpError with a null status when the request fails', async () => {
             const failingFetch = async () => {
                 throw new TypeError('network down');

@@ -11,6 +11,7 @@ import {
     diffTrees,
     readCommit,
 } from '../git/index.js';
+import { createBackoffFetch } from '../git/protocol/backoff.js';
 import { checkVfsInvariants, createVirtualFileSystem } from '../vfs/index.js';
 import { canonicalizePath } from '../vfs/paths.js';
 import { listChanges, listFilesAt, pruneTombstones } from '../vfs/tree.js';
@@ -37,14 +38,19 @@ import { formatUnifiedDiff } from './unified-diff.js';
 
 /**
  * @typedef {Object} SyncResult
- * @property {boolean} isCloned - True when this sync cloned the branch
+ * @property {boolean} isCloned - True when this sync was the first: it
+ *   cloned the branch, or created it on an empty remote
  * @property {string} commit - The commit the VFS now matches (the new last
  *   synced commit)
  * @property {string|null} previousCommit - The last synced commit before the
- *   sync; `null` for a clone
- * @property {boolean} isPushed - True when a commit was pushed
+ *   sync; `null` for a first sync
+ * @property {boolean} isPushed - True when a commit was pushed; on a first
+ *   sync, true when it created the branch on an empty remote, or pushed a
+ *   child of an adopted lost-response commit
  * @property {Array<{path: string, status: string}>} committed - Local
- *   changes pushed; `status` is `'added' | 'modified' | 'deleted'`
+ *   changes pushed (on a first sync to an empty remote, every committed
+ *   file as `'added'`, or, for a child of an adopted commit, the changes
+ *   from that commit); `status` is `'added' | 'modified' | 'deleted'`
  * @property {Array<{path: string, status: string}>} pulled - Remote changes
  *   brought into the VFS (every file for a clone); `status` as in
  *   `committed`
@@ -52,7 +58,8 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   write landed on the path during the sync
  * @property {string[]} replacedUntracked - Untracked VFS entries replaced by
  *   remote files
- * @property {number} attempts - Push attempts made; 0 for a clone
+ * @property {number} attempts - Push attempts made; 0 for a clone, 1 for
+ *   a first sync to an empty remote
  * @property {{objects: number, shallowAdded: number, shallowRemoved: number, retainSkipped: string[], tombstones: number}} pruned -
  *   The prune that ends the sync; `retainSkipped` is `[]` for a clone
  */
@@ -104,8 +111,12 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   VFS; its methods never wait for a sync
  * @property {function(Object=): Promise<SyncResult>} sync -
  *   `sync({ message, identity, onto })`: the first call clones the
- *   branch into an empty VFS (rejecting any `onto` with `InvalidArgument`
- *   `'stale-onto'`, `data.expected` `null`, before cloning);
+ *   branch into an empty VFS, or, when the remote has no refs at all,
+ *   pushes the VFS files (minus ignored ones) as the branch's first, root
+ *   commit (default message `Initial commit` and the `A <path>` lines;
+ *   see `cloneWorkspace` in `workspace/sync.js`). It rejects any `onto`
+ *   with `InvalidArgument` `'stale-onto'`, `data.expected` `null`, before
+ *   cloning;
  *   later calls commit the local changes, pull and push (see
  *   `syncWorkspace` in `workspace/sync.js`). `message` defaults to
  *   `Update <n> files` followed by one `A|M|D <path>` line per change (at
@@ -123,8 +134,11 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   (else `InvalidArgument` `'stale-onto'`, with `data.expected` and
  *   `data.actual`, changing nothing); an unstored `onto` is `NotFound`
  *   (`data.oid`). Rejects with `GitError` `Conflict`
- *   (`'workspace-not-empty'`) when the VFS is not empty before the first
- *   clone; `Unsupported` (`'symlink'`, `'submodule'`, `'invalid-path'`,
+ *   (`'workspace-not-empty'`, with the `PushRejected` `'remote-not-empty'`
+ *   as `cause`) when the VFS is not empty and the remote has refs on the
+ *   first sync; `PushRejected` (`'remote-not-empty'`) when the VFS is empty
+ *   and another writer created a ref after the clone found none;
+ *   `Unsupported` (`'symlink'`, `'submodule'`, `'invalid-path'`,
  *   with `data.path`) when the branch has content the VFS cannot hold (a
  *   clone leaves no refs; a pull keeps the last synced state);
  *   `PushRejected` (`'retries-exhausted'`) after 5 rejected pushes; or any
@@ -133,6 +147,12 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   a `retainCommits` error): the push, the VFS apply and the synced state
  *   are then already done, and the next `sync()` or `prune()` retries the
  *   prune.
+ *   A remote answering HTTP 429 or 503 is retried after `Retry-After`
+ *   (delta-seconds or an HTTP-date), or after 1, 2, then 4 seconds plus up
+ *   to 25% jitter without it: at most 3 retries and 60 seconds of waiting
+ *   per sync, across all its requests. When `Retry-After` asks for more
+ *   than is left, or the retries are spent, the sync rejects with
+ *   `HttpError` (`data.status`, `data.retryAfterSeconds`).
  * @property {function(): Promise<boolean>} isCloned - Resolves `true` once
  *   the first sync has cloned the branch; `false` before and during it. Does
  *   not wait for a running sync.
@@ -206,6 +226,10 @@ const FORBIDDEN_REF_CHARACTERS = /[\x00-\x20\x7f~^:?*[\\]/;
  * @param {Identity} options.identity - The commit author and committer
  * @param {function(): number} [options.now] - Milliseconds since the epoch;
  *   defaults to `Date.now()`
+ * @param {function(number): Promise<void>} [options.wait] - Waits the given
+ *   milliseconds before a retry after HTTP 429 or 503; defaults, when
+ *   called, to `scheduler.wait` where that exists and to `setTimeout`
+ *   otherwise
  * @param {number} [options.gcGraceMs=600000] - How long an unreferenced
  *   object survives prune after its last write
  * @param {number} [options.maxFileSize=16777216] - Passed to the VFS (16 MiB
@@ -229,6 +253,7 @@ export function createWorkspace(storage, options) {
         branch,
         identity,
         now = () => Date.now(),
+        wait,
         gcGraceMs = DEFAULT_GC_GRACE_MS,
         maxFileSize,
         retainCommits,
@@ -239,6 +264,9 @@ export function createWorkspace(storage, options) {
     assertIdentity(identity, 'options.identity');
     if (typeof now !== 'function') {
         throw new TypeError('options.now must be a function');
+    }
+    if (wait !== undefined && typeof wait !== 'function') {
+        throw new TypeError('options.wait must be a function');
     }
     if (!Number.isInteger(gcGraceMs) || gcGraceMs < 0) {
         throw new TypeError('options.gcGraceMs must be a non-negative integer');
@@ -376,10 +404,16 @@ export function createWorkspace(storage, options) {
             assertSyncOptions(syncOptions);
 
             return await withLock(async () => {
+                // One backoff budget per sync: the lock is held throughout.
+                const syncContext = {
+                    ...context,
+                    network: { ...network, fetch: createBackoffFetch(remote.fetch, { wait, now }) },
+                };
+
                 if (readWorkspaceMeta(sql).syncedCommit === null) {
-                    return await cloneWorkspace(context, syncOptions);
+                    return await cloneWorkspace(syncContext, syncOptions);
                 }
-                return await syncWorkspace(context, syncOptions);
+                return await syncWorkspace(syncContext, syncOptions);
             });
         },
 

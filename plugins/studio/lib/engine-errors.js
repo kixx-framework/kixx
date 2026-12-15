@@ -8,6 +8,10 @@
  * `cause.data.reason`, `cause.data`, and a `VfsError`'s `syscall`, `path`, and
  * `dest`.
  *
+ * A `ServiceUnavailableError` (from `HttpError` 429 or 503) carries the
+ * engine's `data.retryAfterSeconds` as `retryAfterSeconds`, so the router
+ * can send `Retry-After`.
+ *
  * Nothing here logs. `cause.data.url` is the remote's URL, so a caller must
  * never put credentials in the URL; send them in headers.
  *
@@ -54,6 +58,7 @@ const GIT_ERROR_CLASSES = {
     PushRejected: {
         byReason: {
             'remote-moved': ConflictError,
+            'remote-not-empty': ConflictError,
             'non-fast-forward': ConflictError,
             'retries-exhausted': ConflictError,
         },
@@ -133,6 +138,10 @@ function createKixxError(error, code, ErrorClass) {
 
     if (ErrorClass === null) {
         return new AssertionError(error.message, options);
+    }
+    if (ErrorClass === ServiceUnavailableError) {
+        // The class drops a missing or invalid hint to null.
+        options.retryAfterSeconds = error.data?.retryAfterSeconds;
     }
     return new ErrorClass(error.message, options);
 }

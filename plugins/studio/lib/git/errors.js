@@ -40,13 +40,16 @@
  *   `conflicts`) when `sync()` meets a conflict.
  * - `PushRejected`: the remote refused or moved. Reasons:
  *   `'remote-moved'` (`data.ref`, `data.expected`, `data.actual`),
+ *   `'remote-not-empty'` (`data.url`, `data.ref`, `data.actual`),
  *   `'non-fast-forward'` (`data.expected`, `data.actual`, `data.oid`),
  *   `'rejected'` and `'unpack-failed'` (`data.ref`, `data.message`,
  *   `data.remoteMessage`); the workspace adds `'retries-exhausted'`
  *   (`data.attempts`, with the last rejection as `cause`).
  * - `HttpError`: a request failed (`data.status` is `null`, the network
  *   error is `cause`) or answered non-2xx (`data.status`). Both carry
- *   `data.url`.
+ *   `data.url`. A 429 or 503 also carries `data.retryAfterSeconds`: the
+ *   `Retry-After` header in whole seconds, rounded up, or `null` when it is
+ *   absent or unparseable.
  * - `ProtocolError`: the server broke the protocol or reported an error.
  *   Reasons: `'remote-error'` (`data.message`, from `ERR` or side-band
  *   channel 3), `'bad-advertisement'`, `'bad-pkt-length'`,

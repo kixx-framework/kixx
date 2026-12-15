@@ -100,7 +100,8 @@ Creates a workspace over the storage port (a Durable Object's `ctx.storage`, or 
 | `remote.fetch` | `globalThis.fetch` | |
 | `branch` | required | A short branch name, such as `main`, valid for `git check-ref-format` |
 | `identity` | required | `{ name, email }`, the commit author and committer. Non-empty, without `<`, `>` or a newline |
-| `now` | `Date.now()` | Returns milliseconds since the epoch, for commit times, `mtime` and prune |
+| `now` | `Date.now()` | Returns milliseconds since the epoch, for commit times, `mtime`, prune, and an HTTP-date `Retry-After` |
+| `wait` | `scheduler.wait`, else `setTimeout` (chosen when called) | `wait(ms)` returns a promise that resolves after `ms` milliseconds; used before a retry after HTTP 429 or 503 (see [rate limits](#rate-limits)). Tests pass a fake so nothing sleeps |
 | `gcGraceMs` | 600000 (10 minutes) | How long an unreferenced object survives prune after its last write. A non-negative integer |
 | `maxFileSize` | 16777216 (16 MiB) | Passed to the VFS as its file size cap |
 | `retainCommits` | none | A synchronous function returning an array of 40-hex lowercase commit oids that every prune keeps; see [retaining older commits](#retaining-older-commits) |
@@ -112,34 +113,35 @@ Workspace members
 
 ### `fs`
 
-The workspace's `VirtualFileSystem` (see [VFS methods](../vfs/README.md#methods)). Its methods never wait for a sync; a write that lands during a sync is kept (see [deferred writes](#deferred-writes)).
+The workspace's `VirtualFileSystem` (see [VFS methods](../vfs/README.md#methods)), including `glob` and `grep` to search the draft's paths and lines. Its methods never wait for a sync; a write that lands during a sync is kept (see [deferred writes](#deferred-writes)).
 
 ### `sync({ message, identity, onto })`
 
-The first call clones the branch into the VFS, which must be empty. Later calls commit the local changes, pull and push (see [how sync works](#how-sync-works)).
+The first call clones the branch into the VFS, which must be empty, or creates the branch on a remote with no refs (see [first sync](#first-sync)). Later calls commit the local changes, pull and push (see [how sync works](#how-sync-works)).
 
-- `message`: the commit message, a non-empty string. Default: `Update 1 file` or `Update <n> files`, a blank line, then one `A|M|D <path>` line (added, modified, deleted; the path without its leading `/`) for each of the first 20 changes, `... and <k> more` when there are more, and a final newline.
+- `message`: the commit message, a non-empty string. Default on a first sync to an empty remote: `Initial commit`, then the change lines below when files are committed. Otherwise: `Update 1 file` or `Update <n> files`, a blank line, then one `A|M|D <path>` line (added, modified, deleted; the path without its leading `/`) for each of the first 20 changes, `... and <k> more` when there are more, and a final newline.
 - `identity`: `{ name, email }` for this commit; default the workspace identity.
 - `onto`: a 40-hex lowercase commit oid that must equal `refs/remotes/origin/<branch>`, the `remoteCommit` of a stopped sync. The local changes are committed on it instead of on the last synced commit (see [resolving a conflict](#resolving-a-conflict-onto)). Any other shape is a `TypeError`, before anything runs.
 - Resolves a `SyncResult` (below).
-- Errors: `GitError` `Conflict` (`'workspace-not-empty'`) when the VFS is not empty before the clone; `Conflict` (`'diverged'`) when a local change conflicts (see [stopping on a conflict](#stopping-on-a-conflict)); `InvalidArgument` (`'stale-onto'`, `data.expected` the remote-tracking commit, or `null` before the first sync, and `data.actual` the given `onto`) when `onto` is not the remote-tracking commit, changing nothing and cloning nothing; `NotFound` (`data.oid`) when `onto` is not in the object store; `Unsupported` (`'symlink'`, `'submodule'` or `'invalid-path'`, with `data.path`, and `data.vfsReason` for a path) when the branch has content the VFS cannot hold; `PushRejected` (`'retries-exhausted'`, `data.attempts`, `cause`) after 5 push attempts while the remote kept moving, or the push error itself when the remote refused without moving; any clone, fetch or push error (see [git errors](../git/README.md#errors)). `TypeError` for a bad option.
+- Errors: `GitError` `Conflict` (`'workspace-not-empty'`, with the `PushRejected` `'remote-not-empty'` as `cause`) when the VFS is not empty on the first sync and the remote has refs; `PushRejected` (`'remote-not-empty'`) when the VFS is empty and another writer created a ref after the clone found none; `Conflict` (`'diverged'`) when a local change conflicts (see [stopping on a conflict](#stopping-on-a-conflict)); `InvalidArgument` (`'stale-onto'`, `data.expected` the remote-tracking commit, or `null` before the first sync, and `data.actual` the given `onto`) when `onto` is not the remote-tracking commit, changing nothing and cloning nothing; `NotFound` (`data.oid`) when `onto` is not in the object store; `Unsupported` (`'symlink'`, `'submodule'` or `'invalid-path'`, with `data.path`, and `data.vfsReason` for a path) when the branch has content the VFS cannot hold; `PushRejected` (`'retries-exhausted'`, `data.attempts`, `cause`) after 5 push attempts while the remote kept moving, or the push error itself when the remote refused without moving; any clone, fetch or push error (see [git errors](../git/README.md#errors)). `TypeError` for a bad option.
 - A failed sync leaves the VFS and the local changes as they were, and the next sync starts again from the last synced commit, so retrying is safe. Only refs (such as a push whose response was lost) and unreferenced objects can be left behind.
 - The exception is the prune that ends the sync. When it fails (for example `retainCommits` throws, rejecting the sync with that error, or returns a bad value, rejecting with `TypeError`), the push, the VFS update and the new synced commit are already done; check `status()` or the remote. Nothing is deleted, and the next `sync()` or `prune()` retries the prune.
+- A remote answering HTTP 429 or 503 is retried within the sync (see [rate limits](#rate-limits)). When the sync gives up, it rejects with `GitError` `HttpError` (`data.status`, `data.retryAfterSeconds`).
 
 `SyncResult` (`workspace/workspace.js`):
 
 | Field | Meaning |
 | --- | --- |
-| `isCloned` | True when this sync cloned the branch |
+| `isCloned` | True when this sync was the first: it cloned the branch, or created it on an empty remote |
 | `commit` | The commit the VFS now matches: the new last synced commit |
-| `previousCommit` | The last synced commit before the sync; `null` for a clone. Still that commit with `onto` |
-| `isPushed` | True when a commit was pushed |
-| `committed` | `{ path, status }[]`: local changes pushed. `status` is `'added' \| 'modified' \| 'deleted'`. With `onto`, relative to `onto` |
+| `previousCommit` | The last synced commit before the sync; `null` for a first sync. Still that commit with `onto` |
+| `isPushed` | True when a commit was pushed. On a first sync, true when it created the branch on an empty remote, which is how a caller tells it from a clone, or pushed a child of an adopted lost-response commit |
+| `committed` | `{ path, status }[]`: local changes pushed (on a first sync to an empty remote, every committed file as `'added'`, also when a lost-response commit is adopted unchanged; the changes from that commit when a child is pushed). `status` is `'added' \| 'modified' \| 'deleted'`. With `onto`, relative to `onto` |
 | `pulled` | `{ path, status }[]`: remote changes written into the VFS (every file for a clone) |
 | `deferred` | Paths whose remote change was skipped because a local write landed there during the sync |
 | `replacedUntracked` | Untracked VFS entries removed or overwritten because they blocked a remote file |
-| `attempts` | Push attempts made; 0 for a clone or when nothing needed pushing |
-| `pruned` | `{ objects, shallowAdded, shallowRemoved, retainSkipped, tombstones }` from the prune that ends the sync. `retainSkipped` is `[]` for a clone, which does not prune |
+| `attempts` | Push attempts made; 0 for a clone or when nothing needed pushing, 1 for a first sync to an empty remote, adopted or not |
+| `pruned` | `{ objects, shallowAdded, shallowRemoved, retainSkipped, tombstones }` from the prune that ends the sync. A first sync (a clone or an initial commit) does not prune: `objects`, `shallowAdded` and `shallowRemoved` are 0, `retainSkipped` is `[]`, and `tombstones` counts those the apply removed |
 
 Paths in results are VFS paths (`/src/a.txt`).
 
@@ -288,6 +290,23 @@ How sync works
 
 A clone (the first sync) shallow-clones the branch at depth 1 and writes every file into the empty VFS in one transaction.
 
+### First sync
+
+The first `sync()` depends on the VFS and on the remote:
+
+- **Empty VFS, remote has the branch:** a clone.
+- **Remote has no refs at all** (a new, empty repository), whatever the VFS holds: the branch is created from the draft. Every VFS file at the start of the sync, minus untracked files a `.gitignore` ignores, is committed as a root commit (an empty VFS gives a commit with the empty tree) and pushed with [`pushInitialCommit`](../git/README.md#pushinitialcommitrepo-options). The result has `isCloned: true`, `isPushed: true`, `attempts: 1`, and every committed file in `committed` as `'added'`. The default message is `Initial commit`, followed by a blank line and the `A <path>` lines when files are committed. `message` and `identity` apply. Ignored files stay in the VFS, untracked. Writes made during the sync are local changes for the next one.
+- **Empty VFS, remote has other branches but not ours:** `NotFound` (`'branch-not-found'`). A history unrelated to the existing branches is never started.
+- **Non-empty VFS, remote has refs:** `Conflict` (`'workspace-not-empty'`), after one discovery request, with the `PushRejected` `'remote-not-empty'` as `cause`.
+- **Another writer creates the branch first:** the push is rejected and nothing changes. With an empty VFS the error is `PushRejected` (`'remote-not-empty'`, or `'rejected'` when it happened after discovery), and the next `sync()` clones.
+- **Lost response:** when an initial push reached the remote but its response did not reach the workspace, the next `sync()` of a non-empty VFS finds the remote branch at X, a root commit it stored. Only this workspace could have built X, so the sync adopts it, whatever its tree:
+  - If tree(X) equals the tree it just built from the VFS, it records X as if it had pushed it, with `isPushed: false` and every file of X in `committed` as `'added'`.
+  - Otherwise (the draft changed after the lost push), it commits the VFS as a child of X and pushes it with [`pushBranch`](../git/README.md#pushbranchrepo-options), so the remote's history stays linear. The result has `isPushed: true`, `commit` the child, and the changes from X in `committed`. The default message is `Update <n> files` with the `A|M|D <path>` lines; `message` and `identity` apply. A failed push of the child (for example `'remote-moved'` when another writer built on X meanwhile) leaves no refs, and the next `sync()` meets a tip with a parent.
+
+  A remote tip that isn't a stored root commit (another writer built on X, or a different repository) is `'workspace-not-empty'`.
+
+A failed first sync leaves no refs and changes nothing in the VFS or the `ws_` tables. A first commit has no parent, so no shallow record is written, and later syncs and prunes work as after a clone.
+
 A later sync:
 
 1. Takes a snapshot of the VFS in one synchronous step and compares only the paths changed since the last sync (from `changesSince`) with the last synced commit. Untracked files that a `.gitignore` ignores are left out.
@@ -347,6 +366,10 @@ Syncing again is safe: it rejects again, with the latest remote tip as `remoteCo
 - A sync whose response was lost may have pushed. `onto` is then stale (`'stale-onto'`) or equals the new synced commit; check `status()`.
 - Limit: a resolution equal to the last synced commit's version (the same bytes and mode, or absent there too) cannot be told from an untouched path, so `onto`'s version is kept. For example, when both sides added a path and the caller deletes it, `onto`'s file stays. A caller cannot "keep base" through `onto`. Instead, sync with `onto` keeping theirs, then write the base version and sync again (two commits).
 
+### Rate limits
+
+Each `sync()` wraps `remote.fetch` (`git/protocol/backoff.js`) with one budget for all its requests: at most 3 retries and 60 seconds of waiting. A 429 or 503 answer waits as `Retry-After` says (delta-seconds, or an HTTP-date measured with `now`), or, without a usable header, 1, 2, then 4 seconds plus up to 25% random jitter, and sends the request again. `Retry-After: 0` retries at once but still uses a retry. When the retries are spent, or `Retry-After` asks for more than the budget has left, the sync stops at once with `GitError` `HttpError`: `data.status` is 429 or 503 and `data.retryAfterSeconds` is the header in whole seconds (rounded up), or `null`. `toKixxError()` turns it into `ServiceUnavailableError` with `retryAfterSeconds`, which the router sends as `retry-after`. A waiting sync holds the lock, so the budget keeps a workspace from stalling for long. Network failures and other statuses are not retried.
+
 Deferred writes
 ---------------
 
@@ -357,7 +380,7 @@ The next sync treats a deferred path as changed on the remote, so the local writ
 `.gitignore`
 ------------
 
-Untracked files follow the workspace's `.gitignore` files, read from the VFS: blank lines and `#` comments; `\#` and `\!` escapes; trailing spaces trimmed unless escaped; `!` negation; a trailing `/` for directories only; a leading or middle `/` anchors to the `.gitignore`'s directory; `*`, `?` and `[...]` (ranges and `!` or `^` negation) never match `/`; `**` for any number of directories. The last matching pattern wins and a deeper `.gitignore` beats a shallower one. A path inside an ignored directory cannot be re-included.
+Untracked files follow the workspace's `.gitignore` files, read from the VFS: blank lines and `#` comments; `\#` and `\!` escapes; trailing spaces trimmed unless escaped; `!` negation; a trailing `/` for directories only; a leading or middle `/` anchors to the `.gitignore`'s directory; `*`, `?` and `[...]` (ranges and `!` or `^` negation) never match `/`; `**` for any number of directories. The last matching pattern wins and a deeper `.gitignore` beats a shallower one. A path inside an ignored directory cannot be re-included. Patterns are compiled by the VFS's glob compiler (`vfs/glob.js`), which never backtracks, so a `.gitignore` in repository content can't make matching slow.
 
 Not supported: global excludes (`core.excludesFile`), `.git/info/exclude`, `core.ignoreCase` (matching is case-sensitive) and POSIX classes such as `[[:alpha:]]`. A pattern with an unterminated `[` or a trailing lone `\` never matches.
 
@@ -396,6 +419,9 @@ Limits and defaults
 | Item | Value | Where |
 | --- | --- | --- |
 | Push attempts per sync | 5 | `MAX_PUSH_ATTEMPTS`, `workspace/sync.js` |
+| Retries after 429 or 503 per sync | 3 | `MAX_RETRIES`, `git/protocol/backoff.js` |
+| Waiting for retries per sync | 60000 ms | `MAX_WAIT_MS`, `git/protocol/backoff.js` |
+| Retry delay without `Retry-After` | 1, 2, then 4 s, each plus up to 25% jitter | `git/protocol/backoff.js` |
 | `conflicts` entries in a `'diverged'` error | One per conflicting path, no cap | `workspace/sync.js` |
 | `onto` resolution equal to the last synced version | Indistinguishable from untouched; `onto`'s version is kept | `workspace/sync.js` |
 | Change lines in the default message | 20 | `workspace/sync.js` |
@@ -403,9 +429,10 @@ Limits and defaults
 | `maxFileSize` | 16777216 bytes (16 MiB) | `createWorkspace`, the VFS default |
 | Diff context | 3 lines | `workspace/unified-diff.js` |
 | Diff size before "binary" | 1048576 bytes | `MAX_DIFF_BYTES`, `workspace/unified-diff.js` |
-| Binary probe | NUL in the first 8000 bytes | `workspace/unified-diff.js` |
+| Binary probe | NUL in the first 8000 bytes | `isBinaryContent`, `vfs/search.js` |
 | Diff edit distance before fallback | 2000 | `workspace/unified-diff.js` |
 | Clone depth | 1 | `cloneRepo` |
+| Initial push to an empty remote | Its pack holds every committed file and is built in memory, as every push's is | `pushInitialCommit` |
 | Commit time zone | `+0000` (UTC) | `workspace/sync.js` |
 | Schema version | 1 | `workspace/schema.js` |
 | `listFilesAt` and `diffCommits` results | No cap; the whole result is built in memory | `workspace/workspace.js` |

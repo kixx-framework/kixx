@@ -34,6 +34,7 @@ const EXPECTED_EXPORTS = [
     'pruneShallowRecord',
     'pruneSqliteObjects',
     'pushBranch',
+    'pushInitialCommit',
     'readCommit',
     'readSqliteObjectInfo',
     'readTree',

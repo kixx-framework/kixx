@@ -128,6 +128,24 @@ export async function createBareRepo(root, name, options) {
 }
 
 /**
+ * Creates a bare repository with no commits and no refs, as a host such as
+ * GitHub creates a new, empty repository.
+ * @param {string} root - Directory to create `<name>.git` in
+ * @param {string} name - Repository name without `.git`
+ * @param {Object} [options]
+ * @param {string} [options.branch='main'] - The branch `HEAD` names
+ * @returns {Promise<{ gitDir: string }>}
+ */
+export async function createEmptyBareRepo(root, name, options) {
+    const { branch = 'main' } = options ?? {};
+
+    const gitDir = path.join(root, `${ name }.git`);
+    await runGit([ 'init', '-q', '--bare', '-b', branch, gitDir ]);
+
+    return { gitDir };
+}
+
+/**
  * Simulates a concurrent writer: clones the bare repository over `file://`,
  * applies edits and deletes, commits, and pushes.
  * @param {string} gitDir - Bare repository path
