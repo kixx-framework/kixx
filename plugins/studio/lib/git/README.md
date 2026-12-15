@@ -140,7 +140,7 @@ Network
 | `headers` | Optional `HeadersInit`, sent unchanged with every request (for example `Authorization`). Never copied into errors or results |
 | `fetch` | Optional; defaults to `globalThis.fetch` |
 
-Every request sends `User-Agent: git/lean-git-core`. Only smart HTTP protocol v1 with SHA-1 objects is spoken. Fetch requires the `side-band-64k` and `shallow` capabilities, and requests `ofs-delta` when advertised; push requires `report-status` and `side-band-64k`. A dumb HTTP server is refused. An `HttpError` message includes the request URL and up to 200 bytes of the response body.
+Every request sends `User-Agent: git/lean-git-core`. Only smart HTTP protocol v1 with SHA-1 objects is spoken. Fetch requires the `side-band-64k` and `shallow` capabilities, and requests `ofs-delta` when advertised; push requires `report-status` and `side-band-64k`. A dumb HTTP server is refused. An `HttpError` message includes the request URL and up to 200 bytes of the response body. The commands never retry: a 429 or 503 is an `HttpError` with `retryAfterSeconds` from `Retry-After`. The workspace wraps `fetch` with `git/protocol/backoff.js` to retry those (see the workspace README).
 
 Commands
 --------
@@ -320,7 +320,7 @@ Failures caused by input, remote data or stored state throw `GitError`: `name` `
 | `InvalidRef` | none (`name` or `ref`, `value`): a malformed value, symbolic refs nested too deeply, or a symbolic ref where an oid is needed |
 | `Conflict` | none (`ref`, `expected`, `actual`): a local compare-and-swap lost a race. The workspace adds `'workspace-not-empty'`, and `'diverged'` (`baseCommit`, `localCommit`, `remoteCommit`, `conflicts`) from `sync()` when a local change conflicts |
 | `PushRejected` | `'remote-moved'` (`ref`, `expected`, `actual`), `'remote-not-empty'` (`url`, `ref`, `actual`), `'non-fast-forward'` (`expected`, `actual`, `oid`), `'rejected'` and `'unpack-failed'` (`ref`, `message`, `remoteMessage`). The workspace adds `'retries-exhausted'` (`attempts`) |
-| `HttpError` | none (`status`, `url`): a non-2xx response, or `status` `null` when the request failed (`cause`) |
+| `HttpError` | none (`status`, `url`): a non-2xx response, or `status` `null` when the request failed (`cause`). A 429 or 503 adds `retryAfterSeconds`: `Retry-After` in whole seconds, rounded up, or `null` when absent or unparseable |
 | `ProtocolError` | `'remote-error'` (`message`), `'bad-advertisement'`, `'bad-pkt-length'`, `'truncated-pkt'`, `'bad-sideband'` (`channel`), `'unexpected-line'`, `'bad-report-status'`, `'incomplete-pack'` (`oid`) |
 | `ParseError` | Inflate: `'bad-header'`, `'preset-dictionary'`, `'invalid-block-type'`, `'stored-length-mismatch'`, `'invalid-code-lengths'`, `'invalid-symbol'`, `'distance-too-far'`, `'adler32-mismatch'`. Pack: `'bad-pack-header'`, `'truncated'`, `'pack-checksum'`, `'trailing-data'`, `'size-mismatch'`, `'invalid-entry-type'`, `'missing-delta-base'`, `'bad-delta'`. Objects: `'invalid-commit'`, `'invalid-tree'`, `'invalid-hex'`, `'type-mismatch'` (`oid`, `expected`, `actual`), `'stored-object-corrupt'` (`oid`) |
 | `Unsupported` | `'dumb-http-or-wrong-service'` (`contentType`, `url`), `'object-format'` (`objectFormat`), `'missing-capability'` (`capability`), `'non-linear-push'` (`oid`), `'non-utf8-name'`, `'schema-too-new'` (`found`, `supported`). The workspace adds `'symlink'`, `'submodule'`, `'invalid-path'` (`path`, `vfsReason`) |

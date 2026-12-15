@@ -13,6 +13,7 @@ const LIB_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)),
 const ALLOWED_EXTERNAL_IMPORTS = new Set([
     'git/index.js',
     'git/commands/prune.js',
+    'git/protocol/backoff.js',
     'vfs/index.js',
     'vfs/tree.js',
     'vfs/paths.js',

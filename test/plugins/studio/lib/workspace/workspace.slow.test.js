@@ -11,6 +11,7 @@ import {
     readCommit,
     readTree,
 } from '../../../../../plugins/studio/lib/git/index.js';
+import { toKixxError } from '../../../../../plugins/studio/lib/engine-errors.js';
 import { startGitServer } from '../../helpers/git-server.js';
 import { createFakeDurableObjectStorage } from '../../../../fakes/durable-object-storage.js';
 import {
@@ -33,6 +34,7 @@ import {
 
 
 const REQUEST_KINDS = [
+    { when: 'upload-pack-discovery', method: 'GET', suffix: '/info/refs?service=git-upload-pack' },
     { when: 'upload-pack-post', method: 'POST', suffix: '/git-upload-pack' },
     { when: 'receive-pack-discovery', method: 'GET', suffix: '/info/refs?service=git-receive-pack' },
     { when: 'receive-pack-post', method: 'POST', suffix: '/git-receive-pack' },
@@ -329,6 +331,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             { identity: { name: 'a', email: 'a<b' } },
             { identity: { name: '', email: 'a@b' } },
             { now: 5 },
+            { wait: 1000 },
             { gcGraceMs: -1 },
             { gcGraceMs: 1.5 },
             { maxFileSize: 0 },
@@ -923,6 +926,128 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             assertEqual(true, firstResult.isPushed);
             assertEqual(firstResult.commit, secondResult.previousCommit);
             assertEqual(false, secondResult.isPushed);
+        }, { timeout: 20000 });
+    });
+
+    describe('backoff on the fake', ({ it }) => {
+        // Records each wait instead of sleeping.
+        function makeWait() {
+            const waits = [];
+            return {
+                waits,
+                wait: async (milliseconds) => {
+                    waits.push(milliseconds);
+                },
+            };
+        }
+
+        function rateLimited(status, retryAfter) {
+            const headers = retryAfter === undefined ? {} : { 'Retry-After': retryAfter };
+            return () => new Response('slow down', { status, headers });
+        }
+
+        it('retries a clone whose discovery is answered 429 once', async () => {
+            const { url } = await createRemote({ 'a.txt': 'a\n' });
+            const { wait, waits } = makeWait();
+            const subject = makeSubject(url, { options: { wait } });
+
+            const result = await subject.sync({}, [ { when: 'upload-pack-discovery', nth: 1, run: rateLimited(429, '1') } ]);
+
+            assertEqual(true, result.isCloned);
+            assertEqual(JSON.stringify([ 1000 ]), JSON.stringify(waits));
+            assertEqual('a\n', await subject.fs.readFile('/a.txt', { encoding: 'utf8' }));
+        }, { timeout: 20000 });
+
+        it('retries a clone answered 503 without Retry-After, with jitter', async () => {
+            const { url } = await createRemote({ 'a.txt': 'a\n' });
+            const { wait, waits } = makeWait();
+            const subject = makeSubject(url, { options: { wait } });
+
+            const result = await subject.sync({}, [ { when: 'upload-pack-post', nth: 1, run: rateLimited(503) } ]);
+
+            assertEqual(true, result.isCloned);
+            assertEqual(1, waits.length);
+            assert(waits[0] >= 1000 && waits[0] <= 1250, `first backoff ${ waits[0] }`);
+        }, { timeout: 20000 });
+
+        it('gives up after 3 retries with the hint, changing nothing', async () => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n' });
+            const { wait, waits } = makeWait();
+            const subject = makeSubject(url, { options: { wait } });
+            await subject.sync();
+
+            await subject.fs.writeFile('/local.txt', 'local\n');
+            await pushOtherWriterCommit(gitDir, { files: { 'a.txt': 'remote\n' }, date: FIXED_DATE });
+            const statusBefore = await subject.status();
+            const filesBefore = describeFiles(await listVfsFiles(subject.fs));
+
+            const caught = await catchAsyncError(() => subject.sync({}, [ {
+                when: 'upload-pack-discovery',
+                nth: 'every',
+                run: rateLimited(429, '1'),
+            } ]));
+
+            assertEqual('GitError', caught?.name);
+            assertEqual('HttpError', caught.code);
+            assertEqual(429, caught.data.status);
+            assertEqual(1, caught.data.retryAfterSeconds);
+            assertEqual(JSON.stringify([ 1000, 1000, 1000 ]), JSON.stringify(waits));
+
+            const converted = toKixxError(caught);
+            assertEqual('ServiceUnavailableError', converted.name);
+            assertEqual(1, converted.retryAfterSeconds);
+
+            assertEqual(JSON.stringify(statusBefore), JSON.stringify(await subject.status()));
+            assertEqual(filesBefore, describeFiles(await listVfsFiles(subject.fs)));
+
+            // The budget is per sync: the next one starts fresh and succeeds.
+            const result = await subject.sync({}, [ { when: 'upload-pack-discovery', nth: 1, run: rateLimited(503, '2') } ]);
+            assertEqual(true, result.isPushed);
+            assertEqual(JSON.stringify([ 1000, 1000, 1000, 2000 ]), JSON.stringify(waits));
+            assertEqual('remote\n', await subject.fs.readFile('/a.txt', { encoding: 'utf8' }));
+            assertEqual('', (await subject.check()).join('\n'));
+        }, { timeout: 20000 });
+
+        it('shares one budget across every request of a sync', async () => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n' });
+            const { wait, waits } = makeWait();
+            const subject = makeSubject(url, { options: { wait } });
+            await subject.sync();
+
+            await subject.fs.writeFile('/local.txt', 'local\n');
+            await pushOtherWriterCommit(gitDir, { files: { 'a.txt': 'remote\n' }, date: FIXED_DATE });
+            const tipBefore = await revParse(gitDir, 'main');
+
+            const caught = await catchAsyncError(() => subject.sync({}, [
+                { when: 'upload-pack-discovery', nth: 1, run: rateLimited(429, '1') },
+                { when: 'upload-pack-post', nth: 1, run: rateLimited(503, '1') },
+                { when: 'receive-pack-discovery', nth: 'every', run: rateLimited(429, '5') },
+            ]));
+
+            assertEqual('HttpError', caught?.code);
+            assertEqual(429, caught.data.status);
+            assertEqual(5, caught.data.retryAfterSeconds);
+            assertEqual(JSON.stringify([ 1000, 1000, 5000 ]), JSON.stringify(waits));
+            assertEqual(tipBefore, await revParse(gitDir, 'main'));
+            assertEqual(1, (await subject.status()).changes.length);
+        }, { timeout: 20000 });
+
+        it('gives up at once when Retry-After asks for more than 60 seconds', async () => {
+            const { url } = await createRemote({ 'a.txt': 'a\n' });
+            const { wait, waits } = makeWait();
+            const subject = makeSubject(url, { options: { wait } });
+
+            const caught = await catchAsyncError(() => subject.sync({}, [ {
+                when: 'upload-pack-discovery',
+                nth: 'every',
+                run: rateLimited(503, '61'),
+            } ]));
+
+            assertEqual('HttpError', caught?.code);
+            assertEqual(503, caught.data.status);
+            assertEqual(61, caught.data.retryAfterSeconds);
+            assertEqual(0, waits.length);
+            assertEqual(false, await subject.workspace.isCloned());
         }, { timeout: 20000 });
     });
 

@@ -6,6 +6,7 @@
 
 import { GitError } from '../errors.js';
 import { decodeUtf8 } from '../bytes/bytes.js';
+import { parseRetryAfter } from './backoff.js';
 
 
 /**
@@ -16,6 +17,7 @@ export const USER_AGENT = 'git/lean-git-core';
 
 const SERVICES = new Set([ 'git-upload-pack', 'git-receive-pack' ]);
 const ERROR_SNIPPET_BYTES = 200;
+const RATE_LIMIT_STATUSES = new Set([ 429, 503 ]);
 
 
 /**
@@ -28,7 +30,9 @@ const ERROR_SNIPPET_BYTES = 200;
  * @returns {Promise<Response>} A 2xx response with the advertisement
  *   content type; the caller consumes its body
  * @throws {GitError} `HttpError` (`data.status`, `data.url`) for a non-2xx
- *   response or a failed request (`status: null`); `Unsupported` with
+ *   response or a failed request (`status: null`), with
+ *   `data.retryAfterSeconds` (an integer, or `null` without a usable
+ *   `Retry-After`) for 429 and 503; `Unsupported` with
  *   `reason: 'dumb-http-or-wrong-service'` for the wrong content type;
  *   `InvalidArgument` for an unknown service
  */
@@ -112,10 +116,13 @@ async function sendRequest(fetchOption, requestUrl, init) {
 
 async function checkResponse(response, requestUrl, expectedContentType) {
     if (response.status < 200 || response.status > 299) {
+        const data = { status: response.status, url: requestUrl };
+        if (RATE_LIMIT_STATUSES.has(response.status)) {
+            data.retryAfterSeconds = readRetryAfterSeconds(response);
+        }
+
         const snippet = await readSnippet(response);
-        throw new GitError('HttpError', `HTTP ${ response.status } from ${ requestUrl }${ snippet ? `: ${ snippet }` : '' }`, {
-            data: { status: response.status, url: requestUrl },
-        });
+        throw new GitError('HttpError', `HTTP ${ response.status } from ${ requestUrl }${ snippet ? `: ${ snippet }` : '' }`, { data });
     }
 
     // A dumb HTTP server serves info/refs as text/plain; refusing it here
@@ -129,6 +136,12 @@ async function checkResponse(response, requestUrl, expectedContentType) {
     }
 
     return response;
+}
+
+// Whole seconds from Retry-After, rounded up; null when absent or unparseable.
+function readRetryAfterSeconds(response) {
+    const delayMs = parseRetryAfter(response.headers.get('retry-after'), Date.now());
+    return delayMs === null ? null : Math.ceil(delayMs / 1000);
 }
 
 // Reads at most one chunk for the error message, then releases the body.

@@ -11,6 +11,7 @@ import {
     diffTrees,
     readCommit,
 } from '../git/index.js';
+import { createBackoffFetch } from '../git/protocol/backoff.js';
 import { checkVfsInvariants, createVirtualFileSystem } from '../vfs/index.js';
 import { canonicalizePath } from '../vfs/paths.js';
 import { listChanges, listFilesAt, pruneTombstones } from '../vfs/tree.js';
@@ -144,6 +145,12 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   a `retainCommits` error): the push, the VFS apply and the synced state
  *   are then already done, and the next `sync()` or `prune()` retries the
  *   prune.
+ *   A remote answering HTTP 429 or 503 is retried after `Retry-After`
+ *   (delta-seconds or an HTTP-date), or after 1, 2, then 4 seconds plus up
+ *   to 25% jitter without it: at most 3 retries and 60 seconds of waiting
+ *   per sync, across all its requests. When `Retry-After` asks for more
+ *   than is left, or the retries are spent, the sync rejects with
+ *   `HttpError` (`data.status`, `data.retryAfterSeconds`).
  * @property {function(): Promise<boolean>} isCloned - Resolves `true` once
  *   the first sync has cloned the branch; `false` before and during it. Does
  *   not wait for a running sync.
@@ -217,6 +224,10 @@ const FORBIDDEN_REF_CHARACTERS = /[\x00-\x20\x7f~^:?*[\\]/;
  * @param {Identity} options.identity - The commit author and committer
  * @param {function(): number} [options.now] - Milliseconds since the epoch;
  *   defaults to `Date.now()`
+ * @param {function(number): Promise<void>} [options.wait] - Waits the given
+ *   milliseconds before a retry after HTTP 429 or 503; defaults, when
+ *   called, to `scheduler.wait` where that exists and to `setTimeout`
+ *   otherwise
  * @param {number} [options.gcGraceMs=600000] - How long an unreferenced
  *   object survives prune after its last write
  * @param {number} [options.maxFileSize=16777216] - Passed to the VFS (16 MiB
@@ -240,6 +251,7 @@ export function createWorkspace(storage, options) {
         branch,
         identity,
         now = () => Date.now(),
+        wait,
         gcGraceMs = DEFAULT_GC_GRACE_MS,
         maxFileSize,
         retainCommits,
@@ -250,6 +262,9 @@ export function createWorkspace(storage, options) {
     assertIdentity(identity, 'options.identity');
     if (typeof now !== 'function') {
         throw new TypeError('options.now must be a function');
+    }
+    if (wait !== undefined && typeof wait !== 'function') {
+        throw new TypeError('options.wait must be a function');
     }
     if (!Number.isInteger(gcGraceMs) || gcGraceMs < 0) {
         throw new TypeError('options.gcGraceMs must be a non-negative integer');
@@ -387,10 +402,16 @@ export function createWorkspace(storage, options) {
             assertSyncOptions(syncOptions);
 
             return await withLock(async () => {
+                // One backoff budget per sync: the lock is held throughout.
+                const syncContext = {
+                    ...context,
+                    network: { ...network, fetch: createBackoffFetch(remote.fetch, { wait, now }) },
+                };
+
                 if (readWorkspaceMeta(sql).syncedCommit === null) {
-                    return await cloneWorkspace(context, syncOptions);
+                    return await cloneWorkspace(syncContext, syncOptions);
                 }
-                return await syncWorkspace(context, syncOptions);
+                return await syncWorkspace(syncContext, syncOptions);
             });
         },
 

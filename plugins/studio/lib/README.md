@@ -14,7 +14,7 @@ Most callers need only `workspace`.
 Beside them:
 
 - `workspace-storage-interface.js`: the storage port, JSDoc only. See "Storage" below.
-- `engine-errors.js`: `toKixxError(error)` converts a `GitError` or `VfsError` to the matching Kixx error, with the engine error as its `cause`, and returns anything else unchanged. The table of classes is in the module. Convert at the edge, where a caller hands an error to Kixx; inside the engine, errors stay engine errors.
+- `engine-errors.js`: `toKixxError(error)` converts a `GitError` or `VfsError` to the matching Kixx error, with the engine error as its `cause`, and returns anything else unchanged. The table of classes is in the module. A `ServiceUnavailableError` (from `HttpError` 429 or 503) carries the engine's `retryAfterSeconds`. Convert at the edge, where a caller hands an error to Kixx; inside the engine, errors stay engine errors.
 - `commit-code-fingerprint.js`: `computeCommitCodeFingerprint({ objects, commitOid, contentRoots })` reads a commit's tree from an object store and returns its code fingerprint, the same value `kixx-dev` computes from `git ls-tree`.
 
 Dependencies

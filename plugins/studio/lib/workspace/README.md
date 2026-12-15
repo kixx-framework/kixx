@@ -101,6 +101,7 @@ Creates a workspace over the storage port (a Durable Object's `ctx.storage`, or 
 | `branch` | required | A short branch name, such as `main`, valid for `git check-ref-format` |
 | `identity` | required | `{ name, email }`, the commit author and committer. Non-empty, without `<`, `>` or a newline |
 | `now` | `Date.now()` | Returns milliseconds since the epoch, for commit times, `mtime` and prune |
+| `wait` | `scheduler.wait`, else `setTimeout` (chosen when called) | `wait(ms)` returns a promise that resolves after `ms` milliseconds; used before a retry after HTTP 429 or 503 (see [rate limits](#rate-limits)). Tests pass a fake so nothing sleeps |
 | `gcGraceMs` | 600000 (10 minutes) | How long an unreferenced object survives prune after its last write. A non-negative integer |
 | `maxFileSize` | 16777216 (16 MiB) | Passed to the VFS as its file size cap |
 | `retainCommits` | none | A synchronous function returning an array of 40-hex lowercase commit oids that every prune keeps; see [retaining older commits](#retaining-older-commits) |
@@ -125,6 +126,7 @@ The first call clones the branch into the VFS, which must be empty, or creates t
 - Errors: `GitError` `Conflict` (`'workspace-not-empty'`, with the `PushRejected` `'remote-not-empty'` as `cause`) when the VFS is not empty on the first sync and the remote has refs; `PushRejected` (`'remote-not-empty'`) when the VFS is empty and another writer created a ref after the clone found none; `Conflict` (`'diverged'`) when a local change conflicts (see [stopping on a conflict](#stopping-on-a-conflict)); `InvalidArgument` (`'stale-onto'`, `data.expected` the remote-tracking commit, or `null` before the first sync, and `data.actual` the given `onto`) when `onto` is not the remote-tracking commit, changing nothing and cloning nothing; `NotFound` (`data.oid`) when `onto` is not in the object store; `Unsupported` (`'symlink'`, `'submodule'` or `'invalid-path'`, with `data.path`, and `data.vfsReason` for a path) when the branch has content the VFS cannot hold; `PushRejected` (`'retries-exhausted'`, `data.attempts`, `cause`) after 5 push attempts while the remote kept moving, or the push error itself when the remote refused without moving; any clone, fetch or push error (see [git errors](../git/README.md#errors)). `TypeError` for a bad option.
 - A failed sync leaves the VFS and the local changes as they were, and the next sync starts again from the last synced commit, so retrying is safe. Only refs (such as a push whose response was lost) and unreferenced objects can be left behind.
 - The exception is the prune that ends the sync. When it fails (for example `retainCommits` throws, rejecting the sync with that error, or returns a bad value, rejecting with `TypeError`), the push, the VFS update and the new synced commit are already done; check `status()` or the remote. Nothing is deleted, and the next `sync()` or `prune()` retries the prune.
+- A remote answering HTTP 429 or 503 is retried within the sync (see [rate limits](#rate-limits)). When the sync gives up, it rejects with `GitError` `HttpError` (`data.status`, `data.retryAfterSeconds`).
 
 `SyncResult` (`workspace/workspace.js`):
 
@@ -360,6 +362,10 @@ Syncing again is safe: it rejects again, with the latest remote tip as `remoteCo
 - A sync whose response was lost may have pushed. `onto` is then stale (`'stale-onto'`) or equals the new synced commit; check `status()`.
 - Limit: a resolution equal to the last synced commit's version (the same bytes and mode, or absent there too) cannot be told from an untouched path, so `onto`'s version is kept. For example, when both sides added a path and the caller deletes it, `onto`'s file stays. A caller cannot "keep base" through `onto`. Instead, sync with `onto` keeping theirs, then write the base version and sync again (two commits).
 
+### Rate limits
+
+Each `sync()` wraps `remote.fetch` (`git/protocol/backoff.js`) with one budget for all its requests: at most 3 retries and 60 seconds of waiting. A 429 or 503 answer waits as `Retry-After` says (delta-seconds, or an HTTP-date measured with `now`), or, without the header, 1, 2, then 4 seconds plus up to 25% random jitter, and sends the request again. When the retries are spent, or `Retry-After` asks for more than the budget has left, the sync stops at once with `GitError` `HttpError`: `data.status` is 429 or 503 and `data.retryAfterSeconds` is the header in whole seconds (rounded up), or `null`. `toKixxError()` turns it into `ServiceUnavailableError` with `retryAfterSeconds`, which the router sends as `retry-after`. A waiting sync holds the lock, so the budget keeps a workspace from stalling for long. Network failures and other statuses are not retried.
+
 Deferred writes
 ---------------
 
@@ -409,6 +415,9 @@ Limits and defaults
 | Item | Value | Where |
 | --- | --- | --- |
 | Push attempts per sync | 5 | `MAX_PUSH_ATTEMPTS`, `workspace/sync.js` |
+| Retries after 429 or 503 per sync | 3 | `MAX_RETRIES`, `git/protocol/backoff.js` |
+| Waiting for retries per sync | 60000 ms | `MAX_WAIT_MS`, `git/protocol/backoff.js` |
+| Retry delay without `Retry-After` | 1, 2, then 4 s, each plus up to 25% jitter | `git/protocol/backoff.js` |
 | `conflicts` entries in a `'diverged'` error | One per conflicting path, no cap | `workspace/sync.js` |
 | `onto` resolution equal to the last synced version | Indistinguishable from untouched; `onto`'s version is kept | `workspace/sync.js` |
 | Change lines in the default message | 20 | `workspace/sync.js` |

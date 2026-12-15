@@ -53,7 +53,9 @@ const STATUS_LETTERS = { added: 'A', modified: 'M', deleted: 'D' };
  * @property {import('../vfs/file-system.js').SqliteStorage} storage
  * @property {import('../git/stores/store-types.js').Repo} repo - The SQLite
  *   object and ref stores
- * @property {{url: string, headers: (HeadersInit|undefined), fetch: (Function|undefined)}} network
+ * @property {{url: string, headers: (HeadersInit|undefined), fetch: (Function|undefined)}} network -
+ *   The remote; within a sync, `fetch` is that sync's backoff wrapper
+ *   (`git/protocol/backoff.js`) over `remote.fetch`
  * @property {string} branch - The short branch name
  * @property {import('./workspace.js').Identity} identity - The workspace
  *   identity

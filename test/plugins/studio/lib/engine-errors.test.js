@@ -139,6 +139,35 @@ describe('studio engine-errors toKixxError', ({ describe }) => {
         }
     });
 
+    describe('the retry hint', ({ it }) => {
+        const cases = [
+            [ 'a 429 with retryAfterSeconds 7', { status: 429, retryAfterSeconds: 7 }, 7 ],
+            [ 'a 503 with retryAfterSeconds 0', { status: 503, retryAfterSeconds: 0 }, 0 ],
+            [ 'a 503 without retryAfterSeconds', { status: 503 }, null ],
+            [ 'a 429 with a null retryAfterSeconds', { status: 429, retryAfterSeconds: null }, null ],
+            [ 'a 429 with an invalid retryAfterSeconds', { status: 429, retryAfterSeconds: 1.5 }, null ],
+            [ 'a 503 with a negative retryAfterSeconds', { status: 503, retryAfterSeconds: -1 }, null ],
+        ];
+
+        for (const [ label, data, expected ] of cases) {
+            it(`passes the hint of ${ label } to ServiceUnavailableError`, () => {
+                const engineError = new GitError('HttpError', 'HTTP error', { data: { ...data, url: 'https://example.com/r.git' } });
+                const result = toKixxError(engineError);
+
+                assertEqual('ServiceUnavailableError', result.name);
+                assertEqual(expected, result.retryAfterSeconds);
+                assertEqual(engineError, result.cause);
+            });
+        }
+
+        it('adds no hint to other classes', () => {
+            const result = toKixxError(new GitError('HttpError', 'HTTP 500', { data: { status: 500, retryAfterSeconds: 7 } }));
+
+            assertEqual('OperationalError', result.name);
+            assertEqual(undefined, result.retryAfterSeconds);
+        });
+    });
+
     describe('errors the engine throws', ({ it }) => {
         it('converts a GitError from reading a missing commit', async () => {
             const engineError = await catchAsyncError(() => readCommit(createMemoryObjectStore(), 'b'.repeat(40)));
