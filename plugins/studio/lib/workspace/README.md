@@ -135,8 +135,8 @@ The first call clones the branch into the VFS, which must be empty, or creates t
 | `isCloned` | True when this sync was the first: it cloned the branch, or created it on an empty remote |
 | `commit` | The commit the VFS now matches: the new last synced commit |
 | `previousCommit` | The last synced commit before the sync; `null` for a first sync. Still that commit with `onto` |
-| `isPushed` | True when a commit was pushed. On a first sync, true when it created the branch on an empty remote, which is how a caller tells it from a clone |
-| `committed` | `{ path, status }[]`: local changes pushed (on a first sync to an empty remote, every committed file as `'added'`, also when a lost-response commit is adopted). `status` is `'added' \| 'modified' \| 'deleted'`. With `onto`, relative to `onto` |
+| `isPushed` | True when a commit was pushed. On a first sync, true when it created the branch on an empty remote, which is how a caller tells it from a clone, or pushed a child of an adopted lost-response commit |
+| `committed` | `{ path, status }[]`: local changes pushed (on a first sync to an empty remote, every committed file as `'added'`, also when a lost-response commit is adopted unchanged; the changes from that commit when a child is pushed). `status` is `'added' \| 'modified' \| 'deleted'`. With `onto`, relative to `onto` |
 | `pulled` | `{ path, status }[]`: remote changes written into the VFS (every file for a clone) |
 | `deferred` | Paths whose remote change was skipped because a local write landed there during the sync |
 | `replacedUntracked` | Untracked VFS entries removed or overwritten because they blocked a remote file |
@@ -299,7 +299,11 @@ The first `sync()` depends on the VFS and on the remote:
 - **Empty VFS, remote has other branches but not ours:** `NotFound` (`'branch-not-found'`). A history unrelated to the existing branches is never started.
 - **Non-empty VFS, remote has refs:** `Conflict` (`'workspace-not-empty'`), after one discovery request, with the `PushRejected` `'remote-not-empty'` as `cause`.
 - **Another writer creates the branch first:** the push is rejected and nothing changes. With an empty VFS the error is `PushRejected` (`'remote-not-empty'`, or `'rejected'` when it happened after discovery), and the next `sync()` clones.
-- **Lost response:** when an initial push reached the remote but its response did not reach the workspace, the next `sync()` of a non-empty VFS finds the remote branch at a root commit it stored. If that commit's tree equals the tree it just built from the VFS, the sync adopts it as if it had pushed it, with `isPushed: false`. Otherwise it rejects with `'workspace-not-empty'`.
+- **Lost response:** when an initial push reached the remote but its response did not reach the workspace, the next `sync()` of a non-empty VFS finds the remote branch at X, a root commit it stored. Only this workspace could have built X, so the sync adopts it, whatever its tree:
+  - If tree(X) equals the tree it just built from the VFS, it records X as if it had pushed it, with `isPushed: false` and every file of X in `committed` as `'added'`.
+  - Otherwise (the draft changed after the lost push), it commits the VFS as a child of X and pushes it with [`pushBranch`](../git/README.md#pushbranchrepo-options), so the remote's history stays linear. The result has `isPushed: true`, `commit` the child, and the changes from X in `committed`. The default message is `Update <n> files` with the `A|M|D <path>` lines; `message` and `identity` apply. A failed push of the child (for example `'remote-moved'` when another writer built on X meanwhile) leaves no refs, and the next `sync()` meets a tip with a parent.
+
+  A remote tip that isn't a stored root commit (another writer built on X, or a different repository) is `'workspace-not-empty'`.
 
 A failed first sync leaves no refs and changes nothing in the VFS or the `ws_` tables. A first commit has no parent, so no shallow record is written, and later syncs and prunes work as after a clone.
 

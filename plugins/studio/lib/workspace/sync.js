@@ -79,13 +79,18 @@ const STATUS_LETTERS = { added: 'A', modified: 'M', deleted: 'D' };
  * with {@link pushInitialCommit}, and records it as synced at r1. Writes
  * made after r1 stay local changes for the next sync.
  *
- * When the push finds the remote not empty, and the remote branch is a
- * stored root commit whose tree equals the one just built (an earlier
- * initial push whose response was lost), that commit is adopted as if this
- * sync had pushed it, with `isPushed: false`.
+ * When the push finds the remote not empty and the remote branch is X, a
+ * root commit this store holds (an earlier initial push whose response was
+ * lost), X is adopted. When tree(X) equals the tree just built, X is
+ * recorded as if this sync had pushed it, with `isPushed: false` and every
+ * file in `committed`. Otherwise (the draft changed after the lost push)
+ * the built tree is committed as a child of X (default message from
+ * {@link formatCommitMessage}) and pushed with {@link pushBranch}; the
+ * result has `isPushed: true` and the changes from tree(X) in `committed`.
  * @param {SyncContext} context
  * @param {Object} [syncOptions] - The options of the `sync()` call
- * @param {string} [syncOptions.message] - The initial commit's message
+ * @param {string} [syncOptions.message] - The message of the commit this
+ *   sync makes: the initial commit, or the child of an adopted commit
  * @param {import('./workspace.js').Identity} [syncOptions.identity] - The
  *   initial commit's author; the workspace identity when omitted
  * @param {string} [syncOptions.onto] - Must be absent: there is no
@@ -98,7 +103,8 @@ const STATUS_LETTERS = { added: 'A', modified: 'M', deleted: 'D' };
  *   empty and the remote has refs; `PushRejected` (`'remote-not-empty'`)
  *   when the VFS is empty and another writer created a ref after the clone
  *   found none; `Unsupported` as {@link assertStorableEntry}; any clone or
- *   push error. A failure leaves no refs and changes nothing in the VFS or
+ *   push error, including a `pushBranch` error after an adoption (for
+ *   example `'remote-moved'` when the remote moved past X). A failure leaves no refs and changes nothing in the VFS or
  *   the `ws_` tables
  */
 export async function cloneWorkspace(context, syncOptions) {
@@ -420,33 +426,40 @@ async function pushDraftAsInitialCommit(context, syncOptions, { rev, files, isVf
     const identity = identityOverride ?? context.identity;
     const ref = `refs/heads/${ branch }`;
 
-    let changes;
+    let committed;
     let commit;
     let isPushed = false;
 
     try {
-        changes = await buildInitialChanges(objects, files);
+        const changes = await buildInitialChanges(objects, files);
         const tree = await writeTreeWithEdits(objects, null, toTreeEdits(changes));
+        const author = toSignature(identity, now());
+
         commit = await writeCommit(objects, {
             tree,
             parents: [],
-            author: toSignature(identity, now()),
+            author,
             message: message ?? formatInitialCommitMessage(changes),
         });
+        committed = changes;
         await setBranchRef(refs, ref, commit);
 
         try {
             await pushInitialCommit(repo, { ...network, branch });
             isPushed = true;
         } catch (error) {
-            const adopted = await findAdoptableCommit(objects, error, tree);
+            const adopted = await findAdoptableCommit(objects, error);
             if (adopted === null) {
                 throw error;
             }
 
-            commit = adopted;
-            await setBranchRef(refs, ref, commit);
-            await createRef(refs, `refs/remotes/origin/${ branch }`, commit);
+            ({ commit, committed, isPushed } = await adoptInitialCommit(context, {
+                adopted,
+                tree,
+                author,
+                message,
+                initialChanges: changes,
+            }));
         }
 
         await createRef(refs, 'HEAD', `ref: ${ ref }`);
@@ -469,7 +482,7 @@ async function pushDraftAsInitialCommit(context, syncOptions, { rev, files, isVf
         commit,
         previousCommit: null,
         isPushed,
-        committed: changes.map(toPathStatus),
+        committed: committed.map(toPathStatus),
         pulled: [],
         deferred: [],
         replacedUntracked: [],
@@ -478,11 +491,43 @@ async function pushDraftAsInitialCommit(context, syncOptions, { rev, files, isVf
     };
 }
 
+// Adopts X, the root commit an earlier initial push left on the remote, as
+// the remote-tracking commit. When tree(X) is T (the tree just built from the
+// VFS at r1), X is the synced commit, as a successful push would have made
+// it; its files count as committed. Otherwise the draft changed after the
+// lost push: T is committed as a child of X and pushed, and the changes from
+// tree(X) to T are committed. A failure is left to the caller's cleanup.
+async function adoptInitialCommit(context, { adopted, tree, author, message, initialChanges }) {
+    const { repo, network, branch } = context;
+    const { objects, refs } = repo;
+    const ref = `refs/heads/${ branch }`;
+
+    await createRef(refs, `refs/remotes/origin/${ branch }`, adopted);
+
+    const adoptedTree = (await readCommit(objects, adopted)).tree;
+    if (adoptedTree === tree) {
+        await setBranchRef(refs, ref, adopted);
+        return { commit: adopted, committed: initialChanges, isPushed: false };
+    }
+
+    const changes = (await diffTrees(objects, adoptedTree, tree)).map(fromTreeChange);
+    const child = await writeCommit(objects, {
+        tree,
+        parents: [ adopted ],
+        author,
+        message: message ?? formatCommitMessage(changes),
+    });
+    await setBranchRef(refs, ref, child);
+    await pushBranch(repo, { ...network, branch });
+
+    return { commit: child, committed: changes, isPushed: true };
+}
+
 // An initial push whose response was lost left the remote branch at a root
-// commit this store holds. When its tree equals the one just built from the
-// VFS at r1, recording it as synced is exactly what a successful push would
-// have done. Returns its oid, or null when the error is anything else.
-async function findAdoptableCommit(objects, error, tree) {
+// commit this store holds. Only this workspace could have built and stored
+// it, so it can be adopted whatever its tree. Returns its oid, or null when
+// the error is anything else.
+async function findAdoptableCommit(objects, error) {
     const actual = isRemoteNotEmpty(error) ? error.data.actual : null;
     if (actual === null) {
         return null;
@@ -498,7 +543,7 @@ async function findAdoptableCommit(objects, error, tree) {
         throw readError;
     }
 
-    return remoteCommit.parents.length === 0 && remoteCommit.tree === tree ? actual : null;
+    return remoteCommit.parents.length === 0 ? actual : null;
 }
 
 function isRemoteNotEmpty(error) {

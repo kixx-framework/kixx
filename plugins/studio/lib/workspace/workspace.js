@@ -45,10 +45,12 @@ import { formatUnifiedDiff } from './unified-diff.js';
  * @property {string|null} previousCommit - The last synced commit before the
  *   sync; `null` for a first sync
  * @property {boolean} isPushed - True when a commit was pushed; on a first
- *   sync, true when it created the branch on an empty remote
+ *   sync, true when it created the branch on an empty remote, or pushed a
+ *   child of an adopted lost-response commit
  * @property {Array<{path: string, status: string}>} committed - Local
  *   changes pushed (on a first sync to an empty remote, every committed
- *   file as `'added'`); `status` is `'added' | 'modified' | 'deleted'`
+ *   file as `'added'`, or, for a child of an adopted commit, the changes
+ *   from that commit); `status` is `'added' | 'modified' | 'deleted'`
  * @property {Array<{path: string, status: string}>} pulled - Remote changes
  *   brought into the VFS (every file for a clone); `status` as in
  *   `committed`
