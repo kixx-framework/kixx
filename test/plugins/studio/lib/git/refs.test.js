@@ -8,8 +8,8 @@ import {
     readShallowOids,
     addShallowOid,
     removeShallowOid,
-} from '../../../lib/git/refs.js';
-import { createMemoryRefStore } from '../../../lib/git/stores/memory-stores.js';
+} from '../../../../../plugins/studio/lib/git/refs.js';
+import { createMemoryRefStore } from '../../../../../plugins/studio/lib/git/stores/memory-stores.js';
 
 
 const OID_A = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';

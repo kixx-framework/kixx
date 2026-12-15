@@ -6,8 +6,8 @@ import {
     encodePktLine,
     decodePktLineText,
     createPktLineReader,
-} from '../../../../lib/git/protocol/pkt-line.js';
-import { concatBytes, decodeUtf8, encodeUtf8, toHex } from '../../../../lib/git/bytes/bytes.js';
+} from '../../../../../../plugins/studio/lib/git/protocol/pkt-line.js';
+import { concatBytes, decodeUtf8, encodeUtf8, toHex } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 
 
 function catchError(fn) {

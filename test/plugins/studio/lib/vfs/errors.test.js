@@ -1,6 +1,6 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { VfsError } from '../../../lib/vfs/errors.js';
+import { VfsError } from '../../../../../plugins/studio/lib/vfs/errors.js';
 
 
 describe('vfs/errors VfsError', ({ it }) => {

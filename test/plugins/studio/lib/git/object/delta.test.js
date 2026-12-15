@@ -1,7 +1,7 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { applyDelta } from '../../../../lib/git/object/delta.js';
-import { concatBytes, encodeUtf8, toHex } from '../../../../lib/git/bytes/bytes.js';
+import { applyDelta } from '../../../../../../plugins/studio/lib/git/object/delta.js';
+import { concatBytes, encodeUtf8, toHex } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 
 
 function encodeVarint(value) {

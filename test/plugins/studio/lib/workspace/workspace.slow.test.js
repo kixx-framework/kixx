@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import fsp from 'node:fs/promises';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
-import { createWorkspace, isValidWorkspaceId } from '../../../lib/workspace/workspace.js';
+import { createWorkspace, isValidWorkspaceId } from '../../../../../plugins/studio/lib/workspace/workspace.js';
 import {
     cloneRepo,
     collectLiveObjects,
@@ -10,9 +10,9 @@ import {
     createSqliteRefStore,
     readCommit,
     readTree,
-} from '../../../lib/git/index.js';
-import { startGitServer } from '../../../tools/git-server.js';
-import { createDurableSqliteStorage } from '../../helpers/durable-sqlite-shim.js';
+} from '../../../../../plugins/studio/lib/git/index.js';
+import { startGitServer } from '../../helpers/git-server.js';
+import { createFakeDurableObjectStorage } from '../../../../fakes/durable-object-storage.js';
 import {
     createBareRepo,
     fsckStrict,
@@ -69,7 +69,7 @@ function classifyRequest(url, init) {
 // pass data) becomes a function returning the list `setRetainCommits`
 // replaces; a function passes through for Node-only tests.
 function makeNodeSubject(args) {
-    const { url, branch, workspaceId, identity, options, storage = createDurableSqliteStorage() } = args;
+    const { url, branch, workspaceId, identity, options, storage = createFakeDurableObjectStorage() } = args;
     const { retainCommits, ...otherOptions } = options ?? {};
     const isRetainList = Array.isArray(retainCommits);
     let retainList = isRetainList ? [ ...retainCommits ] : null;
@@ -316,7 +316,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
     });
 
     it('throws TypeError for each bad option', () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
         const badOptions = [
             { remote: null },
             { remote: { url: '' } },
@@ -351,7 +351,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
     });
 
     it('accepts exactly the workspace ids isValidWorkspaceId accepts', () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
         const ids = [
             'w1', 'A', '0', 'agent-1', 'a.b', 'a_b', 'x'.repeat(100), 'a.lockx',
             '', '-w', '.w', '_w', 'w/1', 'w 1', 'w.lock', 'w.', 'a..b', 'x'.repeat(101), 'é', '.git', 5, null, undefined,
@@ -424,7 +424,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
     });
 
     it('refuses to reopen a database with another branch', () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
         createWorkspace(storage, makeOptions());
 
         const error = catchError(() => createWorkspace(storage, makeOptions({ branch: 'other' })));
@@ -437,7 +437,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
     });
 
     it('refuses a ws_ schema written by newer code', () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
         createWorkspace(storage, makeOptions());
         storage.sql.exec('UPDATE ws_meta SET value = 99 WHERE key = \'schema_version\'');
 
@@ -462,7 +462,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
 
     it('clones afresh after a clone that crashed before population', async () => {
         const { url } = await createRemote({ 'a.txt': 'a\n' });
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
 
         // Refs and objects present, ws_meta never written.
         const repo = { objects: createSqliteObjectStore(storage), refs: createSqliteRefStore(storage) };
@@ -478,7 +478,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
 
     it('leaves an empty VFS and no synced commit when population fails', async () => {
         const { url } = await createRemote({ 'a.txt': 'a\n', 'dir/b.txt': 'b\n' });
-        const storage = makeFailingStorage(createDurableSqliteStorage(), 'INSERT INTO ws_meta');
+        const storage = makeFailingStorage(createFakeDurableObjectStorage(), 'INSERT INTO ws_meta');
         const subject = makeSubject(url, { storage });
 
         storage.arm();
@@ -616,7 +616,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
 
         it('advances synced_rev past a clean clone and pull, so status reads no git object', async () => {
             const { gitDir, url } = await createSyncRemote();
-            const storage = makeObservedStorage(createDurableSqliteStorage());
+            const storage = makeObservedStorage(createFakeDurableObjectStorage());
             const subject = makeSubject(url, { storage });
 
             await subject.sync();
@@ -746,7 +746,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
 
         it('recovers from a failure after a successful push, without pushing twice', async () => {
             const { gitDir, url } = await createSyncRemote();
-            const storage = makeFailingStorage(createDurableSqliteStorage(), 'INSERT INTO ws_meta');
+            const storage = makeFailingStorage(createFakeDurableObjectStorage(), 'INSERT INTO ws_meta');
             const subject = makeSubject(url, { storage });
             const clone = await subject.sync();
 
@@ -778,7 +778,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
 
         it('rolls back a failed apply, leaving the VFS as it was', async () => {
             const { gitDir, url } = await createSyncRemote();
-            const storage = makeFailingStorage(createDurableSqliteStorage(), 'INSERT INTO vfs_changes');
+            const storage = makeFailingStorage(createFakeDurableObjectStorage(), 'INSERT INTO vfs_changes');
             const subject = makeSubject(url, { storage });
             const clone = await subject.sync();
             const filesBefore = describeFiles(await listVfsFiles(subject.fs));
@@ -803,7 +803,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
 
             async function writeAcrossPrune(gcGraceMs, content) {
                 let time = 1700000000000;
-                const storage = makeDeferringStorage(createDurableSqliteStorage());
+                const storage = makeDeferringStorage(createFakeDurableObjectStorage());
                 const subject = makeSubject(url, { storage, options: { gcGraceMs, now: () => (time += 1) } });
                 await subject.sync();
 
@@ -874,7 +874,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
         it('keeps exactly the live objects, the VFS blobs and the boundary {S}, and fetches incrementally', async () => {
             const { gitDir, url } = await createSyncRemote();
             let time = 1700000000000;
-            const storage = makeObservedStorage(createDurableSqliteStorage());
+            const storage = makeObservedStorage(createFakeDurableObjectStorage());
             const subject = makeSubject(url, { storage, options: { gcGraceMs: 0, now: () => (time += 1) } });
             await subject.sync();
 
@@ -1203,7 +1203,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
         }
 
         it('throws TypeError from createWorkspace for a retainCommits that is not a function', () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
 
             for (const retainCommits of [ 'x', [], null, 5, {} ]) {
                 const error = catchError(() => createWorkspace(storage, makeOptions({ retainCommits })));

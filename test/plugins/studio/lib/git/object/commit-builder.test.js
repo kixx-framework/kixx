@@ -3,11 +3,11 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { writeTreeWithEdits, writeCommit, commitEdits } from '../../../../lib/git/object/commit-builder.js';
-import { EMPTY_TREE_OID } from '../../../../lib/git/object/object.js';
-import { readCommit, readTree } from '../../../../lib/git/object/read.js';
-import { createMemoryObjectStore, createMemoryRefStore } from '../../../../lib/git/stores/memory-stores.js';
-import { encodeUtf8 } from '../../../../lib/git/bytes/bytes.js';
+import { writeTreeWithEdits, writeCommit, commitEdits } from '../../../../../../plugins/studio/lib/git/object/commit-builder.js';
+import { EMPTY_TREE_OID } from '../../../../../../plugins/studio/lib/git/object/object.js';
+import { readCommit, readTree } from '../../../../../../plugins/studio/lib/git/object/read.js';
+import { createMemoryObjectStore, createMemoryRefStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
+import { encodeUtf8 } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 import { makeScratchDirectory, runGit, readAllObjects, fsckStrict } from '../../../helpers/git-fixtures.js';
 
 

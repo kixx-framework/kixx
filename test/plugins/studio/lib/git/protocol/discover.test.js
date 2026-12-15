@@ -1,11 +1,11 @@
 import fsp from 'node:fs/promises';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
-import { discoverRefs } from '../../../../lib/git/protocol/discover.js';
-import { postService } from '../../../../lib/git/protocol/http.js';
-import { FLUSH_PKT, encodePktLine } from '../../../../lib/git/protocol/pkt-line.js';
-import { concatBytes } from '../../../../lib/git/bytes/bytes.js';
-import { startGitServer } from '../../../../tools/git-server.js';
+import { discoverRefs } from '../../../../../../plugins/studio/lib/git/protocol/discover.js';
+import { postService } from '../../../../../../plugins/studio/lib/git/protocol/http.js';
+import { FLUSH_PKT, encodePktLine } from '../../../../../../plugins/studio/lib/git/protocol/pkt-line.js';
+import { concatBytes } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
+import { startGitServer } from '../../../helpers/git-server.js';
 import { makeScratchDirectory, createBareRepo, revParse } from '../../../helpers/git-fixtures.js';
 
 

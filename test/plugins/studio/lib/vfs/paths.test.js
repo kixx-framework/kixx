@@ -6,7 +6,7 @@ import {
     isGitDirectoryName,
     MAX_NAME_BYTES,
     MAX_PATH_BYTES,
-} from '../../../lib/vfs/paths.js';
+} from '../../../../../plugins/studio/lib/vfs/paths.js';
 
 
 function catchError(fn) {

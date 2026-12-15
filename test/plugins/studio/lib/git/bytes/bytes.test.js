@@ -11,7 +11,7 @@ import {
     indexOfByte,
     equalBytes,
     compareBytes,
-} from '../../../../lib/git/bytes/bytes.js';
+} from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 
 
 function catchError(fn) {

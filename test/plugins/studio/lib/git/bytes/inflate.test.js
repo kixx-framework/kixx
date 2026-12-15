@@ -2,8 +2,8 @@ import zlib from 'node:zlib';
 import { once } from 'node:events';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { inflate } from '../../../../lib/git/bytes/inflate.js';
-import { concatBytes, encodeUtf8, equalBytes } from '../../../../lib/git/bytes/bytes.js';
+import { inflate } from '../../../../../../plugins/studio/lib/git/bytes/inflate.js';
+import { concatBytes, encodeUtf8, equalBytes } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 
 
 // Seeded mulberry32, so failures reproduce.

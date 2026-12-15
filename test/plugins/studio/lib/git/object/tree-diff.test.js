@@ -3,9 +3,9 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
-import { diffTrees, collectNewObjects } from '../../../../lib/git/object/tree-diff.js';
-import { EMPTY_TREE_OID } from '../../../../lib/git/object/object.js';
-import { createMemoryObjectStore } from '../../../../lib/git/stores/memory-stores.js';
+import { diffTrees, collectNewObjects } from '../../../../../../plugins/studio/lib/git/object/tree-diff.js';
+import { EMPTY_TREE_OID } from '../../../../../../plugins/studio/lib/git/object/object.js';
+import { createMemoryObjectStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
 import { makeScratchDirectory, runGit, readAllObjects } from '../../../helpers/git-fixtures.js';
 
 

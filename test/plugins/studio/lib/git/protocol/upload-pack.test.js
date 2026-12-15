@@ -4,9 +4,9 @@ import {
     writeUploadPackRequest,
     readUploadPackResponse,
     selectUploadPackCapabilities,
-} from '../../../../lib/git/protocol/upload-pack.js';
-import { FLUSH_PKT, encodePktLine, createPktLineReader } from '../../../../lib/git/protocol/pkt-line.js';
-import { concatBytes, decodeUtf8, encodeUtf8 } from '../../../../lib/git/bytes/bytes.js';
+} from '../../../../../../plugins/studio/lib/git/protocol/upload-pack.js';
+import { FLUSH_PKT, encodePktLine, createPktLineReader } from '../../../../../../plugins/studio/lib/git/protocol/pkt-line.js';
+import { concatBytes, decodeUtf8, encodeUtf8 } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 
 
 const A = 'a'.repeat(40);

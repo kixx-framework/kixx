@@ -4,9 +4,9 @@ import {
     readReportStatus,
     selectReceivePackCapabilities,
     writeReceivePackRequest,
-} from '../../../../lib/git/protocol/receive-pack.js';
-import { FLUSH_PKT, createPktLineReader, encodePktLine } from '../../../../lib/git/protocol/pkt-line.js';
-import { concatBytes, decodeUtf8, encodeUtf8 } from '../../../../lib/git/bytes/bytes.js';
+} from '../../../../../../plugins/studio/lib/git/protocol/receive-pack.js';
+import { FLUSH_PKT, createPktLineReader, encodePktLine } from '../../../../../../plugins/studio/lib/git/protocol/pkt-line.js';
+import { concatBytes, decodeUtf8, encodeUtf8 } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 
 
 const REF = 'refs/heads/main';

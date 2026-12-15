@@ -2,8 +2,8 @@ import { Buffer } from 'node:buffer';
 import fsp from 'node:fs/promises';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import * as git from '../../../lib/git/index.js';
-import { startGitServer } from '../../../tools/git-server.js';
+import * as git from '../../../../../plugins/studio/lib/git/index.js';
+import { startGitServer } from '../../helpers/git-server.js';
 import {
     catFile,
     createBareRepo,

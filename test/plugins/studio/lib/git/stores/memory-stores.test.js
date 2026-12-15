@@ -1,7 +1,7 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { createMemoryObjectStore, createMemoryRefStore } from '../../../../lib/git/stores/memory-stores.js';
-import { encodeUtf8 } from '../../../../lib/git/bytes/bytes.js';
+import { createMemoryObjectStore, createMemoryRefStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
+import { encodeUtf8 } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 import { objectStoreConformance } from './object-store-conformance.js';
 import { refStoreConformance } from './ref-store-conformance.js';
 

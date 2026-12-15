@@ -1,8 +1,8 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
-import { createVirtualFileSystem } from '../../../lib/vfs/file-system.js';
-import { checkVfsInvariants } from '../../../lib/vfs/invariants.js';
-import { canonicalizePath } from '../../../lib/vfs/paths.js';
+import { createVirtualFileSystem } from '../../../../../plugins/studio/lib/vfs/file-system.js';
+import { checkVfsInvariants } from '../../../../../plugins/studio/lib/vfs/invariants.js';
+import { canonicalizePath } from '../../../../../plugins/studio/lib/vfs/paths.js';
 import {
     createTarget,
     createTransactionContext,
@@ -11,15 +11,15 @@ import {
     listFilesAt,
     pruneTombstones,
     setFile,
-} from '../../../lib/vfs/tree.js';
-import { createSqliteObjectStore } from '../../../lib/git/stores/sqlite-stores.js';
-import { createDurableSqliteStorage } from '../../helpers/durable-sqlite-shim.js';
+} from '../../../../../plugins/studio/lib/vfs/tree.js';
+import { createSqliteObjectStore } from '../../../../../plugins/studio/lib/git/stores/sqlite-stores.js';
+import { createFakeDurableObjectStorage } from '../../../../fakes/durable-object-storage.js';
 
 
 const textEncoder = new TextEncoder();
 
 function makeSubject() {
-    const storage = createDurableSqliteStorage();
+    const storage = createFakeDurableObjectStorage();
     const objects = createSqliteObjectStore(storage);
     const vfs = createVirtualFileSystem(storage, { objects, now: () => 1000 });
 

@@ -5,7 +5,7 @@
  */
 
 import { assert, assertEqual } from 'kixx-assert';
-import { encodeUtf8, toHex } from '../../../../lib/git/bytes/bytes.js';
+import { encodeUtf8, toHex } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 
 
 const EMPTY_BLOB_OID = 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391';

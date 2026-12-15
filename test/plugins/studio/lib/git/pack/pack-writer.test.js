@@ -2,12 +2,12 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { writePack } from '../../../../lib/git/pack/pack-writer.js';
-import { unpackPack } from '../../../../lib/git/pack/pack-reader.js';
-import { writeCommit } from '../../../../lib/git/object/commit-builder.js';
-import { serializeTree } from '../../../../lib/git/object/tree.js';
-import { createMemoryObjectStore } from '../../../../lib/git/stores/memory-stores.js';
-import { encodeUtf8, toHex } from '../../../../lib/git/bytes/bytes.js';
+import { writePack } from '../../../../../../plugins/studio/lib/git/pack/pack-writer.js';
+import { unpackPack } from '../../../../../../plugins/studio/lib/git/pack/pack-reader.js';
+import { writeCommit } from '../../../../../../plugins/studio/lib/git/object/commit-builder.js';
+import { serializeTree } from '../../../../../../plugins/studio/lib/git/object/tree.js';
+import { createMemoryObjectStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
+import { encodeUtf8, toHex } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 import { makeScratchDirectory, runGit } from '../../../helpers/git-fixtures.js';
 
 

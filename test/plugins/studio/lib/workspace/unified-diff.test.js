@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { MAX_DIFF_BYTES, formatUnifiedDiff } from '../../../lib/workspace/unified-diff.js';
+import { MAX_DIFF_BYTES, formatUnifiedDiff } from '../../../../../plugins/studio/lib/workspace/unified-diff.js';
 import { makeScratchDirectory, runGit } from '../../helpers/git-fixtures.js';
 
 

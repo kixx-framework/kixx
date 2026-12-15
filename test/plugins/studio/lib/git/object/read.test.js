@@ -1,11 +1,11 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { readObjectOfType, readTree, readCommit } from '../../../../lib/git/object/read.js';
-import { EMPTY_TREE_OID } from '../../../../lib/git/object/object.js';
-import { serializeTree } from '../../../../lib/git/object/tree.js';
-import { serializeCommit } from '../../../../lib/git/object/commit.js';
-import { createMemoryObjectStore } from '../../../../lib/git/stores/memory-stores.js';
-import { encodeUtf8, toHex } from '../../../../lib/git/bytes/bytes.js';
+import { readObjectOfType, readTree, readCommit } from '../../../../../../plugins/studio/lib/git/object/read.js';
+import { EMPTY_TREE_OID } from '../../../../../../plugins/studio/lib/git/object/object.js';
+import { serializeTree } from '../../../../../../plugins/studio/lib/git/object/tree.js';
+import { serializeCommit } from '../../../../../../plugins/studio/lib/git/object/commit.js';
+import { createMemoryObjectStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
+import { encodeUtf8, toHex } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 
 
 const MISSING_OID = '0123456789abcdef0123456789abcdef01234567';

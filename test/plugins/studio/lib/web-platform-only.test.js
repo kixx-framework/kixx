@@ -6,22 +6,19 @@ import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
 
 
-const ROOT_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+const LIB_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'plugins', 'studio', 'lib');
 
-// lib/ is vendored as one folder, so its relative imports must resolve to
-// files inside it. worker/ may also import the Workers runtime module (only
-// worker/workspace-object.js does).
-const SCANNED_DIRECTORIES = [
-    { name: 'lib', allowedImports: [], isSelfContained: true },
-    { name: 'worker', allowedImports: [ 'cloudflare:workers' ] },
-];
+// The engine. It must run unchanged on Node.js, Deno, and Cloudflare Workers
+// without nodejs_compat, and must not reach the plugin's other modules (which
+// import core), so its relative imports must resolve to files inside these
+// three directories.
+const ENGINE_DIRECTORIES = [ 'git', 'vfs', 'workspace' ];
 
-// lib/ and worker/ must run unchanged on workerd without nodejs_compat, and
-// the package has no runtime dependencies, so these patterns must never
-// appear there.
 const FORBIDDEN_PATTERNS = [
     { label: 'node: import', pattern: /from\s+['"]node:/ },
     { label: 'dynamic node: import', pattern: /import\(\s*['"]node:/ },
+    { label: 'cloudflare: import', pattern: /from\s+['"]cloudflare:/ },
+    { label: 'dynamic cloudflare: import', pattern: /import\(\s*['"]cloudflare:/ },
     { label: 'require()', pattern: /\brequire\(/ },
     { label: 'Buffer', pattern: /\bBuffer\b/ },
     { label: 'process.', pattern: /\bprocess\./ },
@@ -39,9 +36,16 @@ async function listJavaScriptFiles(directory) {
         .sort();
 }
 
-// When `containment` is given, a relative specifier from `containment.file`
-// must resolve to an existing file inside `containment.directory`.
-function findViolations(source, allowedImports, containment) {
+function isInsideEngine(target) {
+    return ENGINE_DIRECTORIES.some((name) => {
+        const relative = path.relative(path.join(LIB_DIRECTORY, name), target);
+        return !relative.startsWith('..') && !path.isAbsolute(relative);
+    });
+}
+
+// When `file` is given, a relative specifier must resolve to an existing file
+// inside one of the engine directories.
+function findViolations(source, file) {
     const violations = [];
 
     for (const { label, pattern } of FORBIDDEN_PATTERNS) {
@@ -53,15 +57,13 @@ function findViolations(source, allowedImports, containment) {
     for (const match of source.matchAll(IMPORT_SPECIFIER_PATTERN)) {
         const specifier = match[1];
         const isRelative = specifier.startsWith('./') || specifier.startsWith('../');
-        if (!isRelative && !(allowedImports ?? []).includes(specifier)) {
-            violations.push(`non-relative import "${ specifier }"`);
-        }
 
-        if (isRelative && containment) {
-            const target = path.resolve(path.dirname(containment.file), specifier);
-            const relative = path.relative(containment.directory, target);
-            if (relative.startsWith('..') || path.isAbsolute(relative)) {
-                violations.push(`import "${ specifier }" escapes ${ path.basename(containment.directory) }/`);
+        if (!isRelative) {
+            violations.push(`non-relative import "${ specifier }"`);
+        } else if (file) {
+            const target = path.resolve(path.dirname(file), specifier);
+            if (!isInsideEngine(target)) {
+                violations.push(`import "${ specifier }" leaves the engine directories`);
             } else if (!fs.existsSync(target)) {
                 violations.push(`import "${ specifier }" does not exist`);
             }
@@ -72,25 +74,23 @@ function findViolations(source, allowedImports, containment) {
 }
 
 
-describe('lib/ and worker/ web-platform-only and lib/ self-containment guard', ({ it }) => {
+describe('studio engine web-platform-only and self-containment guard', ({ it }) => {
 
-    it('finds JavaScript files under lib/ and worker/', async () => {
-        for (const { name } of SCANNED_DIRECTORIES) {
-            const files = await listJavaScriptFiles(path.join(ROOT_DIRECTORY, name));
+    it('finds JavaScript files in each engine directory', async () => {
+        for (const name of ENGINE_DIRECTORIES) {
+            const files = await listJavaScriptFiles(path.join(LIB_DIRECTORY, name));
             assert(files.length > 0, `expected ${ name }/ to contain .js files`);
         }
     });
 
-    it('has no Node APIs or package imports in lib/ or worker/, and lib/ imports only within itself', async () => {
+    it('has no platform APIs or package imports, and imports only within the engine', async () => {
         const problems = [];
 
-        for (const { name, allowedImports, isSelfContained } of SCANNED_DIRECTORIES) {
-            const directory = path.join(ROOT_DIRECTORY, name);
-            for (const file of await listJavaScriptFiles(directory)) {
+        for (const name of ENGINE_DIRECTORIES) {
+            for (const file of await listJavaScriptFiles(path.join(LIB_DIRECTORY, name))) {
                 const source = await fsp.readFile(file, 'utf8');
-                const containment = isSelfContained ? { file, directory } : null;
-                for (const violation of findViolations(source, allowedImports, containment)) {
-                    problems.push(`${ path.relative(ROOT_DIRECTORY, file) }: ${ violation }`);
+                for (const violation of findViolations(source, file)) {
+                    problems.push(`${ path.relative(LIB_DIRECTORY, file) }: ${ violation }`);
                 }
             }
         }
@@ -98,10 +98,12 @@ describe('lib/ and worker/ web-platform-only and lib/ self-containment guard', (
         assertEqual('', problems.join('\n'));
     });
 
-    it('flags each forbidden pattern', () => {
+    it('flags each forbidden pattern and non-relative import', () => {
         const samples = [
             'import fs from \'node:fs\';',
             'const fs = await import(\'node:fs\');',
+            'import { DurableObject } from \'cloudflare:workers\';',
+            'const m = await import(\'cloudflare:workers\');',
             'const fs = require(\'fs\');',
             'const b = Buffer.from([]);',
             'const env = process.env;',
@@ -113,30 +115,23 @@ describe('lib/ and worker/ web-platform-only and lib/ self-containment guard', (
         }
 
         assertEqual(0, findViolations('import { toHex } from \'../bytes/bytes.js\';').length);
-        assertEqual(1, findViolations('import { DurableObject } from \'cloudflare:workers\';').length);
-        assertEqual(0, findViolations('import { DurableObject } from \'cloudflare:workers\';', [ 'cloudflare:workers' ]).length);
-        assert(findViolations('import fs from \'node:fs\';', [ 'cloudflare:workers' ]).length > 0, 'node: stays forbidden in worker/');
+    });
 
-        const libDirectory = path.join(ROOT_DIRECTORY, 'lib');
-        const containment = { file: path.join(libDirectory, 'git', 'index.js'), directory: libDirectory };
+    it('flags a relative import that leaves the engine directories or does not exist', () => {
+        const file = path.join(LIB_DIRECTORY, 'git', 'index.js');
         const escapingSamples = [
-            'import { main } from \'../../worker/index.js\';',
-            'const m = await import(\'../../worker/index.js\');',
-            '/** @param {import(\'../../worker/index.js\').Env} env */',
+            'import { toKixxError } from \'../engine-errors.js\';',
+            'const m = await import(\'../engine-errors.js\');',
+            '/** @param {import(\'../../adapters/node/lib/workspace-storage.js\').default} storage */',
+            'import { isString } from \'../../../../kixx/assertions/mod.js\';',
             'import { missing } from \'./no-such-file.js\';',
         ];
 
         for (const sample of escapingSamples) {
-            assertEqual(1, findViolations(sample, [], containment).length, `expected a containment violation for: ${ sample }`);
+            assertEqual(1, findViolations(sample, file).length, `expected a containment violation for: ${ sample }`);
         }
 
-        assertEqual(0, findViolations('import { createWorkspace } from \'../workspace/index.js\';', [], containment).length);
-    });
-
-    it('declares no runtime dependencies in package.json', async () => {
-        const packageJson = JSON.parse(await fsp.readFile(path.join(ROOT_DIRECTORY, 'package.json'), 'utf8'));
-        const dependencies = packageJson.dependencies ?? {};
-
-        assertEqual(0, Object.keys(dependencies).length);
+        assertEqual(0, findViolations('import { createWorkspace } from \'../workspace/index.js\';', file).length);
+        assertEqual(0, findViolations('import { VfsError } from \'../vfs/errors.js\';', file).length);
     });
 });

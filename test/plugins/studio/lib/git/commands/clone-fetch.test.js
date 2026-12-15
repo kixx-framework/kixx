@@ -5,15 +5,15 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { cloneRepo } from '../../../../lib/git/commands/clone.js';
-import { fetchBranch } from '../../../../lib/git/commands/fetch.js';
-import { readShallowOids } from '../../../../lib/git/refs.js';
-import { readTree } from '../../../../lib/git/object/read.js';
-import { createMemoryObjectStore, createMemoryRefStore } from '../../../../lib/git/stores/memory-stores.js';
-import { FLUSH_PKT, encodePktLine } from '../../../../lib/git/protocol/pkt-line.js';
-import { inflate } from '../../../../lib/git/bytes/inflate.js';
-import { concatBytes, encodeUtf8, toHex } from '../../../../lib/git/bytes/bytes.js';
-import { startGitServer } from '../../../../tools/git-server.js';
+import { cloneRepo } from '../../../../../../plugins/studio/lib/git/commands/clone.js';
+import { fetchBranch } from '../../../../../../plugins/studio/lib/git/commands/fetch.js';
+import { readShallowOids } from '../../../../../../plugins/studio/lib/git/refs.js';
+import { readTree } from '../../../../../../plugins/studio/lib/git/object/read.js';
+import { createMemoryObjectStore, createMemoryRefStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
+import { FLUSH_PKT, encodePktLine } from '../../../../../../plugins/studio/lib/git/protocol/pkt-line.js';
+import { inflate } from '../../../../../../plugins/studio/lib/git/bytes/inflate.js';
+import { concatBytes, encodeUtf8, toHex } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
+import { startGitServer } from '../../../helpers/git-server.js';
 import {
     makeScratchDirectory,
     runGit,

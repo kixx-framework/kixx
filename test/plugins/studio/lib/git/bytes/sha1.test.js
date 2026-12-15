@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { sha1, createSha1 } from '../../../../lib/git/bytes/sha1.js';
-import { toHex, encodeUtf8 } from '../../../../lib/git/bytes/bytes.js';
+import { sha1, createSha1 } from '../../../../../../plugins/studio/lib/git/bytes/sha1.js';
+import { toHex, encodeUtf8 } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 
 
 // node:crypto is the test-only oracle.

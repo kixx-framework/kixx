@@ -2,9 +2,9 @@ import { Buffer } from 'node:buffer';
 import fsp from 'node:fs/promises';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { parseCommit, serializeCommit, formatTimezone } from '../../../../lib/git/object/commit.js';
-import { hashObject } from '../../../../lib/git/object/object.js';
-import { encodeUtf8 } from '../../../../lib/git/bytes/bytes.js';
+import { parseCommit, serializeCommit, formatTimezone } from '../../../../../../plugins/studio/lib/git/object/commit.js';
+import { hashObject } from '../../../../../../plugins/studio/lib/git/object/object.js';
+import { encodeUtf8 } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 import {
     makeScratchDirectory,
     runGit,

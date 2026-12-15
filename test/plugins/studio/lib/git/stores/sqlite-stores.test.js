@@ -5,10 +5,10 @@ import {
     createSqliteRefStore,
     pruneSqliteObjects,
     readSqliteObjectInfo,
-} from '../../../../lib/git/stores/sqlite-stores.js';
-import { toHex } from '../../../../lib/git/bytes/bytes.js';
-import { hashObject } from '../../../../lib/git/object/object.js';
-import { createDurableSqliteStorage } from '../../../helpers/durable-sqlite-shim.js';
+} from '../../../../../../plugins/studio/lib/git/stores/sqlite-stores.js';
+import { toHex } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
+import { hashObject } from '../../../../../../plugins/studio/lib/git/object/object.js';
+import { createFakeDurableObjectStorage } from '../../../../../fakes/durable-object-storage.js';
 import { objectStoreConformance } from './object-store-conformance.js';
 import { refStoreConformance } from './ref-store-conformance.js';
 
@@ -72,7 +72,7 @@ function listTables(storage) {
 // A storage whose driver returns each BLOB column as a view over one reused
 // buffer, as a host other than workerd may. Only one-row reads stay intact.
 function createSharedViewStorage() {
-    const storage = createDurableSqliteStorage();
+    const storage = createFakeDurableObjectStorage();
     const shared = new ArrayBuffer(64);
 
     const toSharedView = (row) => {
@@ -103,7 +103,7 @@ function readTouchedAt(storage, oid) {
 // The phase 3 tables, exactly as that code created them, with one object
 // and one ref, and no git_meta.
 function createPhase3Storage() {
-    const storage = createDurableSqliteStorage();
+    const storage = createFakeDurableObjectStorage();
     storage.sql.exec(`CREATE TABLE IF NOT EXISTS git_objects (
         oid TEXT PRIMARY KEY,
         type TEXT NOT NULL,
@@ -188,15 +188,15 @@ function makeFailingStorage(storage, failOnInsert) {
 describe('git/stores/sqlite-stores', ({ describe }) => {
     describe('createSqliteObjectStore', ({ it, describe }) => {
         describe('default chunk size', ({ describe }) => {
-            objectStoreConformance(describe, () => createSqliteObjectStore(createDurableSqliteStorage()));
+            objectStoreConformance(describe, () => createSqliteObjectStore(createFakeDurableObjectStorage()));
         });
 
         describe('chunkSize 4', ({ describe }) => {
-            objectStoreConformance(describe, () => createSqliteObjectStore(createDurableSqliteStorage(), { chunkSize: 4 }));
+            objectStoreConformance(describe, () => createSqliteObjectStore(createFakeDurableObjectStorage(), { chunkSize: 4 }));
         });
 
         it('round-trips an empty blob as one row', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const store = createSqliteObjectStore(storage, { chunkSize: 4 });
 
             const oid = await store.write('blob', new Uint8Array(0));
@@ -208,7 +208,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         });
 
         it('splits objects at chunk boundaries and reads them back', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const store = createSqliteObjectStore(storage, { chunkSize: 4 });
             const cases = [
                 { length: 4, chunks: 1 },
@@ -228,7 +228,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         });
 
         it('resolves a new array on every read, in one chunk or several', async () => {
-            const store = createSqliteObjectStore(createDurableSqliteStorage(), { chunkSize: 4 });
+            const store = createSqliteObjectStore(createFakeDurableObjectStorage(), { chunkSize: 4 });
 
             for (const length of [ 3, 14 ]) {
                 const data = makeBytes(length, length);
@@ -258,7 +258,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         });
 
         it('stores a 2.5 MiB object in 3 rows with the default chunk size', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const store = createSqliteObjectStore(storage);
             const data = makeBytes(2.5 * MIB, 7);
 
@@ -271,7 +271,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         });
 
         it('reads data written by an earlier store over the same storage', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const data = makeBytes(9, 3);
 
             const oid = await createSqliteObjectStore(storage, { chunkSize: 4 }).write('blob', data);
@@ -286,7 +286,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         });
 
         it('leaves no rows when a chunk insert fails, and a retry succeeds', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const store = createSqliteObjectStore(makeFailingStorage(storage, 2), { chunkSize: 4 });
             const data = makeBytes(13, 5);
 
@@ -306,7 +306,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         });
 
         it('throws TypeError for non-byte data', async () => {
-            const store = createSqliteObjectStore(createDurableSqliteStorage());
+            const store = createSqliteObjectStore(createFakeDurableObjectStorage());
             const caught = await catchAsyncError(() => store.write('blob', 'text'));
 
             assertEqual('TypeError', caught.name);
@@ -314,7 +314,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
 
         it('throws TypeError for a bad chunkSize', () => {
             for (const chunkSize of [ 0, -1, 1.5, MIB + 1, '4' ]) {
-                const caught = catchError(() => createSqliteObjectStore(createDurableSqliteStorage(), { chunkSize }));
+                const caught = catchError(() => createSqliteObjectStore(createFakeDurableObjectStorage(), { chunkSize }));
 
                 assert(caught, `expected chunkSize ${ chunkSize } to throw`);
                 assertEqual('TypeError', caught.name);
@@ -322,14 +322,14 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         });
 
         it('throws TypeError for a storage without sql or transactionSync', () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
 
             assertEqual('TypeError', catchError(() => createSqliteObjectStore({})).name);
             assertEqual('TypeError', catchError(() => createSqliteObjectStore({ sql: storage.sql })).name);
         });
 
         it('throws ParseError when a chunk row is missing', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const store = createSqliteObjectStore(storage, { chunkSize: 4 });
             const oid = await store.write('blob', makeBytes(10, 9));
 
@@ -346,7 +346,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
 
     describe('schema versioning', ({ it }) => {
         it('creates schema version 2 on a fresh storage', () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             createSqliteObjectStore(storage);
 
             assertEqual(2, readSchemaVersion(storage));
@@ -355,7 +355,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         });
 
         it('creates the schema from the ref store alone, and reopening changes nothing', () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             createSqliteRefStore(storage);
             createSqliteObjectStore(storage);
             createSqliteRefStore(storage);
@@ -376,7 +376,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         });
 
         it('refuses a newer schema version and changes nothing', () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             storage.sql.exec('CREATE TABLE git_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID');
             storage.sql.exec('INSERT INTO git_meta (key, value) VALUES (\'schema_version\', 3)');
 
@@ -415,7 +415,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
     describe('touch time', ({ it }) => {
         it('sets touched_at on insert and refreshes it on an idempotent write', async () => {
             let time = 1000;
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const store = createSqliteObjectStore(storage, { chunkSize: 4, now: () => time });
             const data = makeBytes(10, 4);
 
@@ -432,7 +432,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         });
 
         it('throws TypeError when now is not a function', () => {
-            const caught = catchError(() => createSqliteObjectStore(createDurableSqliteStorage(), { now: 5 }));
+            const caught = catchError(() => createSqliteObjectStore(createFakeDurableObjectStorage(), { now: 5 }));
 
             assertEqual('TypeError', caught.name);
         });
@@ -440,7 +440,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
 
     describe('readSqliteObjectInfo', ({ it }) => {
         it('returns the type and size, or null for a missing object', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const store = createSqliteObjectStore(storage, { chunkSize: 4 });
             const oid = await store.write('blob', makeBytes(11, 2));
 
@@ -456,7 +456,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         // Four blobs: two old (one spanning 3 chunk rows), two recent.
         async function makePrunableStore() {
             let time = 100;
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const store = createSqliteObjectStore(storage, { chunkSize: 4, now: () => time });
 
             const oldDead = await store.write('blob', makeBytes(10, 11));
@@ -539,7 +539,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
         });
 
         it('throws TypeError for bad options', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             createSqliteObjectStore(storage);
 
             for (const options of [ undefined, { olderThan: 1 }, { isLive: () => false }, { isLive: () => false, olderThan: NaN } ]) {
@@ -552,10 +552,10 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
     });
 
     describe('createSqliteRefStore', ({ it, describe }) => {
-        refStoreConformance(describe, () => createSqliteRefStore(createDurableSqliteStorage()));
+        refStoreConformance(describe, () => createSqliteRefStore(createFakeDurableObjectStorage()));
 
         it('throws TypeError when update omits expected', async () => {
-            const store = createSqliteRefStore(createDurableSqliteStorage());
+            const store = createSqliteRefStore(createFakeDurableObjectStorage());
             const caught = await catchAsyncError(() => store.update('refs/heads/main', 'x'));
 
             assertEqual('TypeError', caught.name);
@@ -563,7 +563,7 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
 
         it('throws TypeError for a storage without sql or transactionSync', () => {
             assertEqual('TypeError', catchError(() => createSqliteRefStore(null)).name);
-            assertEqual('TypeError', catchError(() => createSqliteRefStore({ sql: createDurableSqliteStorage().sql })).name);
+            assertEqual('TypeError', catchError(() => createSqliteRefStore({ sql: createFakeDurableObjectStorage().sql })).name);
         });
     });
 });

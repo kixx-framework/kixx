@@ -1,9 +1,9 @@
 import zlib from 'node:zlib';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { deflate } from '../../../../lib/git/bytes/deflate.js';
-import { inflate } from '../../../../lib/git/bytes/inflate.js';
-import { encodeUtf8, equalBytes } from '../../../../lib/git/bytes/bytes.js';
+import { deflate } from '../../../../../../plugins/studio/lib/git/bytes/deflate.js';
+import { inflate } from '../../../../../../plugins/studio/lib/git/bytes/inflate.js';
+import { encodeUtf8, equalBytes } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 
 
 // Seeded mulberry32, so failures reproduce.

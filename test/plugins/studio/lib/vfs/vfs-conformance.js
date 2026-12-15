@@ -148,7 +148,7 @@ function makeItChecked(it, makeSubject) {
 
 /**
  * @typedef {Object} VfsSubject
- * @property {import('../../../lib/vfs/file-system.js').VirtualFileSystem} vfs
+ * @property {import('../../../../../plugins/studio/lib/vfs/file-system.js').VirtualFileSystem} vfs
  * @property {function(): Promise<string[]>} checkInvariants - Resolves the
  *   invariant checker's violations for this subject's storage
  */

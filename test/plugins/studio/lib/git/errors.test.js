@@ -1,6 +1,6 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { GitError } from '../../../lib/git/errors.js';
+import { GitError } from '../../../../../plugins/studio/lib/git/errors.js';
 
 
 describe('git/errors GitError', ({ it }) => {

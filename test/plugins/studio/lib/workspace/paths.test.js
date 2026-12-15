@@ -6,7 +6,7 @@ import {
     isAtOrBelow,
     listAncestors,
     selectMaximalPaths,
-} from '../../../lib/workspace/paths.js';
+} from '../../../../../plugins/studio/lib/workspace/paths.js';
 
 
 const REPLACEMENT = String.fromCodePoint(0xFFFD);

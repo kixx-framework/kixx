@@ -5,10 +5,10 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { unpackPack } from '../../../../lib/git/pack/pack-reader.js';
-import { createMemoryObjectStore } from '../../../../lib/git/stores/memory-stores.js';
-import { inflate } from '../../../../lib/git/bytes/inflate.js';
-import { toHex, encodeUtf8 } from '../../../../lib/git/bytes/bytes.js';
+import { unpackPack } from '../../../../../../plugins/studio/lib/git/pack/pack-reader.js';
+import { createMemoryObjectStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
+import { inflate } from '../../../../../../plugins/studio/lib/git/bytes/inflate.js';
+import { toHex, encodeUtf8 } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 import { makeScratchDirectory, runGit, readAllObjects, catFile } from '../../../helpers/git-fixtures.js';
 
 

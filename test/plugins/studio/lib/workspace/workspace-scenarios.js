@@ -10,9 +10,9 @@ import { Buffer } from 'node:buffer';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
-import { MODES, readCommit, readTree } from '../../../lib/git/index.js';
-import { compareUtf8 } from '../../../lib/workspace/paths.js';
-import { startGitServer } from '../../../tools/git-server.js';
+import { MODES, readCommit, readTree } from '../../../../../plugins/studio/lib/git/index.js';
+import { compareUtf8 } from '../../../../../plugins/studio/lib/workspace/paths.js';
+import { startGitServer } from '../../helpers/git-server.js';
 import {
     createBareRepo,
     fsckStrict,

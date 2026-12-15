@@ -1,10 +1,10 @@
 import { describe, MockTracker } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { createVirtualFileSystem } from '../../../lib/vfs/file-system.js';
-import { checkVfsInvariants } from '../../../lib/vfs/invariants.js';
-import { createMemoryObjectStore } from '../../../lib/git/stores/memory-stores.js';
-import { createSqliteObjectStore } from '../../../lib/git/stores/sqlite-stores.js';
-import { createDurableSqliteStorage } from '../../helpers/durable-sqlite-shim.js';
+import { createVirtualFileSystem } from '../../../../../plugins/studio/lib/vfs/file-system.js';
+import { checkVfsInvariants } from '../../../../../plugins/studio/lib/vfs/invariants.js';
+import { createMemoryObjectStore } from '../../../../../plugins/studio/lib/git/stores/memory-stores.js';
+import { createSqliteObjectStore } from '../../../../../plugins/studio/lib/git/stores/sqlite-stores.js';
+import { createFakeDurableObjectStorage } from '../../../../fakes/durable-object-storage.js';
 import { vfsConformance } from './vfs-conformance.js';
 
 
@@ -29,7 +29,7 @@ function catchError(fn) {
 }
 
 function makeSubject(options) {
-    const storage = createDurableSqliteStorage();
+    const storage = createFakeDurableObjectStorage();
     const objects = createSqliteObjectStore(storage);
     const vfs = createVirtualFileSystem(storage, { ...options, objects });
 
@@ -82,7 +82,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
 
     describe('over the shim with the memory object store', ({ describe }) => {
         vfsConformance(describe, (options) => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const objects = createMemoryObjectStore();
             const vfs = createVirtualFileSystem(storage, { ...options, objects });
 
@@ -93,7 +93,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
     describe('Node-only behavior', ({ it }) => {
 
         it('sets mtime from the injected clock on a new file and its parent', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const objects = createMemoryObjectStore();
             let time = 1000;
             const vfs = createVirtualFileSystem(storage, { objects, now: () => time });
@@ -117,7 +117,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
         });
 
         it('leaves an orphan blob and no metadata when the dirent INSERT throws', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const objects = createSqliteObjectStore(storage);
             const failing = makeFailingStorage(storage, 'INSERT INTO vfs_dirents');
             const vfs = createVirtualFileSystem(failing, { objects });
@@ -136,7 +136,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
         });
 
         it('changes no metadata when objects.write rejects', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const objects = {
                 async read() {
                     return null;
@@ -156,7 +156,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
 
         it('writes no blob when the pre-check fails', async () => {
             const tracker = new MockTracker();
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const objects = createMemoryObjectStore();
             tracker.method(objects, 'write', objects.write);
             const vfs = createVirtualFileSystem(storage, { objects });
@@ -174,7 +174,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
         });
 
         it('re-resolves after the blob write and rejects when the parent vanished', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const memory = createMemoryObjectStore();
             const objects = {
                 read: memory.read,
@@ -199,7 +199,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
         });
 
         it('rejects a create-only write with EEXIST when the file appears during the blob write', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const memory = createMemoryObjectStore();
             let vfs = null;
             let isRacing = true;
@@ -230,7 +230,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
 
         it('writes no blob when a create-only write finds the file', async () => {
             const tracker = new MockTracker();
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const objects = createMemoryObjectStore();
             const vfs = createVirtualFileSystem(storage, { objects });
             await vfs.writeFile('/a.txt', 'a');
@@ -273,7 +273,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
         });
 
         it('sets mtime on the parents of rm and rename, not on the moved node', async () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const objects = createMemoryObjectStore();
             let time = 1000;
             const vfs = createVirtualFileSystem(storage, { objects, now: () => time });
@@ -384,12 +384,12 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
                 () => createVirtualFileSystem(null, { objects }),
                 () => createVirtualFileSystem({ sql: {} }, { objects }),
                 () => createVirtualFileSystem({ sql: { exec() {} } }, { objects }),
-                () => createVirtualFileSystem(createDurableSqliteStorage()),
-                () => createVirtualFileSystem(createDurableSqliteStorage(), { objects: {} }),
-                () => createVirtualFileSystem(createDurableSqliteStorage(), { objects, maxFileSize: 0 }),
-                () => createVirtualFileSystem(createDurableSqliteStorage(), { objects, maxFileSize: 1.5 }),
-                () => createVirtualFileSystem(createDurableSqliteStorage(), { objects, maxFileSize: '16' }),
-                () => createVirtualFileSystem(createDurableSqliteStorage(), { objects, now: 5 }),
+                () => createVirtualFileSystem(createFakeDurableObjectStorage()),
+                () => createVirtualFileSystem(createFakeDurableObjectStorage(), { objects: {} }),
+                () => createVirtualFileSystem(createFakeDurableObjectStorage(), { objects, maxFileSize: 0 }),
+                () => createVirtualFileSystem(createFakeDurableObjectStorage(), { objects, maxFileSize: 1.5 }),
+                () => createVirtualFileSystem(createFakeDurableObjectStorage(), { objects, maxFileSize: '16' }),
+                () => createVirtualFileSystem(createFakeDurableObjectStorage(), { objects, now: 5 }),
             ];
 
             for (const fn of cases) {
@@ -421,7 +421,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
         });
 
         it('opens the schema and refuses a newer database', () => {
-            const storage = createDurableSqliteStorage();
+            const storage = createFakeDurableObjectStorage();
             const objects = createMemoryObjectStore();
             createVirtualFileSystem(storage, { objects });
             storage.sql.exec('UPDATE vfs_meta SET value = 99 WHERE key = \'schema_version\'');

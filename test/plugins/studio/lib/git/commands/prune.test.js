@@ -2,16 +2,16 @@ import { Buffer } from 'node:buffer';
 import fsp from 'node:fs/promises';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { collectLiveObjects, extendLiveObjects, pruneShallowRecord } from '../../../../lib/git/commands/prune.js';
-import { cloneRepo } from '../../../../lib/git/commands/clone.js';
-import { fetchBranch } from '../../../../lib/git/commands/fetch.js';
-import { writeCommit, writeTreeWithEdits } from '../../../../lib/git/object/commit-builder.js';
-import { readCommit, readTree } from '../../../../lib/git/object/read.js';
-import { readShallowOids } from '../../../../lib/git/refs.js';
-import { createMemoryObjectStore } from '../../../../lib/git/stores/memory-stores.js';
-import { createSqliteObjectStore, createSqliteRefStore } from '../../../../lib/git/stores/sqlite-stores.js';
-import { startGitServer } from '../../../../tools/git-server.js';
-import { createDurableSqliteStorage } from '../../../helpers/durable-sqlite-shim.js';
+import { collectLiveObjects, extendLiveObjects, pruneShallowRecord } from '../../../../../../plugins/studio/lib/git/commands/prune.js';
+import { cloneRepo } from '../../../../../../plugins/studio/lib/git/commands/clone.js';
+import { fetchBranch } from '../../../../../../plugins/studio/lib/git/commands/fetch.js';
+import { writeCommit, writeTreeWithEdits } from '../../../../../../plugins/studio/lib/git/object/commit-builder.js';
+import { readCommit, readTree } from '../../../../../../plugins/studio/lib/git/object/read.js';
+import { readShallowOids } from '../../../../../../plugins/studio/lib/git/refs.js';
+import { createMemoryObjectStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
+import { createSqliteObjectStore, createSqliteRefStore } from '../../../../../../plugins/studio/lib/git/stores/sqlite-stores.js';
+import { startGitServer } from '../../../helpers/git-server.js';
+import { createFakeDurableObjectStorage } from '../../../../../fakes/durable-object-storage.js';
 import {
     createBareRepo,
     makeScratchDirectory,
@@ -41,7 +41,7 @@ async function catchAsyncError(fn) {
 }
 
 function makeRepo() {
-    const storage = createDurableSqliteStorage();
+    const storage = createFakeDurableObjectStorage();
     return { storage, objects: createSqliteObjectStore(storage), refs: createSqliteRefStore(storage) };
 }
 

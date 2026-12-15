@@ -1,8 +1,8 @@
 import { describe } from 'kixx-test';
 import { assertEqual, assertMatches } from 'kixx-assert';
-import { demultiplexSideBand } from '../../../../lib/git/protocol/sideband.js';
-import { FLUSH_PKT, encodePktLine, createPktLineReader, decodePktLineText } from '../../../../lib/git/protocol/pkt-line.js';
-import { concatBytes, decodeUtf8, encodeUtf8 } from '../../../../lib/git/bytes/bytes.js';
+import { demultiplexSideBand } from '../../../../../../plugins/studio/lib/git/protocol/sideband.js';
+import { FLUSH_PKT, encodePktLine, createPktLineReader, decodePktLineText } from '../../../../../../plugins/studio/lib/git/protocol/pkt-line.js';
+import { concatBytes, decodeUtf8, encodeUtf8 } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 
 
 async function* chunked(bytes, size) {

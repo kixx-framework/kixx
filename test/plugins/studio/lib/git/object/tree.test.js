@@ -10,9 +10,9 @@ import {
     parseTree,
     serializeTree,
     compareTreeEntries,
-} from '../../../../lib/git/object/tree.js';
-import { hashObject } from '../../../../lib/git/object/object.js';
-import { concatBytes, encodeUtf8, fromHex, toHex } from '../../../../lib/git/bytes/bytes.js';
+} from '../../../../../../plugins/studio/lib/git/object/tree.js';
+import { hashObject } from '../../../../../../plugins/studio/lib/git/object/object.js';
+import { concatBytes, encodeUtf8, fromHex, toHex } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 import { makeScratchDirectory, runGit, readAllObjects, fsckStrict } from '../../../helpers/git-fixtures.js';
 
 

@@ -3,10 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
-import * as workspace from '../../../lib/workspace/index.js';
+import * as workspace from '../../../../../plugins/studio/lib/workspace/index.js';
 
 
-const LIB_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'lib');
+const LIB_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', '..', 'plugins', 'studio', 'lib');
 
 // lib/workspace may import its own modules and only these from lib/git and
 // lib/vfs.

@@ -1,8 +1,8 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { openVfsSchema, VFS_SCHEMA_VERSION, ROOT_INODE } from '../../../lib/vfs/schema.js';
-import { createSqliteObjectStore, createSqliteRefStore } from '../../../lib/git/stores/sqlite-stores.js';
-import { createDurableSqliteStorage } from '../../helpers/durable-sqlite-shim.js';
+import { openVfsSchema, VFS_SCHEMA_VERSION, ROOT_INODE } from '../../../../../plugins/studio/lib/vfs/schema.js';
+import { createSqliteObjectStore, createSqliteRefStore } from '../../../../../plugins/studio/lib/git/stores/sqlite-stores.js';
+import { createFakeDurableObjectStorage } from '../../../../fakes/durable-object-storage.js';
 
 
 const VFS_TABLES = [ 'vfs_changes', 'vfs_dirents', 'vfs_meta', 'vfs_nodes' ];
@@ -48,7 +48,7 @@ function hasIndex(storage, name) {
 // A version 1 database built with the phase 4 DDL, holding /dir/a.txt, /b
 // and one tombstone.
 function createVersion1Storage() {
-    const storage = createDurableSqliteStorage();
+    const storage = createFakeDurableObjectStorage();
     const statements = [
         'CREATE TABLE vfs_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID',
         `CREATE TABLE vfs_nodes (
@@ -113,7 +113,7 @@ function makeFailingStorage(storage, prefix) {
 describe('vfs/schema openVfsSchema', ({ it }) => {
 
     it('creates the four tables, the seeds and the root on a fresh storage', () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
 
         openVfsSchema(storage, { now: () => 1234 });
 
@@ -139,7 +139,7 @@ describe('vfs/schema openVfsSchema', ({ it }) => {
     });
 
     it('reopens without duplicating seeds or losing data', () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
         openVfsSchema(storage, { now: () => 1 });
 
         storage.sql.exec('UPDATE vfs_meta SET value = 5 WHERE key = \'rev\'');
@@ -160,7 +160,7 @@ describe('vfs/schema openVfsSchema', ({ it }) => {
     });
 
     it('refuses a newer schema version and changes nothing', () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
         openVfsSchema(storage);
         storage.sql.exec('UPDATE vfs_meta SET value = 3 WHERE key = \'schema_version\'');
 
@@ -179,7 +179,7 @@ describe('vfs/schema openVfsSchema', ({ it }) => {
     });
 
     it('rolls a failed migration back completely', () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
         const failing = makeFailingStorage(storage, 'CREATE TABLE vfs_changes');
 
         const caught = catchError(() => openVfsSchema(failing));
@@ -229,7 +229,7 @@ describe('vfs/schema openVfsSchema', ({ it }) => {
     });
 
     it('enforces the type CHECK and the one-name-per-node UNIQUE index', () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
         openVfsSchema(storage);
 
         const badType = catchError(() => storage.sql.exec(
@@ -250,7 +250,7 @@ describe('vfs/schema openVfsSchema', ({ it }) => {
     });
 
     it('coexists with the git SQLite stores on one storage', async () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
 
         const objects = createSqliteObjectStore(storage);
         openVfsSchema(storage);

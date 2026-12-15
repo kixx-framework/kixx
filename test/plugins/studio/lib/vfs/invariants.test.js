@@ -1,14 +1,14 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { createVirtualFileSystem } from '../../../lib/vfs/file-system.js';
-import { checkVfsInvariants } from '../../../lib/vfs/invariants.js';
-import { createSqliteObjectStore } from '../../../lib/git/stores/sqlite-stores.js';
-import { createDurableSqliteStorage } from '../../helpers/durable-sqlite-shim.js';
+import { createVirtualFileSystem } from '../../../../../plugins/studio/lib/vfs/file-system.js';
+import { checkVfsInvariants } from '../../../../../plugins/studio/lib/vfs/invariants.js';
+import { createSqliteObjectStore } from '../../../../../plugins/studio/lib/git/stores/sqlite-stores.js';
+import { createFakeDurableObjectStorage } from '../../../../fakes/durable-object-storage.js';
 
 
 // A tree with known inodes: / (1), /dir (2), /dir/a.txt (3), /b.txt (4).
 async function makeTree() {
-    const storage = createDurableSqliteStorage();
+    const storage = createFakeDurableObjectStorage();
     const objects = createSqliteObjectStore(storage);
     const vfs = createVirtualFileSystem(storage, { objects });
 
@@ -46,7 +46,7 @@ describe('vfs/invariants checkVfsInvariants', ({ it }) => {
     });
 
     it('reports nothing for a fresh VFS', async () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
         const objects = createSqliteObjectStore(storage);
         createVirtualFileSystem(storage, { objects });
 
@@ -54,7 +54,7 @@ describe('vfs/invariants checkVfsInvariants', ({ it }) => {
     });
 
     it('reports missing tables', async () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
         const objects = createSqliteObjectStore(storage);
 
         await assertReports('table vfs_nodes is missing', () => checkVfsInvariants(storage, { objects }));
@@ -205,7 +205,7 @@ describe('vfs/invariants checkVfsInvariants', ({ it }) => {
     });
 
     it('throws TypeError for bad arguments', async () => {
-        const storage = createDurableSqliteStorage();
+        const storage = createFakeDurableObjectStorage();
 
         for (const fn of [ () => checkVfsInvariants(null, { objects: {} }), () => checkVfsInvariants(storage, {}) ]) {
             let caught = null;

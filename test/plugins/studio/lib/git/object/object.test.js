@@ -1,8 +1,8 @@
 import { Buffer } from 'node:buffer';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { OBJECT_TYPES, EMPTY_TREE_OID, wrapObject, hashObject } from '../../../../lib/git/object/object.js';
-import { encodeUtf8, toHex } from '../../../../lib/git/bytes/bytes.js';
+import { OBJECT_TYPES, EMPTY_TREE_OID, wrapObject, hashObject } from '../../../../../../plugins/studio/lib/git/object/object.js';
+import { encodeUtf8, toHex } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 import { runGit } from '../../../helpers/git-fixtures.js';
 
 

@@ -6,7 +6,7 @@ import { assert, assertEqual } from 'kixx-assert';
 import { DIVERGED_CONFLICT_FIELDS, DIVERGED_DATA_FIELDS, STALE_ONTO_DATA_FIELDS } from './workspace/workspace-scenarios.js';
 
 
-const LIB_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', 'lib');
+const LIB_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'plugins', 'studio', 'lib');
 
 // Libraries whose README must name every runtime export of index.js.
 const DOCUMENTED_LIBRARIES = [ 'git', 'vfs', 'workspace' ];

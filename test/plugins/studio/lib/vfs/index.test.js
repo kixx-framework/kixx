@@ -1,6 +1,6 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
-import * as vfs from '../../../lib/vfs/index.js';
+import * as vfs from '../../../../../plugins/studio/lib/vfs/index.js';
 
 
 const EXPECTED_EXPORTS = [

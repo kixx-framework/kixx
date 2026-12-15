@@ -3,13 +3,13 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
-import { cloneRepo } from '../../../../lib/git/commands/clone.js';
-import { fetchBranch } from '../../../../lib/git/commands/fetch.js';
-import { createRemoteBranch, pushBranch } from '../../../../lib/git/commands/push.js';
-import { commitEdits, writeCommit, writeTreeWithEdits } from '../../../../lib/git/object/commit-builder.js';
-import { readCommit } from '../../../../lib/git/object/read.js';
-import { createMemoryObjectStore, createMemoryRefStore } from '../../../../lib/git/stores/memory-stores.js';
-import { startGitServer } from '../../../../tools/git-server.js';
+import { cloneRepo } from '../../../../../../plugins/studio/lib/git/commands/clone.js';
+import { fetchBranch } from '../../../../../../plugins/studio/lib/git/commands/fetch.js';
+import { createRemoteBranch, pushBranch } from '../../../../../../plugins/studio/lib/git/commands/push.js';
+import { commitEdits, writeCommit, writeTreeWithEdits } from '../../../../../../plugins/studio/lib/git/object/commit-builder.js';
+import { readCommit } from '../../../../../../plugins/studio/lib/git/object/read.js';
+import { createMemoryObjectStore, createMemoryRefStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
+import { startGitServer } from '../../../helpers/git-server.js';
 import {
     catFile,
     createBareRepo,

@@ -58,7 +58,8 @@ describe('run-tests.js', ({ it }) => {
         assertEqual(0, code);
         assertMatches('test/run-tests.test.js', stdout);
         assertEqual(false, listedFiles(stdout).includes(FIXTURE_LISTED));
-        assertMatches('Left out 1 slow test file:', stdout);
+        // The count grows with the repository's own slow files.
+        assertMatches(/Left out \d+ slow test files?:/, stdout);
         assertMatches(`  ${ FIXTURE_LISTED }`, stdout);
         assertMatches(ALL_COMMAND, stdout);
     }, { timeout: TIMEOUT });

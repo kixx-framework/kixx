@@ -3,7 +3,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { createIgnoreMatcher } from '../../../lib/workspace/ignore.js';
+import { createIgnoreMatcher } from '../../../../../plugins/studio/lib/workspace/ignore.js';
 import { makeScratchDirectory, runGit } from '../../helpers/git-fixtures.js';
 
 
