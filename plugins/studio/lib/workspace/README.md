@@ -100,7 +100,7 @@ Creates a workspace over the storage port (a Durable Object's `ctx.storage`, or 
 | `remote.fetch` | `globalThis.fetch` | |
 | `branch` | required | A short branch name, such as `main`, valid for `git check-ref-format` |
 | `identity` | required | `{ name, email }`, the commit author and committer. Non-empty, without `<`, `>` or a newline |
-| `now` | `Date.now()` | Returns milliseconds since the epoch, for commit times, `mtime` and prune |
+| `now` | `Date.now()` | Returns milliseconds since the epoch, for commit times, `mtime`, prune, and an HTTP-date `Retry-After` |
 | `wait` | `scheduler.wait`, else `setTimeout` (chosen when called) | `wait(ms)` returns a promise that resolves after `ms` milliseconds; used before a retry after HTTP 429 or 503 (see [rate limits](#rate-limits)). Tests pass a fake so nothing sleeps |
 | `gcGraceMs` | 600000 (10 minutes) | How long an unreferenced object survives prune after its last write. A non-negative integer |
 | `maxFileSize` | 16777216 (16 MiB) | Passed to the VFS as its file size cap |
@@ -136,12 +136,12 @@ The first call clones the branch into the VFS, which must be empty, or creates t
 | `commit` | The commit the VFS now matches: the new last synced commit |
 | `previousCommit` | The last synced commit before the sync; `null` for a first sync. Still that commit with `onto` |
 | `isPushed` | True when a commit was pushed. On a first sync, true when it created the branch on an empty remote, which is how a caller tells it from a clone |
-| `committed` | `{ path, status }[]`: local changes pushed (on a first sync to an empty remote, every committed file as `'added'`). `status` is `'added' \| 'modified' \| 'deleted'`. With `onto`, relative to `onto` |
+| `committed` | `{ path, status }[]`: local changes pushed (on a first sync to an empty remote, every committed file as `'added'`, also when a lost-response commit is adopted). `status` is `'added' \| 'modified' \| 'deleted'`. With `onto`, relative to `onto` |
 | `pulled` | `{ path, status }[]`: remote changes written into the VFS (every file for a clone) |
 | `deferred` | Paths whose remote change was skipped because a local write landed there during the sync |
 | `replacedUntracked` | Untracked VFS entries removed or overwritten because they blocked a remote file |
-| `attempts` | Push attempts made; 0 for a clone or when nothing needed pushing, 1 for a first sync to an empty remote |
-| `pruned` | `{ objects, shallowAdded, shallowRemoved, retainSkipped, tombstones }` from the prune that ends the sync. `retainSkipped` is `[]` for a clone, which does not prune |
+| `attempts` | Push attempts made; 0 for a clone or when nothing needed pushing, 1 for a first sync to an empty remote, adopted or not |
+| `pruned` | `{ objects, shallowAdded, shallowRemoved, retainSkipped, tombstones }` from the prune that ends the sync. A first sync (a clone or an initial commit) does not prune: `objects`, `shallowAdded` and `shallowRemoved` are 0, `retainSkipped` is `[]`, and `tombstones` counts those the apply removed |
 
 Paths in results are VFS paths (`/src/a.txt`).
 
@@ -364,7 +364,7 @@ Syncing again is safe: it rejects again, with the latest remote tip as `remoteCo
 
 ### Rate limits
 
-Each `sync()` wraps `remote.fetch` (`git/protocol/backoff.js`) with one budget for all its requests: at most 3 retries and 60 seconds of waiting. A 429 or 503 answer waits as `Retry-After` says (delta-seconds, or an HTTP-date measured with `now`), or, without the header, 1, 2, then 4 seconds plus up to 25% random jitter, and sends the request again. When the retries are spent, or `Retry-After` asks for more than the budget has left, the sync stops at once with `GitError` `HttpError`: `data.status` is 429 or 503 and `data.retryAfterSeconds` is the header in whole seconds (rounded up), or `null`. `toKixxError()` turns it into `ServiceUnavailableError` with `retryAfterSeconds`, which the router sends as `retry-after`. A waiting sync holds the lock, so the budget keeps a workspace from stalling for long. Network failures and other statuses are not retried.
+Each `sync()` wraps `remote.fetch` (`git/protocol/backoff.js`) with one budget for all its requests: at most 3 retries and 60 seconds of waiting. A 429 or 503 answer waits as `Retry-After` says (delta-seconds, or an HTTP-date measured with `now`), or, without a usable header, 1, 2, then 4 seconds plus up to 25% random jitter, and sends the request again. `Retry-After: 0` retries at once but still uses a retry. When the retries are spent, or `Retry-After` asks for more than the budget has left, the sync stops at once with `GitError` `HttpError`: `data.status` is 429 or 503 and `data.retryAfterSeconds` is the header in whole seconds (rounded up), or `null`. `toKixxError()` turns it into `ServiceUnavailableError` with `retryAfterSeconds`, which the router sends as `retry-after`. A waiting sync holds the lock, so the budget keeps a workspace from stalling for long. Network failures and other statuses are not retried.
 
 Deferred writes
 ---------------

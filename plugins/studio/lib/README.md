@@ -5,9 +5,9 @@ The platform-neutral code of the studio plugin: the workspace engine, which keep
 
 The engine is three libraries:
 
-- [git](git/README.md): a dependency-free git client core. Shallow clone, fetch, commits built from path edits, and push over smart HTTP; in-memory and SQLite stores.
-- [vfs](vfs/README.md): a virtual file system on SQLite whose file bytes are git blobs.
-- [workspace](workspace/README.md): one VFS joined to one git branch. `sync()` commits, pulls and pushes, and stops on a conflict.
+- [git](git/README.md): a dependency-free git client core. Shallow clone, fetch, commits built from path edits, and push over smart HTTP, including a branch's first commit on an empty remote; in-memory and SQLite stores; a `fetch` wrapper that backs off on HTTP 429 and 503.
+- [vfs](vfs/README.md): a virtual file system on SQLite whose file bytes are git blobs, with capped `glob` and `grep` over its files.
+- [workspace](workspace/README.md): one VFS joined to one git branch. `sync()` commits, pulls and pushes, and stops on a conflict. The first sync clones, or pushes the draft as the first commit of an empty remote. A sync retries HTTP 429 and 503 within a fixed budget.
 
 Most callers need only `workspace`.
 
@@ -21,8 +21,8 @@ Dependencies
 ------------
 
 ```
-workspace ──> git/index.js, git/commands/prune.js (internal module)
-          ──> vfs/index.js, vfs/tree.js, vfs/paths.js (internal modules)
+workspace ──> git/index.js, git/commands/prune.js, git/protocol/backoff.js (internal modules)
+          ──> vfs/index.js, vfs/tree.js, vfs/paths.js, vfs/glob.js, vfs/search.js (internal modules)
 vfs       ──> (nothing at runtime; JSDoc types from git/stores/store-types.js)
 git       ──> (nothing)
 ```

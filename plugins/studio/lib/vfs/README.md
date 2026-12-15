@@ -157,7 +157,7 @@ The syntax is Git-style, shared with `.gitignore` (`vfs/glob.js`):
 - `\` escapes the next character. A leading `/` is ignored, since every pattern is anchored at the root.
 - Patterns work on code points (a character outside the BMP is one `?`) and are case-sensitive. There is no brace expansion (`{a,b}` is literal) and there are no POSIX classes.
 
-Rejects with `TypeError` for a non-string pattern or a bad `maxResults`, and `EINVAL` `'bad-pattern'` (`syscall` `'glob'`, `path` `'/'`, `data.pattern` the caller's string) for an empty pattern, one over 4,096 UTF-16 code units, an unterminated `[`, or a trailing lone `\`.
+Rejects with `TypeError` for a non-string pattern or a bad `maxResults`, and `EINVAL` `'bad-pattern'` (`syscall` `'glob'`, `path` `'/'`, `data.pattern` the caller's string) for an empty pattern (`'/'` alone counts as empty), one over 4,096 UTF-16 code units, an unterminated `[`, or a trailing lone `\`.
 
 ### `grep(pattern, options)`
 
@@ -179,7 +179,7 @@ How it works:
 
 1. Lists the files at or below `path` in one synchronous read (so the listing describes one rev), in the UTF-8 byte order of their paths, and keeps those `glob` matches.
 2. For each file in order: a file over `maxFileBytes` is skipped by its listed size, without reading its blob. If reading it would take the total over `maxBytes`, the search stops with `truncatedBy: 'max-bytes'`.
-3. Reads the blob. A blob that is gone (the file changed after the listing) is skipped. A binary file, with a NUL in its first 8,000 bytes (git's rule), is skipped.
+3. Reads the blob. A blob that is gone (the file changed after the listing) is skipped. A binary file, with a NUL in its first 8,000 bytes (git's rule), is skipped; its size still counts toward `maxBytes`, since it was read.
 4. Decodes the text as UTF-8 (invalid bytes become U+FFFD), splits it on `\n`, drops a trailing `\r` from each line, and tests every line. A match past `maxMatches` stops the search with `truncatedBy: 'max-matches'` and is dropped; exactly `maxMatches` matches with nothing after them is not truncated.
 
 Each match is `{ path, line, text, isTextTruncated }`: the canonical path, the line number from 1, and the line's first 500 UTF-16 code units, never cut inside a surrogate pair. The whole line is always searched; only `text` is cut, and `isTextTruncated` says so. `truncatedBy` is `null`, `'max-matches'` or `'max-bytes'`, and `truncated` is `truncatedBy !== null`. Skipped files are not reported.

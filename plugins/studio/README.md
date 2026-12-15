@@ -1,7 +1,7 @@
 Studio
 ======
 
-The studio plugin. Today it holds the workspace engine: a git client, a virtual file system on SQLite, and workspace sync, which keep a set of files in step with one git branch. Studio's routes, pages, and agent loop come later.
+The studio plugin. Today it holds the workspace engine: a git client, a virtual file system on SQLite with `glob` and `grep`, and workspace sync, which keep a set of files in step with one git branch. A first sync can start an empty remote from the draft, and a sync backs off when the remote answers HTTP 429 or 503. Studio's routes, pages, and agent loop come later.
 
 It has no `plugin.json` yet. A directory under `plugins/` without one is not a plugin, so the registry generator, the devkit payload, and `kixx-dev` all ignore it: nothing installs, registers, or ships it. It gets its manifest when Studio is wired in.
 
