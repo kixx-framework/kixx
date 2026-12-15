@@ -195,6 +195,22 @@ describe('git/stores/sqlite-stores', ({ describe }) => {
             objectStoreConformance(describe, () => createSqliteObjectStore(createFakeDurableObjectStorage(), { chunkSize: 4 }));
         });
 
+        it('stores the bytes it hashed when the caller changes its buffer during write', async () => {
+            // One chunk, then two.
+            for (const chunkSize of [ undefined, 4 ]) {
+                const store = createSqliteObjectStore(createFakeDurableObjectStorage(), { chunkSize });
+                const data = new TextEncoder().encode('hello\n');
+
+                const pending = store.write('blob', data);
+                data.fill(0);
+                const oid = await pending;
+                const object = await store.read(oid);
+
+                assertEqual(HELLO_OID, oid, `chunkSize ${ chunkSize }`);
+                assertEqual('hello\n', new TextDecoder().decode(object.data), `chunkSize ${ chunkSize }`);
+            }
+        });
+
         it('round-trips an empty blob as one row', async () => {
             const storage = createFakeDurableObjectStorage();
             const store = createSqliteObjectStore(storage, { chunkSize: 4 });

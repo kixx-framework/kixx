@@ -162,6 +162,10 @@ export function createSqliteObjectStore(storage, options) {
                 throw new TypeError('Object data must be a Uint8Array');
             }
 
+            // A copy, so a caller changing its buffer during the await below
+            // cannot store bytes that differ from the oid.
+            data = data.slice();
+
             // Hash before any SQL: it validates the type, and the transaction
             // callback below must stay synchronous.
             const oid = await hashObject(type, data);
