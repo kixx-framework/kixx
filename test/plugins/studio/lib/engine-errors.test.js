@@ -37,6 +37,7 @@ const GIT_ROWS = [
     [ 'Conflict', { reason: 'workspace-not-empty' }, 'ConflictError', 409 ],
     [ 'Conflict', {}, 'ConflictError', 409 ],
     [ 'PushRejected', { reason: 'remote-moved' }, 'ConflictError', 409 ],
+    [ 'PushRejected', { reason: 'remote-not-empty' }, 'ConflictError', 409 ],
     [ 'PushRejected', { reason: 'non-fast-forward' }, 'ConflictError', 409 ],
     [ 'PushRejected', { reason: 'retries-exhausted' }, 'ConflictError', 409 ],
     [ 'PushRejected', { reason: 'rejected' }, 'OperationalError', 500 ],

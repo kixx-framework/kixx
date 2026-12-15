@@ -20,6 +20,8 @@ import {
 
 const SERVICE = 'git-receive-pack';
 const HEX_OID_PATTERN = /^[0-9a-f]{40}$/;
+// The old oid of a ref update that creates the ref.
+const ZERO_OID = '0'.repeat(40);
 
 
 /**
@@ -101,6 +103,91 @@ export async function pushBranch(repo, options) {
     }
 
     return { ref, oldOid, newOid: localOid, objectCount: oids.length, isUpToDate: false };
+}
+
+
+/**
+ * Pushes `refs/heads/<branch>`, a root commit, to a remote that has no refs
+ * at all, creating the branch there. On success creates
+ * `refs/remotes/origin/<branch>` pointing at the commit.
+ *
+ * The pack holds the commit, its root tree (even the empty tree), and every
+ * tree and blob below it. The update's old oid is all zeros, so the remote
+ * refuses it when another writer created the branch after discovery.
+ * @param {import('../stores/store-types.js').Repo} repo
+ * @param {Object} options
+ * @param {string} options.url - Repository URL
+ * @param {string} options.branch - Short branch name
+ * @param {HeadersInit} [options.headers] - Sent unchanged with every request
+ * @param {Function} [options.fetch=globalThis.fetch]
+ * @returns {Promise<{ ref: string, newOid: string, objectCount: number }>}
+ *   `objectCount` is the number of objects sent
+ * @throws {GitError} `NotFound` when the local branch or its commit is
+ *   missing; `InvalidRef` when the branch is not a direct oid;
+ *   `InvalidArgument` (`reason: 'invalid-parents'`, `data.oid`) when the
+ *   commit has a parent; `PushRejected` with `data.reason`:
+ *   - `'remote-not-empty'` (`data.url`, `data.ref`, `data.actual`): the
+ *     remote advertises at least one ref; `actual` is the advertised oid of
+ *     `ref`, or `null`. Detected from discovery alone, before anything is
+ *     uploaded
+ *   - `'unpack-failed'` (`data.message`): the server could not unpack
+ *   - `'rejected'` (`data.message`): the server refused the update, for
+ *     example a hook, or another writer created the branch after discovery
+ *
+ *   `PushRejected` also carries `data.remoteMessage` (hook output) once the
+ *   pack was sent. `Unsupported` (`reason: 'missing-capability'`) when the
+ *   server lacks `report-status` or `side-band-64k`; `Conflict` when the
+ *   remote-tracking ref was created locally meanwhile; any discovery, HTTP
+ *   or protocol error
+ */
+export async function pushInitialCommit(repo, options) {
+    const {
+        url,
+        branch,
+        headers,
+        fetch: fetchOption,
+    } = options ?? {};
+
+    const { objects, refs } = repo;
+    const ref = branchRef(branch);
+    const trackingRef = remoteBranchRef(branch);
+
+    const newOid = await readDirectRef(refs, ref);
+    const commit = await readCommit(objects, newOid);
+    if (commit.parents.length > 0) {
+        throw new GitError('InvalidArgument', `Commit ${ newOid } has ${ commit.parents.length } parents; an initial commit has none`, {
+            data: { reason: 'invalid-parents', oid: newOid },
+        });
+    }
+
+    const advertisement = await discoverRefs({ url, service: SERVICE, headers, fetch: fetchOption });
+    if (advertisement.refs.size > 0) {
+        const actual = advertisement.refs.get(ref) ?? null;
+        throw new GitError('PushRejected', `Remote ${ url } is not empty`, {
+            data: { reason: 'remote-not-empty', url, ref, actual },
+        });
+    }
+
+    const capabilities = selectReceivePackCapabilities(advertisement.capabilities);
+
+    // collectNewObjects() never returns the empty tree (it equals its "none"),
+    // so the root tree is always added here.
+    const { trees, blobs } = await collectNewObjects(objects, null, commit.tree);
+    const oids = [ ...new Set([ newOid, commit.tree, ...trees, ...blobs ]) ];
+    const pack = await writePack(objects, oids);
+
+    const body = writeReceivePackRequest({ oldOid: ZERO_OID, newOid, ref, capabilities, pack });
+    const response = await postService({ url, service: SERVICE, body, headers, fetch: fetchOption });
+    const report = await readReportStatus(createPktLineReader(response.body));
+    assertPushAccepted(report, ref);
+
+    if (!await refs.update(trackingRef, newOid, null)) {
+        throw new GitError('Conflict', `${ trackingRef } was created during push`, {
+            data: { ref: trackingRef, expected: null, actual: await refs.read(trackingRef) },
+        });
+    }
+
+    return { ref, newOid, objectCount: oids.length };
 }
 
 

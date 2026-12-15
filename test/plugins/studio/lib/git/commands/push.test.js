@@ -5,14 +5,18 @@ import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
 import { cloneRepo } from '../../../../../../plugins/studio/lib/git/commands/clone.js';
 import { fetchBranch } from '../../../../../../plugins/studio/lib/git/commands/fetch.js';
-import { pushBranch } from '../../../../../../plugins/studio/lib/git/commands/push.js';
-import { commitEdits, writeCommit } from '../../../../../../plugins/studio/lib/git/object/commit-builder.js';
+import { pushBranch, pushInitialCommit } from '../../../../../../plugins/studio/lib/git/commands/push.js';
+import { commitEdits, writeCommit, writeTreeWithEdits } from '../../../../../../plugins/studio/lib/git/object/commit-builder.js';
+import { EMPTY_TREE_OID } from '../../../../../../plugins/studio/lib/git/object/object.js';
+import { concatBytes } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
+import { FLUSH_PKT, encodePktLine } from '../../../../../../plugins/studio/lib/git/protocol/pkt-line.js';
 import { readCommit } from '../../../../../../plugins/studio/lib/git/object/read.js';
 import { createMemoryObjectStore, createMemoryRefStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
 import { startGitServer } from '../../../helpers/git-server.js';
 import {
     catFile,
     createBareRepo,
+    createEmptyBareRepo,
     fsckStrict,
     makeScratchDirectory,
     pushOtherWriterCommit,
@@ -73,6 +77,41 @@ function makeRecordingFetch(beforePost) {
     }
 
     return { fetch: recordingFetch, methods };
+}
+
+// Builds a parentless commit from `edits` and points refs/heads/main at it.
+async function commitRoot(repo, edits) {
+    const tree = await writeTreeWithEdits(repo.objects, null, edits);
+    const oid = await writeCommit(repo.objects, { tree, parents: [], author: AUTHOR, message: 'Initial commit' });
+    await repo.refs.update('refs/heads/main', oid, null);
+    return { oid, tree };
+}
+
+// A receive-pack response: report-status lines in side-band channel 1.
+function receivePackResponse(statusLines) {
+    const report = concatBytes([ ...statusLines.map((line) => encodePktLine(`${ line }\n`)), FLUSH_PKT ]);
+    const band = encodePktLine(concatBytes([ new Uint8Array([ 1 ]), report ]));
+
+    return new Response(concatBytes([ band, FLUSH_PKT ]), {
+        status: 200,
+        headers: { 'Content-Type': 'application/x-git-receive-pack-result' },
+    });
+}
+
+// Wraps the real fetch to record each request's method and body; `onPost`
+// may answer a POST instead of forwarding it.
+function makeBodyRecordingFetch(onPost) {
+    const requests = [];
+
+    async function recordingFetch(url, init) {
+        requests.push({ method: init.method, body: init.body ?? null });
+        if (init.method === 'POST' && onPost) {
+            return onPost();
+        }
+        return await globalThis.fetch(url, init);
+    }
+
+    return { fetch: recordingFetch, requests };
 }
 
 async function git(gitDir, args) {
@@ -249,5 +288,154 @@ describe('git/commands/push', ({ before, after, it }) => {
 
         assertGitError('NotFound', null, caught);
     });
+
+});
+
+
+describe('git/commands/push pushInitialCommit', ({ before, after, it }) => {
+    let scratch;
+    let server;
+    let repoCount = 0;
+
+    async function setUpEmpty() {
+        repoCount += 1;
+        const name = `initial-${ repoCount }`;
+        const { gitDir } = await createEmptyBareRepo(scratch, name);
+        return { gitDir, url: `${ server.url }/${ name }.git`, repo: makeRepo() };
+    }
+
+    before(async () => {
+        scratch = await makeScratchDirectory('push-initial-');
+        server = await startGitServer({ root: scratch });
+    }, { timeout: 10000 });
+
+    after(async () => {
+        await server?.close();
+        await fsp.rm(scratch, { recursive: true, force: true });
+    });
+
+    it('creates the branch on an empty remote from a root commit', async () => {
+        const { gitDir, url, repo } = await setUpEmpty();
+        const { oid } = await commitRoot(repo, [
+            { path: 'readme.md', content: '# Hello\n' },
+            { path: 'bin/run.sh', content: '#!/bin/sh\n', mode: '100755' },
+            { path: 'src/nested/deep.txt', content: 'deep\n' },
+        ]);
+        const recording = makeBodyRecordingFetch();
+
+        const result = await pushInitialCommit(repo, { url, branch: 'main', fetch: recording.fetch });
+
+        assertEqual('refs/heads/main', result.ref);
+        assertEqual(oid, result.newOid);
+        // Commit, root, bin, src, src/nested, and three blobs.
+        assertEqual(8, result.objectCount);
+        assertEqual(oid, await revParse(gitDir, 'main'));
+        assertEqual('1', await git(gitDir, [ 'rev-list', '--count', 'main' ]));
+        assertEqual(oid, await repo.refs.read('refs/remotes/origin/main'));
+        await fsckStrict(gitDir);
+
+        assertEqual('100755', (await git(gitDir, [ 'ls-tree', 'main', 'bin/run.sh' ])).split(' ')[0]);
+        assertEqual('deep\n', toText((await catFile(gitDir, `${ oid }:src/nested/deep.txt`)).data));
+
+        // The first command line creates the ref: a 40-zero old oid.
+        assertEqual('GET,POST', recording.requests.map(({ method }) => method).join(','));
+        const command = toText(recording.requests[1].body.subarray(4, 4 + 40 + 1 + 40 + 1 + 15));
+        assertEqual(`${ '0'.repeat(40) } ${ oid } refs/heads/main`, command);
+    }, { timeout: 10000 });
+
+    it('creates the branch from a commit whose tree is the empty tree', async () => {
+        const { gitDir, url, repo } = await setUpEmpty();
+        const { oid, tree } = await commitRoot(repo, []);
+        assertEqual(EMPTY_TREE_OID, tree);
+
+        const result = await pushInitialCommit(repo, { url, branch: 'main' });
+
+        assertEqual(2, result.objectCount);
+        assertEqual(oid, await revParse(gitDir, 'main'));
+        assertEqual(EMPTY_TREE_OID, await revParse(gitDir, 'main^{tree}'));
+        await fsckStrict(gitDir);
+    }, { timeout: 10000 });
+
+    it('lets pushBranch push a child commit afterward', async () => {
+        const { gitDir, url, repo } = await setUpEmpty();
+        const root = await commitRoot(repo, [ { path: 'a.txt', content: 'a\n' } ]);
+        await pushInitialCommit(repo, { url, branch: 'main' });
+        const child = await commitEdits(repo, { branch: 'main', author: AUTHOR, message: 'Two', edits: [ { path: 'b.txt', content: 'b\n' } ] });
+
+        await pushBranch(repo, { url, branch: 'main' });
+
+        assertEqual([ child.commitOid, root.oid ].join('\n'), await git(gitDir, [ 'log', '--format=%H', 'main' ]));
+        await fsckStrict(gitDir);
+    }, { timeout: 10000 });
+
+    it('throws remote-not-empty without uploading when another branch exists', async () => {
+        repoCount += 1;
+        const name = `initial-${ repoCount }`;
+        const { gitDir, headOid } = await createBareRepo(scratch, name, { branch: 'other', files: { 'x.txt': 'x\n' }, date: FIXED_DATE });
+        const url = `${ server.url }/${ name }.git`;
+        const repo = makeRepo();
+        await commitRoot(repo, [ { path: 'a.txt', content: 'a\n' } ]);
+        const recording = makeBodyRecordingFetch();
+
+        const caught = await catchAsyncError(() => pushInitialCommit(repo, { url, branch: 'main', fetch: recording.fetch }));
+
+        assertGitError('PushRejected', 'remote-not-empty', caught);
+        assertEqual(url, caught.data.url);
+        assertEqual('refs/heads/main', caught.data.ref);
+        assertEqual(null, caught.data.actual);
+        assertEqual('GET', recording.requests.map(({ method }) => method).join(','));
+        assertEqual(null, await repo.refs.read('refs/remotes/origin/main'));
+        assertEqual(headOid, await revParse(gitDir, 'other'));
+    }, { timeout: 10000 });
+
+    it('throws remote-not-empty with the tip when our branch exists', async () => {
+        repoCount += 1;
+        const name = `initial-${ repoCount }`;
+        const { headOid } = await createBareRepo(scratch, name, { files: { 'x.txt': 'x\n' }, date: FIXED_DATE });
+        const repo = makeRepo();
+        await commitRoot(repo, [ { path: 'a.txt', content: 'a\n' } ]);
+
+        const caught = await catchAsyncError(() => pushInitialCommit(repo, { url: `${ server.url }/${ name }.git`, branch: 'main' }));
+
+        assertGitError('PushRejected', 'remote-not-empty', caught);
+        assertEqual(headOid, caught.data.actual);
+        assertEqual(null, await repo.refs.read('refs/remotes/origin/main'));
+    }, { timeout: 10000 });
+
+    it('throws invalid-parents for a commit with a parent, sending nothing', async () => {
+        const { url, repo } = await setUpEmpty();
+        const root = await commitRoot(repo, [ { path: 'a.txt', content: 'a\n' } ]);
+        const child = await writeCommit(repo.objects, { tree: root.tree, parents: [ root.oid ], author: AUTHOR, message: 'Child' });
+        await repo.refs.update('refs/heads/main', child, root.oid);
+        const recording = makeBodyRecordingFetch();
+
+        const caught = await catchAsyncError(() => pushInitialCommit(repo, { url, branch: 'main', fetch: recording.fetch }));
+
+        assertGitError('InvalidArgument', 'invalid-parents', caught);
+        assertEqual(child, caught.data.oid);
+        assertEqual(0, recording.requests.length);
+    });
+
+    it('throws NotFound without a local branch', async () => {
+        const { url, repo } = await setUpEmpty();
+
+        const caught = await catchAsyncError(() => pushInitialCommit(repo, { url, branch: 'main' }));
+
+        assertGitError('NotFound', null, caught);
+        assertEqual('refs/heads/main', caught.data.ref);
+    });
+
+    it('throws rejected when the server refuses the update', async () => {
+        const { gitDir, url, repo } = await setUpEmpty();
+        await commitRoot(repo, [ { path: 'a.txt', content: 'a\n' } ]);
+        const recording = makeBodyRecordingFetch(() => receivePackResponse([ 'unpack ok', 'ng refs/heads/main failed to update ref' ]));
+
+        const caught = await catchAsyncError(() => pushInitialCommit(repo, { url, branch: 'main', fetch: recording.fetch }));
+
+        assertGitError('PushRejected', 'rejected', caught);
+        assertEqual('failed to update ref', caught.data.message);
+        assertEqual(null, await repo.refs.read('refs/remotes/origin/main'));
+        assertEqual('', await git(gitDir, [ 'for-each-ref' ]));
+    }, { timeout: 10000 });
 
 });

@@ -40,6 +40,7 @@
  *   `conflicts`) when `sync()` meets a conflict.
  * - `PushRejected`: the remote refused or moved. Reasons:
  *   `'remote-moved'` (`data.ref`, `data.expected`, `data.actual`),
+ *   `'remote-not-empty'` (`data.url`, `data.ref`, `data.actual`),
  *   `'non-fast-forward'` (`data.expected`, `data.actual`, `data.oid`),
  *   `'rejected'` and `'unpack-failed'` (`data.ref`, `data.message`,
  *   `data.remoteMessage`); the workspace adds `'retries-exhausted'`

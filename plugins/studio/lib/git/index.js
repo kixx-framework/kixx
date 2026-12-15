@@ -14,7 +14,7 @@
 
 export { cloneRepo } from './commands/clone.js';
 export { fetchBranch } from './commands/fetch.js';
-export { pushBranch } from './commands/push.js';
+export { pushBranch, pushInitialCommit } from './commands/push.js';
 export { collectLiveObjects, pruneShallowRecord } from './commands/prune.js';
 export { commitEdits, writeCommit, writeTreeWithEdits } from './object/commit-builder.js';
 export { diffTrees } from './object/tree-diff.js';

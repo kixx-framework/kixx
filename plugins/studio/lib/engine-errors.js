@@ -54,6 +54,7 @@ const GIT_ERROR_CLASSES = {
     PushRejected: {
         byReason: {
             'remote-moved': ConflictError,
+            'remote-not-empty': ConflictError,
             'non-fast-forward': ConflictError,
             'retries-exhausted': ConflictError,
         },
