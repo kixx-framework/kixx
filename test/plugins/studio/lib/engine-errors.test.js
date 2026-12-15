@@ -156,6 +156,16 @@ describe('studio engine-errors toKixxError', ({ describe }) => {
             assertEqual('/missing.txt', toKixxError(engineError).cause.path);
         });
 
+        it('converts a VfsError from a bad glob pattern to a BadRequestError', async () => {
+            const vfs = createVirtualFileSystem(createFakeDurableObjectStorage(), { objects: createMemoryObjectStore() });
+            const engineError = await catchAsyncError(() => vfs.glob('['));
+
+            assertEqual('VfsError', engineError?.name);
+            assertConverted(engineError, 'BadRequestError', 400, 'VfsEINVAL', 'glob');
+            assertEqual('bad-pattern', toKixxError(engineError).cause.data.reason);
+            assertEqual('[', toKixxError(engineError).cause.data.pattern);
+        });
+
         it('converts a diverged stop to a ConflictError carrying the engine\'s conflicts', () => {
             const conflicts = [ {
                 path: '/src/main.js',

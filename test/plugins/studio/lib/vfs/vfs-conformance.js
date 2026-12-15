@@ -931,6 +931,149 @@ export function vfsConformance(describe, makeSubject) {
             }, { timeout: 30000 });
         });
 
+        describe('glob', ({ it }) => {
+            const itChecked = makeItChecked(it, makeSubject);
+
+            async function writeFiles(vfs, paths) {
+                for (const path of paths) {
+                    const parent = path.slice(0, path.lastIndexOf('/')) || '/';
+                    await vfs.mkdir(parent, { recursive: true });
+                    await vfs.writeFile(path, path);
+                }
+            }
+
+            async function globPaths(vfs, pattern, options) {
+                return (await vfs.glob(pattern, options)).paths.join(' ');
+            }
+
+            async function assertBadPattern(vfs, pattern) {
+                const caught = await assertRejects('EINVAL', '/', 'glob', () => vfs.glob(pattern));
+                assertEqual('bad-pattern', caught.data.reason);
+                assertEqual(pattern, caught.data.pattern);
+            }
+
+            itChecked('matches *.js at the top level only and **/*.js at any depth', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a.js', '/b.txt', '/src/c.js', '/src/lib/d.js' ]);
+
+                assertEqual('/a.js', await globPaths(vfs, '*.js'));
+                assertEqual('/a.js /src/c.js /src/lib/d.js', await globPaths(vfs, '**/*.js'));
+            });
+
+            itChecked('matches everything below a directory with a trailing /**', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/src/a.js', '/src/lib/b.js', '/srcx/c.js', '/top.js' ]);
+
+                assertEqual('/src/a.js /src/lib/b.js', await globPaths(vfs, 'src/**'));
+                assertEqual('/src/a.js /src/lib/b.js /srcx/c.js /top.js', await globPaths(vfs, '**'));
+            });
+
+            itChecked('matches zero or more directories with /**/', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a/b', '/a/x/b', '/a/x/y/b', '/a/x/c', '/b' ]);
+
+                assertEqual('/a/b /a/x/b /a/x/y/b', await globPaths(vfs, 'a/**/b'));
+            });
+
+            itChecked('never crosses a slash with ?, a class or a negated class', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a/b', '/axb', '/b', '/c', '/d' ]);
+
+                assertEqual('/axb', await globPaths(vfs, 'a?b'));
+                assertEqual('/b /c', await globPaths(vfs, '[a-c]'));
+                assertEqual('/b /c /d', await globPaths(vfs, '[!a]'));
+                assertEqual('/axb', await globPaths(vfs, 'a[!a]b'));
+            });
+
+            itChecked('treats a ** that is not between slashes as *', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/ab', '/axyb', '/ax/b' ]);
+
+                assertEqual('/ab /axyb', await globPaths(vfs, 'a**b'));
+            });
+
+            itChecked('matches an escaped * literally', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a*b', '/axb' ]);
+
+                assertEqual('/a*b', await globPaths(vfs, 'a\\*b'));
+            });
+
+            itChecked('ignores a leading slash', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a.js', '/src/b.js' ]);
+
+                assertEqual('/a.js', await globPaths(vfs, '/*.js'));
+                assertEqual('/src/b.js', await globPaths(vfs, '/src/*.js'));
+            });
+
+            itChecked('counts a name outside the BMP as one character for ?', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/\u{1F600}.txt', '/ab.txt' ]);
+
+                assertEqual('/\u{1F600}.txt', await globPaths(vfs, '?.txt'));
+            });
+
+            itChecked('matches case-sensitively', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/A.js', '/a.js', '/a.JS' ]);
+
+                assertEqual('/a.js', await globPaths(vfs, 'a.js'));
+                assertEqual('/A.js /a.js', await globPaths(vfs, '*.js'));
+            });
+
+            itChecked('treats braces literally', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a', '/b', '/{a,b}' ]);
+
+                assertEqual('/{a,b}', await globPaths(vfs, '{a,b}'));
+            });
+
+            itChecked('matches files only, and nothing in an empty VFS', async ({ vfs }) => {
+                const empty = await vfs.glob('**');
+                assertEqual(0, empty.paths.length);
+                assertEqual(false, empty.truncated);
+
+                await vfs.mkdir('/dir/sub', { recursive: true });
+                await vfs.writeFile('/dir/file', 'x');
+
+                assertEqual('/dir/file', await globPaths(vfs, '**'));
+                assertEqual('', await globPaths(vfs, 'dir'));
+                assertEqual('/dir/file', await globPaths(vfs, 'dir/*'));
+            });
+
+            itChecked('returns paths in UTF-8 byte order', async ({ vfs }) => {
+                // UTF-16 order would put U+1F600 (a surrogate pair) first.
+                await writeFiles(vfs, [ '/\u{1F600}', '/�', '/a' ]);
+
+                assertEqual('/a /� /\u{1F600}', await globPaths(vfs, '*'));
+            });
+
+            itChecked('stops at maxResults and says it was truncated', async ({ vfs }) => {
+                await writeFiles(vfs, [ '/a.js', '/b.js', '/c.js', '/d.txt' ]);
+
+                const truncated = await vfs.glob('*.js', { maxResults: 2 });
+                assertEqual('/a.js /b.js', truncated.paths.join(' '));
+                assertEqual(true, truncated.truncated);
+
+                await vfs.rm('/c.js');
+                const exact = await vfs.glob('*.js', { maxResults: 2 });
+                assertEqual('/a.js /b.js', exact.paths.join(' '));
+                assertEqual(false, exact.truncated);
+            });
+
+            itChecked('rejects a bad pattern with EINVAL bad-pattern', async ({ vfs }) => {
+                await assertBadPattern(vfs, '');
+                await assertBadPattern(vfs, '/');
+                await assertBadPattern(vfs, '[');
+                await assertBadPattern(vfs, 'a\\');
+                await assertBadPattern(vfs, 'a'.repeat(4097));
+
+                assertEqual(0, (await vfs.glob('a'.repeat(4096))).paths.length);
+            });
+
+            itChecked('rejects a non-string pattern or a bad maxResults with TypeError', async ({ vfs }) => {
+                for (const pattern of [ undefined, null, 1, [ '*' ] ]) {
+                    const caught = await catchAsyncError(() => vfs.glob(pattern));
+                    assertEqual('TypeError', caught?.name, String(pattern));
+                }
+                for (const maxResults of [ 0, -1, 1.5, '2', null ]) {
+                    const caught = await catchAsyncError(() => vfs.glob('*', { maxResults }));
+                    assertEqual('TypeError', caught?.name, String(maxResults));
+                }
+            });
+        });
+
         describe('concurrency', ({ it }) => {
             const itChecked = makeItChecked(it, makeSubject);
 

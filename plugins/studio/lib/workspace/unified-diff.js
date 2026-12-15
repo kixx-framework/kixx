@@ -9,6 +9,8 @@
  * @module workspace/unified-diff
  */
 
+import { isBinaryContent } from '../vfs/search.js';
+
 
 /**
  * Files larger than this, on either side, are reported as binary instead of
@@ -22,9 +24,6 @@ const CONTEXT_LINES = 3;
 // Above this edit distance the diff falls back to replacing the whole
 // changed middle: valid, not minimal, and bounded in time and memory.
 const MAX_EDIT_DISTANCE = 2000;
-
-// git's buffer_is_binary: a NUL in the first 8,000 bytes.
-const BINARY_PROBE_BYTES = 8000;
 
 const MISSING_OID = '0000000';
 
@@ -136,7 +135,7 @@ function isBinary(bytes) {
     if (bytes.length > MAX_DIFF_BYTES) {
         return true;
     }
-    return bytes.subarray(0, BINARY_PROBE_BYTES).includes(0);
+    return isBinaryContent(bytes);
 }
 
 // Lines keep their newline in the comparison key, so a last line without

@@ -7,6 +7,7 @@
 import { VfsError } from './errors.js';
 import { canonicalizePath } from './paths.js';
 import { openVfsSchema } from './schema.js';
+import { globFiles } from './search.js';
 import {
     createError,
     createTarget,
@@ -120,6 +121,15 @@ import {
  *   or above the last rev whose tombstones were pruned (the sync layer prunes
  *   at its synced rev). Rejects with `TypeError` unless `rev` is a
  *   non-negative integer.
+ * @property {function(string, Object=): Promise<import('./search.js').GlobResult>} glob -
+ *   `glob(pattern, { maxResults })`: the files whose path, relative to the
+ *   root, matches a Git-style glob (see `vfs/glob.js`) over the whole path.
+ *   A leading `/` is ignored. Files only, sorted by the UTF-8 bytes of the
+ *   path, at most `maxResults` (default 1,000) with `truncated` set when
+ *   more matched. Reads no blob. Rejects with `TypeError` for a non-string
+ *   pattern or a `maxResults` that isn't a positive integer, and `EINVAL`
+ *   (`'bad-pattern'`, with `data.pattern`) for an empty pattern, one over
+ *   4,096 UTF-16 code units, an unterminated `[`, or a trailing lone `\`.
  */
 
 /**
@@ -312,6 +322,10 @@ export function createVirtualFileSystem(storage, options) {
                 throw new TypeError('rev must be a non-negative integer');
             }
             return listChanges(sql, since);
+        },
+
+        async glob(pattern, globOptions) {
+            return globFiles(sql, pattern, globOptions);
         },
 
         async stat(path) {

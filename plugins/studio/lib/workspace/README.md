@@ -112,7 +112,7 @@ Workspace members
 
 ### `fs`
 
-The workspace's `VirtualFileSystem` (see [VFS methods](../vfs/README.md#methods)). Its methods never wait for a sync; a write that lands during a sync is kept (see [deferred writes](#deferred-writes)).
+The workspace's `VirtualFileSystem` (see [VFS methods](../vfs/README.md#methods)), including `glob` to search the draft's paths. Its methods never wait for a sync; a write that lands during a sync is kept (see [deferred writes](#deferred-writes)).
 
 ### `sync({ message, identity, onto })`
 
@@ -403,7 +403,7 @@ Limits and defaults
 | `maxFileSize` | 16777216 bytes (16 MiB) | `createWorkspace`, the VFS default |
 | Diff context | 3 lines | `workspace/unified-diff.js` |
 | Diff size before "binary" | 1048576 bytes | `MAX_DIFF_BYTES`, `workspace/unified-diff.js` |
-| Binary probe | NUL in the first 8000 bytes | `workspace/unified-diff.js` |
+| Binary probe | NUL in the first 8000 bytes | `isBinaryContent`, `vfs/search.js` |
 | Diff edit distance before fallback | 2000 | `workspace/unified-diff.js` |
 | Clone depth | 1 | `cloneRepo` |
 | Commit time zone | `+0000` (UTC) | `workspace/sync.js` |

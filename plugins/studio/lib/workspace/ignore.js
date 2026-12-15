@@ -10,11 +10,8 @@
  * - a `/` at the start or in the middle anchors the pattern to the
  *   `.gitignore`'s directory; otherwise it matches the name at any depth
  *   below that directory;
- * - `*`, `?` and `[...]` (ranges, and `!` or `^` negation) never match `/`;
- *   `\` escapes the next character;
- * - `**` at the start followed by a slash, at the end after a slash, or
- *   between two slashes matches any number of directories; any other `**`
- *   acts as `*`.
+ * - the pattern syntax (`*`, `?`, `[...]`, `**` and `\` escapes) is the
+ *   shared glob syntax described in `vfs/glob.js`.
  *
  * The last matching pattern wins, and a deeper `.gitignore` beats a
  * shallower one. A path inside an ignored directory is ignored and cannot be
@@ -26,6 +23,8 @@
  * trailing lone `\` never matches, as in git.
  * @module workspace/ignore
  */
+
+import { compileGlob } from '../vfs/glob.js';
 
 
 /**
@@ -199,139 +198,4 @@ function trimTrailingSpaces(line) {
     }
 
     return line.slice(0, end);
-}
-
-// Characters that must be escaped outside a class in a `u` regex. Escaping
-// anything else there is a syntax error.
-const REGEX_SYNTAX = new Set([ '^', '$', '\\', '.', '*', '+', '?', '(', ')', '[', ']', '{', '}', '|', '/' ]);
-
-// Returns regex source, or null for a pattern git never matches. Works on
-// code points, so a character outside the BMP is one character.
-function compileGlob(glob) {
-    const chars = Array.from(glob);
-    let source = '';
-    let i = 0;
-
-    if (chars[0] === '*' && chars[1] === '*' && chars[2] === '/') {
-        source += '(?:.*/)?';
-        i = 3;
-    }
-
-    while (i < chars.length) {
-        const char = chars[i];
-
-        if (char === '\\') {
-            if (i + 1 >= chars.length) {
-                return null;
-            }
-            source += escapeLiteral(chars[i + 1]);
-            i += 2;
-        } else if (char === '*') {
-            const runEnd = skipStars(chars, i);
-            const isDoubleStar = runEnd - i >= 2;
-            const isAfterSlash = i === 0 || chars[i - 1] === '/';
-
-            if (isDoubleStar && isAfterSlash && runEnd === chars.length) {
-                // A trailing `**` after a slash (or the whole pattern):
-                // everything inside, at any depth.
-                source += '.+';
-            } else if (isDoubleStar && isAfterSlash && chars[runEnd] === '/') {
-                // `**` between slashes: zero or more directories.
-                source += '(?:.*/)?';
-                i = runEnd + 1;
-                continue;
-            } else {
-                source += '[^/]*';
-            }
-            i = runEnd;
-        } else if (char === '?') {
-            source += '[^/]';
-            i += 1;
-        } else if (char === '[') {
-            const parsed = compileClass(chars, i);
-            if (parsed === null) {
-                return null;
-            }
-            source += parsed.source;
-            i = parsed.end;
-        } else {
-            source += escapeLiteral(char);
-            i += 1;
-        }
-    }
-
-    return source;
-}
-
-function skipStars(chars, start) {
-    let end = start;
-    while (chars[end] === '*') {
-        end += 1;
-    }
-    return end;
-}
-
-function escapeLiteral(char) {
-    return REGEX_SYNTAX.has(char) ? `\\${ char }` : char;
-}
-
-// Compiles `[...]` starting at `start` (the `[`). Returns null when the class
-// is not terminated.
-function compileClass(chars, start) {
-    let i = start + 1;
-    let isNegated = false;
-
-    if (chars[i] === '!' || chars[i] === '^') {
-        isNegated = true;
-        i += 1;
-    }
-
-    const items = [];
-    let isFirst = true;
-
-    while (i < chars.length && (chars[i] !== ']' || isFirst)) {
-        isFirst = false;
-
-        let low = chars[i];
-        if (low === '\\') {
-            i += 1;
-            if (i >= chars.length) {
-                return null;
-            }
-            low = chars[i];
-        }
-        i += 1;
-
-        if (chars[i] === '-' && i + 1 < chars.length && chars[i + 1] !== ']') {
-            let high = chars[i + 1];
-            i += 2;
-            if (high === '\\') {
-                if (i >= chars.length) {
-                    return null;
-                }
-                high = chars[i];
-                i += 1;
-            }
-
-            // A reversed range matches nothing, as in git.
-            if (low.codePointAt(0) <= high.codePointAt(0)) {
-                items.push(`${ escapeClassChar(low) }-${ escapeClassChar(high) }`);
-            }
-        } else {
-            items.push(escapeClassChar(low));
-        }
-    }
-
-    if (i >= chars.length) {
-        return null;
-    }
-
-    // A bracket expression never matches `/` in a path.
-    const body = items.join('');
-    const source = isNegated ? `[^/${ body }]` : `(?!/)[${ body }]`;
-    return { source: body === '' && !isNegated ? '(?!)' : source, end: i + 1 };
-}
-
-function escapeClassChar(char) {
-    return '\\]['.includes(char) || char === '^' || char === '-' ? `\\${ char }` : char;
 }

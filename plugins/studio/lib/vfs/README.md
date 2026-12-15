@@ -146,6 +146,19 @@ To bring a copy of the files at `rev` up to date: remove every `removed` path an
 
 Tombstones are pruned by the workspace at its synced rev, so the report is complete only for `rev` at or above the last pruned rev. Throws `TypeError` unless `rev` is a non-negative integer.
 
+### `glob(pattern, { maxResults })`
+
+Resolves `{ paths, truncated }` (`GlobResult`, `vfs/search.js`): the files whose path, relative to the root, matches `pattern` over the whole path. `paths` are canonical (with the leading `/`) and sorted by their UTF-8 bytes. It returns files only, never directories, and reads no blob; the listing is one synchronous read, so the result describes one rev. At most `maxResults` paths (a positive integer, default 1,000) are returned; `truncated` is true when more matched. It searches the working files only: no history, and no `.gitignore` filtering.
+
+The syntax is Git-style, shared with `.gitignore` (`vfs/glob.js`):
+
+- `*` matches any run of characters but `/`, `?` matches one character but `/`, and `[...]` (ranges, `!` or `^` negation) matches one character but `/`. So `*.js` matches top-level files only.
+- `**` matches any number of directories as a leading `**/`, a trailing `/**`, or a `/**/` between slashes: `**/*.js` matches at any depth, `src/**` everything below `src`, and `a/**/b` both `a/b` and `a/x/y/b`. Any other `**` acts as `*`.
+- `\` escapes the next character. A leading `/` is ignored, since every pattern is anchored at the root.
+- Patterns work on code points (a character outside the BMP is one `?`) and are case-sensitive. There is no brace expansion (`{a,b}` is literal) and there are no POSIX classes.
+
+Rejects with `TypeError` for a non-string pattern or a bad `maxResults`, and `EINVAL` `'bad-pattern'` (`syscall` `'glob'`, `path` `'/'`, `data.pattern` the caller's string) for an empty pattern, one over 4,096 UTF-16 code units, an unterminated `[`, or a trailing lone `\`.
+
 Revs
 ----
 
@@ -175,7 +188,7 @@ Failures caused by paths or stored state throw `VfsError` (`vfs/errors.js`): `na
 | `ENOTDIR` | A non-final segment, or a directory operation's target, is a file | none |
 | `EISDIR` | A file operation's target is a directory | none |
 | `ENOTEMPTY` | The directory has entries | none |
-| `EINVAL` | A bad path or an impossible move | `reason`: `'not-absolute'`, `'nul'`, `'lone-surrogate'`, `'above-root'`, `'path-too-long'`, `'empty-name'`, `'dot-name'`, `'slash'`, `'name-too-long'`, `'git-directory'`, `'root'` or `'into-self'` |
+| `EINVAL` | A bad path, an impossible move, or a bad search pattern | `reason`: `'not-absolute'`, `'nul'`, `'lone-surrogate'`, `'above-root'`, `'path-too-long'`, `'empty-name'`, `'dot-name'`, `'slash'`, `'name-too-long'`, `'git-directory'`, `'root'`, `'into-self'`, or `'bad-pattern'` (with `pattern`) |
 | `EFBIG` | A write over `maxFileSize` | `size`, `maxFileSize` |
 | `EIO` | A file's blob is missing or not a blob | `reason` `'missing-blob'` or `'not-a-blob'`, `oid` |
 | `ENOTSUP` | The database schema is newer than the code | `reason` `'schema-too-new'`, `found`, `supported` |
@@ -203,5 +216,8 @@ Limits and defaults
 | Name length | 255 UTF-8 bytes | `MAX_NAME_BYTES`, `vfs/paths.js` |
 | Path length | 4096 UTF-8 bytes | `MAX_PATH_BYTES`, `vfs/paths.js` |
 | Tree depth | 2048 names (a 4096-byte path) | `vfs/tree.js` |
+| `glob` results | 1000 paths default (`maxResults`) | `DEFAULT_GLOB_MAX_RESULTS`, `vfs/search.js` |
+| Search pattern length | 4096 UTF-16 code units | `MAX_PATTERN_LENGTH`, `vfs/search.js` |
+| Binary probe | A NUL in the first 8000 bytes | `isBinaryContent`, `vfs/search.js` |
 | Root inode | 1 | `vfs/schema.js` |
 | Schema version | 2 | `vfs/schema.js` |

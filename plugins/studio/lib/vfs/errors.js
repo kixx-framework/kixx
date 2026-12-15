@@ -33,7 +33,9 @@ const DESCRIPTIONS = {
  * - `EINVAL`: a bad path or name, or an impossible move. `data.reason` is
  *   one of `'not-absolute'`, `'nul'`, `'lone-surrogate'`, `'above-root'`,
  *   `'path-too-long'`, `'empty-name'`, `'dot-name'`, `'slash'`,
- *   `'name-too-long'`, `'git-directory'`, `'root'` or `'into-self'`.
+ *   `'name-too-long'`, `'git-directory'`, `'root'`, `'into-self'` or
+ *   `'bad-pattern'` (a `glob` or `grep` pattern it cannot accept, with
+ *   `data.pattern`).
  * - `EFBIG`: a write over the size cap. `data.size` and `data.maxFileSize`
  *   are byte counts; there is no reason.
  * - `EIO`: a file's blob is missing or is not a blob. `data.reason` is

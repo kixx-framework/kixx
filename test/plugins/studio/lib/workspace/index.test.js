@@ -17,6 +17,8 @@ const ALLOWED_EXTERNAL_IMPORTS = new Set([
     'vfs/tree.js',
     'vfs/paths.js',
     'vfs/schema.js',
+    'vfs/glob.js',
+    'vfs/search.js',
 ]);
 
 // Static imports only: JSDoc `import('...')` type references are not
