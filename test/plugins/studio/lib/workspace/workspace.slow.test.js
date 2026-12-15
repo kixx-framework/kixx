@@ -24,7 +24,6 @@ import {
 import {
     FIXED_DATE,
     IDENTITY,
-    listConflictBranches,
     listRemoteTree,
     listVfsFiles,
     readCommitField,
@@ -932,109 +931,6 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             assertEqual(true, firstResult.isPushed);
             assertEqual(firstResult.commit, secondResult.previousCommit);
             assertEqual(false, secondResult.isPushed);
-        }, { timeout: 20000 });
-
-        it('aborts on a failing conflict-branch push, dropping nothing, and recovers', async () => {
-            const { gitDir, url } = await createSyncRemote();
-            const subject = makeSubject(url);
-            const clone = await subject.sync();
-
-            await subject.fs.writeFile('/src/main.js', 'local main\n');
-            await subject.fs.writeFile('/new.txt', 'new\n');
-            const otherTip = await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n' }, date: FIXED_DATE });
-            const filesBefore = describeFiles(await listVfsFiles(subject.fs));
-
-            const error = await catchAsyncError(() => subject.sync({}, [ {
-                when: 'receive-pack-post',
-                nth: 1,
-                run: () => {
-                    throw new Error('injected network failure');
-                },
-            } ]));
-
-            assert(error?.message.includes('injected network failure'), error?.message);
-            assertEqual(otherTip, await revParse(gitDir, 'main'));
-            assertEqual(0, (await listConflictBranches(gitDir)).length);
-            assertEqual(filesBefore, describeFiles(await listVfsFiles(subject.fs)));
-
-            const status = await subject.status();
-            assertEqual(clone.commit, status.commit);
-            assertEqual('/new.txt added,/src/main.js modified', status.changes.map((change) => `${ change.path } ${ change.status }`).join(','));
-            assertEqual(0, status.conflicts.length);
-            assertEqual('', (await subject.check()).join('\n'));
-
-            const result = await subject.sync();
-            assertEqual('/src/main.js', result.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual(true, result.isPushed);
-            assertEqual('local main\n', await readRemoteText(gitDir, result.conflictBranch, '/src/main.js'));
-            assertEqual('remote main\n', await subject.fs.readFile('/src/main.js', { encoding: 'utf8' }));
-            assertEqual(describeFiles(await listRemoteTree(gitDir, 'main')), describeFiles(await listVfsFiles(subject.fs)));
-            assertEqual('', (await subject.check()).join('\n'));
-        }, { timeout: 20000 });
-
-        it('recovers from a failure after the conflict-branch push, reusing the branch', async () => {
-            const { gitDir, url } = await createSyncRemote();
-            const subject = makeSubject(url, { options: { now: () => 1700000123456 } });
-            const clone = await subject.sync();
-
-            await subject.fs.writeFile('/src/main.js', 'local main\n');
-            await subject.fs.writeFile('/new.txt', 'new\n');
-            const otherTip = await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n' }, date: FIXED_DATE });
-
-            // Discovery 2 starts the push of the replay, after the conflict
-            // branch exists.
-            const error = await catchAsyncError(() => subject.sync({}, [ {
-                when: 'receive-pack-discovery',
-                nth: 2,
-                run: () => {
-                    throw new Error('injected network failure');
-                },
-            } ]));
-
-            assert(error?.message.includes('injected network failure'), error?.message);
-            const branches = await listConflictBranches(gitDir);
-            assertEqual(1, branches.length);
-            assertEqual('refs/heads/conflicts/w1/20231114T221523456Z-', branches[0].slice(0, -8));
-            assertEqual(otherTip, await revParse(gitDir, 'main'));
-
-            const status = await subject.status();
-            assertEqual(clone.commit, status.commit);
-            assertEqual(2, status.changes.length);
-            assertEqual(0, status.conflicts.length);
-            assertEqual('', (await subject.check()).join('\n'));
-
-            // The same clock rebuilds the same L, so the branch is reused.
-            const result = await subject.sync();
-            assertEqual(branches[0], result.conflictBranch);
-            assertEqual(branches.join(','), (await listConflictBranches(gitDir)).join(','));
-            assertEqual('/src/main.js', result.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual('/new.txt added', result.committed.map((change) => `${ change.path } ${ change.status }`).join(','));
-            assertEqual(describeFiles(await listRemoteTree(gitDir, 'main')), describeFiles(await listVfsFiles(subject.fs)));
-            assertEqual('', (await subject.check()).join('\n'));
-        }, { timeout: 20000 });
-
-        it('clears conflict records by path or all at once', async () => {
-            const { url } = await createSyncRemote();
-            const subject = makeSubject(url);
-            await subject.sync();
-
-            const { sql } = subject.storage;
-            for (const conflictPath of [ '/a.txt', '/b.txt', '/c.txt' ]) {
-                sql.exec(
-                    'INSERT INTO ws_conflicts (path, branch, local_commit, remote_commit, created_at) VALUES (?, ?, ?, ?, ?)',
-                    conflictPath,
-                    'refs/heads/conflicts/w1/x',
-                    'a'.repeat(40),
-                    'b'.repeat(40),
-                    1,
-                );
-            }
-
-            assertEqual(1, await subject.clearConflicts({ paths: [ '/a.txt', '/missing' ] }));
-            assertEqual('/b.txt,/c.txt', (await subject.status()).conflicts.map((record) => record.path).join(','));
-            assertEqual(2, await subject.clearConflicts());
-            assertEqual(0, (await subject.status()).conflicts.length);
-            assertEqual('TypeError', (await catchAsyncError(() => subject.clearConflicts({ paths: '/a.txt' })))?.name);
         }, { timeout: 20000 });
     });
 

@@ -9,7 +9,7 @@
 import { Buffer } from 'node:buffer';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import { assert, assertEqual } from 'kixx-assert';
 import { MODES, readCommit, readTree } from '../../../../../plugins/studio/lib/git/index.js';
 import { compareUtf8 } from '../../../../../plugins/studio/lib/workspace/paths.js';
 import { startGitServer } from '../../helpers/git-server.js';
@@ -72,7 +72,6 @@ const BASE_FILES = {
     'docs/guide/intro.md': 'Intro\n',
 };
 const GITIGNORE = '*.log\nbuild/\n';
-const CONFLICT_BRANCH_PATTERN = /^refs\/heads\/conflicts\/w1\/\d{8}T\d{9}Z-[0-9a-f]{8}$/;
 const ZERO_OID = '0'.repeat(40);
 
 // UTF-16 code units sort these the other way round (U+1F600 is a surrogate
@@ -578,11 +577,12 @@ function hasPathClash(files, filePath) {
     return false;
 }
 
-// An independent model of one sync's outcome under the remote-wins policy
-// (D7): starting from the remote tree, apply each local change unless the
-// remote changed the same path (a conflict unless identical; deferred paths
-// count as remote changes) or the change would put a file where the result
-// has a directory, or the reverse (a conflict).
+// An independent model of one sync's outcome when the caller takes the remote
+// version of every conflicting path: starting from the remote tree, apply
+// each local change unless the remote changed the same path (a conflict
+// unless identical; deferred paths count as remote changes) or the change
+// would put a file where the result has a directory, or the reverse (a
+// conflict).
 function predictSync(base, local, remote, deferred) {
     const final = new Map(remote);
     const conflicts = new Set();
@@ -619,6 +619,44 @@ function predictSync(base, local, remote, deferred) {
     }
 
     return { final, conflicts, identical, clashes };
+}
+
+// Where a stop reports a conflicting path: at its highest proper ancestor
+// that is a file in the remote or the local tree, else at the path itself
+// ("reports each conflicting change once, where the two sides clash").
+function toClashPoint(filePath, remote, local) {
+    const segments = filePath.split('/').slice(1);
+    for (let i = 1; i < segments.length; i += 1) {
+        const ancestor = `/${ segments.slice(0, i).join('/') }`;
+        if (remote.has(ancestor) || local.has(ancestor)) {
+            return ancestor;
+        }
+    }
+    return filePath;
+}
+
+// Resolves a stop as a caller taking the remote side would: removes each
+// reported path, then writes the remote's files at it or below it.
+async function takeRemoteVersions(subject, conflictPaths, remoteTree) {
+    const { fs } = subject;
+
+    for (const conflictPath of conflictPaths) {
+        if (await exists(fs, conflictPath)) {
+            await fs.rm(conflictPath, { recursive: true });
+        }
+
+        for (const [ filePath, { mode, oid } ] of remoteTree) {
+            if (filePath !== conflictPath && !filePath.startsWith(`${ conflictPath }/`)) {
+                continue;
+            }
+            const parent = filePath.slice(0, filePath.lastIndexOf('/'));
+            if (parent !== '') {
+                await fs.mkdir(parent, { recursive: true });
+            }
+            await fs.writeFile(filePath, (await subject.readObject(oid)).data);
+            await fs.setExecutable(filePath, mode === '100755');
+        }
+    }
 }
 
 // One random agent operation on the VFS. Resolves the paths it touched.
@@ -1375,22 +1413,14 @@ export function workspaceScenarios(describe, makeSubject) {
             ].join('\n'), describeChanges(status.changes));
             assertEqual('/README.md,/docs/guide/new.md,/src/main.js', status.deferred.join(','));
 
-            // The next sync pushes the unrelated changes; the deferred paths
-            // are conflicts, and the remote versions win.
-            const next = await subject.sync();
-            assertEqual('/README.md,/docs/guide/new.md,/src/main.js', next.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual('/docs/guide/intro.md deleted\n/docs2/guide/intro.md added\n/unrelated.txt added', describeChanges(next.committed));
-            assertEqual('unrelated\n', await readText(fs, '/unrelated.txt'));
-            assertEqual('remote main\n', await readText(fs, '/src/main.js'));
-            assertEqual('# Remote\n', await readText(fs, '/README.md'));
-            assertEqual('remote new\n', await readText(fs, '/docs/guide/new.md'));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
-            assertEqual('during sync\n', await readRemoteText(gitDir, next.conflictBranch, '/src/main.js'));
-
-            const nextStatus = await subject.status();
-            assertEqual(0, nextStatus.changes.length);
-            assertEqual(0, nextStatus.deferred.length);
-            assertEqual(3, nextStatus.conflicts.length);
+            // The next sync stops on the deferred paths and changes nothing.
+            const before = await captureWorkspaceState(subject);
+            const tip = await revParse(gitDir, BRANCH);
+            const next = await catchAsyncError(() => subject.sync({ onConflict: 'stop' }));
+            assertGitError('Conflict', 'diverged', next);
+            assertEqual('/README.md,/docs/guide/new.md,/src/main.js', next.data.conflicts.map((conflict) => conflict.path).join(','));
+            await assertWorkspaceStateUnchanged(before, subject);
+            assertEqual(tip, await revParse(gitDir, BRANCH));
         });
 
         itChecked('keeps writes made while pushing and defers the paths they touch', async ({ createBaseRemote, newSubject }) => {
@@ -1419,11 +1449,13 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual('/README.md modified\n/unrelated.txt added', describeChanges(status.changes));
             assertEqual('/README.md', status.deferred.join(','));
 
-            const next = await subject.sync();
-            assertEqual('/README.md', next.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual('/unrelated.txt added', describeChanges(next.committed));
-            assertEqual('# Remote\n', await readText(fs, '/README.md'));
-            assertEqual((await fs.stat('/unrelated.txt')).oid, (await listRemoteTree(gitDir, BRANCH)).get('/unrelated.txt').oid);
+            const before = await captureWorkspaceState(subject);
+            const tip = await revParse(gitDir, BRANCH);
+            const next = await catchAsyncError(() => subject.sync({ onConflict: 'stop' }));
+            assertGitError('Conflict', 'diverged', next);
+            assertEqual('/README.md', next.data.conflicts.map((conflict) => conflict.path).join(','));
+            await assertWorkspaceStateUnchanged(before, subject);
+            assertEqual(tip, await revParse(gitDir, BRANCH));
         });
 
         itChecked('refuses a pulled symlink, keeping local edits, until the remote removes it', async ({ createBaseRemote, newSubject }) => {
@@ -1571,7 +1603,7 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual(expected, next.pruned.retainSkipped.join(','));
         });
 
-        itChecked('fetches, pushes and pushes conflict branches after retained prunes', async ({ createBaseRemote, newSubject }) => {
+        itChecked('fetches and pushes after retained prunes', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
             const subject = await newSubject(url, { gcGraceMs: 0, retainCommits: [] });
             await subject.sync();
@@ -1616,14 +1648,19 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual('', replay.pruned.retainSkipped.join(','));
             await assertHealthy([ c3, c1 ]);
 
-            // Both sides change one path: the remote wins, ours goes to a
-            // conflict branch.
+            // Both sides change one path: the sync stops, and a resolution
+            // through onto lands on the remote's commit.
             await subject.fs.writeFile('/src/main.js', 'local main\n');
-            await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n' }, date: FIXED_DATE });
-            const conflict = await subject.sync();
-            assertMatches(CONFLICT_BRANCH_PATTERN, conflict.conflictBranch);
-            assertEqual('local main\n', await readRemoteText(gitDir, conflict.conflictBranch, '/src/main.js'));
-            assertEqual('remote main\n', await readText(subject.fs, '/src/main.js'));
+            const conflictTip = await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n' }, date: FIXED_DATE });
+            const stopped = await stopAndCatch(subject);
+            assertEqual(conflictTip, stopped.remoteCommit);
+            assertEqual('/src/main.js', stopped.conflicts.map((entry) => entry.path).join(','));
+
+            await subject.fs.writeFile('/src/main.js', 'merged main\n');
+            const resolved = await subject.sync({ onto: stopped.remoteCommit, onConflict: 'stop' });
+            assertEqual(true, resolved.isPushed);
+            assertEqual(conflictTip, await readCommitField(gitDir, resolved.commit, '%P'));
+            assertEqual('merged main\n', await readRemoteText(gitDir, BRANCH, '/src/main.js'));
             await assertHealthy([ c3, c1 ]);
 
             const push = await syncEdits(subject, { '/local.txt': 'local again\n' });
@@ -1885,247 +1922,6 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual((await fs.stat('/build/old.txt')).oid, (await listRemoteTree(gitDir, BRANCH)).get('/build/old.txt').oid);
         });
 
-        itChecked('keeps the remote side of a modify-versus-modify conflict and pushes ours to a conflict branch', async ({ createBaseRemote, newSubject }) => {
-            const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url);
-            const clone = await subject.sync();
-            const { fs } = subject;
-
-            await fs.writeFile('/src/main.js', 'local main\n');
-            const otherTip = await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n' }, date: FIXED_DATE });
-
-            const result = await subject.sync();
-
-            assertEqual(false, result.isPushed);
-            assertEqual(otherTip, result.commit);
-            assertEqual(otherTip, await revParse(gitDir, BRANCH));
-            assertEqual('', describeChanges(result.committed));
-            assertEqual('/src/main.js modified', describeChanges(result.pulled));
-            assertMatches(CONFLICT_BRANCH_PATTERN, result.conflictBranch);
-            assertEqual(`/src/main.js ${ result.conflictBranch }`, result.conflicts.map((conflict) => `${ conflict.path } ${ conflict.branch }`).join(','));
-            assertEqual('remote main\n', await readText(fs, '/src/main.js'));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
-
-            // The conflict branch holds L: our content, on S.
-            const localCommit = await revParse(gitDir, result.conflictBranch);
-            assert(result.conflictBranch.endsWith(`-${ localCommit.slice(0, 8) }`), 'the branch name ends with the commit prefix');
-            assertEqual([ result.conflictBranch ].join(','), (await listConflictBranches(gitDir)).join(','));
-            assertEqual(clone.commit, await revParse(gitDir, `${ result.conflictBranch }^`));
-            assertEqual('local main\n', await readRemoteText(gitDir, result.conflictBranch, '/src/main.js'));
-            await fsckStrict(gitDir);
-
-            const status = await subject.status();
-            assertEqual(0, status.changes.length);
-            assertEqual(1, status.conflicts.length);
-            const [ record ] = status.conflicts;
-            assertEqual('/src/main.js', record.path);
-            assertEqual(result.conflictBranch, record.branch);
-            assertEqual(localCommit, record.localCommit);
-            assertEqual(otherTip, record.remoteCommit);
-            assert(Number.isInteger(record.createdAt), 'createdAt is a timestamp');
-        });
-
-        itChecked('keeps the remote side of delete-versus-modify conflicts, both ways', async ({ createBaseRemote, newSubject }) => {
-            const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url);
-            await subject.sync();
-            const { fs } = subject;
-
-            await fs.rm('/README.md');
-            await fs.writeFile('/src/main.js', 'local main\n');
-            await pushOtherWriterCommit(gitDir, { files: { 'README.md': '# Remote\n' }, deletes: [ 'src/main.js' ], date: FIXED_DATE });
-
-            const result = await subject.sync();
-
-            assertEqual('/README.md,/src/main.js', result.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual(false, result.isPushed);
-            assertEqual('# Remote\n', await readText(fs, '/README.md'));
-            assertEqual(false, await exists(fs, '/src/main.js'));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
-
-            const branchTree = await listRemoteTree(gitDir, result.conflictBranch);
-            assertEqual(false, branchTree.has('/README.md'));
-            assertEqual('local main\n', await readRemoteText(gitDir, result.conflictBranch, '/src/main.js'));
-            assertEqual(0, (await subject.status()).changes.length);
-        });
-
-        itChecked('keeps the remote side of file-versus-directory conflicts', async ({ createBaseRemote, newSubject }) => {
-            const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url);
-            await subject.sync();
-            const { fs } = subject;
-
-            await fs.mkdir('/a');
-            await fs.writeFile('/a/x', 'local x\n');
-            await fs.writeFile('/b', 'local b\n');
-            await pushOtherWriterCommit(gitDir, { files: { 'a': 'remote a\n', 'b/y': 'remote y\n' }, date: FIXED_DATE });
-
-            const result = await subject.sync();
-
-            assertEqual('/a/x,/b', result.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual(false, result.isPushed);
-            assertEqual('remote a\n', await readText(fs, '/a'));
-            assertEqual('remote y\n', await readText(fs, '/b/y'));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
-            assertEqual('local x\n', await readRemoteText(gitDir, result.conflictBranch, '/a/x'));
-            assertEqual('local b\n', await readRemoteText(gitDir, result.conflictBranch, '/b'));
-        });
-
-        itChecked('drops an identical change on both sides without a conflict', async ({ createBaseRemote, newSubject }) => {
-            const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url);
-            await subject.sync();
-
-            await subject.fs.writeFile('/src/main.js', 'same\n');
-            await subject.fs.rm('/README.md');
-            const otherTip = await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'same\n' }, deletes: [ 'README.md' ], date: FIXED_DATE });
-
-            const result = await subject.sync();
-
-            assertEqual(0, result.conflicts.length);
-            assertEqual(null, result.conflictBranch);
-            assertEqual(false, result.isPushed);
-            assertEqual(otherTip, result.commit);
-            assertEqual(0, (await listConflictBranches(gitDir)).length);
-            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(subject.fs)));
-            assertEqual(0, (await subject.status()).conflicts.length);
-        });
-
-        itChecked('pushes the non-conflicting edits of a sync with conflicts', async ({ createBaseRemote, newSubject }) => {
-            const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url);
-            await subject.sync();
-            const { fs } = subject;
-
-            await fs.writeFile('/src/main.js', 'local main\n');
-            await fs.writeFile('/new.txt', 'new\n');
-            await fs.rm('/docs/guide/intro.md');
-            const otherTip = await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n' }, date: FIXED_DATE });
-
-            const result = await subject.sync();
-            const tip = await revParse(gitDir, BRANCH);
-
-            assertEqual(true, result.isPushed);
-            assertEqual(1, result.attempts);
-            assertEqual(tip, result.commit);
-            assertEqual(otherTip, await readCommitField(gitDir, tip, '%P'));
-            assertEqual('/src/main.js', result.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual('/docs/guide/intro.md deleted\n/new.txt added', describeChanges(result.committed));
-            assertEqual('remote main\n', await readRemoteText(gitDir, tip, '/src/main.js'));
-            assertEqual('new\n', await readRemoteText(gitDir, tip, '/new.txt'));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
-
-            const branchTree = await listRemoteTree(gitDir, result.conflictBranch);
-            assertEqual(true, branchTree.has('/new.txt'));
-            assertEqual(false, branchTree.has('/docs/guide/intro.md'));
-            await fsckStrict(gitDir);
-        });
-
-        itChecked('pushes one conflict branch per sync when the remote moves again', async ({ createBaseRemote, newSubject }) => {
-            const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url);
-            await subject.sync();
-            const { fs } = subject;
-
-            await fs.writeFile('/src/main.js', 'local main\n');
-            await fs.writeFile('/new.txt', 'new\n');
-            await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n' }, date: FIXED_DATE });
-            let secondTip = null;
-
-            // Discovery 1 is the conflict branch push; discovery 2 is the
-            // first push of the replay.
-            const result = await subject.sync({}, [ {
-                when: 'receive-pack-discovery',
-                nth: 2,
-                run: async () => {
-                    secondTip = await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main 2\n', 'other.txt': 'other\n' }, date: FIXED_DATE });
-                },
-            } ]);
-            const tip = await revParse(gitDir, BRANCH);
-
-            assertEqual(2, result.attempts);
-            assertEqual(true, result.isPushed);
-            assertEqual(secondTip, await readCommitField(gitDir, tip, '%P'));
-            assertEqual(result.conflictBranch, (await listConflictBranches(gitDir)).join(','));
-            assertEqual('/src/main.js', result.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual('remote main 2\n', await readText(fs, '/src/main.js'));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
-            assertEqual(secondTip, (await subject.status()).conflicts[0].remoteCommit);
-        });
-
-        itChecked('keeps conflict records across syncs until they are cleared', async ({ createBaseRemote, newSubject }) => {
-            const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url);
-            await subject.sync();
-            const { fs } = subject;
-
-            await fs.writeFile('/src/main.js', 'local main\n');
-            await fs.writeFile('/README.md', '# Local\n');
-            await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n', 'README.md': '# Remote\n' }, date: FIXED_DATE });
-            const first = await subject.sync();
-
-            await fs.writeFile('/docs/guide/intro.md', 'local intro\n');
-            await pushOtherWriterCommit(gitDir, { files: { 'docs/guide/intro.md': 'remote intro\n' }, date: FIXED_DATE });
-            const second = await subject.sync();
-            assert(first.conflictBranch !== second.conflictBranch, 'each sync pushes its own branch');
-
-            // An idle sync and a pull keep the records.
-            await subject.sync();
-            await pushOtherWriterCommit(gitDir, { files: { 'other.txt': 'other\n' }, date: FIXED_DATE });
-            await subject.sync();
-
-            const status = await subject.status();
-            assertEqual([
-                `/README.md ${ first.conflictBranch }`,
-                `/src/main.js ${ first.conflictBranch }`,
-                `/docs/guide/intro.md ${ second.conflictBranch }`,
-            ].join('\n'), status.conflicts.map((record) => `${ record.path } ${ record.branch }`).join('\n'));
-
-            assertEqual(1, await subject.clearConflicts({ paths: [ '/src/main.js', '/missing.txt' ] }));
-            assertEqual('/README.md,/docs/guide/intro.md', (await subject.status()).conflicts.map((record) => record.path).join(','));
-            assertEqual(2, await subject.clearConflicts());
-            assertEqual(0, (await subject.status()).conflicts.length);
-            assertEqual(0, await subject.clearConflicts());
-        });
-
-        itChecked('turns a write deferred by one sync into a conflict on the next', async ({ createBaseRemote, newSubject }) => {
-            const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url);
-            await subject.sync();
-            const { fs } = subject;
-
-            await pushOtherWriterCommit(gitDir, { files: { 'README.md': '# Remote\n' }, deletes: [ 'src/lib/util.js' ], date: FIXED_DATE });
-
-            const deferring = await subject.sync({}, [ {
-                when: 'upload-pack-post',
-                nth: 1,
-                vfsCalls: [
-                    { method: 'writeFile', args: [ '/README.md', '# During sync\n' ] },
-                    { method: 'writeFile', args: [ '/src/lib/util.js', 'during sync\n' ] },
-                ],
-            } ]);
-            assertEqual('/README.md,/src/lib/util.js', deferring.deferred.slice().sort().join(','));
-            assertEqual(0, deferring.conflicts.length);
-            assertEqual('# During sync\n', await readText(fs, '/README.md'));
-
-            const result = await subject.sync();
-
-            assertEqual('/README.md,/src/lib/util.js', result.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual(false, result.isPushed);
-            assertEqual(deferring.commit, result.commit);
-            assertEqual('# Remote\n', await readText(fs, '/README.md'));
-            assertEqual(false, await exists(fs, '/src/lib/util.js'));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
-            assertEqual(deferring.commit, await revParse(gitDir, `${ result.conflictBranch }^`));
-            assertEqual('# During sync\n', await readRemoteText(gitDir, result.conflictBranch, '/README.md'));
-            assertEqual('during sync\n', await readRemoteText(gitDir, result.conflictBranch, '/src/lib/util.js'));
-
-            const status = await subject.status();
-            assertEqual(0, status.changes.length);
-            assertEqual(0, status.deferred.length);
-            assertEqual(2, status.conflicts.length);
-        });
-
         itChecked('with onConflict \'stop\', rejects with the diverged details and changes nothing', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
             const subject = await newSubject(url, { gcGraceMs: 0 });
@@ -2235,48 +2031,47 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual(0, (await listConflictBranches(gitDir)).length);
         });
 
-        itChecked('with onConflict \'stop\', syncs as the default mode when nothing conflicts', async ({ createBaseRemote, newSubject }) => {
-            const runs = [];
+        itChecked('with onConflict \'stop\', replays and pushes when nothing conflicts', async ({ createBaseRemote, newSubject }) => {
+            const { gitDir, url } = await createBaseRemote();
+            const subject = await newSubject(url);
+            const clone = await subject.sync();
+            const { fs } = subject;
 
-            for (const onConflict of [ undefined, 'stop' ]) {
-                const { gitDir, url } = await createBaseRemote();
-                const subject = await newSubject(url);
-                await subject.sync();
-                const { fs } = subject;
+            await fs.writeFile('/new.txt', 'new\n');
+            await fs.writeFile('/src/lib/util.js', 'export const util = 2;\n');
+            await fs.rm('/docs/guide/intro.md');
+            await fs.setExecutable('/src/main.js', true);
 
-                await fs.writeFile('/new.txt', 'new\n');
-                await fs.writeFile('/src/lib/util.js', 'export const util = 2;\n');
-                await fs.rm('/docs/guide/intro.md');
-                await fs.setExecutable('/src/main.js', true);
+            const otherTip = await pushOtherWriterCommit(gitDir, {
+                files: { 'other.txt': 'other\n', 'README.md': '# Remote\n' },
+                date: FIXED_DATE,
+            });
 
-                const otherTip = await pushOtherWriterCommit(gitDir, {
-                    files: { 'other.txt': 'other\n', 'README.md': '# Remote\n' },
-                    date: FIXED_DATE,
-                });
-
-                const result = await subject.sync(onConflict === undefined ? undefined : { onConflict });
-                assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
-                assertEqual(otherTip, await readCommitField(gitDir, BRANCH, '%P'));
-
-                runs.push({ subject, result, otherTip, tree: await readCommitField(gitDir, BRANCH, '%T') });
-            }
-
-            const [ remoteWins, stop ] = runs;
-            assertEqual(remoteWins.otherTip, stop.otherTip);
-            assertEqual(remoteWins.tree, stop.tree);
-            for (const field of [ 'isPushed', 'committed', 'pulled', 'conflicts', 'conflictBranch', 'deferred', 'replacedUntracked', 'attempts' ]) {
-                assertEqual(JSON.stringify(remoteWins.result[field]), JSON.stringify(stop.result[field]), field);
-            }
-            assertEqual(true, stop.result.isPushed);
-            assertEqual(0, stop.result.conflicts.length);
-            assertEqual(null, stop.result.conflictBranch);
+            // A moved remote: the local changes are replayed onto it.
+            const result = await subject.sync({ onConflict: 'stop' });
+            assertEqual(true, result.isPushed);
+            assertEqual(clone.commit, result.previousCommit);
+            assertEqual(result.commit, await revParse(gitDir, BRANCH));
+            assertEqual(otherTip, await readCommitField(gitDir, BRANCH, '%P'));
+            assertEqual([
+                '/docs/guide/intro.md deleted',
+                '/new.txt added',
+                '/src/lib/util.js modified',
+                '/src/main.js modified',
+            ].join('\n'), describeChanges(result.committed));
+            assertEqual('/README.md modified\n/other.txt added', describeChanges(result.pulled));
+            assertEqual(0, result.conflicts.length);
+            assertEqual(null, result.conflictBranch);
+            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
 
             // An unmoved remote: the local commit is pushed as it is.
-            await stop.subject.fs.writeFile('/more.txt', 'more\n');
-            const unmoved = await stop.subject.sync({ onConflict: 'stop' });
+            await fs.writeFile('/more.txt', 'more\n');
+            const unmoved = await subject.sync({ onConflict: 'stop' });
             assertEqual(true, unmoved.isPushed);
             assertEqual(1, unmoved.attempts);
             assertEqual('/more.txt added', describeChanges(unmoved.committed));
+            assertEqual(result.commit, await readCommitField(gitDir, BRANCH, '%P'));
+            assertEqual(0, (await listConflictBranches(gitDir)).length);
         });
 
         itChecked('with onConflict \'stop\', rejects other onConflict values with a TypeError', async ({ createBaseRemote, newSubject }) => {
@@ -2301,30 +2096,6 @@ export function workspaceScenarios(describe, makeSubject) {
             }
             await assertWorkspaceStateUnchanged(before, subject);
             assertEqual(tip, await revParse(gitDir, BRANCH));
-        });
-
-        itChecked('with onConflict \'stop\', clones as usual, and \'remote-wins\' is the default', async ({ createBaseRemote, newSubject }) => {
-            const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url);
-            const { fs } = subject;
-
-            const clone = await subject.sync({ onConflict: 'stop' });
-            assertEqual(true, clone.isCloned);
-            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
-
-            await fs.writeFile('/src/main.js', 'local main\n');
-            await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n' }, date: FIXED_DATE });
-
-            const result = await subject.sync({ onConflict: 'remote-wins' });
-            assertMatches(CONFLICT_BRANCH_PATTERN, result.conflictBranch);
-            assertEqual('/src/main.js', result.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual('remote main\n', await readText(fs, '/src/main.js'));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
-            assertEqual('local main\n', await readRemoteText(gitDir, result.conflictBranch, '/src/main.js'));
-
-            const status = await subject.status();
-            assertEqual('/src/main.js', status.conflicts.map((record) => record.path).join(','));
-            assertEqual(result.conflictBranch, status.conflicts[0].branch);
         });
 
         itChecked('with onConflict \'stop\', rejects with the conflict first met on a retry, leaving refs/heads at the failed candidate', async ({ createBaseRemote, newSubject }) => {
@@ -2368,11 +2139,14 @@ export function workspaceScenarios(describe, makeSubject) {
             await assertWorkspaceStateUnchanged(before, subject);
 
             // The next sync starts from the synced commit, not the leftover ref.
-            const result = await subject.sync();
+            const next = await stopAndCatch(subject);
+            assertEqual(clone.commit, next.baseCommit);
+            assert((await readCommitText(subject, next.localCommit)).includes(`\nparent ${ clone.commit }\n`), 'the next L has parent S');
+
+            const result = await subject.sync({ onto: next.remoteCommit, onConflict: 'stop' });
             assertEqual(clone.commit, result.previousCommit);
-            assertEqual('/src/main.js', result.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual(clone.commit, await revParse(gitDir, `${ result.conflictBranch }^`));
-            assertEqual('local main\n', await readRemoteText(gitDir, result.conflictBranch, '/src/main.js'));
+            assertEqual(secondTip, await readCommitField(gitDir, BRANCH, '%P'));
+            assertEqual('local main\n', await readRemoteText(gitDir, BRANCH, '/src/main.js'));
             assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
         });
 
@@ -2625,10 +2399,10 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual('/src/main.js', second.data.conflicts.map((entry) => entry.path).join(','));
             assertEqual(duringOid, second.data.conflicts[0].localOid);
 
-            const result = await subject.sync();
-            assertEqual('/during.txt added\n/src/lib/util.js modified', describeChanges(result.committed));
-            assertEqual('/src/main.js', result.conflicts.map((conflict) => conflict.path).join(','));
-            assertEqual('during main\n', await readRemoteText(gitDir, result.conflictBranch, '/src/main.js'));
+            // Resolved by keeping the during-sync text: every write is pushed.
+            const result = await subject.sync({ onto: second.data.remoteCommit, onConflict: 'stop' });
+            assertEqual('/during.txt added\n/src/lib/util.js modified\n/src/main.js modified', describeChanges(result.committed));
+            assertEqual('during main\n', await readRemoteText(gitDir, BRANCH, '/src/main.js'));
             assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
         });
 
@@ -2781,9 +2555,7 @@ export function workspaceScenarios(describe, makeSubject) {
         });
 
         itChecked('with onto, syncs as without it when onto is the synced commit and nothing is deferred', async ({ createBaseRemote, newSubject }) => {
-            const runs = [];
-
-            for (const isOnto of [ false, true ]) {
+            async function runSync(isOnto, isConflicting) {
                 const { gitDir, url } = await createBaseRemote();
                 const subject = await newSubject(url);
                 const clone = await subject.sync();
@@ -2793,25 +2565,34 @@ export function workspaceScenarios(describe, makeSubject) {
                 await fs.writeFile('/src/lib/util.js', 'export const util = 2;\n');
                 await fs.rm('/docs/guide/intro.md');
                 await fs.setExecutable('/README.md', true);
-                await fs.writeFile('/src/main.js', 'local main\n');
+                if (isConflicting) {
+                    await fs.writeFile('/src/main.js', 'local main\n');
+                }
 
                 await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n', 'other.txt': 'other\n' }, date: FIXED_DATE });
 
-                const result = await subject.sync(isOnto ? { onto: clone.commit } : undefined);
+                const options = isOnto ? { onto: clone.commit, onConflict: 'stop' } : { onConflict: 'stop' };
 
-                assertMatches(CONFLICT_BRANCH_PATTERN, result.conflictBranch);
-                assertEqual(clone.commit, await readCommitField(gitDir, result.conflictBranch, '%P'));
+                if (isConflicting) {
+                    const error = await catchAsyncError(() => subject.sync(options));
+                    assertGitError('Conflict', 'diverged', error);
+                    const localTree = (await readCommitText(subject, error.data.localCommit)).split('\n')[0];
+                    return { error, localTree };
+                }
+
+                const result = await subject.sync(options);
                 assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
-                assertEqual('/src/main.js', (await subject.status()).conflicts.map((record) => record.path).join(','));
 
-                runs.push({
+                return {
                     result,
                     tree: await readCommitField(gitDir, BRANCH, '%T'),
                     parent: await readCommitField(gitDir, BRANCH, '%P'),
-                });
+                };
             }
 
-            const [ plain, onto ] = runs;
+            // Nothing conflicts: both runs push the same commit.
+            const plain = await runSync(false, false);
+            const onto = await runSync(true, false);
             assertEqual(plain.tree, onto.tree, 'tree');
             assertEqual(plain.parent, onto.parent, 'parent');
             assertEqual(plain.result.isPushed, onto.result.isPushed, 'isPushed');
@@ -2820,11 +2601,15 @@ export function workspaceScenarios(describe, makeSubject) {
             for (const field of [ 'deferred', 'replacedUntracked', 'attempts' ]) {
                 assertEqual(JSON.stringify(plain.result[field]), JSON.stringify(onto.result[field]), field);
             }
-            assertEqual(
-                plain.result.conflicts.map((conflict) => conflict.path).join(','),
-                onto.result.conflicts.map((conflict) => conflict.path).join(','),
-                'conflict paths',
-            );
+
+            // A conflict: both runs stop with the same details. Each local
+            // commit has its own timestamp, so their trees are compared.
+            const plainStop = await runSync(false, true);
+            const ontoStop = await runSync(true, true);
+            const withoutLocalCommit = ({ localCommit: _localCommit, ...data }) => data;
+            assertEqual(JSON.stringify(withoutLocalCommit(plainStop.error.data)), JSON.stringify(withoutLocalCommit(ontoStop.error.data)), 'diverged data');
+            assertEqual(plainStop.localTree, ontoStop.localTree, 'local commit tree');
+            assertEqual('/src/main.js', ontoStop.error.data.conflicts.map((conflict) => conflict.path).join(','));
         }, { timeout: 60000 });
 
         itChecked('with onto, rejects a bad shape with a TypeError', async ({ createBaseRemote, newSubject }) => {
@@ -2881,26 +2666,6 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual('e\n', await readRemoteText(gitDir, BRANCH, '/e.txt'));
             assertEqual('d\n', await readRemoteText(gitDir, BRANCH, '/d.txt'));
             assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(subject.fs)));
-        });
-
-        itChecked('with onto, lets the remote win a clash after onto and keeps the local commit on onto', async ({ createRemote, newSubject }) => {
-            const { gitDir, subject, onto } = await prepareResolvedStop(createRemote, newSubject);
-            const outside = {};
-
-            const result = await subject.sync({ onto }, [ pushBeforeFirstPush(gitDir, { 'a.txt': 'a again\n' }, outside) ]);
-
-            assertEqual('/a.txt', result.conflicts.map((conflict) => conflict.path).join(','));
-            assertMatches(CONFLICT_BRANCH_PATTERN, result.conflictBranch);
-            assertEqual(onto, await revParse(gitDir, `${ result.conflictBranch }^`));
-            assertEqual('a merged\n', await readRemoteText(gitDir, result.conflictBranch, '/a.txt'));
-
-            assertEqual(outside.tip, await readCommitField(gitDir, BRANCH, '%P'));
-            assertEqual('a again\n', await readRemoteText(gitDir, BRANCH, '/a.txt'));
-            assertEqual('e\n', await readRemoteText(gitDir, BRANCH, '/e.txt'));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(subject.fs)));
-
-            assertEqual('/a.txt', (await subject.status()).conflicts.map((record) => record.path).join(','));
-            await fsckStrict(gitDir);
         });
 
         itChecked('with onto and onConflict \'stop\', reports a clash after onto with onto as the base', async ({ createRemote, newSubject }) => {
@@ -3043,52 +2808,26 @@ export function workspaceScenarios(describe, makeSubject) {
             await assertDeferredResolved(gitDir, subject);
         });
 
-        itChecked('with onto equal to the synced commit, commits and clears deferred paths in both modes', async ({ createBaseRemote, newSubject }) => {
-            for (const onConflict of [ undefined, 'stop' ]) {
-                const label = onConflict ?? 'remote-wins';
-                const { gitDir, url } = await createBaseRemote();
-                const subject = await newSubject(url);
-                await subject.sync();
-                const deferring = await deferTwoPaths(gitDir, subject);
-
-                const stopped = await stopAndCatch(subject);
-                assertEqual(stopped.baseCommit, stopped.remoteCommit, `${ label }: unmoved`);
-                assertEqual(deferring.commit, stopped.baseCommit, `${ label }: base`);
-
-                const result = await subject.sync({ onto: stopped.baseCommit, onConflict });
-
-                assertEqual(true, result.isPushed, `${ label }: isPushed`);
-                assertEqual(deferring.commit, await readCommitField(gitDir, BRANCH, '%P'), `${ label }: parent`);
-                assertEqual('/README.md modified\n/src/lib/util.js added', describeChanges(result.committed), `${ label }: committed`);
-                assertEqual(0, result.conflicts.length, `${ label }: conflicts`);
-                assertEqual(null, result.conflictBranch, `${ label }: conflictBranch`);
-                assertEqual(0, (await listConflictBranches(gitDir)).length, `${ label }: conflict branches`);
-                assertEqual(0, (await subject.status()).conflicts.length, `${ label }: status conflicts`);
-                await assertDeferredResolved(gitDir, subject);
-            }
-        }, { timeout: 60000 });
-
-        itChecked('with onto, leaves existing conflict records untouched', async ({ createBaseRemote, newSubject }) => {
+        itChecked('with onto equal to the synced commit, commits and clears deferred paths', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
             const subject = await newSubject(url);
             await subject.sync();
-            const { fs } = subject;
+            const deferring = await deferTwoPaths(gitDir, subject);
 
-            await fs.writeFile('/README.md', '# Local\n');
-            await pushOtherWriterCommit(gitDir, { files: { 'README.md': '# Remote\n' }, date: FIXED_DATE });
-            assertEqual('/README.md', (await subject.sync()).conflicts.map((conflict) => conflict.path).join(','));
-            const records = (await subject.status()).conflicts;
-            assertEqual(1, records.length);
+            const stopped = await stopAndCatch(subject);
+            assertEqual(stopped.baseCommit, stopped.remoteCommit, 'unmoved');
+            assertEqual(deferring.commit, stopped.baseCommit, 'base');
 
-            await fs.writeFile('/src/main.js', 'local main\n');
-            await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n' }, date: FIXED_DATE });
-            const { remoteCommit: onto } = await stopAndCatch(subject);
+            const result = await subject.sync({ onto: stopped.baseCommit, onConflict: 'stop' });
 
-            await subject.sync({ onto });
-
-            assertEqual(JSON.stringify(records), JSON.stringify((await subject.status()).conflicts));
-            assertEqual('local main\n', await readRemoteText(gitDir, BRANCH, '/src/main.js'));
-            assertEqual(1, await subject.clearConflicts());
+            assertEqual(true, result.isPushed, 'isPushed');
+            assertEqual(deferring.commit, await readCommitField(gitDir, BRANCH, '%P'), 'parent');
+            assertEqual('/README.md modified\n/src/lib/util.js added', describeChanges(result.committed), 'committed');
+            assertEqual(0, result.conflicts.length, 'conflicts');
+            assertEqual(null, result.conflictBranch, 'conflictBranch');
+            assertEqual(0, (await listConflictBranches(gitDir)).length, 'conflict branches');
+            assertEqual(0, (await subject.status()).conflicts.length, 'status conflicts');
+            await assertDeferredResolved(gitDir, subject);
         });
 
         itChecked('with onto, pushes nothing and syncs at onto when every path takes the remote version', async ({ createRemote, newSubject }) => {
@@ -3325,28 +3064,89 @@ export function workspaceScenarios(describe, makeSubject) {
                     });
                 }
 
-                const result = await subject.sync({}, hooks);
+                const before = await captureWorkspaceState(subject);
+                let result = null;
+                let stopped = null;
+                let resolutions = 0;
+
+                try {
+                    result = await subject.sync({ onConflict: 'stop' }, hooks);
+                } catch (error) {
+                    assertGitError('Conflict', 'diverged', error);
+                    stopped = error.data;
+                }
 
                 // P is built on the remote tip R: its parent when pushed,
-                // itself otherwise.
-                const remote = await listRemoteTree(gitDir, result.isPushed ? `${ result.commit }^` : result.commit);
-                const synced = await listRemoteTree(gitDir, result.commit);
+                // itself otherwise. A stop reports R.
+                let remote;
+                if (stopped) {
+                    remote = await listRemoteTree(gitDir, stopped.remoteCommit);
+                } else {
+                    remote = await listRemoteTree(gitDir, result.isPushed ? `${ result.commit }^` : result.commit);
+                }
                 const expected = predictSync(base, local, remote, deferred);
-                const conflictPaths = result.conflicts.map((conflict) => conflict.path);
+                const expectedFinal = new Map(expected.final);
+                const conflictPaths = stopped ? stopped.conflicts.map((conflict) => conflict.path) : [];
+                const expectedStops = new Set(Array.from(expected.conflicts, (filePath) => toClashPoint(filePath, remote, local)));
 
-                assertEqual(describeEntries(expected.final), describeEntries(synced), `${ label }: the synced tree follows remote wins`);
-                assertEqual(Array.from(expected.conflicts).sort().join(','), conflictPaths.slice().sort().join(','), `${ label }: conflicts`);
+                assertEqual(Array.from(expectedStops).sort().join(','), conflictPaths.slice().sort().join(','), `${ label }: conflicts`);
+
+                if (stopped) {
+                    // The stop changed nothing but the writes this round's
+                    // hooks made, and lost none of them.
+                    const concurrentPaths = Array.from(concurrentWrites.keys());
+                    const after = await captureWorkspaceState(subject);
+                    assertEqual(before.status.commit, after.status.commit, `${ label }: status commit`);
+                    assertEqual(
+                        describeEntries(withoutPaths(await listVfsFiles(fs), concurrentPaths)),
+                        describeEntries(withoutPaths(local, concurrentPaths)),
+                        `${ label }: a stop changes nothing`,
+                    );
+                    if (concurrentWrites.size === 0) {
+                        await assertWorkspaceStateUnchanged(before, subject);
+                    }
+                    for (const [ filePath, text ] of concurrentWrites) {
+                        assertEqual(text, await readText(fs, filePath), `${ label }: ${ filePath } keeps the concurrent write`);
+                    }
+
+                    // A concurrent write the resolution does not overwrite is
+                    // a local change it commits.
+                    const vfsBefore = await listVfsFiles(fs);
+                    for (const filePath of concurrentPaths) {
+                        const isResolved = conflictPaths.some((conflictPath) => filePath === conflictPath || filePath.startsWith(`${ conflictPath }/`));
+                        if (!isResolved) {
+                            expectedFinal.set(filePath, vfsBefore.get(filePath));
+                        }
+                    }
+
+                    // Resolve by taking the remote side, then sync onto R.
+                    let resolving = conflictPaths;
+                    let onto = stopped.remoteCommit;
+                    while (result === null) {
+                        resolutions += 1;
+                        assert(resolutions <= 3, `${ label }: resolved within three syncs`);
+                        await takeRemoteVersions(subject, resolving, await listRemoteTree(gitDir, onto));
+                        try {
+                            result = await subject.sync({ onto, onConflict: 'stop' });
+                        } catch (error) {
+                            assertGitError('Conflict', 'diverged', error);
+                            resolving = error.data.conflicts.map((conflict) => conflict.path);
+                            onto = error.data.remoteCommit;
+                            record('resolution-stopped');
+                        }
+                    }
+                }
+
+                const synced = await listRemoteTree(gitDir, result.commit);
+
+                assertEqual(describeEntries(expectedFinal), describeEntries(synced), `${ label }: the synced tree takes the remote side of each conflict`);
                 assertEqual('', (await subject.check()).join('\n'), `${ label }: invariants`);
 
-                if (result.conflictBranch !== null) {
-                    assertEqual(describeEntries(local), describeEntries(await listRemoteTree(gitDir, result.conflictBranch)), `${ label }: the conflict branch holds L`);
-                    assertEqual(result.previousCommit, await revParse(gitDir, `${ result.conflictBranch }^`), `${ label }: L is on S`);
-                }
                 if (!isRaced || result.isPushed) {
                     assertEqual(await revParse(gitDir, BRANCH), result.commit, `${ label }: P is the remote tip`);
                 }
 
-                if (concurrentWrites.size === 0) {
+                if (concurrentWrites.size === 0 || stopped) {
                     const vfsFiles = await listVfsFiles(fs);
                     const status = await subject.status();
 
