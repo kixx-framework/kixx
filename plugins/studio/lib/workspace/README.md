@@ -1,7 +1,7 @@
 Workspace
 =========
 
-One [VFS](../vfs/README.md) joined to one branch of a git remote, on the same Durable Object SQLite database. Applications read and write files through `workspace.fs` at any time; `sync()` commits the local changes, pulls the remote's and pushes. By default the remote wins conflicts, and the losing local version is kept on a conflict branch; with `onConflict: 'stop'` a conflicting sync rejects with the details and changes nothing, and the caller can resolve the conflict itself and commit it on the remote tip with `sync({ onto })`.
+One [VFS](../vfs/README.md) joined to one branch of a git remote, on the same Durable Object SQLite database. Applications read and write files through `workspace.fs` at any time; `sync()` commits the local changes, pulls the remote's and pushes. A conflicting sync stops: it rejects with the details and changes nothing, and the caller resolves the conflict itself and commits it on the remote tip with `sync({ onto })`.
 
 See [the libraries overview](../README.md) for vendoring and runtime requirements. Import everything from `workspace/index.js`; other modules are internal.
 
@@ -26,7 +26,6 @@ export class WorkspaceObject extends DurableObject {
             },
             branch: 'main',
             identity: { name: 'Agent', email: 'agent@example.com' },
-            workspaceId: 'agent-1',
         });
         return this.#workspace;
     }
@@ -53,25 +52,14 @@ const result = await ws.sync({ message: 'Add notes' });
 // result.isPushed === true; result.committed lists both changes
 ```
 
-Handle a conflict:
+Handle a conflict: read the three versions, and commit a resolution on the remote tip (see [stopping on a conflict](#stopping-on-a-conflict) and [resolving a conflict](#resolving-a-conflict-onto)):
 
 ```js
 await ws.fs.writeFile('/src/main.js', 'local\n');
 // ...meanwhile someone else pushes a different /src/main.js...
 
-const { conflicts, conflictBranch } = await ws.sync();
-// conflicts: [ { path: '/src/main.js', branch: 'refs/heads/conflicts/agent-1/20261028T101500123Z-1a2b3c4d' } ]
-// The VFS now holds the remote's /src/main.js; the local version is on conflictBranch.
-
-const status = await ws.status();           // status.conflicts keeps the records
-await ws.clearConflicts({ paths: [ '/src/main.js' ] });   // resolves 1
-```
-
-Stop on a conflict instead, read the three versions, and commit a resolution on the remote tip (see [stopping on a conflict](#stopping-on-a-conflict) and [resolving a conflict](#resolving-a-conflict-onto)):
-
-```js
 try {
-    await ws.sync({ onConflict: 'stop' });
+    await ws.sync();
 } catch (error) {
     if (error.name !== 'GitError' || error.code !== 'Conflict' || error.data.reason !== 'diverged') {
         throw error;
@@ -101,18 +89,12 @@ Creates a workspace over a Durable Object's `ctx.storage`. Synchronously creates
 | `remote.fetch` | `globalThis.fetch` | |
 | `branch` | required | A short branch name, such as `main`, valid for `git check-ref-format` |
 | `identity` | required | `{ name, email }`, the commit author and committer. Non-empty, without `<`, `>` or a newline |
-| `workspaceId` | required | Names conflict branches; see `isValidWorkspaceId` |
-| `now` | `Date.now()` | Returns milliseconds since the epoch, for commit times, `mtime`, conflict branch names and prune |
+| `now` | `Date.now()` | Returns milliseconds since the epoch, for commit times, `mtime` and prune |
 | `gcGraceMs` | 600000 (10 minutes) | How long an unreferenced object survives prune after its last write. A non-negative integer |
 | `maxFileSize` | 16777216 (16 MiB) | Passed to the VFS as its file size cap |
 | `retainCommits` | none | A synchronous function returning an array of 40-hex lowercase commit oids that every prune keeps; see [retaining older commits](#retaining-older-commits) |
 
 Throws `TypeError` for a bad storage or option (including a `retainCommits` that is not a function); `GitError` `Unsupported` (`'schema-too-new'`) or `VfsError` `ENOTSUP` (`'schema-too-new'`) when newer code wrote the database; `GitError` `InvalidArgument` (`'branch-mismatch'`, `data.expected`, `data.actual`) when the storage belongs to another branch.
-
-`isValidWorkspaceId(value)`
----------------------------
-
-Returns `true` for 1 to 100 characters from `[A-Za-z0-9._-]`, starting with a letter or digit, without `..`, and not ending in `.lock` or `.`. Such an id is safe inside a ref name. `createWorkspace` throws `TypeError` for any other `workspaceId`.
 
 Workspace members
 -----------------
@@ -121,17 +103,16 @@ Workspace members
 
 The workspace's `VirtualFileSystem` (see [VFS methods](../vfs/README.md#methods)). Its methods never wait for a sync; a write that lands during a sync is kept (see [deferred writes](#deferred-writes)).
 
-### `sync({ message, identity, onConflict, onto })`
+### `sync({ message, identity, onto })`
 
 The first call clones the branch into the VFS, which must be empty. Later calls commit the local changes, pull and push (see [how sync works](#how-sync-works)).
 
 - `message`: the commit message, a non-empty string. Default: `Update 1 file` or `Update <n> files`, a blank line, then one `A|M|D <path>` line (added, modified, deleted; the path without its leading `/`) for each of the first 20 changes, `... and <k> more` when there are more, and a final newline.
 - `identity`: `{ name, email }` for this commit; default the workspace identity.
-- `onConflict`: `'remote-wins'` (default) or `'stop'`: what a conflicting local change does (see [conflicts](#conflicts)). Any other value is a `TypeError`, before anything runs. A clone validates it, then ignores it.
 - `onto`: a 40-hex lowercase commit oid that must equal `refs/remotes/origin/<branch>`, the `remoteCommit` of a stopped sync. The local changes are committed on it instead of on the last synced commit (see [resolving a conflict](#resolving-a-conflict-onto)). Any other shape is a `TypeError`, before anything runs.
-- Resolves a `SyncResult` (below). A sync that resolves with `'stop'` is an ordinary one, with `conflicts: []` and `conflictBranch: null`.
-- Errors: `GitError` `Conflict` (`'workspace-not-empty'`) when the VFS is not empty before the clone; `Conflict` (`'diverged'`) with `onConflict: 'stop'` when a local change conflicts (see [stopping on a conflict](#stopping-on-a-conflict)); `InvalidArgument` (`'stale-onto'`, `data.expected` the remote-tracking commit, or `null` before the first sync, and `data.actual` the given `onto`) when `onto` is not the remote-tracking commit, changing nothing and cloning nothing; `NotFound` (`data.oid`) when `onto` is not in the object store; `Unsupported` (`'symlink'`, `'submodule'` or `'invalid-path'`, with `data.path`, and `data.vfsReason` for a path) when the branch has content the VFS cannot hold; `PushRejected` (`'retries-exhausted'`, `data.attempts`, `cause`) after 5 push attempts while the remote kept moving, or the push error itself when the remote refused without moving; any clone, fetch or push error (see [git errors](../git/README.md#errors)). `TypeError` for a bad option.
-- A failed sync leaves the VFS and the local changes as they were, and the next sync starts again from the last synced commit, so retrying is safe. Only refs (such as a pushed conflict branch, or a push whose response was lost) and unreferenced objects can be left behind.
+- Resolves a `SyncResult` (below).
+- Errors: `GitError` `Conflict` (`'workspace-not-empty'`) when the VFS is not empty before the clone; `Conflict` (`'diverged'`) when a local change conflicts (see [stopping on a conflict](#stopping-on-a-conflict)); `InvalidArgument` (`'stale-onto'`, `data.expected` the remote-tracking commit, or `null` before the first sync, and `data.actual` the given `onto`) when `onto` is not the remote-tracking commit, changing nothing and cloning nothing; `NotFound` (`data.oid`) when `onto` is not in the object store; `Unsupported` (`'symlink'`, `'submodule'` or `'invalid-path'`, with `data.path`, and `data.vfsReason` for a path) when the branch has content the VFS cannot hold; `PushRejected` (`'retries-exhausted'`, `data.attempts`, `cause`) after 5 push attempts while the remote kept moving, or the push error itself when the remote refused without moving; any clone, fetch or push error (see [git errors](../git/README.md#errors)). `TypeError` for a bad option.
+- A failed sync leaves the VFS and the local changes as they were, and the next sync starts again from the last synced commit, so retrying is safe. Only refs (such as a push whose response was lost) and unreferenced objects can be left behind.
 - The exception is the prune that ends the sync. When it fails (for example `retainCommits` throws, rejecting the sync with that error, or returns a bad value, rejecting with `TypeError`), the push, the VFS update and the new synced commit are already done; check `status()` or the remote. Nothing is deleted, and the next `sync()` or `prune()` retries the prune.
 
 `SyncResult` (`workspace/workspace.js`):
@@ -144,8 +125,6 @@ The first call clones the branch into the VFS, which must be empty. Later calls 
 | `isPushed` | True when a commit was pushed |
 | `committed` | `{ path, status }[]`: local changes pushed. `status` is `'added' \| 'modified' \| 'deleted'`. With `onto`, relative to `onto` |
 | `pulled` | `{ path, status }[]`: remote changes written into the VFS (every file for a clone) |
-| `conflicts` | `{ path, branch }[]`: local changes the remote version replaced, with the conflict branch that keeps them |
-| `conflictBranch` | The full ref of the conflict branch this sync pushed, or `null` |
 | `deferred` | Paths whose remote change was skipped because a local write landed there during the sync |
 | `replacedUntracked` | Untracked VFS entries removed or overwritten because they blocked a remote file |
 | `attempts` | Push attempts made; 0 for a clone or when nothing needed pushing |
@@ -167,7 +146,6 @@ Resolves a `WorkspaceStatus` (`workspace/workspace.js`):
 | `commit` | The last synced commit |
 | `rev` | The current VFS rev |
 | `changes` | `{ path, status }[]`: what a sync would commit now, sorted by path |
-| `conflicts` | `{ path, branch, localCommit, remoteCommit, createdAt }[]`, oldest first: every conflict record not yet cleared. `localCommit` is the local commit kept on `branch`, `remoteCommit` the remote tip it lost to, `createdAt` milliseconds since the epoch |
 | `deferred` | Paths deferred by the last sync, sorted |
 
 Errors: `GitError` `NotFound` (`'not-cloned'`) before the first clone.
@@ -180,10 +158,6 @@ Resolves a git-style unified diff of the local changes at or below `path` (every
 - Binary: a file with NUL in its first 8000 bytes, or larger than 1048576 bytes (1 MiB, `MAX_DIFF_BYTES`), on either side, prints `Binary files a/<path> and b/<path> differ`.
 - Above an edit distance of 2000 lines the diff replaces the whole changed middle: valid, not minimal.
 - A mode-only change prints only its mode lines.
-
-### `clearConflicts({ paths })`
-
-Deletes the conflict records of `paths` (every record when `paths` is omitted) and resolves the number deleted. Records are cleared only this way. It never deletes conflict branches; deleting them on the remote is the operator's job. Errors: `TypeError` when `paths` is not an array; `VfsError` `EINVAL` for a bad path.
 
 ### `prune()`
 
@@ -272,7 +246,7 @@ A prune keeps only the branch tips, so the files of older versions are deleted o
 const readVersions = () => ctx.storage.kv.get('versions') ?? [];
 
 const ws = createWorkspace(ctx.storage, {
-    // ...remote, branch, identity, workspaceId...
+    // ...remote, branch, identity...
     retainCommits: readVersions,
 });
 
@@ -287,7 +261,7 @@ const { retainSkipped } = await ws.prune(); // oids that could not be kept
 
 - Called with no arguments, synchronously and under the workspace lock, once per prune: each `prune()` and the prune that ends each sync after the clone. Never on the clone, and not on a sync that fails before its prune. The workspace does not keep or change the returned array.
 - It must return an array of 40-hex lowercase strings. Anything else rejects the prune with `TypeError`, and a throw rejects it with that error; nothing is read or deleted in either case.
-- Keep it from failing. The prune that ends a sync calls it after the push, so a broken callback rejects every sync after its work is done, and the caller never gets the `SyncResult` (see [`sync()`](#sync-message-identity-onconflict-onto-) errors). Read the list synchronously from storage, and add to it only once the sync resolves.
+- Keep it from failing. The prune that ends a sync calls it after the push, so a broken callback rejects every sync after its work is done, and the caller never gets the `SyncResult` (see [`sync()`](#sync-message-identity-onto-) errors). Read the list synchronously from storage, and add to it only once the sync resolves.
 - Each retained commit keeps its commit object and its full tree (every tree and blob), but not its parents.
 - Duplicates, and oids that are already roots (the synced commit and the two branch refs), are ignored.
 - An oid that is missing, is not a commit, or whose tree is not fully stored (for example, pruned before the caller started retaining it) is skipped: it keeps nothing, the prune goes on, and the oid is listed in `retainSkipped` (deduplicated, in the order returned). Any other unreadable object fails the prune, deleting nothing.
@@ -308,7 +282,7 @@ A later sync:
 1. Takes a snapshot of the VFS in one synchronous step and compares only the paths changed since the last sync (from `changesSince`) with the last synced commit. Untracked files that a `.gitignore` ignores are left out.
 2. Commits the local changes on the last synced commit (the local commit), with the given or default message. With `onto`, on `onto` instead (see [resolving a conflict](#resolving-a-conflict-onto)).
 3. Fetches the remote branch, downloading only objects new since the last fetch.
-4. If the remote moved, replays the local changes onto the remote tip. A local change that conflicts with a remote one is dropped (see [conflicts](#conflicts)); with `onConflict: 'stop'` the sync rejects instead, before pushing anything.
+4. If the remote moved, replays the local changes onto the remote tip. A local change that conflicts with a remote one stops the sync before anything is pushed (see [conflicts](#conflicts)).
 5. Pushes. If the remote moved again (or refused with `'rejected'` and then turned out to have moved), fetches and goes back to step 4, at most 5 attempts (`MAX_PUSH_ATTEMPTS`) in all.
 6. Writes the remote's changes into the VFS in one transaction, skipping paths written during the sync, and records the pushed (or fetched) commit as the last synced commit.
 7. Prunes.
@@ -320,15 +294,11 @@ Only files are tracked, as in git: an empty directory is never committed, and a 
 Conflicts
 ---------
 
-By default (`onConflict: 'remote-wins'`) the remote wins. A local change conflicts when the remote changed the same path differently, when one side has a file where the other has a directory, or when the path was deferred by the previous sync. An identical change on both sides is not a conflict.
-
-Before replaying anything, the sync pushes the unmodified local commit, once per sync, to `refs/heads/conflicts/<workspaceId>/<YYYYMMDD>T<HHMMSSmmm>Z-<oid8>` (UTC time from `now`, and the first 8 hex digits of the local commit). Then the conflicting changes are dropped from the replay, the VFS gets the remote version, and each path gets a record (in `ws_conflicts`, shown by `status()`) until `clearConflicts` deletes it. Non-conflicting local changes are still pushed. If the conflict-branch push fails, the sync fails and nothing is dropped.
-
-Conflict branches are never deleted by the library.
+A local change conflicts when the remote changed the same path differently, when one side has a file where the other has a directory, or when the path was deferred by the previous sync. An identical change on both sides is not a conflict. Non-conflicting local changes are replayed onto a moved remote and pushed. A conflict stops the sync; the workspace never pushes any ref but its branch.
 
 ### Stopping on a conflict
 
-With `onConflict: 'stop'`, an attempt whose remote tip conflicts with any local change (same rule as above) rejects with `GitError` `Conflict` and this `data`:
+An attempt whose remote tip conflicts with any local change rejects with `GitError` `Conflict` and this `data`:
 
 | Field | Meaning |
 | --- | --- |
@@ -344,11 +314,11 @@ With `onConflict: 'stop'`, an attempt whose remote tip conflicts with any local 
 - A path the previous sync deferred conflicts even when the remote has not moved; then `remoteCommit === baseCommit`. Its remote change is already in `baseCommit`; see the warning under [resolving a conflict](#resolving-a-conflict-onto).
 - `Unsupported` (`'symlink'`, `'submodule'`, `'invalid-path'`) takes precedence: it is checked first.
 
-The sync pushes nothing (no conflict branch, no branch), does not prune, and leaves the VFS, `ws_meta`, `ws_conflicts` and `ws_deferred` unchanged. `refs/remotes/origin/<branch>` is at `remoteCommit`. `refs/heads/<branch>` is left at `localCommit`, or at an earlier attempt's candidate when the conflict first appeared on a retry; the next sync starts from the last synced commit either way. Writes during the sync stay in the VFS as local changes for the next sync; `localOid` comes from the snapshot.
+The sync pushes nothing, does not prune, and leaves the VFS, `ws_meta` and `ws_deferred` unchanged. `refs/remotes/origin/<branch>` is at `remoteCommit`. `refs/heads/<branch>` is left at `localCommit`, or at an earlier attempt's candidate when the conflict first appeared on a retry; the next sync starts from the last synced commit either way. Writes during the sync stay in the VFS as local changes for the next sync; `localOid` comes from the snapshot.
 
 Every oid in `conflicts` stays readable with `ws.readBlob(oid)` (see [reading stored commits](#reading-stored-commits)) until a later sync: prune keeps the trees of the last synced commit, `refs/remotes/origin/<branch>` and `refs/heads/<branch>`, and every blob the VFS references. After a first-attempt stop `refs/heads/<branch>` is at `localCommit`, so local blobs are kept too. After a stop on a retry it is at the failed candidate, so a local blob the VFS has since overwritten has no such guarantee.
 
-Syncing again is safe: it rejects again, with the latest remote tip as `remoteCommit`, or resolves once no conflict remains. A path stops conflicting when the local version equals the remote's. To keep a merged or local version, write it and sync with `onto: remoteCommit` (see [resolving a conflict](#resolving-a-conflict-onto)); or sync with `'remote-wins'`.
+Syncing again is safe: it rejects again, with the latest remote tip as `remoteCommit`, or resolves once no conflict remains. A path stops conflicting when the local version equals the remote's. To keep a merged or local version, write it and sync with `onto: remoteCommit` (see [resolving a conflict](#resolving-a-conflict-onto)).
 
 ### Resolving a conflict (`onto`)
 
@@ -359,8 +329,8 @@ Syncing again is safe: it rejects again, with the latest remote tip as `remoteCo
 - The local changes are still the VFS against the last synced commit. They are applied to `onto`'s tree: written paths win, untouched paths take `onto`'s version, and a change equal to `onto`'s version is a no-op. A deletion of a path `onto` lacks is dropped. A path the remote deleted and the caller kept is added back.
 - File/directory clashes always give a valid tree, with the VFS side winning, never `'path-conflict'`: a kept file replaces `onto`'s directory at its path, and kept files under a path replace `onto`'s file there.
 - When nothing differs from `onto`, nothing is pushed and the workspace becomes synced at `onto` (`commit === onto`, `isPushed: false`).
-- Only remote changes after `onto` can conflict, under `onConflict` as usual. With `'stop'`, `baseCommit` is `onto` and `localCommit` is the local commit on `onto`. A remote-wins conflict branch holds the local commit on `onto`.
-- Paths deferred by the previous sync do not count as remote changes, so the VFS's version is kept, and `ws_deferred` is cleared on success. Existing `ws_conflicts` records are untouched; only new conflicts add records.
+- Only remote changes after `onto` can conflict. A clash with one stops the sync again, with `baseCommit` `onto` and `localCommit` the local commit on `onto`. A remote change after `onto` that does not clash is replayed onto, and the resolution lands on the newer tip.
+- Paths deferred by the previous sync do not count as remote changes, so the VFS's version is kept, and `ws_deferred` is cleared on success.
 - Warning, deferred paths: the remote change the local write never saw is already in the last synced commit, the merge base. Unless the remote changed the path again, its entry has `baseOid === remoteOid` (and equal modes), so a three-way merge sees no remote change and keeps the local version. Committing that with `onto` silently discards the remote edit. Compare `localOid` with `remoteOid` before keeping the local version.
 - `onto` equal to the last synced commit is a plain sync, except for the deferred paths above. `onto` without a prior stop (the tracking ref ahead after a failed sync) applies the local changes to the fetched tip, without conflict detection against the last synced commit.
 - A sync whose response was lost may have pushed. `onto` is then stale (`'stale-onto'`) or equals the new synced commit; check `status()`.
@@ -371,7 +341,7 @@ Deferred writes
 
 Sync never clobbers a write made while it runs. When the VFS changes during a sync at a path the remote also changed (or at an ancestor or descendant of it), that remote change is skipped and the path is recorded as deferred (`ws_deferred`, `SyncResult.deferred`, `status().deferred`). The VFS keeps the local version for now.
 
-The next sync treats a deferred path as changed on the remote, so the local write there conflicts: by default the remote version wins and the local one goes to a conflict branch, as above; with `onConflict: 'stop'` the sync rejects and reports it instead. Any `onto`, including the last synced commit itself, takes the VFS's version of deferred paths and clears them: this is how a caller keeps a deferred write after a stop with `remoteCommit === baseCommit`, discarding the remote change it was written over (see the warning under [resolving a conflict](#resolving-a-conflict-onto)). Writes during a sync to paths the remote did not change are ordinary local changes for the next sync.
+The next sync treats a deferred path as changed on the remote, so the local write there conflicts: the sync stops and reports it. Any `onto`, including the last synced commit itself, takes the VFS's version of deferred paths and clears them: this is how a caller keeps a deferred write after a stop with `remoteCommit === baseCommit`, discarding the remote change it was written over (see the warning under [resolving a conflict](#resolving-a-conflict-onto)). Writes during a sync to paths the remote did not change are ordinary local changes for the next sync.
 
 `.gitignore`
 ------------
@@ -392,7 +362,7 @@ The VFS has no symlinks or submodules. A clone or pull that meets one (or a path
 Concurrency
 -----------
 
-Keep one workspace instance per Durable Object and reuse it. Within an instance `sync`, `status`, `diff`, `clearConflicts`, `prune` and `checkInvariants` run one at a time, in call order. `isCloned`, `readCommitInfo`, `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait. A second instance over the same storage has its own lock; a sync that loses the compare-and-swap on the branch ref fails with `GitError` `Conflict`.
+Keep one workspace instance per Durable Object and reuse it. Within an instance `sync`, `status`, `diff`, `prune` and `checkInvariants` run one at a time, in call order. `isCloned`, `readCommitInfo`, `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait. A second instance over the same storage has its own lock; a sync that loses the compare-and-swap on the branch ref fails with `GitError` `Conflict`.
 
 Serving over HTTP
 -----------------
@@ -405,7 +375,6 @@ Storage
 Tables (schema version 1, in `ws_meta.schema_version`), beside the `git_` and `vfs_` tables:
 
 - `ws_meta (key, value)`: `schema_version`, `branch`, and once cloned `synced_commit` (the last synced commit) and `synced_rev` (the VFS rev it describes).
-- `ws_conflicts (id, path, branch, local_commit, remote_commit, created_at)`: one row per local change that lost a conflict.
 - `ws_deferred (path)`: paths the last sync deferred.
 
 The synced state lives here, not in git refs, so it changes in the same transaction as the VFS. Git refs: `HEAD`, `refs/heads/<branch>` and `refs/remotes/origin/<branch>` (see [repositories and refs](../git/README.md#repositories-and-refs)).
@@ -421,7 +390,6 @@ Limits and defaults
 | Change lines in the default message | 20 | `workspace/sync.js` |
 | `gcGraceMs` | 600000 ms (10 minutes) | `createWorkspace` |
 | `maxFileSize` | 16777216 bytes (16 MiB) | `createWorkspace`, the VFS default |
-| `workspaceId` length | 1 to 100 characters | `isValidWorkspaceId` |
 | Diff context | 3 lines | `workspace/unified-diff.js` |
 | Diff size before "binary" | 1048576 bytes | `MAX_DIFF_BYTES`, `workspace/unified-diff.js` |
 | Binary probe | NUL in the first 8000 bytes | `workspace/unified-diff.js` |

@@ -20,7 +20,7 @@ import {
     setFile,
 } from '../vfs/tree.js';
 import { getParentPath, listAncestors, toVfsPath } from './paths.js';
-import { insertConflictRecords, replaceDeferredPaths, writeSyncedState } from './schema.js';
+import { replaceDeferredPaths, writeSyncedState } from './schema.js';
 
 
 const SYSCALL = 'sync';
@@ -53,7 +53,7 @@ const IGNORE_FILE_NAME = '.gitignore';
  * by oid, size and executable flag.
  *
  * Afterwards `synced_commit` is `commit`, `ws_deferred` holds exactly the
- * deferred paths, the conflict records are inserted, and tombstones at or
+ * deferred paths, and tombstones at or
  * below `synced_rev` are deleted. `synced_rev` is `rev` when a write landed
  * since `rev`, so those writes stay visible to the next snapshot. Otherwise
  * it is the VFS rev after this transaction, so the next snapshot does not
@@ -68,7 +68,6 @@ const IGNORE_FILE_NAME = '.gitignore';
  *   rev at the start of the sync or clone)
  * @param {string} options.commit - The commit the VFS will match
  * @param {number} options.now - Milliseconds since the epoch
- * @param {import('./schema.js').ConflictRecord[]} [options.conflicts=[]]
  * @returns {ApplyResult}
  * @throws {GitError} `NotFound` when a blob to apply is not stored (the
  *   transaction rolls back)
@@ -79,7 +78,6 @@ export function applyRemoteChanges(storage, options) {
         rev,
         commit,
         now,
-        conflicts = [],
     } = options ?? {};
 
     const { sql } = storage;
@@ -120,7 +118,6 @@ export function applyRemoteChanges(storage, options) {
         }
 
         replaceDeferredPaths(sql, deferred);
-        insertConflictRecords(sql, conflicts);
         const syncedRev = canAdvanceRev ? listChanges(sql, Number.MAX_SAFE_INTEGER).rev : rev;
         writeSyncedState(sql, commit, syncedRev);
         const tombstones = pruneTombstones(sql, syncedRev);

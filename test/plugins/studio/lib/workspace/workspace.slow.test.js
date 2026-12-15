@@ -2,7 +2,7 @@ import { Buffer } from 'node:buffer';
 import fsp from 'node:fs/promises';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
-import { createWorkspace, isValidWorkspaceId } from '../../../../../plugins/studio/lib/workspace/workspace.js';
+import { createWorkspace } from '../../../../../plugins/studio/lib/workspace/workspace.js';
 import {
     cloneRepo,
     collectLiveObjects,
@@ -68,7 +68,7 @@ function classifyRequest(url, init) {
 // pass data) becomes a function returning the list `setRetainCommits`
 // replaces; a function passes through for Node-only tests.
 function makeNodeSubject(args) {
-    const { url, branch, workspaceId, identity, options, storage = createFakeDurableObjectStorage() } = args;
+    const { url, branch, identity, options, storage = createFakeDurableObjectStorage() } = args;
     const { retainCommits, ...otherOptions } = options ?? {};
     const isRetainList = Array.isArray(retainCommits);
     let retainList = isRetainList ? [ ...retainCommits ] : null;
@@ -100,7 +100,6 @@ function makeNodeSubject(args) {
         remote: { url, fetch: hookedFetch },
         branch,
         identity,
-        workspaceId,
         ...otherOptions,
         ...(retainCommits === undefined ? {} : { retainCommits: isRetainList ? () => retainList : retainCommits }),
     });
@@ -130,7 +129,6 @@ function makeNodeSubject(args) {
         },
         status: () => workspace.status(),
         diff: (diffPath) => workspace.diff(diffPath),
-        clearConflicts: (clearOptions) => workspace.clearConflicts(clearOptions),
         prune: () => workspace.prune(),
         check: () => workspace.checkInvariants(),
         readCommitInfo: (oid) => workspace.readCommitInfo(oid),
@@ -151,7 +149,6 @@ function makeOptions(overrides) {
         remote: { url: 'http://127.0.0.1:1/x.git' },
         branch: 'main',
         identity: IDENTITY,
-        workspaceId: 'w1',
         ...overrides,
     };
 }
@@ -307,7 +304,7 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
     }
 
     function makeSubject(url, extra) {
-        return makeNodeSubject({ url, branch: 'main', workspaceId: 'w1', identity: IDENTITY, ...extra });
+        return makeNodeSubject({ url, branch: 'main', identity: IDENTITY, ...extra });
     }
 
     describe('over the shim', ({ describe }) => {
@@ -327,13 +324,6 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             { identity: null },
             { identity: { name: 'a', email: 'a<b' } },
             { identity: { name: '', email: 'a@b' } },
-            { workspaceId: '' },
-            { workspaceId: '-w' },
-            { workspaceId: 'w/1' },
-            { workspaceId: 'w.lock' },
-            { workspaceId: 'w.' },
-            { workspaceId: 'a..b' },
-            { workspaceId: 'x'.repeat(101) },
             { now: 5 },
             { gcGraceMs: -1 },
             { gcGraceMs: 1.5 },
@@ -347,22 +337,6 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
         }
 
         assertEqual('TypeError', catchError(() => createWorkspace({}, makeOptions())).name);
-    });
-
-    it('accepts exactly the workspace ids isValidWorkspaceId accepts', () => {
-        const storage = createFakeDurableObjectStorage();
-        const ids = [
-            'w1', 'A', '0', 'agent-1', 'a.b', 'a_b', 'x'.repeat(100), 'a.lockx',
-            '', '-w', '.w', '_w', 'w/1', 'w 1', 'w.lock', 'w.', 'a..b', 'x'.repeat(101), 'é', '.git', 5, null, undefined,
-        ];
-
-        for (const id of ids) {
-            const error = catchError(() => createWorkspace(storage, makeOptions({ workspaceId: id })));
-            assertEqual(error === null, isValidWorkspaceId(id), JSON.stringify(id));
-        }
-
-        assertEqual(true, isValidWorkspaceId('agent-1'));
-        assertEqual(false, isValidWorkspaceId('.git'));
     });
 
     it('reports isCloned false before and during the first sync, and true after', async () => {
@@ -433,6 +407,20 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
 
         // The same branch reopens.
         createWorkspace(storage, makeOptions());
+    });
+
+    it('creates schema version 1 with only the ws_deferred and ws_meta tables', () => {
+        const storage = createFakeDurableObjectStorage();
+        createWorkspace(storage, makeOptions());
+
+        const version = storage.sql.exec('SELECT value FROM ws_meta WHERE key = \'schema_version\'').one().value;
+        const tables = storage.sql.exec('SELECT name FROM sqlite_master WHERE type = \'table\' ORDER BY name')
+            .toArray()
+            .map((row) => row.name)
+            .filter((name) => name.startsWith('ws_'));
+
+        assertEqual(1, Number(version));
+        assertEqual('ws_deferred,ws_meta', tables.join(','));
     });
 
     it('refuses a ws_ schema written by newer code', () => {

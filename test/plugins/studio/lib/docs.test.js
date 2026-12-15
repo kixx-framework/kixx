@@ -15,12 +15,9 @@ const DOCUMENTED_LIBRARIES = [ 'git', 'vfs', 'workspace' ];
 const MARKDOWN_LINK_PATTERN = /\]\(([^)\s]+)\)/g;
 const SCHEME_PATTERN = /^[a-z][a-z0-9+.-]*:/i;
 
-// Code tokens of the sync({ onConflict: 'stop' }) contract that
-// workspace/README.md must show; the scenarios pin the field lists to real errors.
-const ON_CONFLICT_TOKENS = [
-    'onConflict',
-    '\'remote-wins\'',
-    '\'stop\'',
+// Code tokens of the conflict stop contract that workspace/README.md must
+// show; the scenarios pin the field lists to real errors.
+const CONFLICT_STOP_TOKENS = [
     '\'diverged\'',
     ...DIVERGED_DATA_FIELDS,
     ...DIVERGED_CONFLICT_FIELDS,
@@ -92,9 +89,9 @@ describe('lib/ documentation guard', ({ it }) => {
         assertEqual('b,c', findMissingExports('`a` and `ab` and `d(x)` and c', [ 'a', 'b', 'c', 'd' ]).join(','));
     });
 
-    it('documents the onConflict stop contract in workspace/README.md', async () => {
+    it('documents the conflict stop contract', async () => {
         const readme = await fsp.readFile(path.join(LIB_DIRECTORY, 'workspace', 'README.md'), 'utf8');
-        const missing = ON_CONFLICT_TOKENS.filter((token) => !readme.includes(`\`${ token }\``));
+        const missing = CONFLICT_STOP_TOKENS.filter((token) => !readme.includes(`\`${ token }\``));
 
         assertEqual('', missing.map((token) => `workspace/README.md does not mention \`${ token }\``).join('\n'));
     });

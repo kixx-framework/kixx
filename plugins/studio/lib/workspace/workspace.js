@@ -24,13 +24,7 @@ import {
 } from './local-changes.js';
 import { compareUtf8, getParentPath, isAtOrBelow, toGitPath } from './paths.js';
 import { pruneWorkspace } from './prune.js';
-import {
-    deleteConflictRecords,
-    openWorkspaceSchema,
-    readConflictRecords,
-    readDeferredPaths,
-    readWorkspaceMeta,
-} from './schema.js';
+import { openWorkspaceSchema, readDeferredPaths, readWorkspaceMeta } from './schema.js';
 import { cloneWorkspace, syncWorkspace } from './sync.js';
 import { formatUnifiedDiff } from './unified-diff.js';
 
@@ -54,11 +48,6 @@ import { formatUnifiedDiff } from './unified-diff.js';
  * @property {Array<{path: string, status: string}>} pulled - Remote changes
  *   brought into the VFS (every file for a clone); `status` as in
  *   `committed`
- * @property {Array<{path: string, branch: string}>} conflicts - Local
- *   changes the remote version replaced, each recorded in `ws_conflicts`
- *   with the conflict branch that keeps them
- * @property {string|null} conflictBranch - The full ref of the conflict
- *   branch pushed by this sync, or `null`
  * @property {string[]} deferred - Remote changes skipped because a local
  *   write landed on the path during the sync
  * @property {string[]} replacedUntracked - Untracked VFS entries replaced by
@@ -76,7 +65,6 @@ import { formatUnifiedDiff } from './unified-diff.js';
  * @property {Array<{path: string, status: string}>} changes - Local changes
  *   a sync would commit, sorted by path; `status` is `'added' | 'modified'
  *   | 'deleted'`
- * @property {Array<{path: string, branch: string, localCommit: string, remoteCommit: string, createdAt: number}>} conflicts
  * @property {string[]} deferred
  */
 
@@ -115,26 +103,19 @@ import { formatUnifiedDiff } from './unified-diff.js';
  * @property {import('../vfs/file-system.js').VirtualFileSystem} fs - The
  *   VFS; its methods never wait for a sync
  * @property {function(Object=): Promise<SyncResult>} sync -
- *   `sync({ message, identity, onConflict, onto })`: the first call clones the
- *   branch into an empty VFS (validating, then ignoring, `onConflict`;
- *   rejecting any `onto` with `InvalidArgument` `'stale-onto'`,
- *   `data.expected` `null`, before cloning);
+ *   `sync({ message, identity, onto })`: the first call clones the
+ *   branch into an empty VFS (rejecting any `onto` with `InvalidArgument`
+ *   `'stale-onto'`, `data.expected` `null`, before cloning);
  *   later calls commit the local changes, pull and push (see
  *   `syncWorkspace` in `workspace/sync.js`). `message` defaults to
  *   `Update <n> files` followed by one `A|M|D <path>` line per change (at
- *   most 20); `identity` defaults to the workspace identity. A local change that conflicts with a
- *   remote one (the same path changed differently, a file against a
- *   directory, or a path a previous sync deferred) loses by default
- *   (`onConflict: 'remote-wins'`): the remote
- *   version is kept, the original local commit is pushed to
- *   `refs/heads/conflicts/<workspaceId>/<YYYYMMDD>T<HHMMSSmmm>Z-<oid8>` (UTC
- *   time, first 8 hex digits of the local commit), and the path
- *   is recorded until `clearConflicts`. With `onConflict: 'stop'` the sync
- *   pushes nothing, changes nothing and rejects with `GitError`
+ *   most 20); `identity` defaults to the workspace identity. A local change
+ *   that conflicts with a remote one (the same path changed differently, a
+ *   file against a directory, or a path a previous sync deferred) stops the
+ *   sync: it pushes nothing, changes nothing and rejects with `GitError`
  *   `Conflict` (`'diverged'`, with `data.baseCommit`, `localCommit`,
- *   `remoteCommit` and `conflicts`). Any other `onConflict` is a
- *   `TypeError`. `onto`, the `remoteCommit` of a stopped sync, commits the
- *   caller's resolution on that commit instead of the last synced one:
+ *   `remoteCommit` and `conflicts`). `onto`, the `remoteCommit` of a
+ *   stopped sync, commits the caller's resolution on that commit instead of the last synced one:
  *   paths the VFS changed win, the rest keep `onto`'s version, and only
  *   remote changes after `onto` can conflict; paths a previous sync
  *   deferred no longer count as remote changes. It must be 40 lowercase hex
@@ -161,11 +142,6 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   git-style unified diff of the local changes at or below `path` (all
  *   changes when omitted), in path order; `''` when nothing changed.
  *   Rejects as `status`, or with `VfsError` `EINVAL` for a bad path.
- * @property {function(Object=): Promise<number>} clearConflicts -
- *   `clearConflicts({ paths })`: deletes the conflict records of `paths`
- *   (every record when omitted) and resolves the number deleted. Records
- *   are never cleared otherwise. Rejects with `TypeError` when `paths` is
- *   not an array, and with `VfsError` `EINVAL` for a bad path.
  * @property {function(): Promise<{objects: number, shallowAdded: number, shallowRemoved: number, retainSkipped: string[], tombstones: number}>} prune -
  *   Deletes unreachable objects untouched for `gcGraceMs` and VFS
  *   tombstones at or below the synced rev, and resets the shallow record;
@@ -204,9 +180,7 @@ const DEFAULT_GC_GRACE_MS = 10 * 60 * 1000;
 
 const HEX_OID_PATTERN = /^[0-9a-f]{40}$/;
 
-const WORKSPACE_ID_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 const FORBIDDEN_IDENTITY_CHARACTERS = /[<>\n]/;
-const ON_CONFLICT_VALUES = new Set([ 'remote-wins', 'stop' ]);
 
 // git check-ref-format rules for the branch part of refs/heads/<branch>.
 // eslint-disable-next-line no-control-regex
@@ -216,7 +190,7 @@ const FORBIDDEN_REF_CHARACTERS = /[\x00-\x20\x7f~^:?*[\\]/;
 /**
  * Creates a workspace over a Durable Object's storage, creating or upgrading
  * the `git_`, `vfs_` and `ws_` tables. Keep one instance per Durable Object:
- * `sync`, `status`, `diff`, `clearConflicts`, `prune` and `checkInvariants`
+ * `sync`, `status`, `diff`, `prune` and `checkInvariants`
  * run one at a time within an instance, and a second instance over the same
  * storage has its own lock. `isCloned`, `readCommitInfo`, `listFilesAt`,
  * `readBlob`, `diffCommits` and `fs` never wait.
@@ -230,8 +204,6 @@ const FORBIDDEN_REF_CHARACTERS = /[\x00-\x20\x7f~^:?*[\\]/;
  * @param {Function} [options.remote.fetch=globalThis.fetch]
  * @param {string} options.branch - A short branch name, such as `main`
  * @param {Identity} options.identity - The commit author and committer
- * @param {string} options.workspaceId - Names conflict branches; see
- *   {@link isValidWorkspaceId}
  * @param {function(): number} [options.now] - Milliseconds since the epoch;
  *   defaults to `Date.now()`
  * @param {number} [options.gcGraceMs=600000] - How long an unreferenced
@@ -256,7 +228,6 @@ export function createWorkspace(storage, options) {
         remote,
         branch,
         identity,
-        workspaceId,
         now = () => Date.now(),
         gcGraceMs = DEFAULT_GC_GRACE_MS,
         maxFileSize,
@@ -266,7 +237,6 @@ export function createWorkspace(storage, options) {
     assertRemote(remote);
     assertBranch(branch);
     assertIdentity(identity, 'options.identity');
-    assertWorkspaceId(workspaceId);
     if (typeof now !== 'function') {
         throw new TypeError('options.now must be a function');
     }
@@ -290,7 +260,6 @@ export function createWorkspace(storage, options) {
         repo,
         network,
         branch,
-        workspaceId,
         identity,
         now,
         gcGraceMs,
@@ -314,11 +283,10 @@ export function createWorkspace(storage, options) {
     async function readLocalChanges() {
         assertCloned();
         const snapshot = takeSnapshot(storage);
-        const conflicts = readConflictRecords(sql);
         const deferred = readDeferredPaths(sql);
         const changes = await buildLocalChanges(objects, snapshot);
 
-        return { snapshot, conflicts, deferred, changes };
+        return { snapshot, deferred, changes };
     }
 
     // Returns the store's array: a new one on every read, so the caller owns it.
@@ -417,14 +385,13 @@ export function createWorkspace(storage, options) {
 
         status() {
             return withLock(async () => {
-                const { snapshot, conflicts, deferred, changes } = await readLocalChanges();
+                const { snapshot, deferred, changes } = await readLocalChanges();
 
                 return {
                     branch,
                     commit: snapshot.syncedCommit,
                     rev: snapshot.rev,
                     changes: changes.map(toPathStatus),
-                    conflicts,
                     deferred,
                 };
             });
@@ -444,12 +411,6 @@ export function createWorkspace(storage, options) {
             });
         },
 
-        async clearConflicts(clearOptions) {
-            const paths = normalizeConflictPaths(clearOptions);
-
-            return await withLock(async () => storage.transactionSync(() => deleteConflictRecords(sql, paths)));
-        },
-
         prune() {
             return withLock(async () => {
                 assertCloned();
@@ -466,23 +427,6 @@ export function createWorkspace(storage, options) {
             return withLock(async () => await checkWorkspaceInvariants(storage, objects));
         },
     };
-}
-
-/**
- * Tests whether a value is a valid workspace id: 1 to 100 characters from
- * `[A-Za-z0-9._-]`, starting with a letter or digit, with no `..` and not
- * ending in `.lock` or `.`. `createWorkspace` throws `TypeError` for any
- * other `workspaceId`.
- * @param {*} value
- * @returns {boolean}
- */
-export function isValidWorkspaceId(value) {
-    // `..` would make the conflict branch name an invalid ref.
-    return typeof value === 'string'
-        && WORKSPACE_ID_PATTERN.test(value)
-        && !value.includes('..')
-        && !value.endsWith('.lock')
-        && !value.endsWith('.');
 }
 
 
@@ -578,18 +522,6 @@ function toPathStatus(change) {
     return { path: change.path, status: change.status };
 }
 
-function normalizeConflictPaths(clearOptions) {
-    const { paths } = clearOptions ?? {};
-
-    if (paths === undefined) {
-        return null;
-    }
-    if (!Array.isArray(paths)) {
-        throw new TypeError('clearConflicts options.paths must be an array');
-    }
-    return paths.map((path) => canonicalizePath(path, 'clearConflicts').path);
-}
-
 function assertRemote(remote) {
     if (remote === null || typeof remote !== 'object') {
         throw new TypeError('options.remote must be an object');
@@ -633,23 +565,14 @@ function assertIdentity(identity, label) {
     }
 }
 
-function assertWorkspaceId(workspaceId) {
-    if (!isValidWorkspaceId(workspaceId)) {
-        throw new TypeError(`options.workspaceId is not valid: ${ JSON.stringify(workspaceId) }`);
-    }
-}
-
 function assertSyncOptions(syncOptions) {
-    const { message, identity, onConflict, onto } = syncOptions ?? {};
+    const { message, identity, onto } = syncOptions ?? {};
 
     if (message !== undefined && (typeof message !== 'string' || message === '')) {
         throw new TypeError('sync options.message must be a non-empty string');
     }
     if (identity !== undefined) {
         assertIdentity(identity, 'sync options.identity');
-    }
-    if (onConflict !== undefined && !ON_CONFLICT_VALUES.has(onConflict)) {
-        throw new TypeError('sync options.onConflict must be \'remote-wins\' or \'stop\'');
     }
     if (onto !== undefined) {
         assertOid(onto, 'sync options.onto');

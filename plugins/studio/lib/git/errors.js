@@ -37,7 +37,7 @@
  *   `data.expected`, `data.actual`). The workspace adds
  *   `'workspace-not-empty'` when the first sync finds files in the VFS, and
  *   `'diverged'` (`data.baseCommit`, `localCommit`, `remoteCommit`,
- *   `conflicts`) when `sync({ onConflict: 'stop' })` meets a conflict.
+ *   `conflicts`) when `sync()` meets a conflict.
  * - `PushRejected`: the remote refused or moved. Reasons:
  *   `'remote-moved'` (`data.ref`, `data.expected`, `data.actual`),
  *   `'non-fast-forward'` (`data.expected`, `data.actual`, `data.oid`),

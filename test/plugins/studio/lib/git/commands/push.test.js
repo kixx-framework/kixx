@@ -5,8 +5,8 @@ import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
 import { cloneRepo } from '../../../../../../plugins/studio/lib/git/commands/clone.js';
 import { fetchBranch } from '../../../../../../plugins/studio/lib/git/commands/fetch.js';
-import { createRemoteBranch, pushBranch } from '../../../../../../plugins/studio/lib/git/commands/push.js';
-import { commitEdits, writeCommit, writeTreeWithEdits } from '../../../../../../plugins/studio/lib/git/object/commit-builder.js';
+import { pushBranch } from '../../../../../../plugins/studio/lib/git/commands/push.js';
+import { commitEdits, writeCommit } from '../../../../../../plugins/studio/lib/git/object/commit-builder.js';
 import { readCommit } from '../../../../../../plugins/studio/lib/git/object/read.js';
 import { createMemoryObjectStore, createMemoryRefStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
 import { startGitServer } from '../../../helpers/git-server.js';
@@ -81,7 +81,7 @@ async function git(gitDir, args) {
 }
 
 
-describe('git/commands/push', ({ before, after, it, describe }) => {
+describe('git/commands/push', ({ before, after, it }) => {
     let scratch;
     let server;
     let repoCount = 0;
@@ -250,93 +250,4 @@ describe('git/commands/push', ({ before, after, it, describe }) => {
         assertGitError('NotFound', null, caught);
     });
 
-    describe('createRemoteBranch', ({ it }) => {
-        const CONFLICT_PREFIX = 'conflicts/w1/20260101T000000000Z-';
-
-        // A local commit on the clone tip that no local branch points at, as
-        // the sync layer's conflict commit is.
-        async function writeLocalCommit(repo, cloneOid) {
-            const parent = await readCommit(repo.objects, cloneOid);
-            const tree = await writeTreeWithEdits(repo.objects, parent.tree, [
-                { path: 'a.txt', content: 'alpha ours\n' },
-                { path: 'bin/run.sh', content: '#!/bin/sh\n', mode: '100755' },
-                { path: 'old.txt', isDelete: true },
-            ]);
-            return await writeCommit(repo.objects, { tree, parents: [ cloneOid ], author: AUTHOR, message: 'Local work\n' });
-        }
-
-        it('creates a new remote branch at a local commit without changing local refs', async () => {
-            const { gitDir, url, repo, cloneOid } = await setUp();
-            const localOid = await writeLocalCommit(repo, cloneOid);
-            const refsBefore = JSON.stringify(await repo.refs.list(''));
-            const branch = `${ CONFLICT_PREFIX }${ localOid.slice(0, 8) }`;
-
-            const result = await createRemoteBranch(repo, { url, branch, oid: localOid, baseOid: cloneOid });
-
-            assertEqual(`refs/heads/${ branch }`, result.ref);
-            assertEqual(localOid, result.oid);
-            assertEqual(localOid, await revParse(gitDir, `refs/heads/${ branch }`));
-            assertEqual(cloneOid, await revParse(gitDir, `refs/heads/${ branch }^`));
-            assertEqual(cloneOid, await revParse(gitDir, 'main'));
-            await fsckStrict(gitDir);
-
-            const introduced = (await git(gitDir, [ 'rev-list', '--objects', localOid, '--not', cloneOid ])).split('\n');
-            assertEqual(introduced.length, result.objectCount);
-            assertMatches(/^100755 blob [0-9a-f]{40}\tbin\/run\.sh$/m, await git(gitDir, [ 'ls-tree', '-r', localOid ]));
-
-            assertEqual(refsBefore, JSON.stringify(await repo.refs.list('')));
-        }, { timeout: 10000 });
-
-        it('throws remote-moved with expected null, from discovery alone, when the branch exists', async () => {
-            const { gitDir, url, repo, cloneOid } = await setUp();
-            const localOid = await writeLocalCommit(repo, cloneOid);
-            const branch = `${ CONFLICT_PREFIX }${ localOid.slice(0, 8) }`;
-            await runGit([ '--git-dir', gitDir, 'update-ref', `refs/heads/${ branch }`, cloneOid ]);
-            const recording = makeRecordingFetch();
-
-            const caught = await catchAsyncError(() => createRemoteBranch(repo, {
-                url,
-                branch,
-                oid: localOid,
-                baseOid: cloneOid,
-                fetch: recording.fetch,
-            }));
-
-            assertGitError('PushRejected', 'remote-moved', caught);
-            assertEqual(null, caught.data.expected);
-            assertEqual(cloneOid, caught.data.actual);
-            assertEqual('GET', recording.methods.join(','));
-            assertEqual(cloneOid, await revParse(gitDir, `refs/heads/${ branch }`));
-        }, { timeout: 10000 });
-
-        it('throws rejected when another writer creates the branch after discovery', async () => {
-            const { gitDir, url, repo, cloneOid } = await setUp();
-            const localOid = await writeLocalCommit(repo, cloneOid);
-            const branch = `${ CONFLICT_PREFIX }${ localOid.slice(0, 8) }`;
-            const recording = makeRecordingFetch(async () => {
-                await runGit([ '--git-dir', gitDir, 'update-ref', `refs/heads/${ branch }`, cloneOid ]);
-            });
-
-            const caught = await catchAsyncError(() => createRemoteBranch(repo, {
-                url,
-                branch,
-                oid: localOid,
-                baseOid: cloneOid,
-                fetch: recording.fetch,
-            }));
-
-            assertGitError('PushRejected', 'rejected', caught);
-            assertEqual(cloneOid, await revParse(gitDir, `refs/heads/${ branch }`));
-        }, { timeout: 10000 });
-
-        it('throws InvalidArgument for a malformed oid or branch', async () => {
-            const { url, repo, cloneOid } = await setUp();
-
-            const badOid = await catchAsyncError(() => createRemoteBranch(repo, { url, branch: 'x', oid: 'nope', baseOid: cloneOid }));
-            assertGitError('InvalidArgument', 'invalid-oid', badOid);
-
-            const badBranch = await catchAsyncError(() => createRemoteBranch(repo, { url, branch: 'a..b', oid: cloneOid, baseOid: cloneOid }));
-            assertGitError('InvalidArgument', null, badBranch);
-        }, { timeout: 10000 });
-    });
 });

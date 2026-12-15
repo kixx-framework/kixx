@@ -1,9 +1,9 @@
 /**
  * Sync of a workspace with its remote branch: the first sync clones the
  * branch into the VFS; later syncs commit the local changes, fetch, replay
- * onto a moved remote (by default the remote wins same-path conflicts, and
- * the local commit is kept on a conflict branch), push, apply remote changes
- * to the VFS and prune.
+ * onto a moved remote, push, apply remote changes to the VFS and prune. A
+ * local change that conflicts with a remote one stops the sync: nothing is
+ * pushed or changed.
  *
  * Comments here name the commits of one sync with single letters:
  *
@@ -22,7 +22,6 @@ import {
     GitError,
     MODES,
     cloneRepo,
-    createRemoteBranch,
     diffTrees,
     fetchBranch,
     pushBranch,
@@ -55,7 +54,6 @@ const STATUS_LETTERS = { added: 'A', modified: 'M', deleted: 'D' };
  *   object and ref stores
  * @property {{url: string, headers: (HeadersInit|undefined), fetch: (Function|undefined)}} network
  * @property {string} branch - The short branch name
- * @property {string} workspaceId - Names conflict branches
  * @property {import('./workspace.js').Identity} identity - The workspace
  *   identity
  * @property {function(): number} now - Milliseconds since the epoch
@@ -122,8 +120,6 @@ export async function cloneWorkspace(context, syncOptions) {
         isPushed: false,
         committed: [],
         pulled: changes.map(toPathStatus),
-        conflicts: [],
-        conflictBranch: null,
         deferred: applied.deferred,
         replacedUntracked: applied.replacedUntracked,
         attempts: 0,
@@ -144,10 +140,9 @@ export async function cloneWorkspace(context, syncOptions) {
  * wins over O (a file/directory clash deletes O's side), a write equal to
  * O's version and a deletion of a path O has no blob at are dropped, and
  * every other path keeps O's version. O then replaces S as the base: remote
- * changes are `diffTrees(tree(O), tree(R))`, the stop error reports
- * `baseCommit` O, and a conflict branch holds L on O. When L adds nothing to
- * O and the remote has not moved, nothing is pushed and the workspace becomes
- * synced at O. `committed` lists the changes relative to O;
+ * changes are `diffTrees(tree(O), tree(R))` and the stop error reports
+ * `baseCommit` O. When L adds nothing to O and the remote has not moved,
+ * nothing is pushed and the workspace becomes synced at O. `committed` lists the changes relative to O;
  * `previousCommit` stays S. Any `onto`, including S itself, stops counting
  * paths a previous sync deferred as remote changes, so their VFS version is
  * committed. Before the snapshot, `onto` must equal
@@ -158,14 +153,8 @@ export async function cloneWorkspace(context, syncOptions) {
  * The remote changes are `diffTrees(tree(S), tree(R))` plus every path a
  * previous sync deferred, which counts as a remote change to its version in
  * `tree(R)`. A local change that conflicts with one (see
- * {@link partitionLocalChanges}) is dropped: the remote version wins in P
- * and in the VFS. Before anything is replayed, L is pushed once per sync to
- * `refs/heads/conflicts/<workspaceId>/<YYYYMMDD>T<HHMMSSmmm>Z-<oid8>`, and
- * the apply transaction records one `ws_conflicts` row per conflicted path.
- *
- * With `onConflict: 'stop'`, an attempt whose candidate would drop a local
- * change rejects instead, before the conflict-branch push: nothing is
- * pushed, applied, recorded or pruned.
+ * {@link partitionLocalChanges}) rejects the attempt: nothing is pushed,
+ * applied or pruned. Non-conflicting local changes are replayed onto R.
  *
  * A failure before the apply changes nothing the next sync depends on: the
  * VFS, `ws_` tables and local changes stay as they were, and the next sync
@@ -179,8 +168,6 @@ export async function cloneWorkspace(context, syncOptions) {
  *   omitted, {@link formatCommitMessage} lists the changes
  * @param {import('./workspace.js').Identity} [syncOptions.identity] - The
  *   author and committer; the workspace identity when omitted
- * @param {('remote-wins'|'stop')} [syncOptions.onConflict='remote-wins'] -
- *   What a conflict does: the remote version wins, or the sync rejects
  * @param {string} [syncOptions.onto] - A commit oid that must equal
  *   `refs/remotes/origin/<branch>` (the `remoteCommit` of a stopped sync)
  * @returns {Promise<import('./workspace.js').SyncResult>}
@@ -190,7 +177,7 @@ export async function cloneWorkspace(context, syncOptions) {
  *   not stored; both change nothing. `Unsupported` (`'symlink'`,
  *   `'submodule'`, `'invalid-path'`, with `data.path`) when the remote (or
  *   tree(O)) brings content the VFS cannot hold, checked before conflicts;
- *   `Conflict` (`'diverged'`) with `onConflict: 'stop'` when a local change
+ *   `Conflict` (`'diverged'`) when a local change
  *   conflicts with the remote tip of an attempt: `data.baseCommit` (S, or
  *   O), `localCommit` (L), `remoteCommit` (R) and `conflicts`, one
  *   `{ path, baseOid, baseMode, localOid, localMode, remoteOid, remoteMode }`
@@ -199,12 +186,11 @@ export async function cloneWorkspace(context, syncOptions) {
  *   blob there. A file against a directory is reported once, at the file's path;
  *   `PushRejected` (`'retries-exhausted'`, `data.attempts`,
  *   `cause`) when the remote kept moving, or the push error itself when the
- *   remote refused without moving; any fetch or push error, including a
- *   failed conflict-branch push (nothing is dropped then)
+ *   remote refused without moving; any fetch or push error
  */
 export async function syncWorkspace(context, syncOptions) {
-    const { message, identity: identityOverride, onConflict = 'remote-wins', onto } = syncOptions ?? {};
-    const { storage, repo, network, branch, workspaceId, now } = context;
+    const { message, identity: identityOverride, onto } = syncOptions ?? {};
+    const { storage, repo, network, branch, now } = context;
     const { objects, refs } = repo;
     const identity = identityOverride ?? context.identity;
     const ref = `refs/heads/${ branch }`;
@@ -267,26 +253,9 @@ export async function syncWorkspace(context, syncOptions) {
         return await fetchBranch(repo, { ...network, branch, depth: null });
     }
 
-    let conflictBranch = null;
-
-    // Pushes L once per sync, before any replay drops a local change. A
-    // retry after a crash can meet the same name (same clock and L): the
-    // branch already holds L then, which is as good as pushing it.
-    async function pushConflictBranch() {
-        const name = formatConflictBranchName(workspaceId, now(), localCommit);
-        try {
-            return (await createRemoteBranch(repo, { ...network, branch: name, oid: localCommit, baseOid: baseCommit })).ref;
-        } catch (error) {
-            if (error.name === 'GitError' && error.code === 'PushRejected' && error.data?.reason === 'remote-moved' && error.data.actual === localCommit) {
-                return error.data.ref;
-            }
-            throw error;
-        }
-    }
-
     // Builds the candidate P for the remote tip R: L itself when nothing
-    // changed remotely, otherwise the non-conflicting local changes
-    // replayed on R.
+    // changed remotely, otherwise the local changes replayed on R. Rejects
+    // when a local change conflicts with a remote one.
     async function buildCandidate(remoteCommit) {
         const isRemoteMoved = remoteCommit !== baseCommit;
         const remoteTree = isRemoteMoved ? (await readCommit(objects, remoteCommit)).tree : baseTree;
@@ -304,7 +273,7 @@ export async function syncWorkspace(context, syncOptions) {
 
         // Rejecting before any push, apply or prune keeps the failed-sync
         // guarantee: the next sync starts again from S.
-        if (onConflict === 'stop' && conflicts.length > 0) {
+        if (conflicts.length > 0) {
             const trees = { baseTree, localTree, remoteTree };
             const details = await describeConflicts(objects, conflicts, trees, treeCache);
 
@@ -313,22 +282,18 @@ export async function syncWorkspace(context, syncOptions) {
             });
         }
 
-        if (conflicts.length > 0 && conflictBranch === null) {
-            conflictBranch = await pushConflictBranch();
-        }
-
-        // L is already on R and nothing of it was dropped. A moved remote
-        // always needs a new commit with parent R, even with an equal tree.
-        if (!isRemoteMoved && conflicts.length === 0) {
-            return { candidate: localCommit, replayed: commitChanges, conflicts };
+        // L is already on R. A moved remote always needs a new commit with
+        // parent R, even with an equal tree.
+        if (!isRemoteMoved) {
+            return { candidate: localCommit, replayed: commitChanges };
         }
         if (replayed.length === 0) {
-            return { candidate: remoteCommit, replayed, conflicts };
+            return { candidate: remoteCommit, replayed };
         }
 
         const tree = await writeTreeWithEdits(objects, remoteTree, toTreeEdits(replayed));
         if (tree === remoteTree) {
-            return { candidate: remoteCommit, replayed, conflicts };
+            return { candidate: remoteCommit, replayed };
         }
 
         const candidate = await writeCommit(objects, {
@@ -338,7 +303,7 @@ export async function syncWorkspace(context, syncOptions) {
             committer: toSignature(identity, now()),
             message: commitMessage,
         });
-        return { candidate, replayed, conflicts };
+        return { candidate, replayed };
     }
 
     let remoteCommit = (await fetchRemote()).newOid;
@@ -381,13 +346,6 @@ export async function syncWorkspace(context, syncOptions) {
 
     const { candidate, replayed } = result;
     const createdAt = now();
-    const conflictRecords = result.conflicts.map((change) => ({
-        path: change.path,
-        branch: conflictBranch,
-        localCommit,
-        remoteCommit,
-        createdAt,
-    }));
 
     // tree(V) is the VFS's wanted files at r1, so this is exactly what the
     // VFS must change to match P.
@@ -399,7 +357,6 @@ export async function syncWorkspace(context, syncOptions) {
         rev: snapshot.rev,
         commit: candidate,
         now: createdAt,
-        conflicts: conflictRecords,
     });
     await setBranchRef(refs, ref, candidate);
 
@@ -413,8 +370,6 @@ export async function syncWorkspace(context, syncOptions) {
         isPushed,
         committed: (isPushed ? replayed : []).map(toPathStatus),
         pulled: changes.filter((change) => !deferred.has(change.path)).map(toPathStatus),
-        conflicts: conflictRecords.map((record) => ({ path: record.path, branch: record.branch })),
-        conflictBranch,
         deferred: applied.deferred,
         replacedUntracked: applied.replacedUntracked,
         attempts,
@@ -658,16 +613,6 @@ async function findFirstBlob(objects, treeOid, path, treeCache) {
     }
 
     return null;
-}
-
-// The branch name without refs/heads/, in UTC:
-// conflicts/<workspaceId>/<YYYYMMDD>T<HHMMSSmmm>Z-<first 8 hex of L>.
-function formatConflictBranchName(workspaceId, nowMs, localCommit) {
-    const iso = new Date(nowMs).toISOString();
-    const date = `${ iso.slice(0, 4) }${ iso.slice(5, 7) }${ iso.slice(8, 10) }`;
-    const time = `${ iso.slice(11, 13) }${ iso.slice(14, 16) }${ iso.slice(17, 19) }${ iso.slice(20, 23) }`;
-
-    return `conflicts/${ workspaceId }/${ date }T${ time }Z-${ localCommit.slice(0, 8) }`;
 }
 
 function isAncestorClash(path, remoteByPath, remoteEntryAncestors) {

@@ -1,6 +1,5 @@
 /**
- * Push of one branch's local commits, and creation of a new remote branch,
- * over smart HTTP.
+ * Push of one branch's local commits over smart HTTP.
  * @module git/commands/push
  */
 
@@ -21,7 +20,6 @@ import {
 
 const SERVICE = 'git-receive-pack';
 const HEX_OID_PATTERN = /^[0-9a-f]{40}$/;
-const ZERO_OID = '0000000000000000000000000000000000000000';
 
 
 /**
@@ -105,78 +103,6 @@ export async function pushBranch(repo, options) {
     return { ref, oldOid, newOid: localOid, objectCount: oids.length, isUpToDate: false };
 }
 
-/**
- * Creates a branch on the remote pointing at a local commit, for example to
- * keep a copy of local work under another name. The branch must not exist
- * on the remote. No local ref changes; only the shallow record is read, to
- * bound the walk.
- *
- * Objects are selected as {@link pushBranch} does, along the linear
- * first-parent chain from `oid` back to `baseOid`. The caller guarantees the
- * remote has `baseOid` and everything reachable from it; otherwise the
- * remote refuses the pack.
- * @param {import('../stores/store-types.js').Repo} repo
- * @param {Object} options
- * @param {string} options.url - Repository URL
- * @param {string} options.branch - Short branch name, such as
- *   `conflicts/w1/20260101T000000000Z-0123abcd`
- * @param {string} options.oid - The commit the new branch points at
- * @param {string} options.baseOid - A commit the remote already has, on
- *   `oid`'s first-parent chain
- * @param {HeadersInit} [options.headers] - Sent unchanged with every request
- * @param {Function} [options.fetch=globalThis.fetch]
- * @returns {Promise<{ ref: string, oid: string, objectCount: number }>}
- * @throws {GitError} `InvalidArgument` for a bad branch name or a malformed
- *   oid; `PushRejected` with `reason: 'remote-moved'` (`expected: null`,
- *   `actual`) when the branch already exists, detected from discovery alone
- *   before anything is uploaded; any other {@link pushBranch} error from
- *   object selection or the remote's report
- */
-export async function createRemoteBranch(repo, options) {
-    const {
-        url,
-        branch,
-        oid,
-        baseOid,
-        headers,
-        fetch: fetchOption,
-    } = options ?? {};
-
-    const { objects, refs } = repo;
-    const ref = branchRef(branch);
-    assertOid(oid, 'oid');
-    assertOid(baseOid, 'baseOid');
-
-    const advertisement = await discoverRefs({ url, service: SERVICE, headers, fetch: fetchOption });
-    const remoteOid = advertisement.refs.get(ref) ?? null;
-    if (remoteOid !== null) {
-        throw new GitError('PushRejected', `Remote ${ ref } already exists`, {
-            data: { reason: 'remote-moved', ref, expected: null, actual: remoteOid },
-        });
-    }
-
-    const capabilities = selectReceivePackCapabilities(advertisement.capabilities);
-    const oids = await selectPushObjects(objects, await readShallowOids(refs), oid, baseOid);
-    const pack = await writePack(objects, oids);
-
-    // The all-zero old oid asks the remote to create the ref, and makes the
-    // update fail if another writer created it after discovery.
-    const body = writeReceivePackRequest({ oldOid: ZERO_OID, newOid: oid, ref, capabilities, pack });
-    const response = await postService({ url, service: SERVICE, body, headers, fetch: fetchOption });
-    const report = await readReportStatus(createPktLineReader(response.body));
-    assertPushAccepted(report, ref);
-
-    return { ref, oid, objectCount: oids.length };
-}
-
-
-function assertOid(value, label) {
-    if (typeof value !== 'string' || !HEX_OID_PATTERN.test(value)) {
-        throw new GitError('InvalidArgument', `Malformed ${ label }: ${ value }`, {
-            data: { reason: 'invalid-oid', [label]: value },
-        });
-    }
-}
 
 async function readDirectRef(refs, name) {
     const value = await refs.read(name);

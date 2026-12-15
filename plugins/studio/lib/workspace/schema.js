@@ -1,13 +1,11 @@
 /**
- * The versioned SQLite schema of a workspace. It owns three tables, all
+ * The versioned SQLite schema of a workspace. It owns two tables, all
  * prefixed `ws_` so they share the database with the `git_` and `vfs_`
  * tables:
  *
  * - `ws_meta (key, value)`: `schema_version`, `branch`, and, once cloned,
  *   `synced_commit` (the last synced commit) and `synced_rev` (the VFS rev
  *   that commit describes).
- * - `ws_conflicts (id, path, branch, local_commit, remote_commit,
- *   created_at)`: one row per local change that lost a conflict.
  * - `ws_deferred (path)`: remote changes a sync skipped because a local write
  *   landed on the path during that sync.
  *
@@ -26,16 +24,9 @@ const META_TABLE = `CREATE TABLE IF NOT EXISTS ws_meta (
 
 // Entry i upgrades version i to i + 1, one statement per exec.
 // WARNING: append only. Never edit a migration that has shipped.
+// The first version was edited before any database existed (S21 OP2).
 const MIGRATIONS = [
     [
-        `CREATE TABLE ws_conflicts (
-            id INTEGER PRIMARY KEY,
-            path TEXT NOT NULL,
-            branch TEXT NOT NULL,
-            local_commit TEXT NOT NULL,
-            remote_commit TEXT NOT NULL,
-            created_at INTEGER NOT NULL
-        )`,
         'CREATE TABLE ws_deferred (path TEXT PRIMARY KEY) WITHOUT ROWID',
     ],
 ];
@@ -54,16 +45,6 @@ export const WORKSPACE_SCHEMA_VERSION = MIGRATIONS.length;
  *   until the first clone completes
  * @property {number|null} syncedRev - The VFS rev of `syncedCommit`; `null`
  *   until cloned
- */
-
-/**
- * @typedef {Object} ConflictRecord
- * @property {string} path - The canonical VFS path of the local change that
- *   lost
- * @property {string} branch - The full ref of the conflict branch
- * @property {string} localCommit - The original local commit
- * @property {string} remoteCommit - The remote tip it lost to
- * @property {number} createdAt - Milliseconds since the epoch
  */
 
 
@@ -160,61 +141,6 @@ export function replaceDeferredPaths(sql, paths) {
     for (const path of paths) {
         sql.exec('INSERT INTO ws_deferred (path) VALUES (?) ON CONFLICT (path) DO NOTHING', path);
     }
-}
-
-/**
- * Lists the conflict records, oldest first.
- * @param {{exec: Function}} sql
- * @returns {ConflictRecord[]}
- */
-export function readConflictRecords(sql) {
-    return sql.exec(
-        'SELECT path, branch, local_commit, remote_commit, created_at FROM ws_conflicts ORDER BY id',
-    ).toArray().map((row) => ({
-        path: row.path,
-        branch: row.branch,
-        localCommit: row.local_commit,
-        remoteCommit: row.remote_commit,
-        createdAt: row.created_at,
-    }));
-}
-
-/**
- * Inserts conflict records. Run it inside the caller's transaction.
- * @param {{exec: Function}} sql
- * @param {ConflictRecord[]} records
- * @returns {void}
- */
-export function insertConflictRecords(sql, records) {
-    for (const record of records) {
-        sql.exec(
-            'INSERT INTO ws_conflicts (path, branch, local_commit, remote_commit, created_at) VALUES (?, ?, ?, ?, ?)',
-            record.path,
-            record.branch,
-            record.localCommit,
-            record.remoteCommit,
-            record.createdAt,
-        );
-    }
-}
-
-/**
- * Deletes the conflict records of the given paths, or every record when
- * `paths` is `null`. Run it inside the caller's transaction.
- * @param {{exec: Function}} sql
- * @param {string[]|null} paths - Canonical VFS paths
- * @returns {number} The number of records deleted
- */
-export function deleteConflictRecords(sql, paths) {
-    if (paths === null) {
-        return sql.exec('DELETE FROM ws_conflicts RETURNING id').toArray().length;
-    }
-
-    let count = 0;
-    for (const path of new Set(paths)) {
-        count += sql.exec('DELETE FROM ws_conflicts WHERE path = ? RETURNING id', path).toArray().length;
-    }
-    return count;
 }
 
 

@@ -27,7 +27,6 @@ const EXPECTED_EXPORTS = [
     'commitEdits',
     'createMemoryObjectStore',
     'createMemoryRefStore',
-    'createRemoteBranch',
     'createSqliteObjectStore',
     'createSqliteRefStore',
     'diffTrees',

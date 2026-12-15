@@ -7,4 +7,4 @@
  * @module workspace
  */
 
-export { createWorkspace, isValidWorkspaceId } from './workspace.js';
+export { createWorkspace } from './workspace.js';

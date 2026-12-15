@@ -5,7 +5,7 @@ Three libraries for a virtual file system kept in sync with a git branch, on Clo
 
 - [git](git/README.md): a dependency-free git client core. Shallow clone, fetch, commits built from path edits, and push over smart HTTP; in-memory and Durable Object SQLite stores.
 - [vfs](vfs/README.md): a virtual file system on Durable Object SQLite whose file bytes are git blobs.
-- [workspace](workspace/README.md): one VFS joined to one git branch. `sync()` commits, pulls and pushes.
+- [workspace](workspace/README.md): one VFS joined to one git branch. `sync()` commits, pulls and pushes, and stops on a conflict.
 
 Most applications need only `workspace`.
 
@@ -65,7 +65,7 @@ All three libraries share the Durable Object's one SQLite database. Each owns ta
 | --- | --- | --- | --- |
 | git | `git_meta`, `git_objects`, `git_object_chunks`, `git_refs` | `git_meta.schema_version` | 2 |
 | vfs | `vfs_meta`, `vfs_nodes`, `vfs_dirents`, `vfs_changes` | `vfs_meta.schema_version` | 2 |
-| workspace | `ws_meta`, `ws_conflicts`, `ws_deferred` | `ws_meta.schema_version` | 1 |
+| workspace | `ws_meta`, `ws_deferred` | `ws_meta.schema_version` | 1 |
 
 - Migrations are append-only. They run automatically and synchronously, each library's in one transaction, when its store is created: `createSqliteObjectStore` or `createSqliteRefStore` (git), `createVirtualFileSystem` (vfs), `createWorkspace` (all three). A newer vendored copy therefore upgrades the database the first time a Durable Object constructs it.
 - A database written by a newer version is refused: `GitError` `Unsupported` for git and workspace, `VfsError` `ENOTSUP` for vfs, each with `data.reason` `'schema-too-new'` and `data.found` / `data.supported`. So rolling a vendored copy back after a newer one has opened the storage fails; roll forward instead.

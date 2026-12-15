@@ -132,7 +132,7 @@ Every ref write is a compare-and-swap. A lost race is a `GitError` `Conflict` in
 Network
 -------
 
-`cloneRepo`, `fetchBranch`, `pushBranch` and `createRemoteBranch` take:
+`cloneRepo`, `fetchBranch` and `pushBranch` take:
 
 | Option | Meaning |
 | --- | --- |
@@ -168,14 +168,6 @@ Pushes `refs/heads/<branch>`, expecting the remote branch to still equal `refs/r
 - `options`: `url`, `branch`, `headers`, `fetch`.
 - Resolves `{ ref, oldOid, newOid, objectCount, isUpToDate }`.
 - Errors: `PushRejected` with `'remote-moved'` (`data.expected`, `data.actual`; fetch, rebuild and push again), `'non-fast-forward'`, `'unpack-failed'` or `'rejected'` (a hook, a protected branch or a race; `data.message`, `data.remoteMessage`); `Unsupported` `'non-linear-push'` (a merge commit) or `'missing-capability'`; `NotFound` or `InvalidRef` for the local refs; `Conflict` when the remote-tracking ref moved locally meanwhile; any network error.
-
-### `createRemoteBranch(repo, options)`
-
-Creates a new remote branch at a local commit, for example to keep a copy of local work under another name. No local ref changes.
-
-- `options`: `url`, `branch` (short name, such as `conflicts/w1/20260101T000000000Z-0123abcd`), `oid` (the commit), `baseOid` (a commit the remote already has, on `oid`'s first-parent chain), `headers`, `fetch`.
-- Resolves `{ ref, oid, objectCount }`.
-- Errors: `PushRejected` `'remote-moved'` (`data.expected` is `null`) when the branch exists, detected before uploading; `InvalidArgument` for a bad branch or oid; otherwise as `pushBranch`.
 
 ### `commitEdits(repo, options)`
 
@@ -318,7 +310,7 @@ Failures caused by input, remote data or stored state throw `GitError`: `name` `
 | `AlreadyExists` | none: a clone into a ref store that has refs |
 | `InvalidArgument` | `'invalid-path'` (`path`), `'invalid-mode'`, `'invalid-oid'`, `'invalid-edit'`, `'path-conflict'` (`path`), `'gitlink-path'` (`path`), `'invalid-identity'`, `'invalid-message'`, `'invalid-parents'`; other bad input has no reason and carries the value (`name`, `oid`, `depth`, `type`, `service`, `url` or `length`). The workspace adds `'branch-mismatch'` (`expected`, `actual`), and `'stale-onto'` (`expected`, `actual`) from `sync({ onto })` |
 | `InvalidRef` | none (`name` or `ref`, `value`): a malformed value, symbolic refs nested too deeply, or a symbolic ref where an oid is needed |
-| `Conflict` | none (`ref`, `expected`, `actual`): a local compare-and-swap lost a race. The workspace adds `'workspace-not-empty'`, and `'diverged'` (`baseCommit`, `localCommit`, `remoteCommit`, `conflicts`) from `sync({ onConflict: 'stop' })` |
+| `Conflict` | none (`ref`, `expected`, `actual`): a local compare-and-swap lost a race. The workspace adds `'workspace-not-empty'`, and `'diverged'` (`baseCommit`, `localCommit`, `remoteCommit`, `conflicts`) from `sync()` when a local change conflicts |
 | `PushRejected` | `'remote-moved'` (`ref`, `expected`, `actual`), `'non-fast-forward'` (`expected`, `actual`, `oid`), `'rejected'` and `'unpack-failed'` (`ref`, `message`, `remoteMessage`). The workspace adds `'retries-exhausted'` (`attempts`) |
 | `HttpError` | none (`status`, `url`): a non-2xx response, or `status` `null` when the request failed (`cause`) |
 | `ProtocolError` | `'remote-error'` (`message`), `'bad-advertisement'`, `'bad-pkt-length'`, `'truncated-pkt'`, `'bad-sideband'` (`channel`), `'unexpected-line'`, `'bad-report-status'`, `'incomplete-pack'` (`oid`) |

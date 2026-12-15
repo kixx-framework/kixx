@@ -42,8 +42,8 @@ async function listImports(directory) {
 
 describe('workspace (public entry point)', ({ it }) => {
 
-    it('exports exactly createWorkspace and isValidWorkspaceId', () => {
-        assertEqual('createWorkspace,isValidWorkspaceId', Object.keys(workspace).sort().join(','));
+    it('exports exactly createWorkspace', () => {
+        assertEqual('createWorkspace', Object.keys(workspace).sort().join(','));
     });
 
     it('imports only the allowed lib/git and lib/vfs modules', async () => {
