@@ -157,6 +157,8 @@ The syntax is Git-style, shared with `.gitignore` (`vfs/glob.js`):
 - `\` escapes the next character. A leading `/` is ignored, since every pattern is anchored at the root.
 - Patterns work on code points (a character outside the BMP is one `?`) and are case-sensitive. There is no brace expansion (`{a,b}` is literal) and there are no POSIX classes.
 
+Globs are not compiled to regular expressions. `compileGlob` builds a small automaton whose matcher walks each path once, tracking every pattern position it could be at, so it never backtracks: one test takes time bounded by the pattern's length times the path's, however many wildcards the pattern has. The `.gitignore` matcher and grep's `glob` option use the same compiler.
+
 Rejects with `TypeError` for a non-string pattern or a bad `maxResults`, and `EINVAL` `'bad-pattern'` (`syscall` `'glob'`, `path` `'/'`, `data.pattern` the caller's string) for an empty pattern (`'/'` alone counts as empty), one over 4,096 UTF-16 code units, an unterminated `[`, or a trailing lone `\`.
 
 ### `grep(pattern, options)`
@@ -184,7 +186,7 @@ How it works:
 
 Each match is `{ path, line, text, isTextTruncated }`: the canonical path, the line number from 1, and the line's first 500 UTF-16 code units, never cut inside a surrogate pair. The whole line is always searched; only `text` is cut, and `isTextTruncated` says so. `truncatedBy` is `null`, `'max-matches'` or `'max-bytes'`, and `truncated` is `truncatedBy !== null`. Skipped files are not reported.
 
-The caps bound the files and bytes grep reads, not regex backtracking: a pathological pattern on one long line can still use CPU until the Durable Object's limit ends the request. Patterns over 4,096 code units are refused.
+The caps bound the files and bytes grep reads, not regex backtracking: a pathological `pattern` on one long line can still use CPU until the Durable Object's limit ends the request. The `glob` option has no backtracking cost (see `glob` above). Patterns over 4,096 code units are refused.
 
 Rejects with `TypeError` for a non-string pattern, `path` or `glob`, a non-boolean flag, or a cap that isn't a positive integer; `EINVAL` for a bad `path`; `EINVAL` `'bad-pattern'` (`syscall` `'grep'`, `path` the canonical `path`, `data.pattern`) for an empty or overlong pattern, an invalid regex (the `SyntaxError` is the `cause`), or a bad `glob`; and `ENOENT` or `ENOTDIR` for a missing `path`.
 

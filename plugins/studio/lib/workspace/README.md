@@ -376,7 +376,7 @@ The next sync treats a deferred path as changed on the remote, so the local writ
 `.gitignore`
 ------------
 
-Untracked files follow the workspace's `.gitignore` files, read from the VFS: blank lines and `#` comments; `\#` and `\!` escapes; trailing spaces trimmed unless escaped; `!` negation; a trailing `/` for directories only; a leading or middle `/` anchors to the `.gitignore`'s directory; `*`, `?` and `[...]` (ranges and `!` or `^` negation) never match `/`; `**` for any number of directories. The last matching pattern wins and a deeper `.gitignore` beats a shallower one. A path inside an ignored directory cannot be re-included.
+Untracked files follow the workspace's `.gitignore` files, read from the VFS: blank lines and `#` comments; `\#` and `\!` escapes; trailing spaces trimmed unless escaped; `!` negation; a trailing `/` for directories only; a leading or middle `/` anchors to the `.gitignore`'s directory; `*`, `?` and `[...]` (ranges and `!` or `^` negation) never match `/`; `**` for any number of directories. The last matching pattern wins and a deeper `.gitignore` beats a shallower one. A path inside an ignored directory cannot be re-included. Patterns are compiled by the VFS's glob compiler (`vfs/glob.js`), which never backtracks, so a `.gitignore` in repository content can't make matching slow.
 
 Not supported: global excludes (`core.excludesFile`), `.git/info/exclude`, `core.ignoreCase` (matching is case-sensitive) and POSIX classes such as `[[:alpha:]]`. A pattern with an unterminated `[` or a trailing lone `\` never matches.
 

@@ -39,7 +39,7 @@ import { compileGlob } from '../vfs/glob.js';
  *   The root is never ignored.
  */
 
-const NEVER_MATCHES = /(?!)/;
+const NEVER_MATCHES = Object.freeze({ test: () => false });
 
 
 /**
@@ -75,7 +75,7 @@ export function createIgnoreMatcher() {
                 if (pattern.isDirectoryOnly && !isDirectory) {
                     continue;
                 }
-                if (pattern.regex.test(pattern.isAnchored ? relative : name)) {
+                if (pattern.matcher.test(pattern.isAnchored ? relative : name)) {
                     return !pattern.isNegated;
                 }
             }
@@ -177,12 +177,8 @@ function parseLine(rawLine) {
         line = line.slice(1);
     }
 
-    const source = compileGlob(line);
-    if (source === null) {
-        return { isNegated, isDirectoryOnly, isAnchored, regex: NEVER_MATCHES };
-    }
-
-    return { isNegated, isDirectoryOnly, isAnchored, regex: new RegExp(`^${ source }$`, 'su') };
+    const matcher = compileGlob(line) ?? NEVER_MATCHES;
+    return { isNegated, isDirectoryOnly, isAnchored, matcher };
 }
 
 

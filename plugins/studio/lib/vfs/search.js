@@ -117,11 +117,11 @@ export function globFiles(sql, pattern, options) {
         throw new TypeError('maxResults must be a positive integer');
     }
 
-    const regex = compilePathPattern(pattern, 'glob', '/');
+    const matcher = compilePathPattern(pattern, 'glob', '/');
 
     const paths = [];
     for (const file of listFilesAt(sql, '/')) {
-        if (!regex.test(file.path.slice(1))) {
+        if (!matcher.test(file.path.slice(1))) {
             continue;
         }
         if (paths.length === maxResults) {
@@ -192,11 +192,11 @@ export async function grepFiles(sql, objects, pattern, options) {
 
     const target = createTarget('grep', canonicalizePath(path, 'grep'));
     const regex = compileLinePattern(pattern, { ignoreCase, fixedStrings }, target.path);
-    const pathRegex = glob === undefined ? null : compilePathPattern(glob, 'grep', target.path);
+    const pathMatcher = glob === undefined ? null : compilePathPattern(glob, 'grep', target.path);
 
     // One synchronous block, so the listing describes one rev.
     resolveExisting(sql, target);
-    const files = listFilesAt(sql, target.path).filter((file) => pathRegex === null || pathRegex.test(file.path.slice(1)));
+    const files = listFilesAt(sql, target.path).filter((file) => pathMatcher === null || pathMatcher.test(file.path.slice(1)));
 
     const matches = [];
     let bytesRead = 0;
@@ -275,11 +275,11 @@ function cutText(line) {
 // dropped, since every pattern is anchored at the root.
 function compilePathPattern(pattern, syscall, path) {
     const glob = pattern.startsWith('/') ? pattern.slice(1) : pattern;
-    const source = glob === '' || pattern.length > MAX_PATTERN_LENGTH ? null : compileGlob(glob);
+    const matcher = glob === '' || pattern.length > MAX_PATTERN_LENGTH ? null : compileGlob(glob);
 
-    if (source === null) {
+    if (matcher === null) {
         throw new VfsError('EINVAL', { syscall, path, data: { reason: 'bad-pattern', pattern } });
     }
 
-    return new RegExp(`^${ source }$`, 'su');
+    return matcher;
 }

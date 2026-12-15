@@ -1064,6 +1064,19 @@ export function vfsConformance(describe, makeSubject) {
                 assertEqual(0, (await vfs.glob('a'.repeat(4096))).paths.length);
             });
 
+            itChecked('matches a many-wildcard pattern without backtracking', async ({ vfs }) => {
+                // A regex for this pattern backtracks for minutes on the
+                // 200-character name; the matcher is linear in each.
+                const pattern = '*a'.repeat(20) + '*b';
+                const name = 'a'.repeat(200);
+                await writeFiles(vfs, [ `/${ name }`, `/${ name }b` ]);
+
+                const start = Date.now();
+                assertEqual(`/${ name }b`, await globPaths(vfs, pattern));
+                const elapsed = Date.now() - start;
+                assert(elapsed < 1000, `took ${ elapsed } ms`);
+            });
+
             itChecked('rejects a non-string pattern or a bad maxResults with TypeError', async ({ vfs }) => {
                 for (const pattern of [ undefined, null, 1, [ '*' ] ]) {
                     const caught = await catchAsyncError(() => vfs.glob(pattern));
@@ -1172,6 +1185,17 @@ export function vfsConformance(describe, makeSubject) {
                 assertEqual('/a.js:1:hit\n/src/b.js:1:hit', formatMatches(await vfs.grep('hit', { glob: '**/*.js' })));
                 assertEqual('/src/b.js:1:hit', formatMatches(await vfs.grep('hit', { path: '/src', glob: 'src/*.js' })));
                 assertEqual('', formatMatches(await vfs.grep('hit', { path: '/src', glob: '*.js' })));
+            });
+
+            itChecked('filters by a many-wildcard glob without backtracking', async ({ vfs }) => {
+                const name = 'a'.repeat(200);
+                await writeFiles(vfs, { [`/${ name }`]: 'hit\n', [`/${ name }b`]: 'hit\n' });
+
+                const start = Date.now();
+                const result = await vfs.grep('hit', { glob: '*a'.repeat(20) + '*b' });
+                const elapsed = Date.now() - start;
+                assertEqual(`/${ name }b:1:hit`, formatMatches(result));
+                assert(elapsed < 1000, `took ${ elapsed } ms`);
             });
 
             itChecked('skips a file with a NUL in its first 8,000 bytes and searches one with a later NUL', async ({ vfs }) => {

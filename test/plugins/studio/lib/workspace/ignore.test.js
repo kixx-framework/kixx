@@ -250,6 +250,18 @@ describe('workspace/ignore', ({ before, after, it }) => {
         assertEqual(false, matcher.isIgnored('/d\\', false));
     });
 
+    it('matches a many-wildcard pattern without backtracking', () => {
+        const matcher = createIgnoreMatcher();
+        matcher.addIgnoreFile('/', `${ '*a'.repeat(20) }*b\n`);
+        const name = 'a'.repeat(200);
+
+        const start = Date.now();
+        assertEqual(false, matcher.isIgnored(`/dir/${ name }`, false));
+        assertEqual(true, matcher.isIgnored(`/dir/${ name }b`, false));
+        const elapsed = Date.now() - start;
+        assert(elapsed < 1000, `took ${ elapsed } ms`);
+    });
+
     it('throws TypeError for non-canonical paths and non-string text', () => {
         const matcher = createIgnoreMatcher();
 
