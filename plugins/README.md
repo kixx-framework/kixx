@@ -23,7 +23,7 @@ plugins/visits/
 └── pages/, templates/, static-assets/
 ```
 
-Only `plugin.json` is required, and it must sit directly in the plugin's directory. Every other file is found through the manifest; the names above are the convention. A directory under `plugins/` with no `plugin.json` is not a plugin and is ignored.
+Only `plugin.json` is required, and it must sit directly in the plugin's directory. Every other file is found through the manifest; the names above are the convention. A directory under `plugins/` with no `plugin.json` is not a plugin and is ignored. `plugins/studio/` is such a directory today: it holds the workspace engine and gets its manifest when Studio is wired in (see `plugins/studio/README.md`).
 
 Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no adapter.
 
@@ -453,7 +453,7 @@ const cache = context.getService('KeyValueStore');
 
 ### The Three Roles
 
-- **Ports** (`*-interface.js`) are contracts: JSDoc-only modules with no executable code. They live beside the component that consumes them, because the consumer owns the contract. `kixx/key-value-store/key-value-store-interface.js` is one.
+- **Ports** (`*-interface.js`) are contracts: JSDoc-only modules with no executable code. They live beside the component that consumes them, because the consumer owns the contract. `kixx/key-value-store/key-value-store-interface.js` is one. A plugin's port sits the same way: `plugins/studio/lib/workspace-storage-interface.js` is the workspace engine's storage, implemented on Node.js and Deno by `plugins/studio/adapters/node/lib/workspace-storage.js` over `node:sqlite`, and on Cloudflare by a SQLite Durable Object's own `ctx.storage`, with no adapter code.
 - **Adapters** (`adapters/<platform>/…/lib/*.js`) implement one port against one platform, tagged `@implements`. `kixx/adapters/cloudflare/key-value-store/` implements the key/value port over Cloudflare KV; `kixx/adapters/node/key-value-store/` over SQLite. Neither knows the other exists.
 - **Composition roots** are the generated registries. A target's registry is the only place that chooses which adapters are real. An entry point imports the registry for its platform.
 

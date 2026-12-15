@@ -1,5 +1,7 @@
 **Scope:** this entire guide does not apply to `kixx/vendor/`, `kixx/assertions/`, or `kixx/errors/`.
 
+**Exceptions.** Vendored code (the directories above and `devkit/lib/vendor/`) is never restyled; it changes only by following `docs/vendored-code.md`. The studio plugin's workspace engine (`plugins/studio/lib/git/`, `vfs/`, and `workspace/`) is the other exception: it was adopted with its factory-function style and is not restyled (R11). Change only what a task needs there, in the style around it. New modules beside the engine, in `plugins/studio/` and its `lib/`, follow this guide.
+
 Code Quality Guidelines
 -----------------------
 

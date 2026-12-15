@@ -12,9 +12,12 @@ Notes for developers and agents working on Kixx core (`kixx/`, usually just "Kix
 **Run tests and lint** from the repo root, after a one-time `npm install`:
 
 ```
-node run-tests.js                  # full suite on Node.js
-deno run -A run-tests.js           # full suite on Deno
-node run-tests.js test/kixx/logger # a subtree (must be inside test/)
+node run-tests.js                  # every test but *.slow.test.js files, on Node.js
+deno run -A run-tests.js           # the same on Deno
+node run-tests.js --all            # every test, slow ones included; what CI runs
+deno run -A run-tests.js --all     # the same on Deno
+node run-tests.js test/kixx/logger # a subtree (must be inside test/); runs slow files too
+node run-tests.js --list           # print the selected files; run nothing
 node run-linter.js                 # lint everything the root config covers
 node run-linter.js kixx test       # lint a subset (pass only paths that exist)
 node run-linter.js test-app        # lint the integration suite
@@ -23,6 +26,7 @@ node run-linter.js test-app        # lint the integration suite
 **Read the Testing Guide before you write a test:** `test/README.md`. It says which suite a test belongs in, how a module gets its platform services, how to keep a Durable Object thin, how to write a fake, and how to write a conformance suite.
 
 - `run-tests.js` runs the unit suite only: Kixx code against fakes, with no network and no credentials.
+- A run with no pathname argument leaves `*.slow.test.js` files out and ends by naming them and the `--all` command. A pathname argument always runs everything under it.
 - The integration suite lives in `test-app/` and runs against a real target. Agents write its tests. CI runs them against a test app on the runner (`test-app/run-local.js`), and the operator runs them locally and against deployed targets. Never run `test-app/run-tests.js` or `test-app/run-local.js` yourself, and never deploy: push, then read the `integration-local` CI job. See `test-app/README.md`.
 - `test-app/deploy-cloudflare.js` deploys the test app to Cloudflare and `test-app/clear-cloudflare.js` deletes its Worker and KV keys. They are the operator's. Never run either, with any argument. Their logic is in `test-app/lib/`, and a unit test of it never starts `kixx-dev` and never makes a Cloudflare client that can send a request.
 
@@ -42,6 +46,7 @@ node run-linter.js test-app        # lint the integration suite
 - `themes/` holds the starter themes; a theme's `pages/`, `templates/`, `static-assets/`, and `public/` are copied into new projects.
 - Every change must work on Node.js, Deno, and Cloudflare.
 - Vendored code (`kixx/vendor/`, `kixx/errors/`, `kixx/assertions/`, `devkit/lib/vendor/`) is never edited in place. It changes only by following `docs/vendored-code.md`.
+- The workspace engine (`plugins/studio/lib/git/`, `vfs/`, `workspace/`) is web-platform-only and self-contained: it imports nothing outside those three directories. Don't restyle it; it keeps its factory functions. Convert its errors with `toKixxError()` (`plugins/studio/lib/engine-errors.js`) at the edge. See `plugins/studio/README.md`.
 
 **v6 material.**
 

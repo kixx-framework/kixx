@@ -6,6 +6,9 @@
 # from the packed npm packages with no registry, on Node.js and Deno, for
 # every push to any branch and every pull request.
 #
+# The unit suite runs with --all, so it includes the *.slow.test.js files a
+# local run with no arguments leaves out.
+#
 # The release workflow (release.yml) calls this workflow as its gate, so every
 # job here is part of what a release must pass.
 #
@@ -77,7 +80,7 @@ jobs:
         run: npm install --no-audit --no-fund
 
       - name: Test on Node.js
-        run: node run-tests.js
+        run: node run-tests.js --all
 
   test-deno:
     name: Test on Deno
@@ -103,7 +106,7 @@ jobs:
         run: npm install --no-audit --no-fund
 
       - name: Test on Deno
-        run: deno run -A run-tests.js
+        run: deno run -A run-tests.js --all
 
   # The devkit (the kixx-dev CLI) has its own lint config and test runner,
   # and the root lint and test jobs skip devkit/. It has no node_modules/ of
