@@ -746,8 +746,9 @@ function resolveSkeletonCore(filepath) {
     return path.join(CORE_DIRECTORY, path.relative(SKELETON_CORE_DIRECTORY, filepath));
 }
 
-// Every .js file of each first-party plugin outside its adapters/, as
-// absolute paths. A plugin is a directory under plugins/ with a plugin.json.
+// Every .js file of each directory under plugins/ outside its adapters/, as
+// absolute paths. A directory is held to the rule whether or not it has a
+// plugin.json yet, so a plugin's rules don't change when it gets one.
 function listPluginPlatformNeutralFiles() {
     if (!fs.existsSync(PLUGINS_DIRECTORY)) {
         return [];
@@ -756,7 +757,6 @@ function listPluginPlatformNeutralFiles() {
     return fs.readdirSync(PLUGINS_DIRECTORY, { withFileTypes: true })
         .filter((entry) => entry.isDirectory())
         .map((entry) => path.join(PLUGINS_DIRECTORY, entry.name))
-        .filter((directory) => fs.existsSync(path.join(directory, 'plugin.json')))
         .flatMap(listPlatformNeutralFiles);
 }
 
