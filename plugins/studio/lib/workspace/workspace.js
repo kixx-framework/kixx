@@ -37,14 +37,17 @@ import { formatUnifiedDiff } from './unified-diff.js';
 
 /**
  * @typedef {Object} SyncResult
- * @property {boolean} isCloned - True when this sync cloned the branch
+ * @property {boolean} isCloned - True when this sync was the first: it
+ *   cloned the branch, or created it on an empty remote
  * @property {string} commit - The commit the VFS now matches (the new last
  *   synced commit)
  * @property {string|null} previousCommit - The last synced commit before the
- *   sync; `null` for a clone
- * @property {boolean} isPushed - True when a commit was pushed
+ *   sync; `null` for a first sync
+ * @property {boolean} isPushed - True when a commit was pushed; on a first
+ *   sync, true when it created the branch on an empty remote
  * @property {Array<{path: string, status: string}>} committed - Local
- *   changes pushed; `status` is `'added' | 'modified' | 'deleted'`
+ *   changes pushed (on a first sync to an empty remote, every committed
+ *   file as `'added'`); `status` is `'added' | 'modified' | 'deleted'`
  * @property {Array<{path: string, status: string}>} pulled - Remote changes
  *   brought into the VFS (every file for a clone); `status` as in
  *   `committed`
@@ -52,7 +55,8 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   write landed on the path during the sync
  * @property {string[]} replacedUntracked - Untracked VFS entries replaced by
  *   remote files
- * @property {number} attempts - Push attempts made; 0 for a clone
+ * @property {number} attempts - Push attempts made; 0 for a clone, 1 for
+ *   a first sync to an empty remote
  * @property {{objects: number, shallowAdded: number, shallowRemoved: number, retainSkipped: string[], tombstones: number}} pruned -
  *   The prune that ends the sync; `retainSkipped` is `[]` for a clone
  */
@@ -104,8 +108,12 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   VFS; its methods never wait for a sync
  * @property {function(Object=): Promise<SyncResult>} sync -
  *   `sync({ message, identity, onto })`: the first call clones the
- *   branch into an empty VFS (rejecting any `onto` with `InvalidArgument`
- *   `'stale-onto'`, `data.expected` `null`, before cloning);
+ *   branch into an empty VFS, or, when the remote has no refs at all,
+ *   pushes the VFS files (minus ignored ones) as the branch's first, root
+ *   commit (default message `Initial commit` and the `A <path>` lines;
+ *   see `cloneWorkspace` in `workspace/sync.js`). It rejects any `onto`
+ *   with `InvalidArgument` `'stale-onto'`, `data.expected` `null`, before
+ *   cloning;
  *   later calls commit the local changes, pull and push (see
  *   `syncWorkspace` in `workspace/sync.js`). `message` defaults to
  *   `Update <n> files` followed by one `A|M|D <path>` line per change (at
@@ -123,8 +131,11 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   (else `InvalidArgument` `'stale-onto'`, with `data.expected` and
  *   `data.actual`, changing nothing); an unstored `onto` is `NotFound`
  *   (`data.oid`). Rejects with `GitError` `Conflict`
- *   (`'workspace-not-empty'`) when the VFS is not empty before the first
- *   clone; `Unsupported` (`'symlink'`, `'submodule'`, `'invalid-path'`,
+ *   (`'workspace-not-empty'`, with the `PushRejected` `'remote-not-empty'`
+ *   as `cause`) when the VFS is not empty and the remote has refs on the
+ *   first sync; `PushRejected` (`'remote-not-empty'`) when the VFS is empty
+ *   and another writer created a ref after the clone found none;
+ *   `Unsupported` (`'symlink'`, `'submodule'`, `'invalid-path'`,
  *   with `data.path`) when the branch has content the VFS cannot hold (a
  *   clone leaves no refs; a pull keeps the last synced state);
  *   `PushRejected` (`'retries-exhausted'`) after 5 rejected pushes; or any

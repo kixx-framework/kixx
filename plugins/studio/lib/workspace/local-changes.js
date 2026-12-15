@@ -153,6 +153,31 @@ export async function buildLocalChanges(objects, snapshot) {
 }
 
 /**
+ * Builds the changes of a first commit with no parent: every VFS file
+ * except the ignored ones, as `'added'`. Nothing is tracked yet, so every
+ * `.gitignore` among `files` applies.
+ * @param {import('../git/stores/store-types.js').ObjectStore} objects
+ * @param {import('../vfs/tree.js').FileEntry[]} files - Every VFS file, as
+ *   `listFilesAt(sql, '/')` lists them at one rev
+ * @returns {Promise<LocalChange[]>} In the order of `files`
+ * @throws {GitError} `NotFound` when an ignore file's blob is missing
+ */
+export async function buildInitialChanges(objects, files) {
+    const ignoreFiles = new Map();
+    for (const file of files) {
+        if (file.path.endsWith(`/${ IGNORE_FILE_NAME }`)) {
+            ignoreFiles.set(getParentPath(file.path), file.oid);
+        }
+    }
+
+    const matcher = await loadIgnoreMatcher(objects, ignoreFiles);
+
+    return files
+        .filter((file) => !matcher.isIgnored(file.path, false))
+        .map((file) => createChange(file.path, 'added', null, file.oid, null, file.isExecutable ? MODES.EXECUTABLE : MODES.FILE));
+}
+
+/**
  * Lists the leaf entries of a git tree at or below a VFS path: the entry at
  * the path itself, or every leaf below it when it is a directory.
  * @param {import('../git/stores/store-types.js').ObjectStore} objects

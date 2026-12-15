@@ -63,7 +63,8 @@ function classifyRequest(url, init) {
 }
 
 // A Node subject: the workspace over the fake, with hooks applied by
-// wrapping remote.fetch. An array `options.retainCommits` (shared scenarios
+// wrapping remote.fetch. A hook's `run({ url, init })` may return a
+// Response, which answers the request instead of forwarding it. An array `options.retainCommits` (shared scenarios
 // pass data) becomes a function returning the list `setRetainCommits`
 // replaces; a function passes through for Node-only tests.
 function makeNodeSubject(args) {
@@ -82,13 +83,17 @@ function makeNodeSubject(args) {
             const count = (counts.get(when) ?? 0) + 1;
             counts.set(when, count);
 
+            let answer = null;
             for (const hook of hooks) {
                 if (hook.when === when && (hook.nth === 'every' || hook.nth === count)) {
-                    await hook.run?.();
+                    answer = (await hook.run?.({ url: requestUrl, init })) ?? answer;
                     for (const call of hook.vfsCalls ?? []) {
                         await workspace.fs[call.method](...call.args);
                     }
                 }
+            }
+            if (answer instanceof Response) {
+                return answer;
             }
         }
 
