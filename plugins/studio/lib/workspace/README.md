@@ -112,7 +112,7 @@ Workspace members
 
 ### `fs`
 
-The workspace's `VirtualFileSystem` (see [VFS methods](../vfs/README.md#methods)), including `glob` to search the draft's paths. Its methods never wait for a sync; a write that lands during a sync is kept (see [deferred writes](#deferred-writes)).
+The workspace's `VirtualFileSystem` (see [VFS methods](../vfs/README.md#methods)), including `glob` and `grep` to search the draft's paths and lines. Its methods never wait for a sync; a write that lands during a sync is kept (see [deferred writes](#deferred-writes)).
 
 ### `sync({ message, identity, onto })`
 

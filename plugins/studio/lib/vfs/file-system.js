@@ -7,7 +7,7 @@
 import { VfsError } from './errors.js';
 import { canonicalizePath } from './paths.js';
 import { openVfsSchema } from './schema.js';
-import { globFiles } from './search.js';
+import { globFiles, grepFiles } from './search.js';
 import {
     createError,
     createTarget,
@@ -130,6 +130,19 @@ import {
  *   pattern or a `maxResults` that isn't a positive integer, and `EINVAL`
  *   (`'bad-pattern'`, with `data.pattern`) for an empty pattern, one over
  *   4,096 UTF-16 code units, an unterminated `[`, or a trailing lone `\`.
+ * @property {function(string, Object=): Promise<import('./search.js').GrepResult>} grep -
+ *   `grep(pattern, { path, glob, ignoreCase, fixedStrings, maxMatches,
+ *   maxBytes, maxFileBytes })`: the lines matching a JavaScript `RegExp`
+ *   (compiled with `u`, plus `i` with `ignoreCase`; a literal with
+ *   `fixedStrings`) in the files at or below `path` (default `'/'`) whose
+ *   root-relative path matches `glob`. Files in UTF-8 byte order of the
+ *   path, lines in file order. Skips files over `maxFileBytes` (default
+ *   1 MiB) without reading them, and binary files (a NUL in the first 8,000
+ *   bytes). Stops at `maxMatches` (default 200) matching lines or before
+ *   reading more than `maxBytes` (default 32 MiB), with `truncatedBy` set.
+ *   See `grepFiles` in `vfs/search.js`. Rejects with `TypeError` for a bad
+ *   option, `EINVAL` (`'bad-pattern'`) for a bad pattern or glob, and
+ *   `ENOENT` or `ENOTDIR` for a missing `path`.
  */
 
 /**
@@ -326,6 +339,10 @@ export function createVirtualFileSystem(storage, options) {
 
         async glob(pattern, globOptions) {
             return globFiles(sql, pattern, globOptions);
+        },
+
+        async grep(pattern, grepOptions) {
+            return grepFiles(sql, objects, pattern, grepOptions);
         },
 
         async stat(path) {

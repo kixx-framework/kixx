@@ -86,7 +86,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
             const objects = createMemoryObjectStore();
             const vfs = createVirtualFileSystem(storage, { ...options, objects });
 
-            return { vfs, checkInvariants: () => checkVfsInvariants(storage, { objects }) };
+            return { objects, vfs, checkInvariants: () => checkVfsInvariants(storage, { objects }) };
         });
     });
 

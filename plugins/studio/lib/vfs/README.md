@@ -159,6 +159,35 @@ The syntax is Git-style, shared with `.gitignore` (`vfs/glob.js`):
 
 Rejects with `TypeError` for a non-string pattern or a bad `maxResults`, and `EINVAL` `'bad-pattern'` (`syscall` `'glob'`, `path` `'/'`, `data.pattern` the caller's string) for an empty pattern, one over 4,096 UTF-16 code units, an unterminated `[`, or a trailing lone `\`.
 
+### `grep(pattern, options)`
+
+Resolves `{ matches, truncated, truncatedBy }` (`GrepResult`, `vfs/search.js`): the lines that match `pattern` in the files at or below `path`. Like `glob`, it searches the working files only, with no history and no `.gitignore` filtering, and takes no lock.
+
+`pattern` is a JavaScript `RegExp` source, compiled with the `u` flag (so `.` and classes work on code points), plus `i` with `ignoreCase`. With `fixedStrings` it is a literal: its regex syntax characters are escaped first, so case-folding works the same in both modes. Each line is tested on its own, without the `g` flag.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `path` | `'/'` | A directory to search below, or one file |
+| `glob` | none | Only files whose root-relative path matches this glob (`glob`'s syntax) |
+| `ignoreCase` | `false` | Case-insensitive matching |
+| `fixedStrings` | `false` | Treat `pattern` as a literal |
+| `maxMatches` | 200 | Stop at this many matching lines |
+| `maxBytes` | 33554432 (32 MiB) | Stop before reading more than this many bytes in total |
+| `maxFileBytes` | 1048576 (1 MiB) | Skip a larger file without reading it |
+
+How it works:
+
+1. Lists the files at or below `path` in one synchronous read (so the listing describes one rev), in the UTF-8 byte order of their paths, and keeps those `glob` matches.
+2. For each file in order: a file over `maxFileBytes` is skipped by its listed size, without reading its blob. If reading it would take the total over `maxBytes`, the search stops with `truncatedBy: 'max-bytes'`.
+3. Reads the blob. A blob that is gone (the file changed after the listing) is skipped. A binary file, with a NUL in its first 8,000 bytes (git's rule), is skipped.
+4. Decodes the text as UTF-8 (invalid bytes become U+FFFD), splits it on `\n`, drops a trailing `\r` from each line, and tests every line. A match past `maxMatches` stops the search with `truncatedBy: 'max-matches'` and is dropped; exactly `maxMatches` matches with nothing after them is not truncated.
+
+Each match is `{ path, line, text, isTextTruncated }`: the canonical path, the line number from 1, and the line's first 500 UTF-16 code units, never cut inside a surrogate pair. The whole line is always searched; only `text` is cut, and `isTextTruncated` says so. `truncatedBy` is `null`, `'max-matches'` or `'max-bytes'`, and `truncated` is `truncatedBy !== null`. Skipped files are not reported.
+
+The caps bound the files and bytes grep reads, not regex backtracking: a pathological pattern on one long line can still use CPU until the Durable Object's limit ends the request. Patterns over 4,096 code units are refused.
+
+Rejects with `TypeError` for a non-string pattern, `path` or `glob`, a non-boolean flag, or a cap that isn't a positive integer; `EINVAL` for a bad `path`; `EINVAL` `'bad-pattern'` (`syscall` `'grep'`, `path` the canonical `path`, `data.pattern`) for an empty or overlong pattern, an invalid regex (the `SyntaxError` is the `cause`), or a bad `glob`; and `ENOENT` or `ENOTDIR` for a missing `path`.
+
 Revs
 ----
 
@@ -219,5 +248,9 @@ Limits and defaults
 | `glob` results | 1000 paths default (`maxResults`) | `DEFAULT_GLOB_MAX_RESULTS`, `vfs/search.js` |
 | Search pattern length | 4096 UTF-16 code units | `MAX_PATTERN_LENGTH`, `vfs/search.js` |
 | Binary probe | A NUL in the first 8000 bytes | `isBinaryContent`, `vfs/search.js` |
+| `grep` matches | 200 lines default (`maxMatches`) | `DEFAULT_GREP_MAX_MATCHES`, `vfs/search.js` |
+| `grep` bytes read | 33554432 (32 MiB) default (`maxBytes`) | `DEFAULT_GREP_MAX_BYTES`, `vfs/search.js` |
+| `grep` file size | 1048576 (1 MiB) default (`maxFileBytes`); larger files are skipped | `DEFAULT_GREP_MAX_FILE_BYTES`, `vfs/search.js` |
+| `grep` match text | 500 UTF-16 code units | `GREP_MAX_TEXT_LENGTH`, `vfs/search.js` |
 | Root inode | 1 | `vfs/schema.js` |
 | Schema version | 2 | `vfs/schema.js` |
