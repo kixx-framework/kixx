@@ -1,13 +1,10 @@
 /**
  * A local git smart-HTTP server: `git-http-backend` run as CGI behind
- * `node:http`. Tests start it in-process on a random port; it can also run
- * standalone:
- *
- *     node tools/git-server.js --root <dir> [--port N] [--host H]
+ * `node:http`. Tests start it in-process on a random port.
  *
  * Every bare repository under the root is served at `<url>/<name>.git`, with
  * pushes enabled and strict object checking on receive.
- * @module tools/git-server
+ * @module test/plugins/studio/helpers/git-server
  */
 
 import process from 'node:process';
@@ -16,10 +13,7 @@ import http from 'node:http';
 import util from 'node:util';
 import { execFile, spawn } from 'node:child_process';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
 
-
-const USAGE = 'Usage: node tools/git-server.js --root <dir> [--port N] [--host H]';
 
 const execFileAsync = util.promisify(execFile);
 
@@ -277,48 +271,4 @@ function parseCgiHeaders(bytes) {
         headers,
         body: bytes.subarray(end + separatorLength),
     };
-}
-
-async function main() {
-    let args;
-    try {
-        args = util.parseArgs({
-            args: process.argv.slice(2),
-            strict: true,
-            options: {
-                root: { type: 'string' },
-                port: { type: 'string', default: '0' },
-                host: { type: 'string', default: '127.0.0.1' },
-            },
-        });
-    } catch (error) {
-        process.stderr.write(`${ error.message }\n${ USAGE }\n`);
-        process.exit(1);
-    }
-
-    const { root, port, host } = args.values;
-    if (!root) {
-        process.stderr.write(`--root is required\n${ USAGE }\n`);
-        process.exit(1);
-    }
-
-    const server = await startGitServer({ root, port: Number.parseInt(port, 10), host });
-    process.stdout.write(`${ server.url }\n`);
-
-    async function shutdown() {
-        await server.close();
-        process.exit(0);
-    }
-
-    process.once('SIGINT', shutdown);
-    process.once('SIGTERM', shutdown);
-}
-
-
-// Run only as the entry script, so importing this module starts nothing.
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-    main().catch((error) => {
-        process.stderr.write(`${ error.stack }\n`);
-        process.exit(1);
-    });
 }

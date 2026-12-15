@@ -31,6 +31,7 @@ A unit test never tests the platform. It makes no request off the machine.
 
 A test that runs git builds its repository in a temporary directory, isolates git from the user's and the system's configuration, and makes no commit or remote call. `test/kixx/code-fingerprint/git-tree.test.js` is the example. One test commits and pushes, because that is what its module does: `test/test-app/lib/deploy-test-app.test.js`. Its repositories and its bare remote are in one temporary directory, so it still uses no network, and its `spawn` starts git and nothing else.
 
+The studio plugin's engine tests use real git through `test/plugins/studio/helpers/git-fixtures.js`, and a local smart-HTTP server through `test/plugins/studio/helpers/git-server.js`: `git-http-backend`, which ships with git, behind `node:http` on `127.0.0.1`. They commit and push to bare repositories in a temporary directory and make no request off the machine.
 
 ## Running the Unit Suite
 

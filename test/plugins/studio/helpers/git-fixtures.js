@@ -5,19 +5,18 @@
  * Shared on purpose (an exception to the unit-testing guide's preference for
  * file-local helpers): these wrap a real external process for every
  * integration test. Keep them small and generic.
- * @module test/helpers/git-fixtures
+ * @module test/plugins/studio/helpers/git-fixtures
  */
 
 import process from 'node:process';
 import { Buffer } from 'node:buffer';
 import { spawn } from 'node:child_process';
 import fsp from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 
 
-const ROOT_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
-const SCRATCH_ROOT = path.join(ROOT_DIRECTORY, 'tmp');
+const SCRATCH_ROOT = os.tmpdir();
 
 const DEFAULT_IDENTITY = {
     GIT_AUTHOR_NAME: 'Fixture Author',
@@ -28,8 +27,8 @@ const DEFAULT_IDENTITY = {
 
 
 /**
- * Creates a unique, empty directory under `<repo-root>/tmp/`. The caller
- * removes it (for example in an `after` hook).
+ * Creates a unique, empty directory under the system temporary directory.
+ * The caller removes it (for example in an `after` hook).
  * @param {string} prefix - Leading part of the directory name
  * @returns {Promise<string>} Absolute path
  */

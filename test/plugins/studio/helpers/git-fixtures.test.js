@@ -26,7 +26,7 @@ async function readBlob(gitDir, rev) {
 }
 
 
-describe('test/helpers/git-fixtures', ({ before, after, it }) => {
+describe('test/plugins/studio/helpers/git-fixtures', ({ before, after, it }) => {
     let scratch;
 
     before(async () => {

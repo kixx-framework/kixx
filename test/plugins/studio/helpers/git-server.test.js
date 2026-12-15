@@ -5,7 +5,7 @@ import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
-import { startGitServer } from '../../tools/git-server.js';
+import { startGitServer } from './git-server.js';
 import {
     makeScratchDirectory,
     runGit,
@@ -15,7 +15,7 @@ import {
     catFile,
     revParse,
     fsckStrict,
-} from '../helpers/git-fixtures.js';
+} from './git-fixtures.js';
 
 
 const SEED_FILES = {
@@ -34,7 +34,7 @@ async function listTreePaths(gitDir, rev) {
 }
 
 
-describe('tools/git-server', ({ before, after, it, describe }) => {
+describe('test/plugins/studio/helpers/git-server', ({ before, after, it, describe }) => {
     let scratch;
     let server;
     let fixture;
