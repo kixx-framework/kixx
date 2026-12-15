@@ -373,6 +373,31 @@ function assertLinearHistory(lines) {
     lines.forEach((line) => assert(line.length <= 2, `${ line[0] } has at most one parent`));
 }
 
+// Every update of the branch, newest first, from the bare repository's
+// reflog (needs core.logAllRefUpdates=always).
+async function listReflog(gitDir) {
+    const { stdout } = await runGit([ '--git-dir', gitDir, 'reflog', 'show', '--format=%H', `refs/heads/${ BRANCH }` ]);
+    return Buffer.from(stdout).toString('utf8').split('\n').filter((line) => line !== '');
+}
+
+// Asserts git's own record of the branch: no merge commit, and every
+// reflog entry an ancestor of the entry after it in time, so every update
+// was a fast-forward.
+async function assertFastForwardHistory(gitDir) {
+    const merges = await runGit([ '--git-dir', gitDir, 'rev-list', '--count', '--min-parents=2', BRANCH ]);
+    assertEqual('0', Buffer.from(merges.stdout).toString('utf8').trim(), 'merge commits on the remote branch');
+
+    const entries = (await listReflog(gitDir)).reverse();
+    assert(entries.length > 1, 'the reflog records the branch updates');
+
+    for (let i = 1; i < entries.length; i += 1) {
+        const older = entries[i - 1];
+        const newer = entries[i];
+        const error = await catchAsyncError(() => runGit([ '--git-dir', gitDir, 'merge-base', '--is-ancestor', older, newer ]));
+        assertEqual(null, error, `reflog entry ${ older } is an ancestor of ${ newer }`);
+    }
+}
+
 async function captureRefs(subject) {
     return {
         head: await subject.readRef(`refs/heads/${ BRANCH }`),
@@ -912,6 +937,26 @@ export function workspaceScenarios(describe, makeSubject) {
             }, { timeout });
         }
 
+        // Evidence for the requirements Studio relies on, by scenario title:
+        // - WFS-5, linear history and no force push: "keeps the remote history
+        //   linear and every update a fast-forward", "replays and pushes when
+        //   nothing conflicts", "gives up after 5 rejected pushes and changes
+        //   nothing", and in git/commands/push.test.js "throws non-fast-forward
+        //   when the chain reaches a shallow boundary first" and "throws
+        //   Unsupported for a merge commit in the chain".
+        // - WFS-6, conflict stop: "rejects with the diverged details and
+        //   changes nothing" and the stop scenarios after it, through "rejects
+        //   a pulled symlink before reporting a conflict".
+        // - WFS-7, resolve onto: the "with onto" scenarios. OP5's rule: "with
+        //   onto, rejects a stale onto before a missing one and changes
+        //   nothing"; "with onto, measures conflicts from onto when the remote
+        //   moves without a clash" (an unrelated move is replayed onto); "with
+        //   onto, reports a clash after onto with onto as the base".
+        // - WFS-9, lock-free reads: "answers every read while a sync holds the
+        //   lock" and the commit-read scenarios from "lists and reads an
+        //   earlier commit's files after two syncs, as git show does" through
+        //   "rejects a pruned commit with NotFound naming the oid".
+
         itChecked('clones the branch into the VFS by blob oid, with modes', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
             const subject = await newSubject(url);
@@ -1368,6 +1413,76 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual('5\n', await readText(subject.fs, '/other-5.txt'));
             assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(subject.fs)));
         });
+
+        itChecked('keeps the remote history linear and every update a fast-forward', async ({ createBaseRemote, newSubject }) => {
+            const { gitDir, url } = await createBaseRemote();
+
+            // git records every update of the branch and refuses a forced one
+            // or a deletion.
+            await runGit([ '--git-dir', gitDir, 'config', 'core.logAllRefUpdates', 'always' ]);
+            await runGit([ '--git-dir', gitDir, 'config', 'receive.denyNonFastForwards', 'true' ]);
+            await runGit([ '--git-dir', gitDir, 'config', 'receive.denyDeletes', 'true' ]);
+
+            const subject = await newSubject(url);
+            const { fs } = subject;
+            await subject.sync();
+
+            // A local edit pushed on an unmoved remote.
+            await fs.writeFile('/one.txt', 'one\n');
+            const unmoved = await subject.sync();
+            assertEqual(true, unmoved.isPushed);
+            assertEqual(1, unmoved.attempts);
+
+            // A local edit replayed on a remote that moved before the sync.
+            const movedTip = await pushOtherWriterCommit(gitDir, { files: { 'other-1.txt': '1\n' }, date: FIXED_DATE });
+            await fs.writeFile('/two.txt', 'two\n');
+            const replayed = await subject.sync();
+            assertEqual(true, replayed.isPushed);
+            assertEqual(movedTip, await readCommitField(gitDir, BRANCH, '%P'));
+
+            // A push raced by another writer: two attempts.
+            await fs.writeFile('/three.txt', 'three\n');
+            const raced = {};
+            const retried = await subject.sync({}, [ pushBeforeFirstPush(gitDir, { 'other-2.txt': '2\n' }, raced) ]);
+            assertEqual(2, retried.attempts);
+            assertEqual(raced.tip, await readCommitField(gitDir, BRANCH, '%P'));
+
+            // A pull with no local change.
+            const pulledTip = await pushOtherWriterCommit(gitDir, { files: { 'other-3.txt': '3\n' }, date: FIXED_DATE });
+            const pulled = await subject.sync();
+            assertEqual(false, pulled.isPushed);
+            assertEqual(pulledTip, pulled.commit);
+
+            // A conflict that stops, adding no reflog entry, then its
+            // resolution with onto.
+            await fs.writeFile('/src/main.js', 'local main\n');
+            await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n' }, date: FIXED_DATE });
+            const reflogBeforeStop = await listReflog(gitDir);
+            const stopped = await stopAndCatch(subject);
+            assertEqual(reflogBeforeStop.join(','), (await listReflog(gitDir)).join(','), 'the stopped sync added no reflog entry');
+
+            await fs.writeFile('/src/main.js', 'merged main\n');
+            const resolved = await subject.sync({ onto: stopped.remoteCommit });
+            assertEqual(true, resolved.isPushed);
+            assertEqual(stopped.remoteCommit, await readCommitField(gitDir, BRANCH, '%P'));
+
+            // A resolution with onto while the remote moves without a clash:
+            // it is replayed onto the newer tip (OP5).
+            await fs.writeFile('/README.md', 'local readme\n');
+            await pushOtherWriterCommit(gitDir, { files: { 'README.md': 'remote readme\n' }, date: FIXED_DATE });
+            const second = await stopAndCatch(subject);
+            await fs.writeFile('/README.md', 'merged readme\n');
+            const outside = {};
+            const replayedResolution = await subject.sync({ onto: second.remoteCommit }, [ pushBeforeFirstPush(gitDir, { 'other-4.txt': '4\n' }, outside) ]);
+            assertEqual(2, replayedResolution.attempts);
+            assertEqual(outside.tip, await readCommitField(gitDir, BRANCH, '%P'));
+            assertEqual('merged readme\n', await readRemoteText(gitDir, BRANCH, '/README.md'));
+
+            await assertFastForwardHistory(gitDir);
+            await assertOnlyBranchRef(gitDir);
+            await fsckStrict(gitDir);
+            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(fs)));
+        }, { timeout: 60000 });
 
         itChecked('keeps writes made while fetching and defers the paths they touch', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
