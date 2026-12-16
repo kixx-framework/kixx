@@ -25,6 +25,7 @@ const GIT_ROWS = [
     [ 'NotFound', { reason: 'empty-repository' }, 'OperationalError', 500 ],
     [ 'NotFound', { reason: 'branch-not-found' }, 'OperationalError', 500 ],
     [ 'NotFound', { reason: 'no-default-branch' }, 'OperationalError', 500 ],
+    [ 'NotFound', { reason: 'commit-unavailable' }, 'NotFoundError', 404 ],
     [ 'NotFound', { oid: 'a'.repeat(40) }, 'NotFoundError', 404 ],
     [ 'NotFound', { reason: 'missing-ref' }, 'NotFoundError', 404 ],
     [ 'AlreadyExists', {}, 'ConflictError', 409 ],

@@ -1,13 +1,17 @@
 /**
- * Incremental fetch of one branch's new remote tip over smart HTTP.
+ * Incremental fetch of one branch's new remote tip, and fetch of one commit
+ * by oid, over smart HTTP.
  * @module git/commands/fetch
  */
 
-import { GitError } from '../errors.js';
+import { GitError, isGitError } from '../errors.js';
 import { addShallowOid, branchRef, readShallowOids, remoteBranchRef, removeShallowOid } from '../refs.js';
 import { discoverRefs } from '../protocol/discover.js';
 import { downloadPack } from '../protocol/upload-pack.js';
 import { assertCommitComplete } from './clone.js';
+
+
+const HEX_OID_PATTERN = /^[0-9a-f]{40}$/;
 
 
 /**
@@ -95,4 +99,106 @@ export async function fetchBranch(repo, options) {
     }
 
     return { oldOid, newOid, objectCount, isUpToDate: false };
+}
+
+/**
+ * Leaves one commit and its whole tree in the object store, downloading
+ * them at depth 1 when they are not all stored. Sends no `have` lines, so a
+ * download costs about as much as a clone. Writes no ref but the shallow
+ * record: each `shallow` the server sends is added (the fetched commit
+ * becomes a boundary, a root commit included, as with `cloneRepo`) and each
+ * `unshallow` removed. Does not require `allow-reachable-sha1-in-want` in
+ * the advertisement: servers serve a commit some ref reaches and refuse
+ * any other.
+ * @param {import('../stores/store-types.js').Repo} repo
+ * @param {Object} options
+ * @param {string} options.url - Repository URL
+ * @param {string} options.oid - The commit, 40 lowercase hex characters
+ * @param {HeadersInit} [options.headers] - Sent unchanged with every request
+ * @param {Function} [options.fetch=globalThis.fetch]
+ * @returns {Promise<{ oid: string, objectCount: number, isFetched: boolean }>}
+ *   `isFetched` false, and no request made, when it was all stored
+ * @throws {GitError} `InvalidArgument` (`data.oid`) for a malformed oid;
+ *   `ParseError` (`'type-mismatch'`) when a stored object with that oid is
+ *   not a commit; `NotFound` (`reason: 'commit-unavailable'`, `data.oid`,
+ *   `data.url`, `data.message`) when the remote has no refs or answers `ERR`
+ *   (the `ProtocolError` as `cause`), recording nothing; `ProtocolError`
+ *   (`'incomplete-pack'`) when the pack lacks part of the tree; any other
+ *   discovery, HTTP, protocol, or pack error
+ */
+export async function fetchCommit(repo, options) {
+    const {
+        url,
+        oid,
+        headers,
+        fetch: fetchOption,
+    } = options ?? {};
+
+    const { objects, refs } = repo;
+
+    if (typeof oid !== 'string' || !HEX_OID_PATTERN.test(oid)) {
+        throw new GitError('InvalidArgument', `Invalid commit oid: ${ oid }`, { data: { oid } });
+    }
+
+    if (await isCommitComplete(objects, oid)) {
+        return { oid, objectCount: 0, isFetched: false };
+    }
+
+    const advertisement = await discoverRefs({ url, service: 'git-upload-pack', headers, fetch: fetchOption });
+    if (advertisement.refs.size === 0) {
+        throw commitUnavailable(oid, url, 'The remote repository has no refs');
+    }
+
+    let download;
+    try {
+        download = await downloadPack(objects, {
+            url,
+            capabilities: advertisement.capabilities,
+            wants: [ oid ],
+            shallows: await readShallowOids(refs),
+            depth: 1,
+            headers,
+            fetch: fetchOption,
+        });
+    } catch (error) {
+        // Servers word a refusal differently, so any ERR to this one want
+        // counts as one.
+        if (isGitError(error, 'ProtocolError') && error.data?.reason === 'remote-error') {
+            throw commitUnavailable(oid, url, error.data.message, error);
+        }
+        throw error;
+    }
+
+    await assertCommitComplete(objects, oid);
+
+    for (const shallowOid of download.shallows) {
+        await addShallowOid(refs, shallowOid);
+    }
+    for (const shallowOid of download.unshallows) {
+        await removeShallowOid(refs, shallowOid);
+    }
+
+    return { oid, objectCount: download.objectCount, isFetched: true };
+}
+
+
+// True when the commit and its whole tree are stored; a missing object is
+// false. An object of another type throws, as readCommit does.
+async function isCommitComplete(objects, oid) {
+    try {
+        await assertCommitComplete(objects, oid);
+        return true;
+    } catch (error) {
+        if (isGitError(error, 'ProtocolError') && error.data?.reason === 'incomplete-pack') {
+            return false;
+        }
+        throw error;
+    }
+}
+
+function commitUnavailable(oid, url, message, cause) {
+    return new GitError('NotFound', `Commit ${ oid } is not available from the remote`, {
+        data: { reason: 'commit-unavailable', oid, url, message },
+        cause,
+    });
 }

@@ -1,7 +1,7 @@
 git
 ===
 
-A dependency-free git client core over smart HTTP (protocol v1). It shallow-clones one branch at depth 1, fetches new remote tips, builds commits from path edits without an index or working tree, and pushes them back. A push the remote refuses throws a typed error, so a caller can fetch, rebuild its edits on the new tip and push again.
+A dependency-free git client core over smart HTTP (protocol v1). It shallow-clones one branch at depth 1, fetches new remote tips or one commit by oid, builds commits from path edits without an index or working tree, and pushes them back. A push the remote refuses throws a typed error, so a caller can fetch, rebuild its edits on the new tip and push again.
 
 Storage is pluggable: every command takes a `repo` of an object store and a ref store. In-memory and SQLite stores are included; the SQLite stores take the storage port described in [the library overview](../README.md).
 
@@ -132,7 +132,7 @@ Every ref write is a compare-and-swap. A lost race is a `GitError` `Conflict` in
 Network
 -------
 
-`cloneRepo`, `fetchBranch`, `pushBranch` and `pushInitialCommit` take:
+`cloneRepo`, `fetchBranch`, `fetchCommit`, `pushBranch` and `pushInitialCommit` take:
 
 | Option | Meaning |
 | --- | --- |
@@ -160,6 +160,16 @@ Fetches the remote tip into the object store and advances `refs/remotes/origin/<
 - `options`: `url`, `branch`, `depth` (default `1`; a positive integer, or `null` to send every object new since the old remote tip, which after a force-push can be the whole history), `headers`, `fetch`.
 - Resolves `{ oldOid, newOid, objectCount, isUpToDate }`.
 - Errors: `NotFound` when the remote-tracking ref (clone first) or the remote branch (`'branch-not-found'`) is missing; `InvalidArgument` for a bad depth or branch; `ProtocolError` `'incomplete-pack'`; `Conflict` when the remote-tracking ref moved meanwhile; any network error.
+
+### `fetchCommit(repo, options)`
+
+Leaves one commit and its whole tree in the object store, downloading them at depth 1 when any of it is missing. Writes no ref but the shallow record, so it works in a repository with any refs or none. When the commit and its tree are already stored, no request is made.
+
+- `options`: `url`, `oid` (40 lowercase hex characters), `headers`, `fetch`.
+- Resolves `{ oid, objectCount, isFetched }`; `isFetched` is `false` (and `objectCount` 0) when nothing was downloaded.
+- Sends no `have` lines: at depth 1 the server sends the commit's whole tree either way, so a download costs about as much as a clone. Each `shallow` the server sends is added to the shallow record (the fetched commit becomes a boundary, a root commit included, as after `cloneRepo`) and each `unshallow` removed; later incremental fetches and pushes stay correct.
+- A server serves only commits some ref reaches. The command does not require `allow-reachable-sha1-in-want` in the advertisement: `git-http-backend` serves reachable commits without advertising it, and github.com advertises it.
+- Errors: `InvalidArgument` (`oid`) for a malformed oid; `ParseError` `'type-mismatch'` when a stored object with that oid is not a commit; `NotFound` `'commit-unavailable'` (`oid`, `url`, `message`) when the remote has no refs or answers `ERR` (an unknown oid, or a commit no ref reaches; the `ProtocolError` is the `cause`), with nothing recorded; `ProtocolError` `'incomplete-pack'`; any other network error.
 
 ### `pushBranch(repo, options)`
 
@@ -314,7 +324,7 @@ Failures caused by input, remote data or stored state throw `GitError`: `name` `
 
 | `code` | `data.reason` (other `data`) |
 | --- | --- |
-| `NotFound` | `'empty-repository'` (`url`), `'branch-not-found'` (`branch`), `'no-default-branch'`; without a reason, a missing object (`oid`, maybe `path`) or ref (`ref`). The workspace adds `'not-cloned'` |
+| `NotFound` | `'empty-repository'` (`url`), `'branch-not-found'` (`branch`), `'no-default-branch'`, `'commit-unavailable'` (`oid`, `url`, `message`; `cause`) from `fetchCommit`; without a reason, a missing object (`oid`, maybe `path`) or ref (`ref`). The workspace adds `'not-cloned'` |
 | `AlreadyExists` | none: a clone into a ref store that has refs |
 | `InvalidArgument` | `'invalid-path'` (`path`), `'invalid-mode'`, `'invalid-oid'`, `'invalid-edit'`, `'path-conflict'` (`path`), `'gitlink-path'` (`path`), `'invalid-identity'`, `'invalid-message'`, `'invalid-parents'`; other bad input has no reason and carries the value (`name`, `oid`, `depth`, `type`, `service`, `url` or `length`). The workspace adds `'branch-mismatch'` (`expected`, `actual`), and `'stale-onto'` (`expected`, `actual`) from `sync({ onto })` |
 | `InvalidRef` | none (`name` or `ref`, `value`): a malformed value, symbolic refs nested too deeply, or a symbolic ref where an oid is needed |
@@ -334,6 +344,7 @@ Limits and defaults
 | --- | --- | --- |
 | Clone depth | 1 | `cloneRepo` |
 | Fetch `depth` | 1 (or `null`) | `fetchBranch` |
+| Fetch by oid | depth 1, no `have` lines: the whole tree | `fetchCommit` |
 | SQLite `chunkSize` | 1048576 bytes default and maximum | `createSqliteObjectStore` |
 | Symbolic ref depth | 5 | `resolveRef` |
 | pkt-line payload | 65516 bytes | protocol |

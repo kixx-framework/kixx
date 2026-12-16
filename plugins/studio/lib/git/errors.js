@@ -16,7 +16,10 @@
  *   `data.ref` a missing ref. Reasons: `'empty-repository'` (`data.url`) and
  *   `'branch-not-found'` (`data.branch`) when the remote lacks the branch;
  *   `'no-default-branch'` when a clone without `branch` finds the remote
- *   `HEAD` missing or not a branch; `'not-cloned'` (workspace) before the first sync.
+ *   `HEAD` missing or not a branch; `'commit-unavailable'` (`data.oid`,
+ *   `data.url`, `data.message`; the `ProtocolError` as `cause` when the
+ *   server answered `ERR`) when `fetchCommit` finds the remote without
+ *   refs or refusing the oid; `'not-cloned'` (workspace) before the first sync.
  * - `AlreadyExists`: a clone into a RefStore that already has refs.
  * - `InvalidArgument`: a bad path, ref name, identity, oid or option. Edit
  *   and commit inputs carry a reason: `'invalid-path'` (`data.path`),
