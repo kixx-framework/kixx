@@ -168,8 +168,8 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   adopted), newest first, as `{ commit, syncedAt, supersededAt }`; the
  *   first is the current version (the last synced commit, `supersededAt`
  *   `null`). Resolves `[]` before the first sync. Does not wait for a
- *   running sync. Prune keeps each listed commit with its full tree and
- *   drops the row of any it cannot keep.
+ *   running sync. Prune keeps each listed commit with its full tree until
+ *   the retention rule drops it, and drops the row of any it cannot read.
  * @property {function(): Promise<import('./schema.js').WorkspaceCheckpoint>} createCheckpoint -
  *   Stores the draft (the tracked and unignored files a sync would commit,
  *   at one VFS rev) as a commit whose only parent is the last synced
@@ -186,7 +186,7 @@ import { formatUnifiedDiff } from './unified-diff.js';
  * @property {function(string[]): Promise<number>} deleteCheckpoints -
  *   `deleteCheckpoints(commitOids)`: deletes the named checkpoints and
  *   resolves how many it deleted; unknown oids are ignored. Their objects go
- *   at a later prune. Throws `TypeError` unless `commitOids` is an array of
+ *   at a later prune. Rejects with `TypeError` unless `commitOids` is an array of
  *   40 lowercase hex characters each.
  * @property {function(string): Promise<import('./restore.js').RestoreResult>} restore -
  *   `restore(commitOid)`: sets the draft's tracked and unignored files to
@@ -196,7 +196,7 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   or the synced commit needs no request. Ignored untracked files stay
  *   unless they block a target file. The synced commit, refs, versions,
  *   checkpoints and deferred paths are unchanged; the next `sync()` commits
- *   the difference. Throws `TypeError` for a bad oid; rejects as `status`,
+ *   the difference. Rejects with `TypeError` for a bad oid; rejects as `status`,
  *   with `NotFound` (`'commit-unavailable'`) for a commit the remote will
  *   not serve, `ParseError` (`'type-mismatch'`) for a non-commit,
  *   `Unsupported` (`'symlink'`, `'submodule'`, `'invalid-path'`) for
@@ -221,7 +221,7 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   (`'revert-conflict'`, `data.commit`, `base`, `currentCommit`,
  *   `conflicts`: `{ path, commitOid, commitMode, baseOid, baseMode,
  *   currentOid, currentMode }[]`). Fetches the commit and `base` by oid
- *   when not stored. Throws `TypeError` for a bad oid or options; rejects
+ *   when not stored. Rejects with `TypeError` for a bad oid or options; rejects
  *   as `status`, with `Conflict` (`'draft-not-clean'`, `data.changes`,
  *   `data.deferred`) before any request when the draft has a local change
  *   or a deferred path, `InvalidArgument` (`'base-required'`, `data.oid`,

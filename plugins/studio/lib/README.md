@@ -5,9 +5,9 @@ The platform-neutral code of the studio plugin: the workspace engine, which keep
 
 The engine is three libraries:
 
-- [git](git/README.md): a dependency-free git client core. Shallow clone, fetch, commits built from path edits, and push over smart HTTP, including a branch's first commit on an empty remote; in-memory and SQLite stores; a `fetch` wrapper that backs off on HTTP 429 and 503.
+- [git](git/README.md): a dependency-free git client core. Shallow clone, fetch, fetching one commit by oid, commits built from path edits, and push over smart HTTP, including a branch's first commit on an empty remote; in-memory and SQLite stores; a `fetch` wrapper that backs off on HTTP 429 and 503.
 - [vfs](vfs/README.md): a virtual file system on SQLite whose file bytes are git blobs, with capped `glob` and `grep` over its files.
-- [workspace](workspace/README.md): one VFS joined to one git branch. `sync()` commits, pulls and pushes, and stops on a conflict. The first sync clones, or pushes the draft as the first commit of an empty remote. A sync retries HTTP 429 and 503 within a fixed budget.
+- [workspace](workspace/README.md): one VFS joined to one git branch. `sync()` commits, pulls and pushes, and stops on a conflict. The first sync clones, or pushes the draft as the first commit of an empty remote. A sync retries HTTP 429 and 503 within a fixed budget. The workspace records every commit it syncs to and keeps the recent ones readable, stores checkpoints of the draft that are never pushed, restores the draft to any commit or discards it, and writes the reversal of an earlier commit into the draft.
 
 Most callers need only `workspace`.
 
@@ -71,4 +71,4 @@ Operating rules
 Tests
 -----
 
-The tests mirror this directory under `test/plugins/studio/lib/`, with the git server and git fixtures they use in `test/plugins/studio/helpers/`. Run them all from the repository root with `node run-tests.js test/plugins/studio` (or `deno run -A run-tests.js test/plugins/studio`). They need `git`, with `git-http-backend` in `git --exec-path`. The workspace scenarios (`workspace/workspace.slow.test.js`, about 45 seconds) are left out of a run with no arguments; `--all` and a named path include them.
+The tests mirror this directory under `test/plugins/studio/lib/`, with the git server and git fixtures they use in `test/plugins/studio/helpers/`. Run them all from the repository root with `node run-tests.js test/plugins/studio` (or `deno run -A run-tests.js test/plugins/studio`). They need `git`, with `git-http-backend` in `git --exec-path`. The workspace scenarios (`workspace/workspace.slow.test.js`, about 55 seconds) are left out of a run with no arguments; `--all` and a named path include them.

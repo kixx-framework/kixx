@@ -1,7 +1,7 @@
 Studio
 ======
 
-The studio plugin. Today it holds the workspace engine: a git client, a virtual file system on SQLite with `glob` and `grep`, and workspace sync, which keep a set of files in step with one git branch. A first sync can start an empty remote from the draft, and a sync backs off when the remote answers HTTP 429 or 503. Studio's routes, pages, and agent loop come later.
+The studio plugin. Today it holds the workspace engine: a git client, a virtual file system on SQLite with `glob` and `grep`, and workspace sync, which keep a set of files in step with one git branch. A first sync can start an empty remote from the draft, and a sync backs off when the remote answers HTTP 429 or 503. The workspace keeps its recent synced versions readable, checkpoints the draft, restores or discards the draft, and reverses an earlier commit. Studio's routes, pages, and agent loop come later.
 
 It has no `plugin.json` yet. A directory under `plugins/` without one is not a plugin, so the registry generator, the devkit payload, and `kixx-dev` all ignore it: nothing installs, registers, or ships it. It gets its manifest when Studio is wired in.
 
@@ -38,6 +38,6 @@ node run-tests.js test/plugins/studio            # every studio test, the slow s
 deno run -A run-tests.js test/plugins/studio     # the same on Deno
 ```
 
-A run with no pathname argument leaves out `test/plugins/studio/lib/workspace/workspace.slow.test.js`, the workspace scenarios (about 45 seconds), and says so; `--all`, which CI runs, includes it.
+A run with no pathname argument leaves out `test/plugins/studio/lib/workspace/workspace.slow.test.js`, the workspace scenarios (about 55 seconds), and says so; `--all`, which CI runs, includes it.
 
 The tests run real `git` against bare repositories in a temporary directory, through a local smart-HTTP server on `127.0.0.1` (`test/plugins/studio/helpers/git-server.js`). They need `git` with `git-http-backend`, which ships with git: check that `git --exec-path` holds it.
