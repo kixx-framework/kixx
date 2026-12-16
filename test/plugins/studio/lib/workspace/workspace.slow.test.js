@@ -137,6 +137,7 @@ function makeNodeSubject(args) {
         diff: (diffPath) => workspace.diff(diffPath),
         prune: () => workspace.prune(),
         check: () => workspace.checkInvariants(),
+        listVersions: () => workspace.listVersions(),
         readCommitInfo: (oid) => workspace.readCommitInfo(oid),
         listFilesAt: (commitOid) => workspace.listFilesAt(commitOid),
         readBlob: (oid) => workspace.readBlob(oid),
@@ -416,19 +417,89 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
         createWorkspace(storage, makeOptions());
     });
 
-    it('creates schema version 1 with only the ws_deferred and ws_meta tables', () => {
+    function readSchemaVersion(storage) {
+        return Number(storage.sql.exec('SELECT value FROM ws_meta WHERE key = \'schema_version\'').one().value);
+    }
+
+    function listWorkspaceTables(storage) {
+        return storage.sql.exec('SELECT name FROM sqlite_master WHERE type = \'table\' ORDER BY name')
+            .toArray()
+            .map((row) => row.name)
+            .filter((name) => name.startsWith('ws_'))
+            .join(',');
+    }
+
+    // Turns a version 2 database back into what version 1 wrote.
+    function downgradeToVersion1(storage) {
+        storage.sql.exec('DROP TABLE ws_versions');
+        storage.sql.exec('DROP TABLE ws_checkpoints');
+        storage.sql.exec('UPDATE ws_meta SET value = 1 WHERE key = \'schema_version\'');
+    }
+
+    it('creates schema version 2 with the ws_checkpoints, ws_deferred, ws_meta and ws_versions tables', () => {
         const storage = createFakeDurableObjectStorage();
         createWorkspace(storage, makeOptions());
 
-        const version = storage.sql.exec('SELECT value FROM ws_meta WHERE key = \'schema_version\'').one().value;
-        const tables = storage.sql.exec('SELECT name FROM sqlite_master WHERE type = \'table\' ORDER BY name')
-            .toArray()
-            .map((row) => row.name)
-            .filter((name) => name.startsWith('ws_'));
-
-        assertEqual(1, Number(version));
-        assertEqual('ws_deferred,ws_meta', tables.join(','));
+        assertEqual(2, readSchemaVersion(storage));
+        assertEqual('ws_checkpoints,ws_deferred,ws_meta,ws_versions', listWorkspaceTables(storage));
     });
+
+    it('upgrades a synced version 1 database, seeding the synced commit as the current version', async () => {
+        const { url } = await createRemote({ 'a.txt': 'a\n' });
+        const storage = createFakeDurableObjectStorage();
+        const clone = await makeSubject(url, { storage }).sync();
+        downgradeToVersion1(storage);
+        assertEqual('ws_deferred,ws_meta', listWorkspaceTables(storage));
+
+        const subject = makeSubject(url, { storage, options: { gcGraceMs: 0 } });
+
+        assertEqual(2, readSchemaVersion(storage));
+        assertEqual('ws_checkpoints,ws_deferred,ws_meta,ws_versions', listWorkspaceTables(storage));
+        assertEqual(JSON.stringify([ { commit: clone.commit, syncedAt: 0, supersededAt: null } ]), JSON.stringify(await subject.listVersions()));
+        assertEqual('', (await subject.check()).join('\n'));
+
+        await subject.fs.writeFile('/a.txt', 'a upgraded\n');
+        const next = await subject.sync();
+        await subject.prune();
+
+        const versions = await subject.listVersions();
+        assertEqual(`${ next.commit },${ clone.commit }`, versions.map((version) => version.commit).join(','));
+        assertEqual(0, versions[1].syncedAt);
+        assert(Number.isInteger(versions[1].supersededAt), 'the seeded version was replaced');
+        assertEqual('', (await subject.check()).join('\n'));
+    }, { timeout: 20000 });
+
+    it('upgrades a never-synced version 1 database with no version rows', () => {
+        const storage = createFakeDurableObjectStorage();
+        createWorkspace(storage, makeOptions());
+        downgradeToVersion1(storage);
+
+        createWorkspace(storage, makeOptions());
+
+        assertEqual(2, readSchemaVersion(storage));
+        assertEqual(0, countRows(storage, 'ws_versions'));
+        assertEqual(0, countRows(storage, 'ws_checkpoints'));
+    });
+
+    it('leaves version 1 when an upgrade statement fails, and upgrades on the next open', async () => {
+        const { url } = await createRemote({ 'a.txt': 'a\n' });
+        const storage = createFakeDurableObjectStorage();
+        const clone = await makeSubject(url, { storage }).sync();
+        downgradeToVersion1(storage);
+
+        const failing = makeFailingStorage(storage, 'CREATE TABLE ws_checkpoints');
+        failing.arm();
+        const error = catchError(() => createWorkspace(failing, makeOptions({ remote: { url } })));
+
+        assertEqual('injected statement failure', error?.message);
+        assertEqual(1, readSchemaVersion(storage));
+        assertEqual('ws_deferred,ws_meta', listWorkspaceTables(storage));
+
+        const subject = makeSubject(url, { storage });
+        assertEqual(2, readSchemaVersion(storage));
+        assertEqual(clone.commit, (await subject.listVersions()).map((version) => version.commit).join(','));
+        assertEqual('', (await subject.check()).join('\n'));
+    }, { timeout: 20000 });
 
     it('refuses a ws_ schema written by newer code', () => {
         const storage = createFakeDurableObjectStorage();
@@ -792,6 +863,53 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             assertEqual('', (await subject.check()).join('\n'));
         }, { timeout: 20000 });
 
+        it('records versions with the injected clock\'s times', async () => {
+            const { gitDir, url } = await createSyncRemote();
+            let time = 1700000000000;
+            const subject = makeSubject(url, { options: { now: () => time } });
+
+            const clone = await subject.sync();
+            assertEqual(JSON.stringify([ { commit: clone.commit, syncedAt: time, supersededAt: null } ]), JSON.stringify(await subject.listVersions()));
+
+            time += 5000;
+            await subject.fs.writeFile('/a.txt', 'pushed\n');
+            const pushed = await subject.sync();
+
+            time += 7000;
+            const tip = await pushOtherWriterCommit(gitDir, { files: { 'b.txt': 'b\n' }, date: FIXED_DATE });
+            assertEqual(tip, (await subject.sync()).commit);
+
+            assertEqual(JSON.stringify([
+                { commit: tip, syncedAt: 1700000012000, supersededAt: null },
+                { commit: pushed.commit, syncedAt: 1700000005000, supersededAt: 1700000012000 },
+                { commit: clone.commit, syncedAt: 1700000000000, supersededAt: 1700000005000 },
+            ]), JSON.stringify(await subject.listVersions()));
+            assertEqual('', (await subject.check()).join('\n'));
+        }, { timeout: 20000 });
+
+        it('rolls back the VFS, the synced state and the versions together when recording fails', async () => {
+            const { gitDir, url } = await createSyncRemote();
+            const storage = makeFailingStorage(createFakeDurableObjectStorage(), 'INSERT INTO ws_versions');
+            const subject = makeSubject(url, { storage });
+            const clone = await subject.sync();
+            const filesBefore = describeFiles(await listVfsFiles(subject.fs));
+            const versionsBefore = JSON.stringify(await subject.listVersions());
+
+            const tip = await pushOtherWriterCommit(gitDir, { files: { 'b.txt': 'b\n' }, deletes: [ 'src/util.js' ], date: FIXED_DATE });
+            storage.arm();
+            const error = await catchAsyncError(() => subject.sync());
+
+            assertEqual('injected statement failure', error?.message);
+            assertEqual(filesBefore, describeFiles(await listVfsFiles(subject.fs)));
+            assertEqual(clone.commit, (await subject.status()).commit);
+            assertEqual(versionsBefore, JSON.stringify(await subject.listVersions()));
+            assertEqual('', (await subject.check()).join('\n'));
+
+            assertEqual(tip, (await subject.sync()).commit);
+            assertEqual(`${ tip },${ clone.commit }`, (await subject.listVersions()).map((version) => version.commit).join(','));
+            assertEqual('', (await subject.check()).join('\n'));
+        }, { timeout: 20000 });
+
         it('keeps a blob written but not yet referenced through a prune within the grace period', async () => {
             const { url } = await createSyncRemote();
 
@@ -1149,6 +1267,12 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             }
 
             assertEqual('[]', JSON.stringify(await workspace.diffCommits(next, next)));
+
+            const versions = await workspace.listVersions();
+            assertEqual(2, versions.length);
+            for (const version of versions) {
+                assertEqual('commit,supersededAt,syncedAt', Object.keys(version).sort().join(','));
+            }
         }, { timeout: 20000 });
     });
 

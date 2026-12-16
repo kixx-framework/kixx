@@ -55,7 +55,7 @@ All three libraries share the one SQLite database. Each owns tables under its ow
 | --- | --- | --- | --- |
 | git | `git_meta`, `git_objects`, `git_object_chunks`, `git_refs` | `git_meta.schema_version` | 2 |
 | vfs | `vfs_meta`, `vfs_nodes`, `vfs_dirents`, `vfs_changes` | `vfs_meta.schema_version` | 2 |
-| workspace | `ws_meta`, `ws_deferred` | `ws_meta.schema_version` | 1 |
+| workspace | `ws_meta`, `ws_deferred`, `ws_versions`, `ws_checkpoints` | `ws_meta.schema_version` | 2 |
 
 - Migrations are append-only. They run automatically and synchronously, each library's in one transaction, when its store is created: `createSqliteObjectStore` or `createSqliteRefStore` (git), `createVirtualFileSystem` (vfs), `createWorkspace` (all three). A newer engine therefore upgrades the database the first time it opens it.
 - A database written by a newer version is refused: `GitError` `Unsupported` for git and workspace, `VfsError` `ENOTSUP` for vfs, each with `data.reason` `'schema-too-new'` and `data.found` / `data.supported`. So rolling the engine back after a newer one has opened the storage fails; roll forward instead.

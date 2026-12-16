@@ -52,7 +52,8 @@ const IGNORE_FILE_NAME = '.gitignore';
  * untracked file at the path), create parent directories, and set the file
  * by oid, size and executable flag.
  *
- * Afterwards `synced_commit` is `commit`, `ws_deferred` holds exactly the
+ * Afterwards `synced_commit` is `commit` (recorded as the newest version
+ * when it changed), `ws_deferred` holds exactly the
  * deferred paths, and tombstones at or
  * below `synced_rev` are deleted. `synced_rev` is `rev` when a write landed
  * since `rev`, so those writes stay visible to the next snapshot. Otherwise
@@ -119,7 +120,7 @@ export function applyRemoteChanges(storage, options) {
 
         replaceDeferredPaths(sql, deferred);
         const syncedRev = canAdvanceRev ? listChanges(sql, Number.MAX_SAFE_INTEGER).rev : rev;
-        writeSyncedState(sql, commit, syncedRev);
+        writeSyncedState(sql, commit, syncedRev, now);
         const tombstones = pruneTombstones(sql, syncedRev);
 
         return { deferred, replacedUntracked, tombstones, syncedRev };

@@ -25,7 +25,7 @@ import {
 } from './local-changes.js';
 import { compareUtf8, getParentPath, isAtOrBelow, toGitPath } from './paths.js';
 import { pruneWorkspace } from './prune.js';
-import { openWorkspaceSchema, readDeferredPaths, readWorkspaceMeta } from './schema.js';
+import { openWorkspaceSchema, readDeferredPaths, readVersions, readWorkspaceMeta } from './schema.js';
 import { cloneWorkspace, syncWorkspace } from './sync.js';
 import { formatUnifiedDiff } from './unified-diff.js';
 
@@ -153,6 +153,12 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   per sync, across all its requests. When `Retry-After` asks for more
  *   than is left, or the retries are spent, the sync rejects with
  *   `HttpError` (`data.status`, `data.retryAfterSeconds`).
+ * @property {function(): Promise<import('./schema.js').WorkspaceVersion[]>} listVersions -
+ *   Every commit the workspace synced to (cloned, pulled, pushed or
+ *   adopted), newest first, as `{ commit, syncedAt, supersededAt }`; the
+ *   first is the current version (the last synced commit, `supersededAt`
+ *   `null`). Resolves `[]` before the first sync. Does not wait for a
+ *   running sync. Prune does not keep these commits yet.
  * @property {function(): Promise<boolean>} isCloned - Resolves `true` once
  *   the first sync has cloned the branch; `false` before and during it. Does
  *   not wait for a running sync.
@@ -212,8 +218,8 @@ const FORBIDDEN_REF_CHARACTERS = /[\x00-\x20\x7f~^:?*[\\]/;
  * the `git_`, `vfs_` and `ws_` tables. Keep one instance per Durable Object:
  * `sync`, `status`, `diff`, `prune` and `checkInvariants`
  * run one at a time within an instance, and a second instance over the same
- * storage has its own lock. `isCloned`, `readCommitInfo`, `listFilesAt`,
- * `readBlob`, `diffCommits` and `fs` never wait.
+ * storage has its own lock. `isCloned`, `listVersions`, `readCommitInfo`,
+ * `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait.
  * @param {import('../vfs/file-system.js').SqliteStorage} storage - The
  *   Durable Object's `ctx.storage`
  * @param {Object} options
@@ -352,6 +358,11 @@ export function createWorkspace(storage, options) {
             return readWorkspaceMeta(sql).syncedCommit !== null;
         },
 
+        // No lock: one statement, so it describes one moment.
+        async listVersions() {
+            return readVersions(sql);
+        },
+
         // The read methods take no lock: objects are immutable and content
         // addressed, so a concurrent sync can only make a read fail with
         // NotFound (its prune deleted the object).
@@ -468,13 +479,15 @@ export function createWorkspace(storage, options) {
 // compare only the paths changed since the last sync: every tracked path
 // outside those affected roots has the same oid and mode in the VFS as in
 // the last synced commit's tree, and every VFS file outside them is tracked
-// or ignored.
+// or ignored. Also checks that the synced commit is the one current
+// version.
 async function checkWorkspaceInvariants(storage, objects) {
     const { sql } = storage;
     const violations = await checkVfsInvariants(storage, { objects });
 
     const meta = readWorkspaceMeta(sql);
     const deferred = readDeferredPaths(sql);
+    const versions = readVersions(sql);
 
     if (meta.syncedCommit === null) {
         if (meta.syncedRev !== null) {
@@ -483,7 +496,16 @@ async function checkWorkspaceInvariants(storage, objects) {
         if (deferred.length > 0) {
             violations.push('ws_deferred has rows before the first clone');
         }
+        if (versions.length > 0) {
+            violations.push('ws_versions has rows before the first clone');
+        }
         return violations;
+    }
+
+    const currentVersions = versions.filter((version) => version.supersededAt === null);
+    if (currentVersions.length !== 1 || currentVersions[0].commit !== meta.syncedCommit) {
+        const listed = currentVersions.map((version) => version.commit).join(', ') || 'none';
+        violations.push(`the current versions (${ listed }) are not exactly the synced commit ${ meta.syncedCommit }`);
     }
 
     // Everything from here to the first await describes one rev.

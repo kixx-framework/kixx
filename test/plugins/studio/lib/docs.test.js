@@ -37,7 +37,7 @@ const ONTO_PHRASES = [
 
 // Workspace members that are not exports of index.js, so the export check
 // above does not cover them.
-const WORKSPACE_READ_METHODS = [ 'readCommitInfo', 'listFilesAt', 'readBlob', 'diffCommits' ];
+const WORKSPACE_READ_METHODS = [ 'listVersions', 'readCommitInfo', 'listFilesAt', 'readBlob', 'diffCommits' ];
 
 
 async function listMarkdownFiles(directory) {

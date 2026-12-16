@@ -149,6 +149,16 @@ Paths in results are VFS paths (`/src/a.txt`).
 
 Resolves `true` once the first sync has cloned the branch; `false` before and during it. Does not wait for a running sync.
 
+### `listVersions()`
+
+Resolves every commit the workspace has synced to, newest first, as `{ commit, syncedAt, supersededAt }[]` (`WorkspaceVersion`, `workspace/schema.js`). A version is recorded whenever a sync moves the last synced commit: a clone, a push, a pull, a first sync to an empty remote, an adopted lost-response commit, or a resolving `sync({ onto })`. A sync that leaves the synced commit where it was, or stops on a conflict, records nothing. A commit synced to again moves to the newest position.
+
+- `commit`: the commit oid. The first entry is the current version, the last synced commit.
+- `syncedAt`: when it became the synced commit, in milliseconds from the workspace's `now`; 0 for the version a schema upgrade recorded (the time is unknown).
+- `supersededAt`: when the next synced commit replaced it; `null` for the current version.
+
+Resolves `[]` before the first sync and never rejects `'not-cloned'`. Does not wait for a running sync. Prune does not keep these commits yet, so an older version may no longer be readable.
+
 ### `status()`
 
 Resolves a `WorkspaceStatus` (`workspace/workspace.js`):
@@ -178,7 +188,7 @@ Reclaims storage; every sync also runs it, so calling it is rarely needed. Keeps
 
 ### `checkInvariants()`
 
-Resolves one description per violated invariant, or `[]`: the VFS invariants (`checkVfsInvariants`) plus the workspace's own (the synced rev and commit are consistent; every tracked path not changed since the last sync equals the synced commit; every untracked file is ignored or changed since the last sync). For tests and diagnostics.
+Resolves one description per violated invariant, or `[]`: the VFS invariants (`checkVfsInvariants`) plus the workspace's own (the synced rev and commit are consistent; no version is recorded before the first sync, and afterwards the synced commit is the one current version; every tracked path not changed since the last sync equals the synced commit; every untracked file is ignored or changed since the last sync). For tests and diagnostics.
 
 ### `readCommitInfo(oid)`
 
@@ -396,7 +406,7 @@ The VFS has no symlinks or submodules. A clone or pull that meets one (or a path
 Concurrency
 -----------
 
-Keep one workspace instance per Durable Object and reuse it. Within an instance `sync`, `status`, `diff`, `prune` and `checkInvariants` run one at a time, in call order. `isCloned`, `readCommitInfo`, `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait. A second instance over the same storage has its own lock; a sync that loses the compare-and-swap on the branch ref fails with `GitError` `Conflict`.
+Keep one workspace instance per Durable Object and reuse it. Within an instance `sync`, `status`, `diff`, `prune` and `checkInvariants` run one at a time, in call order. `isCloned`, `listVersions`, `readCommitInfo`, `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait. A second instance over the same storage has its own lock; a sync that loses the compare-and-swap on the branch ref fails with `GitError` `Conflict`.
 
 Serving over HTTP
 -----------------
@@ -406,12 +416,14 @@ An HTTP layer that accepts file uploads must cap request bodies at the workspace
 Storage
 -------
 
-Tables (schema version 1, in `ws_meta.schema_version`), beside the `git_` and `vfs_` tables:
+Tables (schema version 2, in `ws_meta.schema_version`), beside the `git_` and `vfs_` tables:
 
 - `ws_meta (key, value)`: `schema_version`, `branch`, and once cloned `synced_commit` (the last synced commit) and `synced_rev` (the VFS rev it describes).
 - `ws_deferred (path)`: paths the last sync deferred.
+- `ws_versions (seq, commit_oid, synced_at, superseded_at)`: every commit the workspace synced to (see [`listVersions()`](#listversions)). `seq` orders the rows, so two versions with the same time keep their order.
+- `ws_checkpoints (seq, commit_oid, created_at)`: created by version 2 for checkpoints; nothing writes it yet.
 
-The synced state lives here, not in git refs, so it changes in the same transaction as the VFS. Git refs: `HEAD`, `refs/heads/<branch>` and `refs/remotes/origin/<branch>` (see [repositories and refs](../git/README.md#repositories-and-refs)).
+The synced state and the versions live here, not in git refs, so they change in the same transaction as the VFS. Upgrading a version 1 database records its synced commit, if it has one, as the current version with `synced_at` 0. Git refs: `HEAD`, `refs/heads/<branch>` and `refs/remotes/origin/<branch>` (see [repositories and refs](../git/README.md#repositories-and-refs)).
 
 Limits and defaults
 -------------------
@@ -434,7 +446,7 @@ Limits and defaults
 | Clone depth | 1 | `cloneRepo` |
 | Initial push to an empty remote | Its pack holds every committed file and is built in memory, as every push's is | `pushInitialCommit` |
 | Commit time zone | `+0000` (UTC) | `workspace/sync.js` |
-| Schema version | 1 | `workspace/schema.js` |
+| Schema version | 2 | `workspace/schema.js` |
 | `listFilesAt` and `diffCommits` results | No cap; the whole result is built in memory | `workspace/workspace.js` |
 | `readBlob` | Holds one whole blob in memory | `workspace/workspace.js` |
 | Retained commits | No fixed limit. Each prune reads every retained commit once and each distinct tree at most once, even when retained commits share a partially stored tree | `workspace/prune.js` |

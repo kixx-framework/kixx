@@ -1,5 +1,5 @@
 /**
- * The versioned SQLite schema of a workspace. It owns two tables, all
+ * The versioned SQLite schema of a workspace. It owns four tables, all
  * prefixed `ws_` so they share the database with the `git_` and `vfs_`
  * tables:
  *
@@ -8,6 +8,12 @@
  *   that commit describes).
  * - `ws_deferred (path)`: remote changes a sync skipped because a local write
  *   landed on the path during that sync.
+ * - `ws_versions (seq, commit_oid, synced_at, superseded_at)`: every commit
+ *   the workspace synced to, with when it was synced and when the next one
+ *   replaced it (`NULL` for the current version, the synced commit).
+ * - `ws_checkpoints (seq, commit_oid, created_at)`: checkpoint commits.
+ *
+ * `seq` orders rows newest last, so the order never depends on the clock.
  *
  * The synced state lives here, not in git refs, so it changes in the same
  * transaction as the VFS.
@@ -28,6 +34,22 @@ const META_TABLE = `CREATE TABLE IF NOT EXISTS ws_meta (
 const MIGRATIONS = [
     [
         'CREATE TABLE ws_deferred (path TEXT PRIMARY KEY) WITHOUT ROWID',
+    ],
+    [
+        `CREATE TABLE ws_versions (
+            seq INTEGER PRIMARY KEY,
+            commit_oid TEXT NOT NULL UNIQUE,
+            synced_at INTEGER NOT NULL,
+            superseded_at INTEGER
+        )`,
+        `CREATE TABLE ws_checkpoints (
+            seq INTEGER PRIMARY KEY,
+            commit_oid TEXT NOT NULL UNIQUE,
+            created_at INTEGER NOT NULL
+        )`,
+        // The synced commit of a version 1 database becomes the current
+        // version, synced at an unknown time (0).
+        'INSERT INTO ws_versions (commit_oid, synced_at) SELECT value, 0 FROM ws_meta WHERE key = \'synced_commit\'',
     ],
 ];
 
@@ -109,16 +131,50 @@ export function readWorkspaceMeta(sql) {
 }
 
 /**
- * Records the synced commit and the VFS rev it describes. Run it inside the
- * transaction that brought the VFS to that commit.
+ * @typedef {Object} WorkspaceVersion
+ * @property {string} commit - A commit the workspace synced to
+ * @property {number} syncedAt - Milliseconds since the epoch; 0 when a
+ *   schema upgrade recorded it
+ * @property {number|null} supersededAt - When the next synced commit
+ *   replaced it; `null` for the current version (the synced commit)
+ */
+
+/**
+ * Records the synced commit and the VFS rev it describes. When the commit
+ * changes, the previous version is marked replaced at `now` and the commit
+ * becomes the newest, current version (a commit synced to before moves to
+ * the newest position). Run it inside the transaction that brought the VFS
+ * to that commit.
  * @param {{exec: Function}} sql
  * @param {string} commit
  * @param {number} rev
+ * @param {number} now - Milliseconds since the epoch
  * @returns {void}
  */
-export function writeSyncedState(sql, commit, rev) {
+export function writeSyncedState(sql, commit, rev, now) {
+    if (readMetaValue(sql, 'synced_commit') !== commit) {
+        sql.exec('UPDATE ws_versions SET superseded_at = ? WHERE superseded_at IS NULL', now);
+        sql.exec('DELETE FROM ws_versions WHERE commit_oid = ?', commit);
+        sql.exec('INSERT INTO ws_versions (commit_oid, synced_at) VALUES (?, ?)', commit, now);
+    }
+
     writeMetaValue(sql, 'synced_commit', commit);
     writeMetaValue(sql, 'synced_rev', rev);
+}
+
+/**
+ * Lists the recorded versions, newest first.
+ * @param {{exec: Function}} sql
+ * @returns {WorkspaceVersion[]}
+ */
+export function readVersions(sql) {
+    return sql.exec('SELECT commit_oid, synced_at, superseded_at FROM ws_versions ORDER BY seq DESC')
+        .toArray()
+        .map((row) => ({
+            commit: row.commit_oid,
+            syncedAt: row.synced_at,
+            supersededAt: row.superseded_at ?? null,
+        }));
 }
 
 /**
