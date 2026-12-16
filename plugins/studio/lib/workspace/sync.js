@@ -64,6 +64,8 @@ const STATUS_LETTERS = { added: 'A', modified: 'M', deleted: 'D' };
  * @property {number} versionRetentionMs - How long prune keeps a version
  *   after it was replaced; see `workspace/prune.js`
  * @property {number} maxVersions - The most versions prune keeps
+ * @property {number} maxCheckpoints - The most checkpoints kept; see
+ *   `workspace/checkpoint.js`
  */
 
 
@@ -826,7 +828,13 @@ function isAncestorClash(path, remoteByPath, remoteEntryAncestors) {
     });
 }
 
-function toSignature(identity, nowMs) {
+/**
+ * The author or committer of a commit the workspace makes.
+ * @param {import('./workspace.js').Identity} identity
+ * @param {number} nowMs - Milliseconds since the epoch
+ * @returns {import('../git/object/commit.js').Identity} `timezone` `+0000`
+ */
+export function toSignature(identity, nowMs) {
     return {
         name: identity.name,
         email: identity.email,

@@ -1,7 +1,8 @@
 /**
  * Prune of a workspace's git storage: applies the version retention rule,
  * keeps the objects of the synced commit, the local branch, the
- * remote-tracking branch and the recorded versions, plus every blob the VFS
+ * remote-tracking branch, the recorded versions and the checkpoints, plus
+ * every blob the VFS
  * references, and resets the shallow record to the kept history.
  * @module workspace/prune
  */
@@ -14,7 +15,14 @@ import {
 // Internal to git/ (not in git/index.js): the workspace is its only caller.
 import { extendLiveObjects } from '../git/commands/prune.js';
 import { isOidReferenced } from '../vfs/tree.js';
-import { deleteVersion, dropExpiredVersions, readVersions, readWorkspaceMeta } from './schema.js';
+import {
+    deleteCheckpoint,
+    deleteVersion,
+    dropExpiredVersions,
+    readCheckpoints,
+    readVersions,
+    readWorkspaceMeta,
+} from './schema.js';
 
 
 /**
@@ -39,8 +47,9 @@ import { deleteVersion, dropExpiredVersions, readVersions, readWorkspaceMeta } f
  *
  * The roots are `synced_commit`, `refs/heads/<branch>` and
  * `refs/remotes/origin/<branch>`; each keeps its commit and full tree, not
- * its parents. Each remaining version stored with its full tree is kept the
- * same way; the row of any other is deleted. An object is deleted only when
+ * its parents. Each remaining version and each checkpoint stored with its
+ * full tree is kept the same way; the row of any other is deleted.
+ * Checkpoints are never aged out. An object is deleted only when
  * it is not live, no VFS node references it (checked inside the delete
  * transaction, so a VFS write landing during the live-set walk is safe), and
  * it was last written more than `gcGraceMs` ago (which protects a blob
@@ -69,18 +78,22 @@ export async function pruneWorkspace(context) {
     }
 
     const live = await collectLiveObjects(repo.objects, roots);
-    const candidates = readVersions(sql).map((version) => version.commit).filter((oid) => !roots.has(oid));
+    const versionOids = new Set(readVersions(sql).map((version) => version.commit));
+    const checkpointOids = readCheckpoints(sql).map((checkpoint) => checkpoint.commit);
+    const candidates = [ ...versionOids, ...checkpointOids ].filter((oid) => !roots.has(oid));
     const { kept, skipped, parents } = await extendLiveObjects(repo.objects, live, candidates);
 
-    // An unreadable version is dropped, so listVersions() lists only
-    // readable commits.
+    // An unreadable version or checkpoint is dropped, so listVersions() and
+    // listCheckpoints() list only readable commits. Only versions are
+    // counted (PC4).
     if (skipped.length > 0) {
         storage.transactionSync(() => {
             for (const oid of skipped) {
                 deleteVersion(sql, oid);
+                deleteCheckpoint(sql, oid);
             }
         });
-        versionsDropped += skipped.length;
+        versionsDropped += skipped.filter((oid) => versionOids.has(oid)).length;
     }
 
     // The shallow record moves before any commit is deleted, so a later

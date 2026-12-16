@@ -123,6 +123,9 @@ function makeNodeSubject(args) {
         prune: () => workspace.prune(),
         check: () => workspace.checkInvariants(),
         listVersions: () => workspace.listVersions(),
+        createCheckpoint: () => workspace.createCheckpoint(),
+        listCheckpoints: () => workspace.listCheckpoints(),
+        deleteCheckpoints: (commitOids) => workspace.deleteCheckpoints(commitOids),
         readCommitInfo: (oid) => workspace.readCommitInfo(oid),
         listFilesAt: (commitOid) => workspace.listFilesAt(commitOid),
         readBlob: (oid) => workspace.readBlob(oid),
@@ -329,6 +332,10 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             { maxVersions: -1 },
             { maxVersions: 2.5 },
             { maxVersions: '500' },
+            { maxCheckpoints: 0 },
+            { maxCheckpoints: -1 },
+            { maxCheckpoints: 2.5 },
+            { maxCheckpoints: '500' },
         ];
 
         for (const overrides of badOptions) {
@@ -900,6 +907,50 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
 
             assertEqual(tip, (await subject.sync()).commit);
             assertEqual(`${ tip },${ clone.commit }`, (await subject.listVersions()).map((version) => version.commit).join(','));
+            assertEqual('', (await subject.check()).join('\n'));
+        }, { timeout: 20000 });
+
+        it('leaves no checkpoint row when recording one fails', async () => {
+            const { url } = await createSyncRemote();
+            const storage = makeFailingStorage(createFakeDurableObjectStorage(), 'INSERT INTO ws_checkpoints');
+            const subject = makeSubject(url, { storage });
+            await subject.sync();
+            await subject.fs.writeFile('/a.txt', 'draft\n');
+
+            storage.arm();
+            const error = await catchAsyncError(() => subject.createCheckpoint());
+
+            assertEqual('injected statement failure', error?.message);
+            assertEqual('[]', JSON.stringify(await subject.listCheckpoints()));
+            assertEqual('', (await subject.check()).join('\n'));
+
+            const checkpoint = await subject.createCheckpoint();
+            assertEqual(JSON.stringify([ checkpoint ]), JSON.stringify(await subject.listCheckpoints()));
+        }, { timeout: 20000 });
+
+        it('moves a checkpoint recorded again to the newest position, with the clock\'s times', async () => {
+            const { url } = await createSyncRemote();
+            let time = 1700000000000;
+            const subject = makeSubject(url, { options: { now: () => time } });
+            await subject.sync();
+
+            await subject.fs.writeFile('/a.txt', 'draft\n');
+            time += 1;
+            const first = await subject.createCheckpoint();
+            await subject.fs.writeFile('/a.txt', 'other\n');
+            time += 1;
+            const second = await subject.createCheckpoint();
+            await subject.fs.writeFile('/a.txt', 'draft\n');
+            time += 1;
+            const again = await subject.createCheckpoint();
+
+            // Commit times are whole seconds, so the same draft gives the
+            // same commit.
+            assertEqual(first.commit, again.commit);
+            assertEqual(JSON.stringify([
+                { commit: first.commit, createdAt: 1700000000003 },
+                { commit: second.commit, createdAt: 1700000000002 },
+            ]), JSON.stringify(await subject.listCheckpoints()));
             assertEqual('', (await subject.check()).join('\n'));
         }, { timeout: 20000 });
 

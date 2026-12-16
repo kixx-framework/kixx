@@ -106,6 +106,7 @@ Creates a workspace over the storage port (a Durable Object's `ctx.storage`, or 
 | `maxFileSize` | 16777216 (16 MiB) | Passed to the VFS as its file size cap |
 | `versionRetentionMs` | 2592000000 (30 days) | How long prune keeps a version after the next sync replaced it. A non-negative integer; see [version retention](#version-retention) |
 | `maxVersions` | 500 | The most versions prune keeps, newest first. An integer of at least 1 |
+| `maxCheckpoints` | 500 | The most [checkpoints](#checkpoints) kept; creating one beyond it deletes the oldest. An integer of at least 1 |
 
 Throws `TypeError` for a bad storage or option; `GitError` `Unsupported` (`'schema-too-new'`) or `VfsError` `ENOTSUP` (`'schema-too-new'`) when newer code wrote the database; `GitError` `InvalidArgument` (`'branch-mismatch'`, `data.expected`, `data.actual`) when the storage belongs to another branch.
 
@@ -160,6 +161,18 @@ Resolves every commit the workspace has synced to, newest first, as `{ commit, s
 
 Resolves `[]` before the first sync and never rejects `'not-cloned'`. Does not wait for a running sync. Every listed commit is kept with its full tree and readable with the [commit reads](#reading-stored-commits) until prune drops it under the [version retention](#version-retention) rule; prune also drops the row of a version it cannot read, so the list holds only readable commits.
 
+### `createCheckpoint()`
+
+Stores the draft as a [checkpoint](#checkpoints) and resolves `{ commit, createdAt }` (`WorkspaceCheckpoint`, `workspace/schema.js`): the commit oid and the time from the workspace's `now`. Takes no arguments. The commit's tree holds the files a sync would commit at that moment (tracked and unignored files, as `status()` sees them; writes landing during the call are left out), its only parent is the last synced commit, its message is `Checkpoint`, and its author and committer are the workspace identity. A draft with no local changes gets the last synced commit's tree. A commit already recorded moves to the newest position. Moves no ref. Waits for the lock. Errors: `GitError` `NotFound` (`'not-cloned'`) before the first sync; Studio syncs a new workspace before any checkpoint.
+
+### `listCheckpoints()`
+
+Resolves the checkpoints, newest first, as `{ commit, createdAt }[]`; `[]` before the first sync and when there are none. Does not wait for a running sync. Every listed commit is readable with the [commit reads](#reading-stored-commits); prune drops the row of one it cannot read.
+
+### `deleteCheckpoints(commitOids)`
+
+Deletes the named checkpoints in one transaction and resolves how many it deleted; unknown oids are ignored. Their objects are deleted by a later prune, once older than `gcGraceMs` and kept by nothing else. Waits for the lock. Rejects with `TypeError` unless `commitOids` is an array of 40-lowercase-hex oids.
+
 ### `status()`
 
 Resolves a `WorkspaceStatus` (`workspace/workspace.js`):
@@ -185,7 +198,7 @@ Resolves a git-style unified diff of the local changes at or below `path` (every
 
 ### `prune()`
 
-Reclaims storage; every sync also runs it, so calling it is rarely needed. First drops the versions outside the [version retention](#version-retention) rule. Then keeps the objects (commit and full tree, not parents) of the last synced commit, `refs/heads/<branch>`, `refs/remotes/origin/<branch>` and every remaining version, plus every blob the VFS references. Deletes any other object last written more than `gcGraceMs` ago, resets the shallow record to the kept commits, and deletes VFS tombstones at or below the synced rev. Resolves `{ objects, shallowAdded, shallowRemoved, versionsDropped, tombstones }` (`objects` deleted, shallow boundaries added and removed, version rows deleted, tombstones deleted). `versionsDropped` counts versions aged out, over `maxVersions`, or unreadable (commit missing, not a commit, or tree not fully stored); an unreadable version never fails the prune. Errors: as `status`; a missing or malformed object of a root rejects, deleting no object.
+Reclaims storage; every sync also runs it, so calling it is rarely needed. First drops the versions outside the [version retention](#version-retention) rule. Then keeps the objects (commit and full tree, not parents) of the last synced commit, `refs/heads/<branch>`, `refs/remotes/origin/<branch>`, every remaining version and every checkpoint, plus every blob the VFS references. Deletes any other object last written more than `gcGraceMs` ago, resets the shallow record to the kept commits, and deletes VFS tombstones at or below the synced rev. Resolves `{ objects, shallowAdded, shallowRemoved, versionsDropped, tombstones }` (`objects` deleted, shallow boundaries added and removed, version rows deleted, tombstones deleted). `versionsDropped` counts versions aged out, over `maxVersions`, or unreadable (commit missing, not a commit, or tree not fully stored); an unreadable version never fails the prune. An unreadable checkpoint's row is deleted the same way, uncounted; a readable checkpoint is never dropped. Errors: as `status`; a missing or malformed object of a root rejects, deleting no object.
 
 ### `checkInvariants()`
 
@@ -215,7 +228,7 @@ Reading stored commits
 - Arguments are checked first: an oid that is not 40 lowercase hex characters rejects with `TypeError`.
 - Before the first clone, and during it, every call rejects with `GitError` `NotFound` (`'not-cloned'`).
 - A missing object rejects with `GitError` `NotFound` with `data.oid`, which may name a tree inside the commit; an object of another type with `ParseError` (`'type-mismatch'`, `data.oid`, `data.expected`, `data.actual`). A tree entry name that is not UTF-8 rejects with `GitError` `Unsupported` (`'non-utf8-name'`). Other parse errors of a corrupt object propagate unchanged.
-- Guaranteed readable: the last synced commit, `refs/heads/<branch>`, `refs/remotes/origin/<branch>` and every commit [`listVersions()`](#listversions) lists, each with its full tree. A version the [retention](#version-retention) rule drops may be deleted by the same prune, once its objects are older than `gcGraceMs`. Any other object may be pruned once it is older than `gcGraceMs`, including between two reads of the same commit. Reading an object does not protect it from prune.
+- Guaranteed readable: the last synced commit, `refs/heads/<branch>`, `refs/remotes/origin/<branch>` and every commit [`listVersions()`](#listversions) or [`listCheckpoints()`](#listcheckpoints) lists, each with its full tree. A version the [retention](#version-retention) rule drops may be deleted by the same prune, once its objects are older than `gcGraceMs`. Any other object may be pruned once it is older than `gcGraceMs`, including between two reads of the same commit. Reading an object does not protect it from prune.
 
 Undo to an earlier version (`target`, a recorded version), committed as a new commit on top:
 
@@ -270,6 +283,22 @@ The workspace records every commit it syncs to (see [`listVersions()`](#listvers
 - **Not kept:** a version's parents. Commits another writer pushed between two of this workspace's syncs are deleted once older than `gcGraceMs`.
 - **Shallow record:** it follows the kept commits: each kept commit with a parent outside the kept set is a boundary, so later fetches and pushes stay correct.
 - **Storage cost:** shared trees and blobs are stored once, so each version costs only the trees and blobs it changed. Each prune reads every recorded version once and each distinct tree at most once.
+
+Checkpoints
+-----------
+
+A checkpoint is a snapshot of the draft (STU-6): a commit stored only in this workspace, made by [`createCheckpoint()`](#createcheckpoint).
+
+- **Never pushed.** No ref names a checkpoint, and `sync()` still pushes exactly one commit built from the draft on the last synced commit. No checkpoint reaches the remote or becomes a parent of a pushed commit.
+- **Lifetime:** a sync that moves the last synced commit (a push, a pull, or both) deletes every checkpoint, in the same transaction as the new synced state: each one's parent is the replaced commit. A sync with nothing to do, a sync stopped by a conflict, and `prune()` delete none. Checkpoints are never aged out; beyond `maxCheckpoints` (default 500) creating one deletes the oldest. [`deleteCheckpoints()`](#deletecheckpointscommitoids) deletes some by oid.
+- **Kept:** prune keeps each checkpoint's commit and full tree, whatever its age. Its parent is the last synced commit, so it is never a shallow boundary.
+- **Reading one:** pass its oid to `readCommitInfo`, `listFilesAt`, `readBlob` or `diffCommits`; `diffCommits(status().commit, checkpoint)` lists what the draft had changed then.
+
+```js
+const { commit } = await ws.createCheckpoint();        // after an agent turn
+const checkpoints = await ws.listCheckpoints();         // [ { commit, createdAt }, ... ], newest first
+const changes = await ws.diffCommits((await ws.status()).commit, commit);
+```
 
 How sync works
 --------------
@@ -382,7 +411,7 @@ The VFS has no symlinks or submodules. A clone or pull that meets one (or a path
 Concurrency
 -----------
 
-Keep one workspace instance per Durable Object and reuse it. Within an instance `sync`, `status`, `diff`, `prune` and `checkInvariants` run one at a time, in call order. `isCloned`, `listVersions`, `readCommitInfo`, `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait. A second instance over the same storage has its own lock; a sync that loses the compare-and-swap on the branch ref fails with `GitError` `Conflict`.
+Keep one workspace instance per Durable Object and reuse it. Within an instance `sync`, `status`, `diff`, `prune`, `createCheckpoint`, `deleteCheckpoints` and `checkInvariants` run one at a time, in call order. `isCloned`, `listVersions`, `listCheckpoints`, `readCommitInfo`, `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait. A second instance over the same storage has its own lock; a sync that loses the compare-and-swap on the branch ref fails with `GitError` `Conflict`.
 
 Serving over HTTP
 -----------------
@@ -397,9 +426,9 @@ Tables (schema version 2, in `ws_meta.schema_version`), beside the `git_` and `v
 - `ws_meta (key, value)`: `schema_version`, `branch`, and once cloned `synced_commit` (the last synced commit) and `synced_rev` (the VFS rev it describes).
 - `ws_deferred (path)`: paths the last sync deferred.
 - `ws_versions (seq, commit_oid, synced_at, superseded_at)`: every commit the workspace synced to (see [`listVersions()`](#listversions)). `seq` orders the rows, so two versions with the same time keep their order.
-- `ws_checkpoints (seq, commit_oid, created_at)`: created by version 2 for checkpoints; nothing writes it yet.
+- `ws_checkpoints (seq, commit_oid, created_at)`: the [checkpoints](#checkpoints). Emptied in the transaction that moves the synced commit.
 
-The synced state and the versions live here, not in git refs, so they change in the same transaction as the VFS. Upgrading a version 1 database records its synced commit, if it has one, as the current version with `synced_at` 0. Git refs: `HEAD`, `refs/heads/<branch>` and `refs/remotes/origin/<branch>` (see [repositories and refs](../git/README.md#repositories-and-refs)).
+The synced state, the versions and the checkpoints live here, not in git refs, so they change in the same transaction as the VFS. Upgrading a version 1 database records its synced commit, if it has one, as the current version with `synced_at` 0. Git refs: `HEAD`, `refs/heads/<branch>` and `refs/remotes/origin/<branch>` (see [repositories and refs](../git/README.md#repositories-and-refs)).
 
 Limits and defaults
 -------------------
@@ -427,4 +456,5 @@ Limits and defaults
 | `readBlob` | Holds one whole blob in memory | `workspace/workspace.js` |
 | `versionRetentionMs` | 2592000000 ms (30 days), counted from when a version was replaced | `createWorkspace` |
 | `maxVersions` | 500 | `createWorkspace` |
-| Prune cost | Every recorded version read once, each distinct tree at most once, even when versions share a partially stored tree | `workspace/prune.js` |
+| `maxCheckpoints` | 500, oldest deleted first; never aged out | `createWorkspace` |
+| Prune cost | Every recorded version and checkpoint read once, each distinct tree at most once, even when versions share a partially stored tree | `workspace/prune.js` |

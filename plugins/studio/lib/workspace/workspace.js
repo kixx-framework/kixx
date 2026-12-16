@@ -24,8 +24,16 @@ import {
     takeSnapshot,
 } from './local-changes.js';
 import { compareUtf8, getParentPath, isAtOrBelow, toGitPath } from './paths.js';
+import { createCheckpoint } from './checkpoint.js';
 import { pruneWorkspace } from './prune.js';
-import { openWorkspaceSchema, readDeferredPaths, readVersions, readWorkspaceMeta } from './schema.js';
+import {
+    deleteCheckpoint,
+    openWorkspaceSchema,
+    readCheckpoints,
+    readDeferredPaths,
+    readVersions,
+    readWorkspaceMeta,
+} from './schema.js';
 import { cloneWorkspace, syncWorkspace } from './sync.js';
 import { formatUnifiedDiff } from './unified-diff.js';
 
@@ -160,6 +168,24 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   `null`). Resolves `[]` before the first sync. Does not wait for a
  *   running sync. Prune keeps each listed commit with its full tree and
  *   drops the row of any it cannot keep.
+ * @property {function(): Promise<import('./schema.js').WorkspaceCheckpoint>} createCheckpoint -
+ *   Stores the draft (the tracked and unignored files a sync would commit,
+ *   at one VFS rev) as a commit whose only parent is the last synced
+ *   commit, with the message `Checkpoint` and the workspace identity as
+ *   author, and records it; resolves `{ commit, createdAt }`. The commit is
+ *   never pushed and no ref names it. Beyond `maxCheckpoints` the oldest is
+ *   deleted. A sync that moves the synced commit deletes every checkpoint.
+ *   Rejects as `status`.
+ * @property {function(): Promise<import('./schema.js').WorkspaceCheckpoint[]>} listCheckpoints -
+ *   The checkpoints, newest first, as `{ commit, createdAt }`; `[]` before
+ *   the first sync. Does not wait for a running sync. Prune keeps each
+ *   listed commit with its full tree and drops the row of any it cannot
+ *   keep.
+ * @property {function(string[]): Promise<number>} deleteCheckpoints -
+ *   `deleteCheckpoints(commitOids)`: deletes the named checkpoints and
+ *   resolves how many it deleted; unknown oids are ignored. Their objects go
+ *   at a later prune. Throws `TypeError` unless `commitOids` is an array of
+ *   40 lowercase hex characters each.
  * @property {function(): Promise<boolean>} isCloned - Resolves `true` once
  *   the first sync has cloned the branch; `false` before and during it. Does
  *   not wait for a running sync.
@@ -174,7 +200,7 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   tombstones at or below the synced rev, and resets the shallow record;
  *   every sync also runs it. First drops the versions outside the
  *   retention rule (`versionRetentionMs`, `maxVersions`); the remaining
- *   versions are kept with the roots, and `versionsDropped` counts the
+ *   versions and every checkpoint are kept with the roots, and `versionsDropped` counts the
  *   version rows deleted (aged out, over the cap, or unreadable). Rejects
  *   as `status`.
  * @property {function(): Promise<string[]>} checkInvariants - Resolves one
@@ -186,8 +212,9 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   before the first clone; `NotFound` with `data.oid` for a missing
  *   object; `ParseError` (`'type-mismatch'`) for an object of another type.
  *   Only the last synced commit, `refs/heads/<branch>`,
- *   `refs/remotes/origin/<branch>` and the commits `listVersions` lists
- *   are guaranteed readable; prune may delete anything else.
+ *   `refs/remotes/origin/<branch>` and the commits `listVersions` and
+ *   `listCheckpoints` list are guaranteed readable; prune may delete
+ *   anything else.
  * @property {function(string): Promise<CommitFile[]>} listFilesAt -
  *   `listFilesAt(commitOid)`: every file in the commit's tree, sorted by
  *   the UTF-8 bytes of the path. Reads the commit and its trees, not the
@@ -210,6 +237,8 @@ const DEFAULT_VERSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
 
 const DEFAULT_MAX_VERSIONS = 500;
 
+const DEFAULT_MAX_CHECKPOINTS = 500;
+
 const HEX_OID_PATTERN = /^[0-9a-f]{40}$/;
 
 const FORBIDDEN_IDENTITY_CHARACTERS = /[<>\n]/;
@@ -222,9 +251,10 @@ const FORBIDDEN_REF_CHARACTERS = /[\x00-\x20\x7f~^:?*[\\]/;
 /**
  * Creates a workspace over a Durable Object's storage, creating or upgrading
  * the `git_`, `vfs_` and `ws_` tables. Keep one instance per Durable Object:
- * `sync`, `status`, `diff`, `prune` and `checkInvariants`
- * run one at a time within an instance, and a second instance over the same
- * storage has its own lock. `isCloned`, `listVersions`, `readCommitInfo`,
+ * `sync`, `status`, `diff`, `prune`, `createCheckpoint`,
+ * `deleteCheckpoints` and `checkInvariants` run one at a time within an
+ * instance, and a second instance over the same storage has its own lock.
+ * `isCloned`, `listVersions`, `listCheckpoints`, `readCommitInfo`,
  * `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait.
  * @param {import('../vfs/file-system.js').SqliteStorage} storage - The
  *   Durable Object's `ctx.storage`
@@ -252,6 +282,8 @@ const FORBIDDEN_REF_CHARACTERS = /[\x00-\x20\x7f~^:?*[\\]/;
  *   current version is always kept
  * @param {number} [options.maxVersions=500] - The most versions prune
  *   keeps, newest first; at least 1
+ * @param {number} [options.maxCheckpoints=500] - The most checkpoints kept;
+ *   creating one beyond it deletes the oldest; at least 1
  * @returns {Workspace}
  * @throws {TypeError} For a bad storage or option
  * @throws {GitError} `Unsupported` (`'schema-too-new'`) when newer code
@@ -269,6 +301,7 @@ export function createWorkspace(storage, options) {
         maxFileSize,
         versionRetentionMs = DEFAULT_VERSION_RETENTION_MS,
         maxVersions = DEFAULT_MAX_VERSIONS,
+        maxCheckpoints = DEFAULT_MAX_CHECKPOINTS,
     } = options ?? {};
 
     assertRemote(remote);
@@ -289,6 +322,9 @@ export function createWorkspace(storage, options) {
     if (!Number.isInteger(maxVersions) || maxVersions < 1) {
         throw new TypeError('options.maxVersions must be an integer of at least 1');
     }
+    if (!Number.isInteger(maxCheckpoints) || maxCheckpoints < 1) {
+        throw new TypeError('options.maxCheckpoints must be an integer of at least 1');
+    }
 
     const objects = createSqliteObjectStore(storage, { now });
     const refs = createSqliteRefStore(storage);
@@ -308,6 +344,7 @@ export function createWorkspace(storage, options) {
         gcGraceMs,
         versionRetentionMs,
         maxVersions,
+        maxCheckpoints,
     };
 
     let lockTail = Promise.resolve();
@@ -371,6 +408,35 @@ export function createWorkspace(storage, options) {
         // No lock: one statement, so it describes one moment.
         async listVersions() {
             return readVersions(sql);
+        },
+
+        // No lock: one statement, so it describes one moment.
+        async listCheckpoints() {
+            return readCheckpoints(sql);
+        },
+
+        createCheckpoint() {
+            return withLock(async () => {
+                assertCloned();
+                return await createCheckpoint(context);
+            });
+        },
+
+        async deleteCheckpoints(commitOids) {
+            if (!Array.isArray(commitOids)) {
+                throw new TypeError('deleteCheckpoints commitOids must be an array');
+            }
+            for (const oid of commitOids) {
+                assertOid(oid, 'deleteCheckpoints commitOids entry');
+            }
+
+            return await withLock(async () => storage.transactionSync(() => {
+                let deleted = 0;
+                for (const oid of commitOids) {
+                    deleted += deleteCheckpoint(sql, oid);
+                }
+                return deleted;
+            }));
         },
 
         // The read methods take no lock: objects are immutable and content
@@ -490,7 +556,7 @@ export function createWorkspace(storage, options) {
 // outside those affected roots has the same oid and mode in the VFS as in
 // the last synced commit's tree, and every VFS file outside them is tracked
 // or ignored. Also checks that the synced commit is the one current
-// version.
+// version and that every checkpoint is a stored child of it.
 async function checkWorkspaceInvariants(storage, objects) {
     const { sql } = storage;
     const violations = await checkVfsInvariants(storage, { objects });
@@ -498,6 +564,7 @@ async function checkWorkspaceInvariants(storage, objects) {
     const meta = readWorkspaceMeta(sql);
     const deferred = readDeferredPaths(sql);
     const versions = readVersions(sql);
+    const checkpoints = readCheckpoints(sql);
 
     if (meta.syncedCommit === null) {
         if (meta.syncedRev !== null) {
@@ -509,6 +576,9 @@ async function checkWorkspaceInvariants(storage, objects) {
         if (versions.length > 0) {
             violations.push('ws_versions has rows before the first clone');
         }
+        if (checkpoints.length > 0) {
+            violations.push('ws_checkpoints has rows before the first clone');
+        }
         return violations;
     }
 
@@ -516,6 +586,17 @@ async function checkWorkspaceInvariants(storage, objects) {
     if (currentVersions.length !== 1 || currentVersions[0].commit !== meta.syncedCommit) {
         const listed = currentVersions.map((version) => version.commit).join(', ') || 'none';
         violations.push(`the current versions (${ listed }) are not exactly the synced commit ${ meta.syncedCommit }`);
+    }
+
+    for (const { commit } of checkpoints) {
+        try {
+            const { parents } = await readCommit(objects, commit);
+            if (parents.length !== 1 || parents[0] !== meta.syncedCommit) {
+                violations.push(`checkpoint ${ commit } has parents (${ parents.join(', ') }), not the synced commit ${ meta.syncedCommit }`);
+            }
+        } catch (error) {
+            violations.push(`checkpoint ${ commit } is unreadable: ${ error.message }`);
+        }
     }
 
     // Everything from here to the first await describes one rev.

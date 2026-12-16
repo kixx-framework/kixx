@@ -19,6 +19,7 @@ import {
     fsckStrict,
     makeScratchDirectory,
     pushOtherWriterCommit,
+    readAllObjects,
     revParse,
     runGit,
 } from '../../helpers/git-fixtures.js';
@@ -465,10 +466,14 @@ async function assertVersions(subject, commits) {
     }
 }
 
-// The shallow record is exactly the kept commits (the recorded versions
-// and the two branch refs) with a parent outside the kept set.
+// The shallow record is exactly the kept commits (the recorded versions,
+// the checkpoints and the two branch refs) with a parent outside the kept
+// set.
 async function assertShallowRecord(subject) {
     const kept = new Set((await subject.listVersions()).map((version) => version.commit));
+    for (const { commit } of await subject.listCheckpoints()) {
+        kept.add(commit);
+    }
     for (const name of [ `refs/heads/${ BRANCH }`, `refs/remotes/origin/${ BRANCH }` ]) {
         kept.add(await subject.readRef(name));
     }
@@ -933,6 +938,12 @@ async function pushRandomOtherWriterCommit(gitDir, random, options) {
  *   invariant violations
  * @property {function(): Promise<Object[]>} listVersions - The
  *   workspace's `listVersions()`
+ * @property {function(): Promise<Object>} createCheckpoint - The
+ *   workspace's `createCheckpoint()`
+ * @property {function(): Promise<Object[]>} listCheckpoints - The
+ *   workspace's `listCheckpoints()`
+ * @property {function(string[]): Promise<number>} deleteCheckpoints - The
+ *   workspace's `deleteCheckpoints(commitOids)`
  * @property {function(): Promise<string[]>} listShallow - The oids of the
  *   workspace's shallow record, in any order
  * @property {function(string): Promise<?{type: string, data: Uint8Array}>} readObject -
@@ -1052,6 +1063,12 @@ export function workspaceScenarios(describe, makeSubject) {
         //   one for the resolving sync", and from "keeps every recorded
         //   version with its full tree, not the parents it never synced to"
         //   through "reports the pruned keys for a clone, a sync and prune()".
+        //   Checkpoints are kept, capped and cleared by the scenarios from
+        //   "stores a checkpoint of the draft's tracked and unignored files on
+        //   the synced commit" through "deletes every checkpoint when a sync
+        //   moves the synced commit, and keeps them otherwise".
+        // - WFS-5 with checkpoints: "pushes one commit after checkpoints, and
+        //   no checkpoint reaches the remote".
 
         itChecked('clones the branch into the VFS by blob oid, with modes', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
@@ -2348,14 +2365,17 @@ export function workspaceScenarios(describe, makeSubject) {
 
             let during = null;
             let versionsDuring = null;
+            let checkpointsDuring = null;
             const versionsBefore = await subject.listVersions();
             await subject.fs.writeFile('/lock.txt', 'lock edit\n');
+            const checkpoint = await subject.createCheckpoint();
             const result = await subject.sync({}, [ {
                 when: 'receive-pack-discovery',
                 nth: 1,
                 run: async () => {
                     during = await readAll();
                     versionsDuring = await resolveWithin(subject.listVersions(), READ_DEADLINE_MS, 'listVersions');
+                    checkpointsDuring = await resolveWithin(subject.listCheckpoints(), READ_DEADLINE_MS, 'listCheckpoints');
                 },
             } ]);
 
@@ -2366,6 +2386,8 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual(JSON.stringify(versionsBefore), JSON.stringify(versionsDuring));
             assertEqual(`${ c1 },${ clone.commit }`, versionsDuring.map((version) => version.commit).join(','));
             assertEqual(result.commit, (await subject.listVersions())[0].commit);
+            assertEqual(JSON.stringify([ checkpoint ]), JSON.stringify(checkpointsDuring));
+            assertEqual('[]', JSON.stringify(await subject.listCheckpoints()), 'the push deleted the checkpoint');
             assertEqual('/README.md modified', describeChanges(during.changes));
             assertEqual(Buffer.from('# Lock C1\n').toString('base64'), during.blob);
         });
@@ -2387,6 +2409,8 @@ export function workspaceScenarios(describe, makeSubject) {
                 assertGitError('NotFound', 'not-cloned', error);
             }
             assertEqual('[]', JSON.stringify(await subject.listVersions()));
+            assertEqual('[]', JSON.stringify(await subject.listCheckpoints()));
+            assertGitError('NotFound', 'not-cloned', await catchAsyncError(() => subject.createCheckpoint()));
 
             const clone = await subject.sync();
             assertEqual(clone.commit, (await subject.readCommitInfo(clone.commit)).oid);
@@ -2493,6 +2517,204 @@ export function workspaceScenarios(describe, makeSubject) {
             const resolved = await subject.sync({ onto: stopped.remoteCommit });
             assertEqual(true, resolved.isPushed);
             await assertVersions(subject, [ resolved.commit, clone.commit ]);
+        });
+
+        itChecked('stores a checkpoint of the draft\'s tracked and unignored files on the synced commit', async ({ createBaseRemote, newSubject }) => {
+            const { url } = await createBaseRemote();
+            const subject = await newSubject(url);
+            const clone = await subject.sync();
+            const { fs } = subject;
+
+            await fs.writeFile('/README.md', '# Draft\n');
+            await fs.writeFile('/new.txt', 'new\n');
+            await fs.rm('/docs/guide/intro.md');
+            await fs.setExecutable('/src/main.js', true);
+            await fs.writeFile('/debug.log', 'changed log\n');
+            await fs.writeFile('/untracked.log', 'ignored\n');
+            const refsBefore = await captureRefs(subject);
+            const statusBefore = await subject.status();
+
+            const checkpoint = await subject.createCheckpoint();
+
+            assertEqual('commit,createdAt', Object.keys(checkpoint).sort().join(','));
+            assert(Number.isInteger(checkpoint.createdAt), 'createdAt is an integer');
+            assertEqual(JSON.stringify([ checkpoint ]), JSON.stringify(await subject.listCheckpoints()));
+
+            const info = await subject.readCommitInfo(checkpoint.commit);
+            assertEqual(clone.commit, info.parents.join(','), 'the only parent is the synced commit');
+            assertEqual('Checkpoint\n', info.message);
+            assertEqual(`${ IDENTITY.name } <${ IDENTITY.email }>`, `${ info.author.name } <${ info.author.email }>`);
+            assertEqual(`${ IDENTITY.name } <${ IDENTITY.email }>`, `${ info.committer.name } <${ info.committer.email }>`);
+
+            const files = await subject.listFilesAt(checkpoint.commit);
+            const expected = withoutPaths(await listVfsFiles(fs), [ '/untracked.log' ]);
+            assertEqual(describeEntries(expected), describeEntries(files.map((file) => [ file.path, file ])));
+            assertEqual('100755', files.find((file) => file.path === '/src/main.js').mode);
+            assertEqual('changed log\n', new TextDecoder().decode(await subject.readBlob(expected.get('/debug.log').oid)));
+            assertEqual(
+                '/README.md modified\n/debug.log modified\n/docs/guide/intro.md deleted\n/new.txt added\n/src/main.js modified',
+                describeChanges(await subject.diffCommits(clone.commit, checkpoint.commit)),
+            );
+
+            assertEqual(JSON.stringify(refsBefore), JSON.stringify(await captureRefs(subject)), 'no ref moved');
+            assertEqual(JSON.stringify(statusBefore.changes), JSON.stringify((await subject.status()).changes), 'the draft is unchanged');
+        });
+
+        itChecked('checkpoints an unchanged draft with the synced commit\'s tree', async ({ createBaseRemote, newSubject }) => {
+            const { url } = await createBaseRemote();
+            const subject = await newSubject(url);
+            const clone = await subject.sync();
+
+            const checkpoint = await subject.createCheckpoint();
+            const info = await subject.readCommitInfo(checkpoint.commit);
+
+            assertEqual((await subject.readCommitInfo(clone.commit)).tree, info.tree);
+            assertEqual(clone.commit, info.parents.join(','));
+            assertEqual('[]', JSON.stringify(await subject.diffCommits(clone.commit, checkpoint.commit)));
+        });
+
+        itChecked('lists checkpoints newest first and keeps each tree through edits and prune', async ({ createBaseRemote, newSubject }) => {
+            const { url } = await createBaseRemote();
+            const subject = await newSubject(url, { gcGraceMs: 0 });
+            await subject.sync();
+            const { fs } = subject;
+            const taken = [];
+
+            for (const [ index, text ] of [ 'one\n', 'two\n', 'three\n' ].entries()) {
+                await fs.writeFile('/draft.txt', text);
+                await fs.writeFile(`/step${ index }.txt`, text);
+                const { commit } = await subject.createCheckpoint();
+                taken.push({ commit, entries: describeEntries(await listVfsFiles(fs)) });
+            }
+
+            await fs.writeFile('/draft.txt', 'four\n');
+            await fs.rm('/step0.txt');
+            const pruned = await subject.prune();
+            assertEqual(0, pruned.versionsDropped);
+
+            assertEqual(taken.map((entry) => entry.commit).reverse().join(','), (await subject.listCheckpoints()).map((entry) => entry.commit).join(','));
+            for (const { commit, entries } of taken) {
+                assertEqual(entries, describeEntries(await listStoredTree(subject, commit)), `tree of ${ commit }`);
+            }
+            const first = await subject.listFilesAt(taken[0].commit);
+            assertEqual('one\n', new TextDecoder().decode(await subject.readBlob(first.find((file) => file.path === '/draft.txt').oid)));
+            await assertShallowRecord(subject);
+        });
+
+        itChecked('drops the oldest checkpoint past maxCheckpoints, and a later prune deletes its unique blob', async ({ createBaseRemote, newSubject }) => {
+            const { url } = await createBaseRemote();
+            const subject = await newSubject(url, { gcGraceMs: 0, maxCheckpoints: 2 });
+            await subject.sync();
+            const { fs } = subject;
+            const commits = [];
+
+            for (const text of [ 'one\n', 'two\n', 'three\n' ]) {
+                await fs.writeFile('/draft.txt', text);
+                commits.push((await subject.createCheckpoint()).commit);
+            }
+            const oneOid = (await listStoredTree(subject, commits[0])).get('/draft.txt').oid;
+
+            assertEqual(`${ commits[2] },${ commits[1] }`, (await subject.listCheckpoints()).map((entry) => entry.commit).join(','));
+            assertEqual(true, await isStored(subject, oneOid), 'kept until a prune');
+
+            await subject.prune();
+            assertEqual(false, await isStored(subject, oneOid), 'the dropped checkpoint\'s unique blob is deleted');
+            assertEqual(false, await isStored(subject, commits[0]), 'the dropped checkpoint commit is deleted');
+            assertNotFoundOid(commits[0], await catchAsyncError(() => subject.readCommitInfo(commits[0])), 'readCommitInfo');
+        });
+
+        itChecked('deletes checkpoints by oid and resolves the count', async ({ createBaseRemote, newSubject }) => {
+            const { url } = await createBaseRemote();
+            const subject = await newSubject(url);
+            await subject.sync();
+
+            await subject.fs.writeFile('/draft.txt', 'one\n');
+            const first = (await subject.createCheckpoint()).commit;
+            await subject.fs.writeFile('/draft.txt', 'two\n');
+            const second = (await subject.createCheckpoint()).commit;
+
+            assertEqual(1, await subject.deleteCheckpoints([ first, ZERO_OID ]));
+            assertEqual(second, (await subject.listCheckpoints()).map((entry) => entry.commit).join(','));
+            assertEqual(0, await subject.deleteCheckpoints([]));
+            assertEqual(0, await subject.deleteCheckpoints([ first ]));
+
+            for (const bad of [ undefined, null, first, [ first.toUpperCase() ], [ 'abc' ], [ 5 ] ]) {
+                const error = await catchAsyncError(() => subject.deleteCheckpoints(bad));
+                assertEqual('TypeError', error?.name, `rejects ${ JSON.stringify(bad) }`);
+            }
+            assertEqual(second, (await subject.listCheckpoints()).map((entry) => entry.commit).join(','));
+        });
+
+        itChecked('deletes every checkpoint when a sync moves the synced commit, and keeps them otherwise', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n', 'b.txt': 'b\n' });
+            const subject = await newSubject(url);
+            await subject.sync();
+
+            const listCommits = async () => (await subject.listCheckpoints()).map((entry) => entry.commit).join(',');
+
+            // Nothing to do: kept.
+            const idleCheckpoint = (await subject.createCheckpoint()).commit;
+            const idle = await subject.sync();
+            assertEqual(false, idle.isPushed);
+            assertEqual(idleCheckpoint, await listCommits());
+
+            // A push: deleted.
+            await subject.fs.writeFile('/a.txt', 'a pushed\n');
+            await subject.createCheckpoint();
+            assertEqual(true, (await subject.sync()).isPushed);
+            assertEqual('', await listCommits());
+
+            // A pull only: deleted.
+            await subject.createCheckpoint();
+            await pushOtherWriterCommit(gitDir, { files: { 'b.txt': 'b remote\n' }, date: FIXED_DATE });
+            const pull = await subject.sync();
+            assertEqual(false, pull.isPushed);
+            assertEqual('/b.txt modified', describeChanges(pull.pulled));
+            assertEqual('', await listCommits());
+
+            // A conflict stop: kept. The resolving sync: deleted.
+            await subject.fs.writeFile('/a.txt', 'a local\n');
+            const stopCheckpoint = (await subject.createCheckpoint()).commit;
+            await pushOtherWriterCommit(gitDir, { files: { 'a.txt': 'a remote\n' }, date: FIXED_DATE });
+            const stopped = await stopAndCatch(subject);
+            assertEqual(stopCheckpoint, await listCommits());
+            assertEqual(0, (await subject.prune()).versionsDropped);
+            assertEqual(stopCheckpoint, await listCommits(), 'prune deletes no readable checkpoint');
+
+            await subject.fs.writeFile('/a.txt', 'a merged\n');
+            assertEqual(true, (await subject.sync({ onto: stopped.remoteCommit })).isPushed);
+            assertEqual('', await listCommits());
+        });
+
+        itChecked('pushes one commit after checkpoints, and no checkpoint reaches the remote', async ({ createBaseRemote, newSubject }) => {
+            const { gitDir, url } = await createBaseRemote();
+            const subject = await newSubject(url);
+            const clone = await subject.sync();
+            const checkpoints = [];
+
+            for (const text of [ '# One\n', '# Two\n' ]) {
+                await subject.fs.writeFile('/README.md', text);
+                await subject.fs.writeFile(`/cp${ checkpoints.length }.txt`, text);
+                checkpoints.push((await subject.createCheckpoint()).commit);
+                assertEqual(clone.commit, await subject.readRef(`refs/heads/${ BRANCH }`), 'the branch ref never names a checkpoint');
+            }
+            await subject.fs.writeFile('/README.md', '# Final\n');
+
+            const result = await subject.sync();
+
+            assertEqual(true, result.isPushed);
+            assertEqual(1, result.attempts);
+            assertEqual(await revParse(gitDir, BRANCH), result.commit);
+            assertEqual(clone.commit, await readCommitField(gitDir, result.commit, '%P'), 'the pushed commit\'s parent is the previous tip');
+            assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(subject.fs)));
+            const { stdout } = await runGit([ '--git-dir', gitDir, 'rev-list', '--count', `${ clone.commit }..${ BRANCH }` ]);
+            assertEqual('1', Buffer.from(stdout).toString('utf8').trim(), 'exactly one commit pushed');
+
+            const remoteOids = new Set((await readAllObjects(gitDir)).map((object) => object.oid));
+            for (const commit of checkpoints) {
+                assertEqual(false, remoteOids.has(commit), `checkpoint ${ commit } is not on the remote`);
+            }
+            await assertOnlyBranchRef(gitDir);
         });
 
         itChecked('finds files a .gitignore edit un-ignores after a sync', async ({ createBaseRemote, newSubject }) => {

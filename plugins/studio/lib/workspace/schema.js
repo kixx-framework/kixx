@@ -141,10 +141,10 @@ export function readWorkspaceMeta(sql) {
 
 /**
  * Records the synced commit and the VFS rev it describes. When the commit
- * changes, the previous version is marked replaced at `now` and the commit
+ * changes, the previous version is marked replaced at `now`, the commit
  * becomes the newest, current version (a commit synced to before moves to
- * the newest position). Run it inside the transaction that brought the VFS
- * to that commit.
+ * the newest position), and every checkpoint is deleted. Run it inside the
+ * transaction that brought the VFS to that commit.
  * @param {{exec: Function}} sql
  * @param {string} commit
  * @param {number} rev
@@ -156,6 +156,8 @@ export function writeSyncedState(sql, commit, rev, now) {
         sql.exec('UPDATE ws_versions SET superseded_at = ? WHERE superseded_at IS NULL', now);
         sql.exec('DELETE FROM ws_versions WHERE commit_oid = ?', commit);
         sql.exec('INSERT INTO ws_versions (commit_oid, synced_at) VALUES (?, ?)', commit, now);
+        // Every checkpoint's parent is the replaced synced commit (OP3).
+        sql.exec('DELETE FROM ws_checkpoints');
     }
 
     writeMetaValue(sql, 'synced_commit', commit);
@@ -212,6 +214,52 @@ export function dropExpiredVersions(sql, rule) {
  */
 export function deleteVersion(sql, commit) {
     sql.exec('DELETE FROM ws_versions WHERE commit_oid = ?', commit);
+}
+
+/**
+ * @typedef {Object} WorkspaceCheckpoint
+ * @property {string} commit - The checkpoint commit
+ * @property {number} createdAt - Milliseconds since the epoch
+ */
+
+/**
+ * Records a checkpoint commit as the newest (a commit already recorded moves
+ * to the newest position), then deletes the oldest beyond `maxCheckpoints`.
+ * Run it inside the caller's transaction.
+ * @param {{exec: Function}} sql
+ * @param {string} commit
+ * @param {number} createdAt - Milliseconds since the epoch
+ * @param {number} maxCheckpoints - At least 1
+ * @returns {void}
+ */
+export function recordCheckpoint(sql, commit, createdAt, maxCheckpoints) {
+    sql.exec('DELETE FROM ws_checkpoints WHERE commit_oid = ?', commit);
+    sql.exec('INSERT INTO ws_checkpoints (commit_oid, created_at) VALUES (?, ?)', commit, createdAt);
+    sql.exec(
+        'DELETE FROM ws_checkpoints WHERE seq NOT IN (SELECT seq FROM ws_checkpoints ORDER BY seq DESC LIMIT ?)',
+        maxCheckpoints,
+    );
+}
+
+/**
+ * Lists the checkpoints, newest first.
+ * @param {{exec: Function}} sql
+ * @returns {WorkspaceCheckpoint[]}
+ */
+export function readCheckpoints(sql) {
+    return sql.exec('SELECT commit_oid, created_at FROM ws_checkpoints ORDER BY seq DESC')
+        .toArray()
+        .map((row) => ({ commit: row.commit_oid, createdAt: row.created_at }));
+}
+
+/**
+ * Deletes the checkpoint recorded for a commit, if any.
+ * @param {{exec: Function}} sql
+ * @param {string} commit
+ * @returns {number} Rows deleted: 0 or 1
+ */
+export function deleteCheckpoint(sql, commit) {
+    return sql.exec('DELETE FROM ws_checkpoints WHERE commit_oid = ? RETURNING seq', commit).toArray().length;
 }
 
 /**
