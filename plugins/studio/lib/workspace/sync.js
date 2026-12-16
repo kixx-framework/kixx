@@ -709,8 +709,14 @@ function createStaleOntoError(expected, actual) {
     });
 }
 
-// Throws Unsupported for the first new entry the VFS cannot hold.
-function assertStorableChanges(changes) {
+/**
+ * Refuses the first new entry of a set of changes the VFS cannot hold.
+ * @param {import('./local-changes.js').LocalChange[]} changes - VFS form
+ * @returns {void}
+ * @throws {GitError} `Unsupported` as `assertStorableEntry` in
+ *   `workspace/apply.js`
+ */
+export function assertStorableChanges(changes) {
     for (const change of changes) {
         if (change.newOid !== null) {
             assertStorableEntry(toGitPath(change.path), change.newMode);

@@ -26,6 +26,7 @@ import {
 import { compareUtf8, getParentPath, isAtOrBelow, toGitPath } from './paths.js';
 import { createCheckpoint } from './checkpoint.js';
 import { pruneWorkspace } from './prune.js';
+import { discardUnsyncedDraft, restoreDraft } from './restore.js';
 import {
     deleteCheckpoint,
     openWorkspaceSchema,
@@ -186,6 +187,28 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   resolves how many it deleted; unknown oids are ignored. Their objects go
  *   at a later prune. Throws `TypeError` unless `commitOids` is an array of
  *   40 lowercase hex characters each.
+ * @property {function(string): Promise<import('./restore.js').RestoreResult>} restore -
+ *   `restore(commitOid)`: sets the draft's tracked and unignored files to
+ *   the commit's tree in one transaction and resolves `{ commit, changes,
+ *   replacedUntracked }`. Fetches the commit by oid (depth 1) only when it
+ *   is not stored with its full tree, so a checkpoint, a recorded version
+ *   or the synced commit needs no request. Ignored untracked files stay
+ *   unless they block a target file. The synced commit, refs, versions,
+ *   checkpoints and deferred paths are unchanged; the next `sync()` commits
+ *   the difference. Throws `TypeError` for a bad oid; rejects as `status`,
+ *   with `NotFound` (`'commit-unavailable'`) for a commit the remote will
+ *   not serve, `ParseError` (`'type-mismatch'`) for a non-commit,
+ *   `Unsupported` (`'symlink'`, `'submodule'`, `'invalid-path'`) for
+ *   content the VFS cannot hold, `Conflict` (`'draft-changed'`, `data.rev`)
+ *   when a write landed during the call, or any fetch error; a rejection
+ *   changes nothing.
+ * @property {function(): Promise<import('./restore.js').RestoreResult>} discard -
+ *   Restores the draft to the last synced commit with no request and
+ *   clears the deferred paths; checkpoints are kept. Before the first sync
+ *   it removes every VFS entry (ignored files and empty directories
+ *   included), resolves `commit` `null`, and the next `sync()` clones.
+ *   Rejects with `Conflict` (`'draft-changed'`) when a write landed during
+ *   the call.
  * @property {function(): Promise<boolean>} isCloned - Resolves `true` once
  *   the first sync has cloned the branch; `false` before and during it. Does
  *   not wait for a running sync.
@@ -252,8 +275,8 @@ const FORBIDDEN_REF_CHARACTERS = /[\x00-\x20\x7f~^:?*[\\]/;
  * Creates a workspace over a Durable Object's storage, creating or upgrading
  * the `git_`, `vfs_` and `ws_` tables. Keep one instance per Durable Object:
  * `sync`, `status`, `diff`, `prune`, `createCheckpoint`,
- * `deleteCheckpoints` and `checkInvariants` run one at a time within an
- * instance, and a second instance over the same storage has its own lock.
+ * `deleteCheckpoints`, `restore`, `discard` and `checkInvariants` run one
+ * at a time within an instance, and a second instance over the same storage has its own lock.
  * `isCloned`, `listVersions`, `listCheckpoints`, `readCommitInfo`,
  * `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait.
  * @param {import('../vfs/file-system.js').SqliteStorage} storage - The
@@ -353,6 +376,14 @@ export function createWorkspace(storage, options) {
         const result = lockTail.then(fn);
         lockTail = result.catch(() => {});
         return result;
+    }
+
+    // One backoff budget per call: the lock is held throughout.
+    function createCallContext() {
+        return {
+            ...context,
+            network: { ...network, fetch: createBackoffFetch(remote.fetch, { wait, now }) },
+        };
     }
 
     function assertCloned() {
@@ -491,16 +522,31 @@ export function createWorkspace(storage, options) {
             assertSyncOptions(syncOptions);
 
             return await withLock(async () => {
-                // One backoff budget per sync: the lock is held throughout.
-                const syncContext = {
-                    ...context,
-                    network: { ...network, fetch: createBackoffFetch(remote.fetch, { wait, now }) },
-                };
+                const syncContext = createCallContext();
 
                 if (readWorkspaceMeta(sql).syncedCommit === null) {
                     return await cloneWorkspace(syncContext, syncOptions);
                 }
                 return await syncWorkspace(syncContext, syncOptions);
+            });
+        },
+
+        async restore(commitOid) {
+            assertOid(commitOid, 'restore commitOid');
+
+            return await withLock(async () => {
+                assertCloned();
+                return await restoreDraft(createCallContext(), commitOid);
+            });
+        },
+
+        discard() {
+            return withLock(async () => {
+                const { syncedCommit } = readWorkspaceMeta(sql);
+                if (syncedCommit === null) {
+                    return discardUnsyncedDraft(context);
+                }
+                return await restoreDraft(createCallContext(), syncedCommit, { clearDeferred: true });
             });
         },
 

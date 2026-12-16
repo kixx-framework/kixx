@@ -101,6 +101,22 @@ function makeNodeSubject(args) {
         ...options,
     });
 
+    // Hooks given to a call apply to its requests only. Without hooks the
+    // current ones stay, so a call queued from inside a sync hook does not
+    // clear that sync's hooks.
+    async function withHooks(callHooks, call) {
+        if (callHooks === undefined) {
+            return await call();
+        }
+        hooks = callHooks;
+        counts = new Map();
+        try {
+            return await call();
+        } finally {
+            hooks = [];
+        }
+    }
+
     // Read-only views of the workspace's own git stores, for assertions.
     const objects = createSqliteObjectStore(storage);
     const refs = createSqliteRefStore(storage);
@@ -126,6 +142,8 @@ function makeNodeSubject(args) {
         createCheckpoint: () => workspace.createCheckpoint(),
         listCheckpoints: () => workspace.listCheckpoints(),
         deleteCheckpoints: (commitOids) => workspace.deleteCheckpoints(commitOids),
+        restore: (commitOid, callHooks) => withHooks(callHooks, () => workspace.restore(commitOid)),
+        discard: (callHooks) => withHooks(callHooks, () => workspace.discard()),
         readCommitInfo: (oid) => workspace.readCommitInfo(oid),
         listFilesAt: (commitOid) => workspace.listFilesAt(commitOid),
         readBlob: (oid) => workspace.readBlob(oid),
@@ -926,6 +944,51 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
 
             const checkpoint = await subject.createCheckpoint();
             assertEqual(JSON.stringify([ checkpoint ]), JSON.stringify(await subject.listCheckpoints()));
+        }, { timeout: 20000 });
+
+        it('rolls back a restore whose apply fails, leaving the VFS as it was', async () => {
+            const { gitDir, url } = await createSyncRemote();
+            const storage = makeFailingStorage(createFakeDurableObjectStorage(), 'INSERT INTO vfs_changes');
+            const subject = makeSubject(url, { storage });
+            const clone = await subject.sync();
+            await subject.fs.writeFile('/a.txt', 'draft\n');
+            await subject.fs.rm('/src/util.js');
+            await subject.fs.writeFile('/new.txt', 'new\n');
+            const filesBefore = describeFiles(await listVfsFiles(subject.fs));
+            const statusBefore = await subject.status();
+
+            storage.arm();
+            const error = await catchAsyncError(() => subject.discard());
+
+            assertEqual('injected statement failure', error?.message);
+            assertEqual(filesBefore, describeFiles(await listVfsFiles(subject.fs)));
+            assertEqual(JSON.stringify(statusBefore), JSON.stringify(await subject.status()));
+            assertEqual('', (await subject.check()).join('\n'));
+
+            assertEqual(clone.commit, (await subject.discard()).commit);
+            assertEqual(describeFiles(await listRemoteTree(gitDir, 'main')), describeFiles(await listVfsFiles(subject.fs)));
+        }, { timeout: 20000 });
+
+        it('restores in one transaction, leaving synced_rev and the invariants intact', async () => {
+            const { gitDir, url } = await createSyncRemote();
+            const storage = makeObservedStorage(createFakeDurableObjectStorage());
+            const subject = makeSubject(url, { storage });
+            const clone = await subject.sync();
+            await subject.fs.writeFile('/a.txt', 'pushed\n');
+            await subject.fs.writeFile('/b.txt', 'b\n');
+            await subject.sync();
+            const syncedRev = readSyncedRev(storage);
+            const vfsRev = readVfsRev(storage);
+
+            storage.startCounting('UPDATE vfs_meta SET value = value + 1');
+            const result = await subject.restore(clone.commit);
+            assertEqual(1, storage.stopCounting(), 'one rev bump: one transaction');
+
+            assertEqual('/a.txt modified,/b.txt deleted', result.changes.map((change) => `${ change.path } ${ change.status }`).join(','));
+            assertEqual(syncedRev, readSyncedRev(storage));
+            assertEqual(vfsRev + 1, readVfsRev(storage));
+            assertEqual(describeFiles(await listRemoteTree(gitDir, clone.commit)), describeFiles(await listVfsFiles(subject.fs)));
+            assertEqual('', (await subject.check()).join('\n'));
         }, { timeout: 20000 });
 
         it('moves a checkpoint recorded again to the newest position, with the clock\'s times', async () => {

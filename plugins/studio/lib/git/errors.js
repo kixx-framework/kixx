@@ -40,7 +40,9 @@
  *   `data.expected`, `data.actual`). The workspace adds
  *   `'workspace-not-empty'` when the first sync finds files in the VFS, and
  *   `'diverged'` (`data.baseCommit`, `localCommit`, `remoteCommit`,
- *   `conflicts`) when `sync()` meets a conflict.
+ *   `conflicts`) when `sync()` meets a conflict, and `'draft-changed'`
+ *   (`data.rev`, the VFS rev the call started from) when a write lands
+ *   during `restore()` or `discard()`.
  * - `PushRejected`: the remote refused or moved. Reasons:
  *   `'remote-moved'` (`data.ref`, `data.expected`, `data.actual`),
  *   `'remote-not-empty'` (`data.url`, `data.ref`, `data.actual`),

@@ -36,6 +36,7 @@ const GIT_ROWS = [
     [ 'InvalidRef', {}, 'OperationalError', 500 ],
     [ 'Conflict', { reason: 'diverged' }, 'ConflictError', 409 ],
     [ 'Conflict', { reason: 'workspace-not-empty' }, 'ConflictError', 409 ],
+    [ 'Conflict', { reason: 'draft-changed' }, 'ConflictError', 409 ],
     [ 'Conflict', {}, 'ConflictError', 409 ],
     [ 'PushRejected', { reason: 'remote-moved' }, 'ConflictError', 409 ],
     [ 'PushRejected', { reason: 'remote-not-empty' }, 'ConflictError', 409 ],
