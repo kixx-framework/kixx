@@ -60,8 +60,9 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   remote files
  * @property {number} attempts - Push attempts made; 0 for a clone, 1 for
  *   a first sync to an empty remote
- * @property {{objects: number, shallowAdded: number, shallowRemoved: number, retainSkipped: string[], tombstones: number}} pruned -
- *   The prune that ends the sync; `retainSkipped` is `[]` for a clone
+ * @property {{objects: number, shallowAdded: number, shallowRemoved: number, versionsDropped: number, tombstones: number}} pruned -
+ *   The prune that ends the sync; every count but `tombstones` is 0 for a
+ *   first sync
  */
 
 /**
@@ -143,10 +144,9 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   clone leaves no refs; a pull keeps the last synced state);
  *   `PushRejected` (`'retries-exhausted'`) after 5 rejected pushes; or any
  *   clone, fetch or push error. A failed sync leaves the VFS and the local
- *   changes as they were, except for a failure of the final prune (such as
- *   a `retainCommits` error): the push, the VFS apply and the synced state
- *   are then already done, and the next `sync()` or `prune()` retries the
- *   prune.
+ *   changes as they were, except for a failure of the final prune: the
+ *   push, the VFS apply and the synced state are then already done, and
+ *   the next `sync()` or `prune()` retries the prune.
  *   A remote answering HTTP 429 or 503 is retried after `Retry-After`
  *   (delta-seconds or an HTTP-date), or after 1, 2, then 4 seconds plus up
  *   to 25% jitter without it: at most 3 retries and 60 seconds of waiting
@@ -158,7 +158,8 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   adopted), newest first, as `{ commit, syncedAt, supersededAt }`; the
  *   first is the current version (the last synced commit, `supersededAt`
  *   `null`). Resolves `[]` before the first sync. Does not wait for a
- *   running sync. Prune does not keep these commits yet.
+ *   running sync. Prune keeps each listed commit with its full tree and
+ *   drops the row of any it cannot keep.
  * @property {function(): Promise<boolean>} isCloned - Resolves `true` once
  *   the first sync has cloned the branch; `false` before and during it. Does
  *   not wait for a running sync.
@@ -168,13 +169,14 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   git-style unified diff of the local changes at or below `path` (all
  *   changes when omitted), in path order; `''` when nothing changed.
  *   Rejects as `status`, or with `VfsError` `EINVAL` for a bad path.
- * @property {function(): Promise<{objects: number, shallowAdded: number, shallowRemoved: number, retainSkipped: string[], tombstones: number}>} prune -
+ * @property {function(): Promise<{objects: number, shallowAdded: number, shallowRemoved: number, versionsDropped: number, tombstones: number}>} prune -
  *   Deletes unreachable objects untouched for `gcGraceMs` and VFS
  *   tombstones at or below the synced rev, and resets the shallow record;
- *   every sync also runs it. The roots include the commits `retainCommits`
- *   returns; `retainSkipped` lists those not kept. Rejects as `status`, with
- *   `TypeError` for a bad `retainCommits` value, or with the error
- *   `retainCommits` throws; nothing is deleted then.
+ *   every sync also runs it. First drops the versions outside the
+ *   retention rule (`versionRetentionMs`, `maxVersions`); the remaining
+ *   versions are kept with the roots, and `versionsDropped` counts the
+ *   version rows deleted (aged out, over the cap, or unreadable). Rejects
+ *   as `status`.
  * @property {function(): Promise<string[]>} checkInvariants - Resolves one
  *   description per violated invariant; empty when the workspace is sound
  * @property {function(string): Promise<CommitInfo>} readCommitInfo -
@@ -184,8 +186,8 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   before the first clone; `NotFound` with `data.oid` for a missing
  *   object; `ParseError` (`'type-mismatch'`) for an object of another type.
  *   Only the last synced commit, `refs/heads/<branch>`,
- *   `refs/remotes/origin/<branch>` and the `retainCommits` commits are
- *   guaranteed readable; prune may delete anything else.
+ *   `refs/remotes/origin/<branch>` and the commits `listVersions` lists
+ *   are guaranteed readable; prune may delete anything else.
  * @property {function(string): Promise<CommitFile[]>} listFilesAt -
  *   `listFilesAt(commitOid)`: every file in the commit's tree, sorted by
  *   the UTF-8 bytes of the path. Reads the commit and its trees, not the
@@ -203,6 +205,10 @@ import { formatUnifiedDiff } from './unified-diff.js';
  */
 
 const DEFAULT_GC_GRACE_MS = 10 * 60 * 1000;
+
+const DEFAULT_VERSION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000;
+
+const DEFAULT_MAX_VERSIONS = 500;
 
 const HEX_OID_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -241,12 +247,11 @@ const FORBIDDEN_REF_CHARACTERS = /[\x00-\x20\x7f~^:?*[\\]/;
  * @param {number} [options.maxFileSize=16777216] - Passed to the VFS (16 MiB
  *   is the VFS default); an HTTP layer must cap request bodies at the same
  *   value
- * @param {function(): string[]} [options.retainCommits] - Called with no
- *   arguments, synchronously and under the workspace lock, once per prune
- *   (each `prune()` and the prune ending each sync, never the clone). Must
- *   return an array of 40-hex lowercase commit oids; each one stored with
- *   its full tree is kept by the prune (commit and tree, not parents). The
- *   array is not kept or mutated
+ * @param {number} [options.versionRetentionMs=2592000000] - How long
+ *   prune keeps a version after the next sync replaced it (30 days); the
+ *   current version is always kept
+ * @param {number} [options.maxVersions=500] - The most versions prune
+ *   keeps, newest first; at least 1
  * @returns {Workspace}
  * @throws {TypeError} For a bad storage or option
  * @throws {GitError} `Unsupported` (`'schema-too-new'`) when newer code
@@ -262,7 +267,8 @@ export function createWorkspace(storage, options) {
         wait,
         gcGraceMs = DEFAULT_GC_GRACE_MS,
         maxFileSize,
-        retainCommits,
+        versionRetentionMs = DEFAULT_VERSION_RETENTION_MS,
+        maxVersions = DEFAULT_MAX_VERSIONS,
     } = options ?? {};
 
     assertRemote(remote);
@@ -277,8 +283,11 @@ export function createWorkspace(storage, options) {
     if (!Number.isInteger(gcGraceMs) || gcGraceMs < 0) {
         throw new TypeError('options.gcGraceMs must be a non-negative integer');
     }
-    if (retainCommits !== undefined && typeof retainCommits !== 'function') {
-        throw new TypeError('options.retainCommits must be a function');
+    if (!Number.isInteger(versionRetentionMs) || versionRetentionMs < 0) {
+        throw new TypeError('options.versionRetentionMs must be a non-negative integer');
+    }
+    if (!Number.isInteger(maxVersions) || maxVersions < 1) {
+        throw new TypeError('options.maxVersions must be an integer of at least 1');
     }
 
     const objects = createSqliteObjectStore(storage, { now });
@@ -297,7 +306,8 @@ export function createWorkspace(storage, options) {
         identity,
         now,
         gcGraceMs,
-        retainCommits: retainCommits ?? null,
+        versionRetentionMs,
+        maxVersions,
     };
 
     let lockTail = Promise.resolve();

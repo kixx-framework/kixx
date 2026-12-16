@@ -178,6 +178,43 @@ export function readVersions(sql) {
 }
 
 /**
+ * Deletes the versions outside the retention rule: those replaced before
+ * `cutoff`, then all but the newest `maxVersions`. The current version is
+ * never replaced and always the newest, so neither statement deletes it.
+ * Run it inside the caller's transaction.
+ * @param {{exec: Function}} sql
+ * @param {Object} rule
+ * @param {number} rule.cutoff - Milliseconds since the epoch; a version
+ *   replaced at exactly this time is kept
+ * @param {number} rule.maxVersions - At least 1
+ * @returns {number} Rows deleted
+ */
+export function dropExpiredVersions(sql, rule) {
+    const { cutoff, maxVersions } = rule;
+
+    const aged = sql.exec(
+        'DELETE FROM ws_versions WHERE superseded_at IS NOT NULL AND superseded_at < ? RETURNING seq',
+        cutoff,
+    ).toArray();
+    const over = sql.exec(
+        'DELETE FROM ws_versions WHERE seq NOT IN (SELECT seq FROM ws_versions ORDER BY seq DESC LIMIT ?) RETURNING seq',
+        maxVersions,
+    ).toArray();
+
+    return aged.length + over.length;
+}
+
+/**
+ * Deletes the version recorded for a commit, if any.
+ * @param {{exec: Function}} sql
+ * @param {string} commit
+ * @returns {void}
+ */
+export function deleteVersion(sql, commit) {
+    sql.exec('DELETE FROM ws_versions WHERE commit_oid = ?', commit);
+}
+
+/**
  * Lists the deferred paths.
  * @param {{exec: Function}} sql
  * @returns {string[]} Canonical VFS paths, sorted by their UTF-8 bytes

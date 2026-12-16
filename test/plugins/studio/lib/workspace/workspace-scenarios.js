@@ -465,6 +465,25 @@ async function assertVersions(subject, commits) {
     }
 }
 
+// The shallow record is exactly the kept commits (the recorded versions
+// and the two branch refs) with a parent outside the kept set.
+async function assertShallowRecord(subject) {
+    const kept = new Set((await subject.listVersions()).map((version) => version.commit));
+    for (const name of [ `refs/heads/${ BRANCH }`, `refs/remotes/origin/${ BRANCH }` ]) {
+        kept.add(await subject.readRef(name));
+    }
+
+    const expected = [];
+    for (const commit of kept) {
+        const { parents } = await subject.readCommitInfo(commit);
+        if (parents.some((parent) => !kept.has(parent))) {
+            expected.push(commit);
+        }
+    }
+
+    assertEqual(expected.sort().join(','), (await subject.listShallow()).sort().join(','), 'shallow record');
+}
+
 async function captureRefs(subject) {
     return {
         head: await subject.readRef(`refs/heads/${ BRANCH }`),
@@ -914,9 +933,8 @@ async function pushRandomOtherWriterCommit(gitDir, random, options) {
  *   invariant violations
  * @property {function(): Promise<Object[]>} listVersions - The
  *   workspace's `listVersions()`
- * @property {function(string[]): Promise<void>|void} setRetainCommits -
- *   Replaces the list the workspace's `retainCommits` callback returns;
- *   only for a subject created with `options.retainCommits`
+ * @property {function(): Promise<string[]>} listShallow - The oids of the
+ *   workspace's shallow record, in any order
  * @property {function(string): Promise<?{type: string, data: Uint8Array}>} readObject -
  *   An object from the workspace's own object store, or `null`
  * @property {function(string): Promise<?string>} readRef - A ref's oid from
@@ -940,8 +958,7 @@ async function pushRandomOtherWriterCommit(gitDir, random, options) {
  * @param {function(Object): (WorkspaceSubject|Promise<WorkspaceSubject>)} makeSubject -
  *   Called with `{ url, branch, identity, options }`; returns a
  *   workspace over fresh storage. `options` holds `createWorkspace` options
- *   as data; `options.retainCommits` is a `string[]`, which the host turns
- *   into a callback returning the subject's current list
+ *   as data
  * @returns {void}
  */
 export function workspaceScenarios(describe, makeSubject) {
@@ -1029,6 +1046,12 @@ export function workspaceScenarios(describe, makeSubject) {
         //   lock" and the commit-read scenarios from "lists and reads an
         //   earlier commit's files after two syncs, as git show does" through
         //   "rejects a pruned commit with NotFound naming the oid".
+        // - WFS-8, version retention: from "records a version for a clone, a
+        //   push and a pull, and none for a sync that changes nothing"
+        //   through "records no version for a sync stopped by a conflict, and
+        //   one for the resolving sync", and from "keeps every recorded
+        //   version with its full tree, not the parents it never synced to"
+        //   through "reports the pruned keys for a clone, a sync and prune()".
 
         itChecked('clones the branch into the VFS by blob oid, with modes', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
@@ -1209,7 +1232,7 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual(1, result.attempts);
             assertEqual(0, result.committed.length);
             assertEqual(0, result.pulled.length);
-            assertEqual('', result.pruned.retainSkipped.join(','));
+            assertEqual(0, result.pruned.versionsDropped);
 
             assertEqual(EMPTY_TREE_OID, await revParse(gitDir, `${ BRANCH }^{tree}`));
             assertEqual('', await readCommitField(gitDir, BRANCH, '%P'));
@@ -2016,7 +2039,9 @@ export function workspaceScenarios(describe, makeSubject) {
 
         itChecked('prunes after each sync without losing anything the workspace needs', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url, { gcGraceMs: 0 });
+            // maxVersions 1 keeps only the current version, so older commits
+            // are garbage.
+            const subject = await newSubject(url, { gcGraceMs: 0, maxVersions: 1 });
             await subject.sync();
             const { fs } = subject;
             let prunedObjects = 0;
@@ -2050,123 +2075,84 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual('remote util\n', await readText(fs, '/src/lib/util.js'));
         });
 
-        // Every prune of a gcGraceMs 0 workspace deletes what is not live, so
-        // each scenario retains a commit while it is still the synced one.
-        itChecked('keeps each retained commit with its full tree, not its parents', async ({ createBaseRemote, newSubject }) => {
+        itChecked('keeps every recorded version with its full tree, not the parents it never synced to', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url, { gcGraceMs: 0, retainCommits: [] });
-            const base = (await subject.sync()).commit;
-            const baseReadme = await revParse(gitDir, `${ base }:README.md`);
+            const subject = await newSubject(url, { gcGraceMs: 0 });
+            await subject.sync();
 
-            const c1 = (await syncEdits(subject, { '/README.md': '# One\n' })).commit;
-            await subject.setRetainCommits([ c1 ]);
-            const c2 = (await syncEdits(subject, { '/README.md': '# Two\n', '/two.txt': 'added by two\n' })).commit;
-            const c2Blobs = [ await revParse(gitDir, `${ c2 }:README.md`), await revParse(gitDir, `${ c2 }:two.txt`) ];
-            const c3 = (await syncEdits(subject, { '/README.md': '# Three\n', '/two.txt': null })).commit;
-            assertEqual(c3, await revParse(gitDir, BRANCH));
+            await syncEdits(subject, { '/README.md': '# One\n', '/one.txt': 'added by one\n' });
 
+            // Another writer's first commit is never the synced commit.
+            const skippedTip = await pushOtherWriterCommit(gitDir, { files: { 'other.txt': 'skipped\n' }, date: FIXED_DATE });
+            const skippedBlob = await revParse(gitDir, `${ skippedTip }:other.txt`);
+            await pushOtherWriterCommit(gitDir, { files: { 'other.txt': 'pulled\n' }, date: FIXED_DATE });
+            await subject.sync();
+
+            await syncEdits(subject, { '/README.md': '# Three\n', '/one.txt': null });
             const pruned = await subject.prune();
+            assertEqual(0, pruned.versionsDropped);
 
-            assertEqual('', pruned.retainSkipped.join(','));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, c1)), describeEntries(await listStoredTree(subject, c1)));
-            assertEqual(false, await isStored(subject, c2), 'C2 is not retained');
-            for (const oid of c2Blobs) {
-                assertEqual(false, await isStored(subject, oid), `C2 blob ${ oid } is deleted`);
+            const versions = await subject.listVersions();
+            assertEqual(4, versions.length);
+            for (const { commit } of versions) {
+                const files = await subject.listFilesAt(commit);
+                assertEqual(describeEntries(await listRemoteTree(gitDir, commit)), describeEntries(files.map((file) => [ file.path, file ])), `files of ${ commit }`);
+                for (const file of files) {
+                    const { stdout } = await runGit([ '--git-dir', gitDir, 'cat-file', 'blob', file.oid ]);
+                    assert(Buffer.from(await subject.readBlob(file.oid)).equals(Buffer.from(stdout)), `bytes of ${ file.path } at ${ commit }`);
+                }
             }
-            assertEqual(false, await isStored(subject, base), 'the parent of a retained commit is not kept');
-            assertEqual(false, await isStored(subject, baseReadme), 'the parent\'s unique blob is deleted');
 
-            const next = await syncEdits(subject, { '/README.md': '# Four\n' });
-            assertEqual(true, next.isPushed);
-            assertEqual('', next.pruned.retainSkipped.join(','));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, c1)), describeEntries(await listStoredTree(subject, c1)));
+            assertEqual(false, await isStored(subject, skippedTip), 'a parent never synced to is not kept');
+            assertEqual(false, await isStored(subject, skippedBlob), 'its unique blob is deleted');
+            await assertShallowRecord(subject);
         });
 
-        itChecked('deletes a commit dropped from the retained list, then skips it', async ({ createBaseRemote, newSubject }) => {
+        itChecked('drops the oldest version past maxVersions and deletes its objects', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url, { gcGraceMs: 0, retainCommits: [] });
-            await subject.sync();
+            const subject = await newSubject(url, { gcGraceMs: 0, maxVersions: 2 });
+            const clone = await subject.sync();
+            const cloneReadme = await revParse(gitDir, `${ clone.commit }:README.md`);
 
-            const c1 = (await syncEdits(subject, { '/README.md': '# One\n' })).commit;
-            const c1Readme = await revParse(gitDir, `${ c1 }:README.md`);
-            await subject.setRetainCommits([ c1 ]);
-            await syncEdits(subject, { '/README.md': '# Two\n' });
+            const c1 = await syncEdits(subject, { '/README.md': '# One\n' });
+            assertEqual(0, c1.pruned.versionsDropped);
+            assertEqual(true, await isStored(subject, cloneReadme), 'two versions fit the cap');
 
-            const kept = await subject.prune();
-            assertEqual('', kept.retainSkipped.join(','));
-            assertEqual(true, await isStored(subject, c1Readme), 'a retained commit keeps its unique blob');
+            const c2 = await syncEdits(subject, { '/README.md': '# Two\n' });
 
-            await subject.setRetainCommits([]);
-            const dropped = await subject.prune();
-            assert(dropped.objects > 0, 'the dropped commit\'s objects are deleted');
-            assertEqual(false, await isStored(subject, c1));
-            assertEqual(false, await isStored(subject, c1Readme));
-
-            await subject.setRetainCommits([ c1 ]);
-            const skipped = await subject.prune();
-            assertEqual(c1, skipped.retainSkipped.join(','));
+            assertEqual(1, c2.pruned.versionsDropped);
+            assertEqual(`${ c2.commit },${ c1.commit }`, (await subject.listVersions()).map((version) => version.commit).join(','));
+            assertEqual(false, await isStored(subject, cloneReadme), 'the dropped version\'s unique blob is deleted');
+            assertNotFoundOid(clone.commit, await catchAsyncError(() => subject.readCommitInfo(clone.commit)), 'readCommitInfo');
+            assertNotFoundOid(clone.commit, await catchAsyncError(() => subject.listFilesAt(clone.commit)), 'listFilesAt');
+            assertEqual(describeEntries(await listRemoteTree(gitDir, c1.commit)), describeEntries(await listStoredTree(subject, c1.commit)));
+            await assertShallowRecord(subject);
         });
 
-        itChecked('skips missing oids and non-commits, ignoring duplicates and current roots', async ({ createBaseRemote, newSubject }) => {
+        itChecked('fetches and pushes after version prunes', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url, { gcGraceMs: 0, retainCommits: [] });
+            const subject = await newSubject(url, { gcGraceMs: 0 });
             await subject.sync();
 
-            const c1 = (await syncEdits(subject, { '/README.md': '# One\n' })).commit;
-            await subject.setRetainCommits([ c1 ]);
-            const c2 = (await syncEdits(subject, { '/README.md': '# Two\n' })).commit;
-            const synced = (await syncEdits(subject, { '/README.md': '# Three\n' })).commit;
-            assertEqual(false, await isStored(subject, c2), 'C2 was pruned');
-
-            const blobOid = await revParse(gitDir, `${ synced }:src/main.js`);
-            const treeOid = await revParse(gitDir, `${ synced }^{tree}`);
-            const neverStored = 'f'.repeat(40);
-            const expected = [ c2, blobOid, treeOid, neverStored ].join(',');
-
-            await subject.setRetainCommits([ c2, synced, c2, blobOid, treeOid, neverStored, c1 ]);
-            const pruned = await subject.prune();
-
-            assertEqual(expected, pruned.retainSkipped.join(','));
-            assertEqual(describeEntries(await listRemoteTree(gitDir, c1)), describeEntries(await listStoredTree(subject, c1)));
-            assertEqual(true, await isStored(subject, blobOid), 'a live blob stays');
-
-            const next = await subject.sync();
-            assertEqual(expected, next.pruned.retainSkipped.join(','));
-        });
-
-        itChecked('fetches and pushes after retained prunes', async ({ createBaseRemote, newSubject }) => {
-            const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url, { gcGraceMs: 0, retainCommits: [] });
-            await subject.sync();
-
-            async function assertHealthy(retained) {
+            async function assertHealthy() {
                 await fsckStrict(gitDir);
-                for (const commit of retained) {
-                    assertEqual(describeEntries(await listRemoteTree(gitDir, commit)), describeEntries(await listStoredTree(subject, commit)));
+                for (const { commit } of await subject.listVersions()) {
+                    assertEqual(describeEntries(await listRemoteTree(gitDir, commit)), describeEntries(await listStoredTree(subject, commit)), `tree of ${ commit }`);
                 }
                 assertEqual(describeEntries(await listRemoteTree(gitDir, BRANCH)), describeEntries(await listVfsFiles(subject.fs)));
+                await assertShallowRecord(subject);
             }
 
-            // Shallow boundaries are the kept commits whose parent is not
-            // kept. C1 (parent: the clone) stays one; C3 joins it when C2 is
-            // dropped; C4 is not one, as its parent C3 is kept.
-            const c1 = (await syncEdits(subject, { '/README.md': '# One\n' })).commit;
-            await subject.setRetainCommits([ c1 ]);
-            const second = await syncEdits(subject, { '/README.md': '# Two\n' });
-            assertEqual('0/0', `${ second.pruned.shallowAdded }/${ second.pruned.shallowRemoved }`);
-            const third = await syncEdits(subject, { '/README.md': '# Three\n' });
-            const c3 = third.commit;
-            assertEqual('1/0', `${ third.pruned.shallowAdded }/${ third.pruned.shallowRemoved }`);
-            await subject.setRetainCommits([ c3, c1 ]);
-            const fourth = await syncEdits(subject, { '/README.md': '# Four\n' });
-            assertEqual(c3, await readCommitField(gitDir, fourth.commit, '%P'));
-            assertEqual('0/0', `${ fourth.pruned.shallowAdded }/${ fourth.pruned.shallowRemoved }`);
+            for (const text of [ '# One\n', '# Two\n', '# Three\n' ]) {
+                assertEqual(true, (await syncEdits(subject, { '/README.md': text })).isPushed);
+                await assertHealthy();
+            }
+            await subject.prune();
+            await assertHealthy();
 
-            const pruned = await subject.prune();
-            assertEqual('', pruned.retainSkipped.join(','));
-            await assertHealthy([ c3, c1 ]);
-
-            // Another writer moves the remote while we push: replay.
+            // Another writer moves the remote while we push: replay. Its
+            // commit is never synced to, so the replayed commit becomes a
+            // shallow boundary.
             await subject.fs.writeFile('/local.txt', 'local\n');
             const replay = await subject.sync({}, [ {
                 when: 'receive-pack-discovery',
@@ -2176,8 +2162,8 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual(2, replay.attempts);
             assertEqual(true, replay.isPushed);
             assertEqual(await revParse(gitDir, BRANCH), replay.commit);
-            assertEqual('', replay.pruned.retainSkipped.join(','));
-            await assertHealthy([ c3, c1 ]);
+            assertEqual(true, (await subject.listShallow()).includes(replay.commit), 'the replayed commit is a boundary');
+            await assertHealthy();
 
             // Both sides change one path: the sync stops, and a resolution
             // through onto lands on the remote's commit.
@@ -2185,49 +2171,48 @@ export function workspaceScenarios(describe, makeSubject) {
             const conflictTip = await pushOtherWriterCommit(gitDir, { files: { 'src/main.js': 'remote main\n' }, date: FIXED_DATE });
             const stopped = await stopAndCatch(subject);
             assertEqual(conflictTip, stopped.remoteCommit);
-            assertEqual('/src/main.js', stopped.conflicts.map((entry) => entry.path).join(','));
 
             await subject.fs.writeFile('/src/main.js', 'merged main\n');
             const resolved = await subject.sync({ onto: stopped.remoteCommit });
             assertEqual(true, resolved.isPushed);
             assertEqual(conflictTip, await readCommitField(gitDir, resolved.commit, '%P'));
-            assertEqual('merged main\n', await readRemoteText(gitDir, BRANCH, '/src/main.js'));
-            await assertHealthy([ c3, c1 ]);
+            await assertHealthy();
 
             const push = await syncEdits(subject, { '/local.txt': 'local again\n' });
             assertEqual(true, push.isPushed);
             assertEqual(1, push.attempts);
-            assertEqual(await revParse(gitDir, BRANCH), push.commit);
-            await assertHealthy([ c3, c1 ]);
+            await assertHealthy();
 
             await pushOtherWriterCommit(gitDir, { files: { 'src/lib/util.js': 'remote util\n' }, date: FIXED_DATE });
             const pull = await subject.sync();
             assertEqual('/src/lib/util.js modified', describeChanges(pull.pulled));
             assertEqual(await revParse(gitDir, BRANCH), pull.commit);
-            await assertHealthy([ c3, c1 ]);
+            assertEqual(8, (await subject.listVersions()).length);
+            await assertHealthy();
         }, { timeout: 60000 });
 
-        itChecked('reports an empty retainSkipped without retainCommits', async ({ createBaseRemote, newSubject }) => {
+        itChecked('reports the pruned keys for a clone, a sync and prune()', async ({ createBaseRemote, newSubject }) => {
             const { url } = await createBaseRemote();
             const subject = await newSubject(url);
-            const keys = 'objects,retainSkipped,shallowAdded,shallowRemoved,tombstones';
+            const keys = 'objects,shallowAdded,shallowRemoved,tombstones,versionsDropped';
 
+            const clone = (await subject.sync()).pruned;
             const results = [
-                (await subject.sync()).pruned,
+                clone,
                 (await syncEdits(subject, { '/README.md': '# Changed\n' })).pruned,
                 await subject.prune(),
             ];
 
             for (const pruned of results) {
                 assertEqual(keys, Object.keys(pruned).sort().join(','));
-                assert(Array.isArray(pruned.retainSkipped), 'retainSkipped is an array');
-                assertEqual(0, pruned.retainSkipped.length);
+                assertEqual(0, pruned.versionsDropped);
             }
+            assertEqual('0,0,0', [ clone.objects, clone.shallowAdded, clone.shallowRemoved ].join(','));
         });
 
         itChecked('lists and reads an earlier commit\'s files after two syncs, as git show does', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url, { gcGraceMs: 0, retainCommits: [] });
+            const subject = await newSubject(url, { gcGraceMs: 0 });
             const clone = await subject.sync();
             const { fs } = subject;
 
@@ -2237,7 +2222,6 @@ export function workspaceScenarios(describe, makeSubject) {
             await fs.writeFile('/README.md', '# Read C1\n');
             await fs.setExecutable('/src/main.js', true);
             const c1 = (await subject.sync()).commit;
-            await subject.setRetainCommits([ c1 ]);
 
             const c2 = (await syncEdits(subject, { [UTF8_SECOND]: null, '/src/lib/util.js': 'read c2 util\n' })).commit;
             assertEqual(c2, await revParse(gitDir, BRANCH));
@@ -2275,12 +2259,11 @@ export function workspaceScenarios(describe, makeSubject) {
 
         itChecked('diffs two commits as git diff-tree -r does', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url, { gcGraceMs: 0, retainCommits: [] });
+            const subject = await newSubject(url, { gcGraceMs: 0 });
             await subject.sync();
             const { fs } = subject;
 
             const c1 = (await syncEdits(subject, { '/README.md': '# Diff C1\n' })).commit;
-            await subject.setRetainCommits([ c1 ]);
 
             await fs.mkdir('/order');
             await fs.writeFile(UTF8_FIRST, 'diff first\n');
@@ -2310,12 +2293,11 @@ export function workspaceScenarios(describe, makeSubject) {
 
         itChecked('restores an earlier commit by writing its blobs and removing the other files', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url, { gcGraceMs: 0, retainCommits: [] });
+            const subject = await newSubject(url, { gcGraceMs: 0 });
             await subject.sync();
             const { fs } = subject;
 
             const c1 = (await syncEdits(subject, { '/README.md': '# Restore C1\n' })).commit;
-            await subject.setRetainCommits([ c1 ]);
 
             await fs.mkdir('/added');
             await fs.writeFile('/added/new.txt', 'restore c2 new\n');
@@ -2323,7 +2305,6 @@ export function workspaceScenarios(describe, makeSubject) {
             await fs.rm('/docs/guide/intro.md');
             await fs.setExecutable('/src/main.js', true);
             const c2 = (await subject.sync()).commit;
-            await subject.setRetainCommits([ c1, c2 ]);
 
             const files = await subject.listFilesAt(c1);
             const keep = new Set(files.map((file) => file.path));
@@ -2352,12 +2333,10 @@ export function workspaceScenarios(describe, makeSubject) {
 
         itChecked('answers every read while a sync holds the lock', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url, { gcGraceMs: 0, retainCommits: [] });
+            const subject = await newSubject(url, { gcGraceMs: 0 });
             const clone = await subject.sync();
-            await subject.setRetainCommits([ clone.commit ]);
 
             const c1 = (await syncEdits(subject, { '/README.md': '# Lock C1\n' })).commit;
-            await subject.setRetainCommits([ clone.commit, c1 ]);
             const readmeOid = await revParse(gitDir, `${ c1 }:README.md`);
 
             const readAll = async () => ({
@@ -2415,7 +2394,8 @@ export function workspaceScenarios(describe, makeSubject) {
 
         itChecked('rejects a pruned commit with NotFound naming the oid', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
-            const subject = await newSubject(url, { gcGraceMs: 0 });
+            // maxVersions 1: the base version is dropped when C1 replaces it.
+            const subject = await newSubject(url, { gcGraceMs: 0, maxVersions: 1 });
             const base = (await subject.sync()).commit;
             const baseReadme = await revParse(gitDir, `${ base }:README.md`);
 

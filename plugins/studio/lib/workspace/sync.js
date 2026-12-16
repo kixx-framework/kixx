@@ -61,8 +61,9 @@ const STATUS_LETTERS = { added: 'A', modified: 'M', deleted: 'D' };
  *   identity
  * @property {function(): number} now - Milliseconds since the epoch
  * @property {number} gcGraceMs
- * @property {(function(): string[])|null} retainCommits - The commits each
- *   prune keeps besides the roots; see `workspace/prune.js`
+ * @property {number} versionRetentionMs - How long prune keeps a version
+ *   after it was replaced; see `workspace/prune.js`
+ * @property {number} maxVersions - The most versions prune keeps
  */
 
 
@@ -162,7 +163,7 @@ export async function cloneWorkspace(context, syncOptions) {
         deferred: applied.deferred,
         replacedUntracked: applied.replacedUntracked,
         attempts: 0,
-        pruned: { objects: 0, shallowAdded: 0, shallowRemoved: 0, retainSkipped: [], tombstones: applied.tombstones },
+        pruned: { objects: 0, shallowAdded: 0, shallowRemoved: 0, versionsDropped: 0, tombstones: applied.tombstones },
     };
 }
 
@@ -198,9 +199,9 @@ export async function cloneWorkspace(context, syncOptions) {
  * A failure before the apply changes nothing the next sync depends on: the
  * VFS, `ws_` tables and local changes stay as they were, and the next sync
  * starts again from S. Only refs and unreferenced objects may be left
- * behind. A failure of the final prune (for example a `retainCommits` throw
- * or bad value) rejects after the push, the apply and the branch ref
- * update: the sync's work is done, and the next sync or prune retries.
+ * behind. A failure of the final prune (for example a missing root
+ * object) rejects after the push, the apply and the branch ref update: the
+ * sync's work is done, and the next sync or prune retries.
  * @param {SyncContext} context
  * @param {Object} [syncOptions]
  * @param {string} [syncOptions.message] - The commit message; when
@@ -487,7 +488,7 @@ async function pushDraftAsInitialCommit(context, syncOptions, { rev, files, isVf
         deferred: [],
         replacedUntracked: [],
         attempts: 1,
-        pruned: { objects: 0, shallowAdded: 0, shallowRemoved: 0, retainSkipped: [], tombstones: applied.tombstones },
+        pruned: { objects: 0, shallowAdded: 0, shallowRemoved: 0, versionsDropped: 0, tombstones: applied.tombstones },
     };
 }
 
