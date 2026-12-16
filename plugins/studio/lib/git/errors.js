@@ -16,7 +16,11 @@
  *   `data.ref` a missing ref. Reasons: `'empty-repository'` (`data.url`) and
  *   `'branch-not-found'` (`data.branch`) when the remote lacks the branch;
  *   `'no-default-branch'` when a clone without `branch` finds the remote
- *   `HEAD` missing or not a branch; `'not-cloned'` (workspace) before the first sync.
+ *   `HEAD` missing or not a branch; `'commit-unavailable'` (`data.oid`,
+ *   `data.url`, `data.message`; the `ProtocolError` `'remote-error'` as
+ *   `cause` when the server refused) when `fetchCommit` finds the remote
+ *   without refs or refusing the oid; `'not-cloned'` (workspace) before the
+ *   first sync.
  * - `AlreadyExists`: a clone into a RefStore that already has refs.
  * - `InvalidArgument`: a bad path, ref name, identity, oid or option. Edit
  *   and commit inputs carry a reason: `'invalid-path'` (`data.path`),
@@ -27,7 +31,8 @@
  *   belongs to another branch, and `'stale-onto'` (`data.expected`, the
  *   remote-tracking commit or `null` before the first sync; `data.actual`,
  *   the given oid) when `sync({ onto })` is not the remote-tracking
- *   commit. Other cases carry the bad value (`data.name`, `data.oid`,
+ *   commit, and `'base-required'` (`data.oid`, `data.parents`) when
+ *   `revert()` gets a merge commit without a base. Other cases carry the bad value (`data.name`, `data.oid`,
  *   `data.depth`, `data.type`, `data.service`, `data.url` or `data.length`)
  *   and no reason.
  * - `InvalidRef`: a ref whose value is malformed, nests symbolic refs too
@@ -37,7 +42,13 @@
  *   `data.expected`, `data.actual`). The workspace adds
  *   `'workspace-not-empty'` when the first sync finds files in the VFS, and
  *   `'diverged'` (`data.baseCommit`, `localCommit`, `remoteCommit`,
- *   `conflicts`) when `sync()` meets a conflict.
+ *   `conflicts`) when `sync()` meets a conflict, and `'draft-changed'`
+ *   (`data.rev`, the VFS rev the call started from) when a write lands
+ *   during `restore()`, `discard()` or `revert()`, `'draft-not-clean'`
+ *   (`data.changes`, `data.deferred`) when `revert()` finds local changes
+ *   or deferred paths, and `'revert-conflict'` (`data.commit`, `base`,
+ *   `currentCommit`, `conflicts`, `changes`) when a path cannot be
+ *   reverted cleanly.
  * - `PushRejected`: the remote refused or moved. Reasons:
  *   `'remote-moved'` (`data.ref`, `data.expected`, `data.actual`),
  *   `'remote-not-empty'` (`data.url`, `data.ref`, `data.actual`),

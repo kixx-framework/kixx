@@ -31,6 +31,7 @@ const EXPECTED_EXPORTS = [
     'createSqliteRefStore',
     'diffTrees',
     'fetchBranch',
+    'fetchCommit',
     'pruneShallowRecord',
     'pruneSqliteObjects',
     'pushBranch',

@@ -1,15 +1,13 @@
 import { Buffer } from 'node:buffer';
 import fsp from 'node:fs/promises';
 import { describe } from 'kixx-test';
-import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import { assert, assertEqual } from 'kixx-assert';
 import { createWorkspace } from '../../../../../plugins/studio/lib/workspace/workspace.js';
 import {
     cloneRepo,
     collectLiveObjects,
     createSqliteObjectStore,
     createSqliteRefStore,
-    readCommit,
-    readTree,
 } from '../../../../../plugins/studio/lib/git/index.js';
 import { toKixxError } from '../../../../../plugins/studio/lib/engine-errors.js';
 import { startGitServer } from '../../helpers/git-server.js';
@@ -28,7 +26,6 @@ import {
     listRemoteTree,
     listVfsFiles,
     readCommitField,
-    readRemoteText,
     workspaceScenarios,
 } from './workspace-scenarios.js';
 
@@ -66,14 +63,9 @@ function classifyRequest(url, init) {
 
 // A Node subject: the workspace over the fake, with hooks applied by
 // wrapping remote.fetch. A hook's `run({ url, init })` may return a
-// Response, which answers the request instead of forwarding it. An array `options.retainCommits` (shared scenarios
-// pass data) becomes a function returning the list `setRetainCommits`
-// replaces; a function passes through for Node-only tests.
+// Response, which answers the request instead of forwarding it.
 function makeNodeSubject(args) {
     const { url, branch, identity, options, storage = createFakeDurableObjectStorage() } = args;
-    const { retainCommits, ...otherOptions } = options ?? {};
-    const isRetainList = Array.isArray(retainCommits);
-    let retainList = isRetainList ? [ ...retainCommits ] : null;
     let hooks = [];
     let counts = new Map();
     let workspace = null;
@@ -106,9 +98,24 @@ function makeNodeSubject(args) {
         remote: { url, fetch: hookedFetch },
         branch,
         identity,
-        ...otherOptions,
-        ...(retainCommits === undefined ? {} : { retainCommits: isRetainList ? () => retainList : retainCommits }),
+        ...options,
     });
+
+    // Hooks given to a call apply to its requests only. Without hooks the
+    // current ones stay, so a call queued from inside a sync hook does not
+    // clear that sync's hooks.
+    async function withHooks(callHooks, call) {
+        if (callHooks === undefined) {
+            return await call();
+        }
+        hooks = callHooks;
+        counts = new Map();
+        try {
+            return await call();
+        } finally {
+            hooks = [];
+        }
+    }
 
     // Read-only views of the workspace's own git stores, for assertions.
     const objects = createSqliteObjectStore(storage);
@@ -118,12 +125,6 @@ function makeNodeSubject(args) {
         storage,
         workspace,
         fs: workspace.fs,
-        setRetainCommits(oids) {
-            if (!isRetainList) {
-                throw new Error('setRetainCommits needs options.retainCommits as an array');
-            }
-            retainList = [ ...oids ];
-        },
         async sync(syncOptions, syncHooks) {
             hooks = syncHooks ?? [];
             counts = new Map();
@@ -137,6 +138,13 @@ function makeNodeSubject(args) {
         diff: (diffPath) => workspace.diff(diffPath),
         prune: () => workspace.prune(),
         check: () => workspace.checkInvariants(),
+        listVersions: () => workspace.listVersions(),
+        createCheckpoint: () => workspace.createCheckpoint(),
+        listCheckpoints: () => workspace.listCheckpoints(),
+        deleteCheckpoints: (commitOids) => workspace.deleteCheckpoints(commitOids),
+        restore: (commitOid, callHooks) => withHooks(callHooks, () => workspace.restore(commitOid)),
+        discard: (callHooks) => withHooks(callHooks, () => workspace.discard()),
+        revert: (commitOid, revertOptions, callHooks) => withHooks(callHooks, () => workspace.revert(commitOid, revertOptions)),
         readCommitInfo: (oid) => workspace.readCommitInfo(oid),
         listFilesAt: (commitOid) => workspace.listFilesAt(commitOid),
         readBlob: (oid) => workspace.readBlob(oid),
@@ -146,6 +154,7 @@ function makeNodeSubject(args) {
             return object === null ? null : { type: object.type, data: object.data };
         },
         readRef: (name) => refs.read(name),
+        listShallow: async () => (await refs.list('shallow/')).map((entry) => entry.value),
         updateRef: (name, value, expected) => refs.update(name, value, expected),
     };
 }
@@ -335,6 +344,17 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             { gcGraceMs: -1 },
             { gcGraceMs: 1.5 },
             { maxFileSize: 0 },
+            { versionRetentionMs: -1 },
+            { versionRetentionMs: 1.5 },
+            { versionRetentionMs: '1000' },
+            { maxVersions: 0 },
+            { maxVersions: -1 },
+            { maxVersions: 2.5 },
+            { maxVersions: '500' },
+            { maxCheckpoints: 0 },
+            { maxCheckpoints: -1 },
+            { maxCheckpoints: 2.5 },
+            { maxCheckpoints: '500' },
         ];
 
         for (const overrides of badOptions) {
@@ -416,19 +436,89 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
         createWorkspace(storage, makeOptions());
     });
 
-    it('creates schema version 1 with only the ws_deferred and ws_meta tables', () => {
+    function readSchemaVersion(storage) {
+        return Number(storage.sql.exec('SELECT value FROM ws_meta WHERE key = \'schema_version\'').one().value);
+    }
+
+    function listWorkspaceTables(storage) {
+        return storage.sql.exec('SELECT name FROM sqlite_master WHERE type = \'table\' ORDER BY name')
+            .toArray()
+            .map((row) => row.name)
+            .filter((name) => name.startsWith('ws_'))
+            .join(',');
+    }
+
+    // Turns a version 2 database back into what version 1 wrote.
+    function downgradeToVersion1(storage) {
+        storage.sql.exec('DROP TABLE ws_versions');
+        storage.sql.exec('DROP TABLE ws_checkpoints');
+        storage.sql.exec('UPDATE ws_meta SET value = 1 WHERE key = \'schema_version\'');
+    }
+
+    it('creates schema version 2 with the ws_checkpoints, ws_deferred, ws_meta and ws_versions tables', () => {
         const storage = createFakeDurableObjectStorage();
         createWorkspace(storage, makeOptions());
 
-        const version = storage.sql.exec('SELECT value FROM ws_meta WHERE key = \'schema_version\'').one().value;
-        const tables = storage.sql.exec('SELECT name FROM sqlite_master WHERE type = \'table\' ORDER BY name')
-            .toArray()
-            .map((row) => row.name)
-            .filter((name) => name.startsWith('ws_'));
-
-        assertEqual(1, Number(version));
-        assertEqual('ws_deferred,ws_meta', tables.join(','));
+        assertEqual(2, readSchemaVersion(storage));
+        assertEqual('ws_checkpoints,ws_deferred,ws_meta,ws_versions', listWorkspaceTables(storage));
     });
+
+    it('upgrades a synced version 1 database, seeding the synced commit as the current version', async () => {
+        const { url } = await createRemote({ 'a.txt': 'a\n' });
+        const storage = createFakeDurableObjectStorage();
+        const clone = await makeSubject(url, { storage }).sync();
+        downgradeToVersion1(storage);
+        assertEqual('ws_deferred,ws_meta', listWorkspaceTables(storage));
+
+        const subject = makeSubject(url, { storage, options: { gcGraceMs: 0 } });
+
+        assertEqual(2, readSchemaVersion(storage));
+        assertEqual('ws_checkpoints,ws_deferred,ws_meta,ws_versions', listWorkspaceTables(storage));
+        assertEqual(JSON.stringify([ { commit: clone.commit, syncedAt: 0, supersededAt: null } ]), JSON.stringify(await subject.listVersions()));
+        assertEqual('', (await subject.check()).join('\n'));
+
+        await subject.fs.writeFile('/a.txt', 'a upgraded\n');
+        const next = await subject.sync();
+        await subject.prune();
+
+        const versions = await subject.listVersions();
+        assertEqual(`${ next.commit },${ clone.commit }`, versions.map((version) => version.commit).join(','));
+        assertEqual(0, versions[1].syncedAt);
+        assert(Number.isInteger(versions[1].supersededAt), 'the seeded version was replaced');
+        assertEqual('', (await subject.check()).join('\n'));
+    }, { timeout: 20000 });
+
+    it('upgrades a never-synced version 1 database with no version rows', () => {
+        const storage = createFakeDurableObjectStorage();
+        createWorkspace(storage, makeOptions());
+        downgradeToVersion1(storage);
+
+        createWorkspace(storage, makeOptions());
+
+        assertEqual(2, readSchemaVersion(storage));
+        assertEqual(0, countRows(storage, 'ws_versions'));
+        assertEqual(0, countRows(storage, 'ws_checkpoints'));
+    });
+
+    it('leaves version 1 when an upgrade statement fails, and upgrades on the next open', async () => {
+        const { url } = await createRemote({ 'a.txt': 'a\n' });
+        const storage = createFakeDurableObjectStorage();
+        const clone = await makeSubject(url, { storage }).sync();
+        downgradeToVersion1(storage);
+
+        const failing = makeFailingStorage(storage, 'CREATE TABLE ws_checkpoints');
+        failing.arm();
+        const error = catchError(() => createWorkspace(failing, makeOptions({ remote: { url } })));
+
+        assertEqual('injected statement failure', error?.message);
+        assertEqual(1, readSchemaVersion(storage));
+        assertEqual('ws_deferred,ws_meta', listWorkspaceTables(storage));
+
+        const subject = makeSubject(url, { storage });
+        assertEqual(2, readSchemaVersion(storage));
+        assertEqual(clone.commit, (await subject.listVersions()).map((version) => version.commit).join(','));
+        assertEqual('', (await subject.check()).join('\n'));
+    }, { timeout: 20000 });
 
     it('refuses a ws_ schema written by newer code', () => {
         const storage = createFakeDurableObjectStorage();
@@ -792,6 +882,142 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             assertEqual('', (await subject.check()).join('\n'));
         }, { timeout: 20000 });
 
+        it('records versions with the injected clock\'s times', async () => {
+            const { gitDir, url } = await createSyncRemote();
+            let time = 1700000000000;
+            const subject = makeSubject(url, { options: { now: () => time } });
+
+            const clone = await subject.sync();
+            assertEqual(JSON.stringify([ { commit: clone.commit, syncedAt: time, supersededAt: null } ]), JSON.stringify(await subject.listVersions()));
+
+            time += 5000;
+            await subject.fs.writeFile('/a.txt', 'pushed\n');
+            const pushed = await subject.sync();
+
+            time += 7000;
+            const tip = await pushOtherWriterCommit(gitDir, { files: { 'b.txt': 'b\n' }, date: FIXED_DATE });
+            assertEqual(tip, (await subject.sync()).commit);
+
+            assertEqual(JSON.stringify([
+                { commit: tip, syncedAt: 1700000012000, supersededAt: null },
+                { commit: pushed.commit, syncedAt: 1700000005000, supersededAt: 1700000012000 },
+                { commit: clone.commit, syncedAt: 1700000000000, supersededAt: 1700000005000 },
+            ]), JSON.stringify(await subject.listVersions()));
+            assertEqual('', (await subject.check()).join('\n'));
+        }, { timeout: 20000 });
+
+        it('rolls back the VFS, the synced state and the versions together when recording fails', async () => {
+            const { gitDir, url } = await createSyncRemote();
+            const storage = makeFailingStorage(createFakeDurableObjectStorage(), 'INSERT INTO ws_versions');
+            const subject = makeSubject(url, { storage });
+            const clone = await subject.sync();
+            const filesBefore = describeFiles(await listVfsFiles(subject.fs));
+            const versionsBefore = JSON.stringify(await subject.listVersions());
+
+            const tip = await pushOtherWriterCommit(gitDir, { files: { 'b.txt': 'b\n' }, deletes: [ 'src/util.js' ], date: FIXED_DATE });
+            storage.arm();
+            const error = await catchAsyncError(() => subject.sync());
+
+            assertEqual('injected statement failure', error?.message);
+            assertEqual(filesBefore, describeFiles(await listVfsFiles(subject.fs)));
+            assertEqual(clone.commit, (await subject.status()).commit);
+            assertEqual(versionsBefore, JSON.stringify(await subject.listVersions()));
+            assertEqual('', (await subject.check()).join('\n'));
+
+            assertEqual(tip, (await subject.sync()).commit);
+            assertEqual(`${ tip },${ clone.commit }`, (await subject.listVersions()).map((version) => version.commit).join(','));
+            assertEqual('', (await subject.check()).join('\n'));
+        }, { timeout: 20000 });
+
+        it('leaves no checkpoint row when recording one fails', async () => {
+            const { url } = await createSyncRemote();
+            const storage = makeFailingStorage(createFakeDurableObjectStorage(), 'INSERT INTO ws_checkpoints');
+            const subject = makeSubject(url, { storage });
+            await subject.sync();
+            await subject.fs.writeFile('/a.txt', 'draft\n');
+
+            storage.arm();
+            const error = await catchAsyncError(() => subject.createCheckpoint());
+
+            assertEqual('injected statement failure', error?.message);
+            assertEqual('[]', JSON.stringify(await subject.listCheckpoints()));
+            assertEqual('', (await subject.check()).join('\n'));
+
+            const checkpoint = await subject.createCheckpoint();
+            assertEqual(JSON.stringify([ checkpoint ]), JSON.stringify(await subject.listCheckpoints()));
+        }, { timeout: 20000 });
+
+        it('rolls back a restore whose apply fails, leaving the VFS as it was', async () => {
+            const { gitDir, url } = await createSyncRemote();
+            const storage = makeFailingStorage(createFakeDurableObjectStorage(), 'INSERT INTO vfs_changes');
+            const subject = makeSubject(url, { storage });
+            const clone = await subject.sync();
+            await subject.fs.writeFile('/a.txt', 'draft\n');
+            await subject.fs.rm('/src/util.js');
+            await subject.fs.writeFile('/new.txt', 'new\n');
+            const filesBefore = describeFiles(await listVfsFiles(subject.fs));
+            const statusBefore = await subject.status();
+
+            storage.arm();
+            const error = await catchAsyncError(() => subject.discard());
+
+            assertEqual('injected statement failure', error?.message);
+            assertEqual(filesBefore, describeFiles(await listVfsFiles(subject.fs)));
+            assertEqual(JSON.stringify(statusBefore), JSON.stringify(await subject.status()));
+            assertEqual('', (await subject.check()).join('\n'));
+
+            assertEqual(clone.commit, (await subject.discard()).commit);
+            assertEqual(describeFiles(await listRemoteTree(gitDir, 'main')), describeFiles(await listVfsFiles(subject.fs)));
+        }, { timeout: 20000 });
+
+        it('restores in one transaction, leaving synced_rev and the invariants intact', async () => {
+            const { gitDir, url } = await createSyncRemote();
+            const storage = makeObservedStorage(createFakeDurableObjectStorage());
+            const subject = makeSubject(url, { storage });
+            const clone = await subject.sync();
+            await subject.fs.writeFile('/a.txt', 'pushed\n');
+            await subject.fs.writeFile('/b.txt', 'b\n');
+            await subject.sync();
+            const syncedRev = readSyncedRev(storage);
+            const vfsRev = readVfsRev(storage);
+
+            storage.startCounting('UPDATE vfs_meta SET value = value + 1');
+            const result = await subject.restore(clone.commit);
+            assertEqual(1, storage.stopCounting(), 'one rev bump: one transaction');
+
+            assertEqual('/a.txt modified,/b.txt deleted', result.changes.map((change) => `${ change.path } ${ change.status }`).join(','));
+            assertEqual(syncedRev, readSyncedRev(storage));
+            assertEqual(vfsRev + 1, readVfsRev(storage));
+            assertEqual(describeFiles(await listRemoteTree(gitDir, clone.commit)), describeFiles(await listVfsFiles(subject.fs)));
+            assertEqual('', (await subject.check()).join('\n'));
+        }, { timeout: 20000 });
+
+        it('moves a checkpoint recorded again to the newest position, with the clock\'s times', async () => {
+            const { url } = await createSyncRemote();
+            let time = 1700000000000;
+            const subject = makeSubject(url, { options: { now: () => time } });
+            await subject.sync();
+
+            await subject.fs.writeFile('/a.txt', 'draft\n');
+            time += 1;
+            const first = await subject.createCheckpoint();
+            await subject.fs.writeFile('/a.txt', 'other\n');
+            time += 1;
+            const second = await subject.createCheckpoint();
+            await subject.fs.writeFile('/a.txt', 'draft\n');
+            time += 1;
+            const again = await subject.createCheckpoint();
+
+            // Commit times are whole seconds, so the same draft gives the
+            // same commit.
+            assertEqual(first.commit, again.commit);
+            assertEqual(JSON.stringify([
+                { commit: first.commit, createdAt: 1700000000003 },
+                { commit: second.commit, createdAt: 1700000000002 },
+            ]), JSON.stringify(await subject.listCheckpoints()));
+            assertEqual('', (await subject.check()).join('\n'));
+        }, { timeout: 20000 });
+
         it('keeps a blob written but not yet referenced through a prune within the grace period', async () => {
             const { url } = await createSyncRemote();
 
@@ -869,7 +1095,9 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             const { gitDir, url } = await createSyncRemote();
             let time = 1700000000000;
             const storage = makeObservedStorage(createFakeDurableObjectStorage());
-            const subject = makeSubject(url, { storage, options: { gcGraceMs: 0, now: () => (time += 1) } });
+            // maxVersions 1: only the current version is kept, so the live set is
+            // the last synced commit's.
+            const subject = makeSubject(url, { storage, options: { gcGraceMs: 0, maxVersions: 1, now: () => (time += 1) } });
             await subject.sync();
 
             await subject.fs.writeFile('/a.txt', 'local\n');
@@ -1149,12 +1377,22 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             }
 
             assertEqual('[]', JSON.stringify(await workspace.diffCommits(next, next)));
+
+            const versions = await workspace.listVersions();
+            assertEqual(2, versions.length);
+            for (const version of versions) {
+                assertEqual('commit,supersededAt,syncedAt', Object.keys(version).sort().join(','));
+            }
+
+            const pruned = await workspace.prune();
+            assertEqual('objects,shallowAdded,shallowRemoved,tombstones,versionsDropped', Object.keys(pruned).sort().join(','));
         }, { timeout: 20000 });
     });
 
-    describe('retainCommits on the fake', ({ it }) => {
+    describe('version retention on the fake', ({ it }) => {
         const START = 1700000000000;
         const GRACE = 600000;
+        const THIRTY_DAYS = 2592000000;
 
         // A base remote, then C1, C2 and C3 with unique contents: C1 adds a
         // docs tree, C2 drops it and adds c2.txt, C3 drops c2.txt.
@@ -1181,319 +1419,105 @@ describe('workspace/workspace createWorkspace', ({ before, after, it, describe }
             return commits;
         }
 
-        function createRetainRemote() {
+        function createRetentionRemote() {
             return createRemote({ 'README.md': 'base\n', 'src/keep.js': 'keep\n' });
         }
 
-        // Reads a commit and its whole tree through a store, returning
-        // { mode, oid } by path; fails when anything is missing.
-        async function readCommitFiles(objects, commitOid) {
-            const files = new Map();
-            const { tree } = await readCommit(objects, commitOid);
+        function listVersionCommits(versions) {
+            return versions.map((version) => version.commit).join(',');
+        }
 
-            async function walk(treeOid, prefix) {
-                for (const entry of await readTree(objects, treeOid)) {
-                    if (entry.mode === '40000') {
-                        await walk(entry.oid, `${ prefix }${ entry.name }/`);
-                    } else {
-                        assert(await objects.read(entry.oid), `blob ${ prefix }${ entry.name } is readable`);
-                        files.set(`${ prefix }${ entry.name }`, { mode: entry.mode, oid: entry.oid });
-                    }
+        it('keeps a version replaced 30 days ago and drops it one millisecond later', async () => {
+            const { gitDir, url } = await createRetentionRemote();
+            let time = START;
+            const subject = makeSubject(url, { options: { now: () => time } });
+            const clone = await subject.sync();
+            const baseReadme = await revParse(gitDir, `${ clone.commit }:README.md`);
+
+            time += 10;
+            await subject.fs.writeFile('/README.md', 'replaced\n');
+            const next = await subject.sync();
+            assertEqual(START + 10, (await subject.listVersions())[1].supersededAt);
+
+            time = START + 10 + THIRTY_DAYS;
+            const kept = await subject.prune();
+            assertEqual(0, kept.versionsDropped);
+            assertEqual(`${ next.commit },${ clone.commit }`, listVersionCommits(await subject.listVersions()));
+            assertEqual(describeFiles(await listRemoteTree(gitDir, clone.commit)), describeFiles((await subject.workspace.listFilesAt(clone.commit)).map((file) => [ file.path, file ])));
+
+            time += 1;
+            const dropped = await subject.prune();
+            assertEqual(1, dropped.versionsDropped);
+            assertEqual(next.commit, listVersionCommits(await subject.listVersions()));
+            assertEqual(0, countObject(subject.storage, clone.commit));
+            assertEqual(0, countObject(subject.storage, baseReadme));
+            assertEqual('', (await subject.check()).join('\n'));
+        }, { timeout: 20000 });
+
+        it('never drops the current version, however old', async () => {
+            const { gitDir, url } = await createRetentionRemote();
+            let time = START;
+            const subject = makeSubject(url, { options: { now: () => time, gcGraceMs: 0, versionRetentionMs: 0, maxVersions: 1 } });
+            const clone = await subject.sync();
+
+            time += 10 * 365 * 24 * 60 * 60 * 1000;
+            const pruned = await subject.prune();
+
+            assertEqual(0, pruned.versionsDropped);
+            assertEqual(clone.commit, listVersionCommits(await subject.listVersions()));
+            assertEqual(describeFiles(await listRemoteTree(gitDir, clone.commit)), describeFiles((await subject.workspace.listFilesAt(clone.commit)).map((file) => [ file.path, file ])));
+            assertEqual('', (await subject.check()).join('\n'));
+        }, { timeout: 20000 });
+
+        it('drops a version whose blob was deleted behind the engine\'s back, and keeps the rest', async () => {
+            const { gitDir, url } = await createRetentionRemote();
+            let time = START;
+            const subject = makeSubject(url, { options: { now: () => (time += 1), gcGraceMs: 0 } });
+            const clone = await subject.sync();
+            const commits = await syncHistory(subject);
+            const docBlob = await revParse(gitDir, `${ commits.c1 }:docs/c1.md`);
+            const docsTree = await revParse(gitDir, `${ commits.c1 }:docs`);
+
+            subject.storage.sql.exec('DELETE FROM git_objects WHERE oid = ?', docBlob);
+            subject.storage.sql.exec('DELETE FROM git_object_chunks WHERE oid = ?', docBlob);
+            const pruned = await subject.prune();
+
+            assertEqual(1, pruned.versionsDropped);
+            assertEqual([ commits.c3, commits.c2, clone.commit ].join(','), listVersionCommits(await subject.listVersions()));
+            assertEqual(0, countObject(subject.storage, commits.c1));
+            assertEqual(0, countObject(subject.storage, docsTree));
+            for (const commit of [ commits.c3, commits.c2, clone.commit ]) {
+                const files = await subject.workspace.listFilesAt(commit);
+                assertEqual(describeFiles(await listRemoteTree(gitDir, commit)), describeFiles(files.map((file) => [ file.path, file ])));
+                for (const file of files) {
+                    await subject.workspace.readBlob(file.oid);
                 }
             }
+            assertEqual('', (await subject.check()).join('\n'));
 
-            await walk(tree, '/');
-            return files;
-        }
+            assertEqual(0, (await subject.prune()).versionsDropped);
+        }, { timeout: 20000 });
 
-        function listStoredOids(storage) {
-            return storage.sql.exec('SELECT oid FROM git_objects').toArray().map((row) => row.oid).sort();
-        }
-
-        function listShallowRefs(storage) {
-            return storage.sql.exec('SELECT name FROM git_refs WHERE substr(name, 1, 8) = \'shallow/\'')
-                .toArray().map((row) => row.name).sort();
-        }
-
-        it('throws TypeError from createWorkspace for a retainCommits that is not a function', () => {
-            const storage = createFakeDurableObjectStorage();
-
-            for (const retainCommits of [ 'x', [], null, 5, {} ]) {
-                const error = catchError(() => createWorkspace(storage, makeOptions({ retainCommits })));
-                assertEqual('TypeError', error?.name, JSON.stringify(retainCommits));
-                assertMatches('retainCommits', error.message);
-            }
-
-            assertEqual(null, catchError(() => createWorkspace(storage, makeOptions({ retainCommits: () => [] }))));
-            assertEqual(null, catchError(() => createWorkspace(storage, makeOptions({ retainCommits: undefined }))));
-        });
-
-        it('keeps a retained commit and its full tree past gcGraceMs, and deletes the rest', async () => {
-            const { gitDir, url } = await createRetainRemote();
+        it('still applies the grace period to objects no version keeps', async () => {
+            const { gitDir, url } = await createRetentionRemote();
             let time = START;
-            let retained = [];
-            const subject = makeSubject(url, { options: { now: () => time, retainCommits: () => retained } });
+            const subject = makeSubject(url, { options: { now: () => time, maxVersions: 2 } });
             await subject.sync();
 
             const commits = await syncHistory(subject, () => {
                 time += 10;
             });
-            const objects = createSqliteObjectStore(subject.storage);
-            const c2Readme = await revParse(gitDir, `${ commits.c2 }:README.md`);
-            const c2Only = await revParse(gitDir, `${ commits.c2 }:c2.txt`);
-
-            retained = [ commits.c1 ];
-            time += GRACE + 1;
-            const result = await subject.prune();
-
-            assertEqual(0, result.retainSkipped.length);
-            assert(result.objects > 0, 'expected deletions');
-            assertEqual(describeFiles(await listRemoteTree(gitDir, commits.c1)), describeFiles(await readCommitFiles(objects, commits.c1)));
-            assertEqual(0, countObject(subject.storage, commits.c2));
-            assertEqual(0, countObject(subject.storage, c2Readme));
-            assertEqual(0, countObject(subject.storage, c2Only));
-            assertEqual('', (await subject.check()).join('\n'));
-        }, { timeout: 20000 });
-
-        it('still applies the grace period to objects no retained commit keeps', async () => {
-            const { gitDir, url } = await createRetainRemote();
-            let time = START;
-            let commits = {};
-            const subject = makeSubject(url, { options: { now: () => time, retainCommits: () => [ commits.c1 ].filter(Boolean) } });
-            await subject.sync();
-
-            commits = await syncHistory(subject, () => {
-                time += 10;
-            });
-            const c2Only = await revParse(gitDir, `${ commits.c2 }:c2.txt`);
-
-            time += 1000;
-            await subject.prune();
-            assertEqual(1, countObject(subject.storage, c2Only));
-            assertEqual(1, countObject(subject.storage, commits.c2));
-
-            time += GRACE;
-            await subject.prune();
-            assertEqual(0, countObject(subject.storage, c2Only));
-            assertEqual(0, countObject(subject.storage, commits.c2));
+            const c1Doc = await revParse(gitDir, `${ commits.c1 }:docs/c1.md`);
+            assertEqual(`${ commits.c3 },${ commits.c2 }`, listVersionCommits(await subject.listVersions()));
             assertEqual(1, countObject(subject.storage, commits.c1));
-            assertEqual('', (await subject.check()).join('\n'));
-        }, { timeout: 20000 });
+            assertEqual(1, countObject(subject.storage, c1Doc));
 
-        it('skips a retained commit whose tree is partly gone, and deletes what is left of it', async () => {
-            const { gitDir, url } = await createRetainRemote();
-            let time = START;
-            let retained = [];
-            const subject = makeSubject(url, { options: { gcGraceMs: 0, now: () => (time += 1), retainCommits: () => retained } });
-            await subject.sync();
-
-            const commits = await syncHistory(subject, (known) => {
-                retained = [ known.c1 ];
-            });
-            const docBlob = await revParse(gitDir, `${ commits.c1 }:docs/c1.md`);
-            const docsTree = await revParse(gitDir, `${ commits.c1 }:docs`);
-            const readme = await revParse(gitDir, `${ commits.c1 }:README.md`);
-            assertEqual(1, countObject(subject.storage, docsTree));
-
-            subject.storage.sql.exec('DELETE FROM git_objects WHERE oid = ?', docBlob);
-            subject.storage.sql.exec('DELETE FROM git_object_chunks WHERE oid = ?', docBlob);
-            const result = await subject.prune();
-
-            assertEqual(commits.c1, result.retainSkipped.join(','));
-            assertEqual(0, countObject(subject.storage, commits.c1));
-            assertEqual(0, countObject(subject.storage, docsTree));
-            assertEqual(0, countObject(subject.storage, readme));
-            assertEqual('', (await subject.check()).join('\n'));
-        }, { timeout: 20000 });
-
-        it('keeps exactly the live set of roots and retained commits, with their shallow boundaries', async () => {
-            const { url } = await createRetainRemote();
-            let time = START;
-            let retained = [];
-            const subject = makeSubject(url, { options: { gcGraceMs: 0, now: () => (time += 1), retainCommits: () => retained } });
-            await subject.sync();
-
-            const commits = await syncHistory(subject, (known) => {
-                retained = [ known.c2, known.c1 ].filter(Boolean);
-            });
-            const result = await subject.prune();
-
-            const { storage } = subject;
-            const live = await collectLiveObjects(createSqliteObjectStore(storage), [ commits.c3, commits.c2, commits.c1 ]);
-            const vfsOids = storage.sql.exec('SELECT oid FROM vfs_nodes WHERE oid IS NOT NULL').toArray().map((row) => row.oid);
-            const expected = new Set([ ...live, ...vfsOids ]);
-
-            assertEqual(0, result.retainSkipped.length);
-            assertEqual(Array.from(expected).sort().join(','), listStoredOids(storage).join(','));
-
-            // C1's parent (the clone) is gone, so C1 is the only boundary.
-            assertEqual(`shallow/${ commits.c1 }`, listShallowRefs(storage).join(','));
-            assertEqual('', (await subject.check()).join('\n'));
-        }, { timeout: 20000 });
-
-        it('rejects a malformed retainCommits value with TypeError, deleting nothing', async () => {
-            const { url } = await createRetainRemote();
-            let time = START;
-            let value = [];
-            const subject = makeSubject(url, { options: { gcGraceMs: 0, now: () => (time += 1), retainCommits: () => value } });
-            const { commit } = await subject.sync();
-
-            // Garbage: the first content becomes unreferenced.
-            await subject.fs.writeFile('/g.txt', 'garbage 1\n');
-            await subject.fs.writeFile('/g.txt', 'garbage 2\n');
-            const objectsBefore = listStoredOids(subject.storage).join(',');
-            const shallowBefore = listShallowRefs(subject.storage).join(',');
-
-            const badValues = [
-                'abc',
-                null,
-                undefined,
-                new Set([ commit ]),
-                [ commit.toUpperCase() ],
-                [ commit.slice(0, 39) ],
-                [ 42 ],
-                [ commit, null ],
-                { length: 1, 0: commit },
-                new Array(2),
-            ];
-
-            for (const bad of badValues) {
-                value = bad;
-                const error = await catchAsyncError(() => subject.prune());
-                assertEqual('TypeError', error?.name, String(bad));
-                assertMatches('retainCommits', error.message);
-                assertEqual(objectsBefore, listStoredOids(subject.storage).join(','));
-                assertEqual(shallowBefore, listShallowRefs(subject.storage).join(','));
-            }
-
-            value = [ commit ];
-            assert((await subject.prune()).objects > 0, 'expected the garbage to be deleted');
-            assertEqual('', (await subject.check()).join('\n'));
-        }, { timeout: 20000 });
-
-        it('rethrows a throwing retainCommits from prune and sync, after the sync pushed', async () => {
-            const { gitDir, url } = await createRetainRemote();
-            let time = START;
-            let behavior = () => [];
-            const subject = makeSubject(url, { options: { gcGraceMs: 0, now: () => (time += 1), retainCommits: () => behavior() } });
-            const clone = await subject.sync();
-
-            await subject.fs.writeFile('/g.txt', 'garbage 1\n');
-            await subject.fs.writeFile('/g.txt', 'garbage 2\n');
-            const objectsBefore = listStoredOids(subject.storage).join(',');
-            const failure = new Error('retain failed');
-            behavior = () => {
-                throw failure;
-            };
-
-            assertEqual(failure, await catchAsyncError(() => subject.prune()));
-            assertEqual(objectsBefore, listStoredOids(subject.storage).join(','));
-
-            await subject.fs.writeFile('/README.md', 'pushed despite the prune\n');
-            assertEqual(failure, await catchAsyncError(() => subject.sync()));
-
-            const tip = await revParse(gitDir, 'main');
-            const status = await subject.status();
-            assert(tip !== clone.commit, 'expected a push');
-            assertEqual(tip, status.commit);
-            assertEqual(0, status.changes.length);
-            assertEqual('pushed despite the prune\n', await readRemoteText(gitDir, tip, '/README.md'));
-            assertEqual('pushed despite the prune\n', await subject.fs.readFile('/README.md', { encoding: 'utf8' }));
-            assertEqual('', (await subject.check()).join('\n'));
-
-            behavior = () => [];
-            assert((await subject.prune()).objects > 0, 'expected the garbage to be deleted');
-
-            // A bad value through sync behaves the same way, and the next sync recovers.
-            behavior = () => 'not an array';
-            await subject.fs.writeFile('/README.md', 'second push\n');
-            const error = await catchAsyncError(() => subject.sync());
-            assertEqual('TypeError', error?.name);
-            assertEqual('second push\n', await readRemoteText(gitDir, 'main', '/README.md'));
-            assertEqual(0, (await subject.status()).changes.length);
-
-            await subject.fs.writeFile('/g.txt', 'garbage 3\n');
-            await subject.fs.writeFile('/g.txt', 'garbage 4\n');
-            behavior = () => [];
-            const result = await subject.sync();
-            assert(result.pruned.objects > 0, 'expected the garbage to be deleted');
-            assertEqual(0, result.pruned.retainSkipped.length);
-            assertEqual('', (await subject.check()).join('\n'));
-        }, { timeout: 20000 });
-
-        it('calls retainCommits once per prune and per sync, never on create or clone', async () => {
-            const { gitDir, url } = await createRetainRemote();
-            let calls = 0;
-            const subject = makeSubject(url, { options: { retainCommits: () => {
-                calls += 1;
-                return [];
-            } } });
-            assertEqual(0, calls);
-
-            await subject.sync();
-            assertEqual(0, calls);
-
+            time += GRACE + 1;
             await subject.prune();
-            assertEqual(1, calls);
-
-            await subject.sync();
-            assertEqual(2, calls);
-
-            await subject.fs.writeFile('/local.txt', 'local\n');
-            const retried = await subject.sync({}, [ {
-                when: 'receive-pack-discovery',
-                nth: 1,
-                run: () => pushOtherWriterCommit(gitDir, { files: { 'other.txt': 'other\n' }, date: FIXED_DATE }),
-            } ]);
-            assertEqual(2, retried.attempts);
-            assertEqual(3, calls);
-
-            await pushOtherWriterCommit(gitDir, { files: { 'other.txt': 'again\n' }, date: FIXED_DATE });
-            const error = await catchAsyncError(() => subject.sync({}, [ {
-                when: 'upload-pack-post',
-                nth: 1,
-                run: () => {
-                    throw new Error('injected network failure');
-                },
-            } ]));
-            assert(error?.message.includes('injected network failure'), error?.message);
-            assertEqual(3, calls);
-        }, { timeout: 20000 });
-
-        it('gives the same results and storage with an empty list as without the option', async () => {
-            const files = { 'README.md': 'base\n', 'src/keep.js': 'keep\n' };
-
-            async function run(options) {
-                const { url } = await createRemote(files);
-                let time = START;
-                const subject = makeSubject(url, { options: { gcGraceMs: 0, now: () => (time += 1), ...options } });
-                const results = [ await subject.sync() ];
-
-                await subject.fs.writeFile('/a.txt', 'a\n');
-                results.push(await subject.sync());
-                await subject.fs.writeFile('/a.txt', 'a2\n');
-                await subject.fs.writeFile('/src/keep.js', 'kept\n');
-                results.push(await subject.sync());
-                await subject.fs.writeFile('/g.txt', 'garbage 1\n');
-                await subject.fs.writeFile('/g.txt', 'garbage 2\n');
-                results.push(await subject.prune());
-
-                return { results, oids: listStoredOids(subject.storage), shallow: listShallowRefs(subject.storage) };
-            }
-
-            const without = await run({});
-            const withEmpty = await run({ retainCommits: () => [] });
-
-            assertEqual(JSON.stringify(without.results), JSON.stringify(withEmpty.results));
-            assertEqual(without.oids.join(','), withEmpty.oids.join(','));
-            assertEqual(without.shallow.join(','), withEmpty.shallow.join(','));
-
-            const [ clone, ...rest ] = without.results;
-            assertEqual('[]', JSON.stringify(clone.pruned.retainSkipped));
-            for (const result of rest) {
-                const pruned = result.pruned ?? result;
-                assertEqual('[]', JSON.stringify(pruned.retainSkipped));
-            }
+            assertEqual(0, countObject(subject.storage, commits.c1));
+            assertEqual(0, countObject(subject.storage, c1Doc));
+            assertEqual(1, countObject(subject.storage, commits.c2));
+            assertEqual('', (await subject.check()).join('\n'));
         }, { timeout: 20000 });
     });
 });

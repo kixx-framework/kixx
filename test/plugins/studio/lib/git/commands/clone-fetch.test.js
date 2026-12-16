@@ -6,15 +6,20 @@ import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
 import { cloneRepo } from '../../../../../../plugins/studio/lib/git/commands/clone.js';
-import { fetchBranch } from '../../../../../../plugins/studio/lib/git/commands/fetch.js';
+import { fetchBranch, fetchCommit } from '../../../../../../plugins/studio/lib/git/commands/fetch.js';
+import { pushBranch } from '../../../../../../plugins/studio/lib/git/commands/push.js';
+import { commitEdits } from '../../../../../../plugins/studio/lib/git/object/commit-builder.js';
+import { EMPTY_TREE_OID } from '../../../../../../plugins/studio/lib/git/object/object.js';
 import { readShallowOids } from '../../../../../../plugins/studio/lib/git/refs.js';
-import { readTree } from '../../../../../../plugins/studio/lib/git/object/read.js';
+import { readCommit, readTree } from '../../../../../../plugins/studio/lib/git/object/read.js';
 import { createMemoryObjectStore, createMemoryRefStore } from '../../../../../../plugins/studio/lib/git/stores/memory-stores.js';
 import { FLUSH_PKT, encodePktLine } from '../../../../../../plugins/studio/lib/git/protocol/pkt-line.js';
 import { inflate } from '../../../../../../plugins/studio/lib/git/bytes/inflate.js';
 import { concatBytes, encodeUtf8, toHex } from '../../../../../../plugins/studio/lib/git/bytes/bytes.js';
 import { startGitServer } from '../../../helpers/git-server.js';
 import {
+    createEmptyBareRepo,
+    fsckStrict,
     makeScratchDirectory,
     runGit,
     pushOtherWriterCommit,
@@ -356,6 +361,174 @@ describe('git/commands clone and fetch', ({ before, after, describe }) => {
             const caught = await catchAsyncError(() => fetchBranch(makeRepo(), { url: `${ server.url }/fixture.git`, branch: 'main' }));
             assertGitError('NotFound', null, caught);
         });
+    });
+
+    describe('fetchCommit', ({ it }) => {
+        const FIXED_ENV = { GIT_AUTHOR_DATE: FIXED_DATE, GIT_COMMITTER_DATE: FIXED_DATE };
+
+        // main: root, c2, c3 (the tip); feature: root, its own tip. The
+        // workspace side clones main at depth 1.
+        async function setUpHistory(name) {
+            const gitDir = await createFixtureRepo(scratch, name);
+            const url = `${ server.url }/${ name }.git`;
+            const root = await revParse(gitDir, 'main');
+            const c2 = await pushOtherWriterCommit(gitDir, { files: { 'docs/c2.txt': 'c2\n', 'README.md': '# C2\n' }, date: FIXED_DATE });
+            const c3 = await pushOtherWriterCommit(gitDir, { files: { 'docs/c3.txt': 'c3\n' }, deletes: [ 'docs/c2.txt' ], date: FIXED_DATE });
+            const feature = await revParse(gitDir, 'feature');
+
+            const repo = makeRepo();
+            await cloneRepo(repo, { url });
+
+            return { gitDir, url, repo, root, c2, c3, feature };
+        }
+
+        async function readAllRefs(refs) {
+            return JSON.stringify(await refs.list(''));
+        }
+
+        it('stores a reachable non-tip commit with its whole tree and moves no ref', async () => {
+            const { gitDir, url, repo, c2, c3 } = await setUpHistory('by-oid-non-tip');
+            const refsBefore = JSON.stringify(await Promise.all([ 'HEAD', 'refs/heads/main', 'refs/remotes/origin/main' ].map((name) => repo.refs.read(name))));
+
+            const result = await fetchCommit(repo, { url, oid: c2 });
+
+            assertEqual('isFetched,objectCount,oid', Object.keys(result).sort().join(','));
+            assertEqual(c2, result.oid);
+            assertEqual(true, result.isFetched);
+            assert(result.objectCount > 0, 'objects were downloaded');
+            await assertTipTreePresent(repo.objects, gitDir, c2);
+            assertEqual(refsBefore, JSON.stringify(await Promise.all([ 'HEAD', 'refs/heads/main', 'refs/remotes/origin/main' ].map((name) => repo.refs.read(name)))));
+            assertEqual([ c2, c3 ].sort().join(','), (await readShallowOids(repo.refs)).join(','));
+        }, { timeout: 20000 });
+
+        it('makes no request for a commit already stored', async () => {
+            const { url, repo, c2, c3 } = await setUpHistory('by-oid-stored');
+            await fetchCommit(repo, { url, oid: c2 });
+            const recording = makeRecordingFetch();
+
+            for (const oid of [ c2, c3 ]) {
+                const result = await fetchCommit(repo, { url, oid, fetch: recording.fetch });
+                assertEqual(JSON.stringify({ oid, objectCount: 0, isFetched: false }), JSON.stringify(result));
+            }
+            assertEqual(0, recording.requests.length);
+        }, { timeout: 20000 });
+
+        it('fetches a root commit, a commit only another branch reaches, and an empty-tree commit', async () => {
+            const { gitDir, url, repo, root, feature } = await setUpHistory('by-oid-kinds');
+            const { stdout } = await runGit([ '--git-dir', gitDir, 'commit-tree', EMPTY_TREE_OID, '-m', 'Empty' ], { env: FIXED_ENV });
+            const empty = toText(stdout).trim();
+            await runGit([ '--git-dir', gitDir, 'update-ref', 'refs/heads/empty', empty ]);
+
+            for (const oid of [ root, feature, empty ]) {
+                const result = await fetchCommit(repo, { url, oid });
+                assertEqual(true, result.isFetched, oid);
+                if (oid === empty) {
+                    assertEqual(EMPTY_TREE_OID, (await readCommit(repo.objects, oid)).tree);
+                    assertEqual(true, await repo.objects.has(EMPTY_TREE_OID));
+                } else {
+                    await assertTipTreePresent(repo.objects, gitDir, oid);
+                }
+                assert((await readShallowOids(repo.refs)).includes(oid), `${ oid } is a shallow boundary`);
+            }
+        }, { timeout: 20000 });
+
+        it('rejects commit-unavailable for an unknown oid and an unreachable commit, changing nothing', async () => {
+            const { gitDir, url, repo, c3 } = await setUpHistory('by-oid-refused');
+            const { stdout } = await runGit([ '--git-dir', gitDir, 'commit-tree', `${ c3 }^{tree}`, '-p', c3, '-m', 'Dangling' ], { env: FIXED_ENV });
+            const dangling = toText(stdout).trim();
+            const shallowBefore = (await readShallowOids(repo.refs)).join(',');
+            const refsBefore = await readAllRefs(repo.refs);
+
+            for (const oid of [ 'd'.repeat(40), dangling ]) {
+                const caught = await catchAsyncError(() => fetchCommit(repo, { url, oid }));
+                assertGitError('NotFound', 'commit-unavailable', caught);
+                assertEqual(oid, caught.data.oid);
+                assertEqual(url, caught.data.url);
+                assert(caught.data.message.includes(oid), `the server's message names ${ oid }: ${ caught.data.message }`);
+                assertEqual('ProtocolError', caught.cause?.code);
+                assertEqual('remote-error', caught.cause.data.reason);
+                assertEqual(false, await repo.objects.has(oid));
+                assertEqual(shallowBefore, (await readShallowOids(repo.refs)).join(','));
+                assertEqual(refsBefore, await readAllRefs(repo.refs));
+            }
+        }, { timeout: 20000 });
+
+        it('rejects commit-unavailable after one request for a remote with no refs', async () => {
+            await createEmptyBareRepo(scratch, 'by-oid-empty');
+            const url = `${ server.url }/by-oid-empty.git`;
+            const recording = makeRecordingFetch();
+            const oid = 'e'.repeat(40);
+
+            const caught = await catchAsyncError(() => fetchCommit(makeRepo(), { url, oid, fetch: recording.fetch }));
+
+            assertGitError('NotFound', 'commit-unavailable', caught);
+            assertEqual(oid, caught.data.oid);
+            assertEqual(url, caught.data.url);
+            assertEqual('string', typeof caught.data.message);
+            assertEqual('GET', recording.requests.map((request) => request.method).join(','));
+        }, { timeout: 10000 });
+
+        it('rejects a malformed oid with InvalidArgument and a blob oid with type-mismatch', async () => {
+            const { gitDir, url, repo } = await setUpHistory('by-oid-bad');
+            const recording = makeRecordingFetch();
+
+            for (const oid of [ undefined, 'abc', 'A'.repeat(40), `${ 'a'.repeat(39) }g` ]) {
+                const caught = await catchAsyncError(() => fetchCommit(repo, { url, oid, fetch: recording.fetch }));
+                assertGitError('InvalidArgument', null, caught);
+                assertEqual(oid, caught.data.oid);
+            }
+
+            const blob = await revParse(gitDir, 'main:README.md');
+            const caught = await catchAsyncError(() => fetchCommit(repo, { url, oid: blob, fetch: recording.fetch }));
+            assertGitError('ParseError', 'type-mismatch', caught);
+            assertEqual(0, recording.requests.length);
+        }, { timeout: 20000 });
+
+        it('completes a stored commit that is missing one blob', async () => {
+            const { gitDir, url, c2 } = await setUpHistory('by-oid-partial');
+            const byOid = new Map((await readAllObjects(gitDir)).map((object) => [ object.oid, object ]));
+            const missing = await revParse(gitDir, `${ c2 }:docs/c2.txt`);
+            const repo = makeRepo();
+
+            await repo.objects.write('commit', byOid.get(c2).data);
+            await repo.objects.write('tree', byOid.get(await revParse(gitDir, `${ c2 }^{tree}`)).data);
+            for (const { oid, type } of await listTreeOids(gitDir, c2)) {
+                if (oid !== missing) {
+                    await repo.objects.write(type, byOid.get(oid).data);
+                }
+            }
+            assertEqual(false, await repo.objects.has(missing));
+
+            const result = await fetchCommit(repo, { url, oid: c2 });
+
+            assertEqual(true, result.isFetched);
+            await assertTipTreePresent(repo.objects, gitDir, c2);
+        }, { timeout: 20000 });
+
+        it('keeps incremental fetches and pushes working after a fetch by oid', async () => {
+            const { gitDir, url, repo, c2, c3 } = await setUpHistory('by-oid-then-sync');
+            await fetchCommit(repo, { url, oid: c2 });
+
+            const c4 = await pushOtherWriterCommit(gitDir, { files: { 'new.txt': 'new\n' }, date: FIXED_DATE });
+            const fetched = await fetchBranch(repo, { url, branch: 'main', depth: null });
+            assertEqual(c4, fetched.newOid);
+            // The commit, its root tree and one blob.
+            assertEqual(3, fetched.objectCount);
+            await assertTipTreePresent(repo.objects, gitDir, c4);
+
+            assertEqual(true, await repo.refs.update('refs/heads/main', c4, c3));
+            const { commitOid } = await commitEdits(repo, {
+                branch: 'main',
+                author: { name: 'Lean Core', email: 'core@example.com', timestamp: 1700000100, timezone: '+0000' },
+                message: 'Local edit\n',
+                edits: [ { path: 'local.txt', content: 'local\n' } ],
+            });
+            const pushed = await pushBranch(repo, { url, branch: 'main' });
+
+            assertEqual(commitOid, pushed.newOid);
+            assertEqual(commitOid, await revParse(gitDir, 'main'));
+            await fsckStrict(gitDir);
+        }, { timeout: 20000 });
     });
 
     describe('without ofs-delta advertised', ({ it }) => {

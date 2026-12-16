@@ -88,6 +88,49 @@ try {
 }
 ```
 
+Undo a publish: revert its commits against the previous Release's commit, then sync (see [reverting a commit](#reverting-a-commit)). On a conflict `revert` writes nothing, so apply its clean reversals (`error.data.changes`) and resolve the conflicting paths yourself:
+
+```js
+// Puts one version at a path: a blob and its mode, or nothing when oid is null.
+async function put(path, oid, mode) {
+    const existing = await ws.fs.stat(path).catch(() => null);
+    if (existing !== null) {
+        await ws.fs.rm(path, { recursive: true });
+    }
+    if (oid !== null) {
+        await ws.fs.mkdir(path.slice(0, path.lastIndexOf('/')) || '/', { recursive: true });
+        await ws.fs.writeFile(path, await ws.readBlob(oid));
+        await ws.fs.setExecutable(path, mode === '100755');
+    }
+}
+
+try {
+    await ws.revert(published.commit, { base: previous.commit });
+} catch (error) {
+    if (error.name !== 'GitError' || error.code !== 'Conflict' || error.data.reason !== 'revert-conflict') {
+        throw error;
+    }
+    const { changes, conflicts } = error.data;
+
+    // The clean reversals, deletions first, so a file can replace a directory they empty.
+    for (const { path, newOid, newMode } of changes.filter((change) => change.newOid === null)) {
+        await put(path, newOid, newMode);
+    }
+    for (const { path, newOid, newMode } of changes.filter((change) => change.newOid !== null)) {
+        await put(path, newOid, newMode);
+    }
+
+    for (const conflict of conflicts) {
+        // undoByHand: your own resolution from the three versions (readBlob),
+        // returning { oid, mode }, or { oid: null } to delete the path.
+        const { oid, mode } = await undoByHand(conflict);
+        await put(conflict.path, oid, mode);
+    }
+}
+
+await ws.sync({ message: 'Undo the last publish' });
+```
+
 `createWorkspace(storage, options)`
 -----------------------------------
 
@@ -104,9 +147,11 @@ Creates a workspace over the storage port (a Durable Object's `ctx.storage`, or 
 | `wait` | `scheduler.wait`, else `setTimeout` (chosen when called) | `wait(ms)` returns a promise that resolves after `ms` milliseconds; used before a retry after HTTP 429 or 503 (see [rate limits](#rate-limits)). Tests pass a fake so nothing sleeps |
 | `gcGraceMs` | 600000 (10 minutes) | How long an unreferenced object survives prune after its last write. A non-negative integer |
 | `maxFileSize` | 16777216 (16 MiB) | Passed to the VFS as its file size cap |
-| `retainCommits` | none | A synchronous function returning an array of 40-hex lowercase commit oids that every prune keeps; see [retaining older commits](#retaining-older-commits) |
+| `versionRetentionMs` | 2592000000 (30 days) | How long prune keeps a version after the next sync replaced it. A non-negative integer; see [version retention](#version-retention) |
+| `maxVersions` | 500 | The most versions prune keeps, newest first. An integer of at least 1 |
+| `maxCheckpoints` | 500 | The most [checkpoints](#checkpoints) kept; creating one beyond it deletes the oldest. An integer of at least 1 |
 
-Throws `TypeError` for a bad storage or option (including a `retainCommits` that is not a function); `GitError` `Unsupported` (`'schema-too-new'`) or `VfsError` `ENOTSUP` (`'schema-too-new'`) when newer code wrote the database; `GitError` `InvalidArgument` (`'branch-mismatch'`, `data.expected`, `data.actual`) when the storage belongs to another branch.
+Throws `TypeError` for a bad storage or option; `GitError` `Unsupported` (`'schema-too-new'`) or `VfsError` `ENOTSUP` (`'schema-too-new'`) when newer code wrote the database; `GitError` `InvalidArgument` (`'branch-mismatch'`, `data.expected`, `data.actual`) when the storage belongs to another branch.
 
 Workspace members
 -----------------
@@ -125,7 +170,7 @@ The first call clones the branch into the VFS, which must be empty, or creates t
 - Resolves a `SyncResult` (below).
 - Errors: `GitError` `Conflict` (`'workspace-not-empty'`, with the `PushRejected` `'remote-not-empty'` as `cause`) when the VFS is not empty on the first sync and the remote has refs; `PushRejected` (`'remote-not-empty'`) when the VFS is empty and another writer created a ref after the clone found none; `Conflict` (`'diverged'`) when a local change conflicts (see [stopping on a conflict](#stopping-on-a-conflict)); `InvalidArgument` (`'stale-onto'`, `data.expected` the remote-tracking commit, or `null` before the first sync, and `data.actual` the given `onto`) when `onto` is not the remote-tracking commit, changing nothing and cloning nothing; `NotFound` (`data.oid`) when `onto` is not in the object store; `Unsupported` (`'symlink'`, `'submodule'` or `'invalid-path'`, with `data.path`, and `data.vfsReason` for a path) when the branch has content the VFS cannot hold; `PushRejected` (`'retries-exhausted'`, `data.attempts`, `cause`) after 5 push attempts while the remote kept moving, or the push error itself when the remote refused without moving; any clone, fetch or push error (see [git errors](../git/README.md#errors)). `TypeError` for a bad option.
 - A failed sync leaves the VFS and the local changes as they were, and the next sync starts again from the last synced commit, so retrying is safe. Only refs (such as a push whose response was lost) and unreferenced objects can be left behind.
-- The exception is the prune that ends the sync. When it fails (for example `retainCommits` throws, rejecting the sync with that error, or returns a bad value, rejecting with `TypeError`), the push, the VFS update and the new synced commit are already done; check `status()` or the remote. Nothing is deleted, and the next `sync()` or `prune()` retries the prune.
+- The exception is the prune that ends the sync. When it fails (for example a root's object is missing), the push, the VFS update and the new synced commit are already done; check `status()` or the remote. No object is deleted, and the next `sync()` or `prune()` retries the prune.
 - A remote answering HTTP 429 or 503 is retried within the sync (see [rate limits](#rate-limits)). When the sync gives up, it rejects with `GitError` `HttpError` (`data.status`, `data.retryAfterSeconds`).
 
 `SyncResult` (`workspace/workspace.js`):
@@ -141,13 +186,60 @@ The first call clones the branch into the VFS, which must be empty, or creates t
 | `deferred` | Paths whose remote change was skipped because a local write landed there during the sync |
 | `replacedUntracked` | Untracked VFS entries removed or overwritten because they blocked a remote file |
 | `attempts` | Push attempts made; 0 for a clone or when nothing needed pushing, 1 for a first sync to an empty remote, adopted or not |
-| `pruned` | `{ objects, shallowAdded, shallowRemoved, retainSkipped, tombstones }` from the prune that ends the sync. A first sync (a clone or an initial commit) does not prune: `objects`, `shallowAdded` and `shallowRemoved` are 0, `retainSkipped` is `[]`, and `tombstones` counts those the apply removed |
+| `pruned` | `{ objects, shallowAdded, shallowRemoved, versionsDropped, tombstones }` from the prune that ends the sync (see [`prune()`](#prune)). A first sync (a clone or an initial commit) does not prune: `objects`, `shallowAdded`, `shallowRemoved` and `versionsDropped` are 0, and `tombstones` counts those the apply removed |
 
 Paths in results are VFS paths (`/src/a.txt`).
 
 ### `isCloned()`
 
 Resolves `true` once the first sync has cloned the branch; `false` before and during it. Does not wait for a running sync.
+
+### `listVersions()`
+
+Resolves every commit the workspace has synced to, newest first, as `{ commit, syncedAt, supersededAt }[]` (`WorkspaceVersion`, `workspace/schema.js`). A version is recorded whenever a sync moves the last synced commit: a clone, a push, a pull, a first sync to an empty remote, an adopted lost-response commit (or, when the draft changed since, the child pushed on it, which alone is recorded), or a resolving `sync({ onto })`. A sync that leaves the synced commit where it was, or stops on a conflict, records nothing. A commit synced to again moves to the newest position.
+
+- `commit`: the commit oid. The first entry is the current version, the last synced commit.
+- `syncedAt`: when it became the synced commit, in milliseconds from the workspace's `now`; 0 for the version a schema upgrade recorded (the time is unknown).
+- `supersededAt`: when the next synced commit replaced it; `null` for the current version.
+
+Resolves `[]` before the first sync and never rejects `'not-cloned'`. Does not wait for a running sync. Every listed commit is kept with its full tree and readable with the [commit reads](#reading-stored-commits) until prune drops it under the [version retention](#version-retention) rule; prune also drops the row of a version it cannot read, so the list holds only readable commits.
+
+### `createCheckpoint()`
+
+Stores the draft as a [checkpoint](#checkpoints) and resolves `{ commit, createdAt }` (`WorkspaceCheckpoint`, `workspace/schema.js`): the commit oid and the time from the workspace's `now`. Takes no arguments. The commit's tree holds the files a sync would commit at that moment (tracked and unignored files, as `status()` sees them; writes landing during the call are left out), its only parent is the last synced commit, its message is `Checkpoint`, and its author and committer are the workspace identity. A draft with no local changes gets the last synced commit's tree. A commit already recorded moves to the newest position. Moves no ref. Waits for the lock. Errors: `GitError` `NotFound` (`'not-cloned'`) before the first sync; Studio syncs a new workspace before any checkpoint.
+
+### `listCheckpoints()`
+
+Resolves the checkpoints, newest first, as `{ commit, createdAt }[]`; `[]` before the first sync and when there are none. Does not wait for a running sync. Every listed commit is readable with the [commit reads](#reading-stored-commits); prune drops the row of one it cannot read.
+
+### `deleteCheckpoints(commitOids)`
+
+Deletes the named checkpoints in one transaction and resolves how many it deleted; unknown oids are ignored. Their objects are deleted by a later prune, once older than `gcGraceMs` and kept by nothing else. Waits for the lock. Rejects with `TypeError` unless `commitOids` is an array of 40-lowercase-hex oids.
+
+### `restore(commitOid)`
+
+Sets the draft to a stored commit's tree in one transaction and resolves `{ commit, changes, replacedUntracked, removedUntracked }` (`RestoreResult`, `workspace/restore.js`): `commit` the argument; `changes` the draft's files that changed, as `{ path, status }[]` sorted by path (`[]` when the draft already equals the commit); `replacedUntracked` the untracked entries removed because they blocked a file of the commit; `removedUntracked` the untracked files removed because the commit's `.gitignore` files no longer ignore them, sorted by path. See [restoring and discarding](#restoring-and-discarding). Waits for the lock. Errors, each changing nothing:
+
+- `TypeError` when `commitOid` is not 40 lowercase hex characters, before the lock.
+- `GitError` `NotFound` (`'not-cloned'`) before the first sync.
+- `GitError` `NotFound` (`'commit-unavailable'`, `data.oid`, `data.url`, `data.message`) when the commit is not stored and the remote will not serve it (no ref reaches it); `ParseError` (`'type-mismatch'`) for a stored object that is not a commit; any fetch error, after the rate-limit retries of [`sync()`](#rate-limits).
+- `GitError` `Unsupported` (`'symlink'`, `'submodule'`, `'invalid-path'`, `data.path`) when the commit holds content the VFS cannot store.
+- `GitError` `Conflict` (`'draft-changed'`, `data.rev`, the VFS rev the call started from) when a VFS write landed during the call. Call again.
+
+### `discard()`
+
+Discards the draft (STU-5): restores it to the last synced commit, with no request, and clears the deferred paths, so `status().changes` and `status().deferred` are empty afterwards. Checkpoints are kept. Resolves as `restore`. Before the first sync it removes every VFS entry instead, ignored files and empty directories included, and resolves `{ commit: null, changes, replacedUntracked: [], removedUntracked: [] }` with each removed file as `'deleted'`; the next `sync()` then clones. Waits for the lock. Errors: `GitError` `Conflict` (`'draft-changed'`) when a write landed during the call.
+
+### `revert(commitOid, { base })`
+
+Writes into a clean draft the changes that take `commitOid` back to `base`, and resolves `{ commit, base, changes, replacedUntracked, removedUntracked }` (`RevertResult`, `workspace/revert.js`): `commit` the argument; `base` the base commit, or `null` for the empty tree; `changes` the draft's files written or deleted, as `{ path, status }[]` sorted by path (`[]` when every path was already at `base`'s version); `replacedUntracked` as for `restore`; `removedUntracked` the untracked files removed because the `.gitignore` files after the reversal no longer ignore them, sorted by path. The next `sync()` commits them as one linear commit. `base` defaults to the commit's only parent, or the empty tree for a root commit; a merge commit needs one. See [reverting a commit](#reverting-a-commit). Waits for the lock. Errors, each changing nothing:
+
+- `TypeError` when `commitOid` or `base` is not 40 lowercase hex characters, or the options are not an object, before the lock.
+- `GitError` `NotFound` (`'not-cloned'`) before the first sync.
+- `GitError` `Conflict` (`'draft-not-clean'`, `data.changes` as `{ path, status }[]`, `data.deferred`) when the draft has a local change or a deferred path, before any request.
+- `GitError` `InvalidArgument` (`'base-required'`, `data.oid`, `data.parents`) for a merge commit without `base`.
+- As `restore` for a commit or base that is unavailable (`'commit-unavailable'`), not a commit (`'type-mismatch'`), holds content the VFS cannot store at a path the reversal writes (`Unsupported`, checked before conflicts), or for a write landing during the call (`'draft-changed'`).
+- `GitError` `Conflict` (`'revert-conflict'`) when any path cannot be reversed cleanly; see the data below.
 
 ### `status()`
 
@@ -174,11 +266,11 @@ Resolves a git-style unified diff of the local changes at or below `path` (every
 
 ### `prune()`
 
-Reclaims storage; every sync also runs it, so calling it is rarely needed. Keeps the objects (commit and full tree, not parents) of the last synced commit, `refs/heads/<branch>`, `refs/remotes/origin/<branch>` and the commits `retainCommits` returns, plus every blob the VFS references. Deletes any other object last written more than `gcGraceMs` ago, resets the shallow record to the kept commits, and deletes VFS tombstones at or below the synced rev. Resolves `{ objects, shallowAdded, shallowRemoved, retainSkipped, tombstones }` (`objects` deleted, shallow boundaries added and removed, retained oids skipped, tombstones deleted). Errors: as `status`; `TypeError` when `retainCommits` returns a bad value, and the callback's own error when it throws. Nothing is deleted then.
+Reclaims storage; every sync also runs it, so calling it is rarely needed. First drops the versions outside the [version retention](#version-retention) rule. Then keeps the objects (commit and full tree, not parents) of the last synced commit, `refs/heads/<branch>`, `refs/remotes/origin/<branch>`, every remaining version and every checkpoint, plus every blob the VFS references. Deletes any other object last written more than `gcGraceMs` ago, resets the shallow record to the kept commits, and deletes VFS tombstones at or below the synced rev. Resolves `{ objects, shallowAdded, shallowRemoved, versionsDropped, tombstones }` (`objects` deleted, shallow boundaries added and removed, version rows deleted, tombstones deleted). `versionsDropped` counts versions aged out, over `maxVersions`, or unreadable (commit missing, not a commit, or tree not fully stored); such a version never fails the prune, though a stored object that fails to parse does. An unreadable checkpoint's row is deleted the same way, uncounted; a readable checkpoint is never dropped. Errors: as `status`; a missing or malformed object of a root rejects, deleting no object.
 
 ### `checkInvariants()`
 
-Resolves one description per violated invariant, or `[]`: the VFS invariants (`checkVfsInvariants`) plus the workspace's own (the synced rev and commit are consistent; every tracked path not changed since the last sync equals the synced commit; every untracked file is ignored or changed since the last sync). For tests and diagnostics.
+Resolves one description per violated invariant, or `[]`: the VFS invariants (`checkVfsInvariants`) plus the workspace's own (the synced rev and commit are consistent; no version is recorded before the first sync, and afterwards the synced commit is the one current version; no checkpoint is recorded before the first sync, and afterwards every checkpoint is a readable commit whose only parent is the synced commit; every tracked path not changed since the last sync equals the synced commit; every untracked file is ignored or changed since the last sync). For tests and diagnostics.
 
 ### `readCommitInfo(oid)`
 
@@ -199,91 +291,99 @@ Resolves the file changes between the trees of two stored commits, like `git dif
 Reading stored commits
 ----------------------
 
-`readCommitInfo`, `listFilesAt`, `readBlob` and `diffCommits` read the workspace's own git objects, for undo, restore, discarding changes or resolving conflicts. They take no lock, so they answer while a sync runs. They are read-only: there is no way to write objects behind the workspace.
+`readCommitInfo`, `listFilesAt`, `readBlob` and `diffCommits` read the workspace's own git objects, for showing history, checking a restore or resolving conflicts. They take no lock, so they answer while a sync runs. They are read-only: there is no way to write objects behind the workspace.
 
 - Arguments are checked first: an oid that is not 40 lowercase hex characters rejects with `TypeError`.
 - Before the first clone, and during it, every call rejects with `GitError` `NotFound` (`'not-cloned'`).
 - A missing object rejects with `GitError` `NotFound` with `data.oid`, which may name a tree inside the commit; an object of another type with `ParseError` (`'type-mismatch'`, `data.oid`, `data.expected`, `data.actual`). A tree entry name that is not UTF-8 rejects with `GitError` `Unsupported` (`'non-utf8-name'`). Other parse errors of a corrupt object propagate unchanged.
-- Guaranteed readable: the last synced commit, `refs/heads/<branch>`, `refs/remotes/origin/<branch>` and the commits `retainCommits` returns (see [retaining older commits](#retaining-older-commits)), with their full trees. Any other object may be pruned once it is older than `gcGraceMs`, including between two reads of the same commit. Reading an object does not protect it from prune.
+- Guaranteed readable: the last synced commit, `refs/heads/<branch>`, `refs/remotes/origin/<branch>` and every commit [`listVersions()`](#listversions) or [`listCheckpoints()`](#listcheckpoints) lists, each with its full tree. A version the [retention](#version-retention) rule drops may be deleted by the same prune, once its objects are older than `gcGraceMs`. Any other object may be pruned once it is older than `gcGraceMs`, including between two reads of the same commit. Reading an object does not protect it from prune.
 
-Undo to an earlier version (`target`, a retained commit), committed as a new commit on top:
+Restoring and discarding
+------------------------
+
+[`restore(commitOid)`](#restorecommitoid) sets the draft to any stored commit's tree; [`discard()`](#discard) sets it back to the last synced commit. Neither commits: the next `sync()` commits the difference between the last synced commit and the draft as one linear commit, as it commits any draft.
 
 ```js
-const { commit, changes: local } = await ws.status();    // commit: the last synced commit
-if (local.length > 0) {
-    throw new Error('Sync or discard the local changes first');
-}
+await ws.discard();                                     // drop every local change
 
-const changes = await ws.diffCommits(commit, target);
-const isRegularFile = (mode) => mode === '100644' || mode === '100755';
-if (changes.some(({ newMode }) => newMode !== null && !isRegularFile(newMode))) {
-    throw new Error('target holds a symlink or submodule');
-}
+await ws.restore(checkpoint.commit);                    // return to a checkpoint (STU-6)
 
-for (const { path, status } of changes) {
-    if (status === 'deleted') {
-        await ws.fs.rm(path);
-    }
-}
-for (const { path, status, newOid, newMode } of changes) {
-    if (status === 'deleted') {
-        continue;
-    }
-
-    // The deletes can leave an empty directory where target has a file.
-    const node = await ws.fs.stat(path).catch(() => null);
-    if (node?.type === 'directory') {
-        await ws.fs.rm(path, { recursive: true });
-    }
-
-    await ws.fs.mkdir(path.slice(0, path.lastIndexOf('/')) || '/', { recursive: true });
-    await ws.fs.writeFile(path, await ws.readBlob(newOid));
-    await ws.fs.setExecutable(path, newMode === '100755');
-}
-
+await ws.restore(release.commit);                       // restore an earlier Release (CONT-9)
 await ws.sync({ message: 'Restore an earlier version' });
 ```
 
-- It needs a VFS equal to the synced commit (no `status().changes`), so every path it deletes exists and nothing unsynced is lost.
-- Deletes go first, and parents must exist before a write. A directory emptied by the deletes stays in the VFS (empty directories are never committed), so one where `target` has a file is removed, with any ignored files in it. An ignored file where `target` needs a directory makes `mkdir` reject `ENOTDIR`.
-- A workspace cannot hold symlinks or submodules, so a `target` with them is refused before anything changes.
+- **What changes.** The draft is the tracked and unignored files a sync would commit. Untracked files the target's `.gitignore` files still ignore stay, so an ignored file survives a discard. An untracked entry where the target needs a file or a directory (an ignored file named like a directory of the target, for example) is replaced and listed in `replacedUntracked`. An untracked file the target's `.gitignore` files no longer ignore (one hidden only by an ignore line the draft added, for example) is removed in the same transaction and listed in `removedUntracked`; otherwise the next sync would commit a file that was never part of the draft. Directories a deletion empties are removed. Discard on a never-synced workspace is the exception: it removes everything.
+- **What stays.** The last synced commit, the refs, the versions and the checkpoints never change, so returning to a checkpoint keeps the later ones and going forward again is a `restore` of a later one. Delete them with [`deleteCheckpoints()`](#deletecheckpointscommitoids). Deferred paths stay after a restore to another commit, so the next sync still stops on a remote change a path holds; `discard()` clears them, because the last synced commit already has those remote changes.
+- **All or nothing.** The changes are computed for one VFS rev and applied in one transaction that first checks no write landed after it. If one did, the call rejects `Conflict` (`'draft-changed'`) and changes nothing; call again. Nothing is ever deferred.
+- **Network.** The commit is fetched by oid at depth 1 with [`fetchCommit`](../git/README.md#fetchcommitrepo-options) only when it is not stored with its full tree. A checkpoint, a recorded version and the last synced commit are always stored, so restoring one and every `discard()` make no request and work while the remote is unreachable. A commit the workspace never held (another editor's, or one older than the clone) costs about a clone. Each call has its own rate-limit budget, as a sync does.
+- **Fetched commits.** A fetched commit is not recorded as a version. It is protected from prune for `gcGraceMs` only; after the restore the VFS references every blob written, which prune always keeps.
+- **Refused content.** A target with a symlink, a submodule or a path the VFS cannot store is refused `Unsupported` before anything changes.
 
-Retaining older commits
------------------------
+Reverting a commit
+------------------
 
-A prune keeps only the branch tips, so the files of older versions are deleted once nothing references them. To keep some versions (for undo or restore), pass `retainCommits`:
+[`revert(commitOid, { base })`](#revertcommitoid--base-) undoes a commit (WFS-10, CONT-9's undo): it writes into the draft the changes from the commit's tree back to `base`'s tree, and the caller's next `sync()` commits them as one commit on the last synced commit. That sync is an ordinary sync: it replays the commit onto a moved remote, or stops on a conflict with a remote change, as for any draft. There is no merge commit and no force push. An empty reversal leaves nothing to commit, and the sync pushes nothing.
+
+- **Clean draft.** The draft must have no local change and no deferred path (what `status()` reports), so the undo commit holds nothing else. Otherwise it rejects `'draft-not-clean'` before any request; sync or discard first.
+- **Base.** `base` defaults to the commit's only parent. A root commit (no parent) reverses against the empty tree, so its files are deleted. A merge commit without `base` is refused `'base-required'`. A given `base` wins for any commit; to undo a publish that spanned several commits, pass the previous Release's commit.
+- **Per path,** for each path that differs between the commit and `base`, comparing blob oid and mode with the last synced commit (the current version; none when the path is absent or a directory):
+  - equal to the commit's version: reversed (`base`'s version is written, or the file deleted when `base` has none);
+  - equal to `base`'s version: nothing to do;
+  - otherwise: a conflict.
+- **Files against directories.** A path the reversal writes conflicts when the current tree has a directory there holding a file the reversal does not delete (reported at that path, with `currentOid` `null`), or a file at an ancestor the reversal does not delete (reported at the ancestor). Otherwise writing the file would delete files neither the commit nor `base` knows about.
+- **Always stops.** Any conflict rejects `GitError` `Conflict` (`'revert-conflict'`) and changes nothing; there is no way to apply part of a reversal. Build the result by hand: write every clean reversal the rejection lists in `changes`, read the three versions of each conflict with `readBlob` and write what the undo should leave with `fs`, then `sync()` (see the example in [examples](#examples)).
+- **Untracked files.** As for [restore](#restoring-and-discarding): an untracked file the `.gitignore` files after the reversal no longer ignore is removed and listed in `removedUntracked`.
+- **Fetching.** The commit and `base` are fetched by oid at depth 1 when they are not stored with their full trees (recorded versions are), so a revert may make two fetches.
+
+`error.data` of a `'revert-conflict'`:
+
+| Field | Meaning |
+| --- | --- |
+| `reason` | `'revert-conflict'` |
+| `commit` | The commit being reverted |
+| `base` | The base commit, or `null` for the empty tree |
+| `currentCommit` | The last synced commit the paths were compared with |
+| `conflicts` | One entry per conflicting path, sorted by the UTF-8 bytes of the path, no cap |
+| `changes` | The clean reversals, not applied: `{ path, status, oldOid, newOid, oldMode, newMode }[]` sorted by the UTF-8 bytes of the path, where `old` is the commit's (and the current) version and `new` is `base`'s; `newOid` and `newMode` are `null` for a deletion |
+
+Each `conflicts` entry is `{ path, commitOid, commitMode, baseOid, baseMode, currentOid, currentMode }`, each pair `null` where that tree has no file at `path`:
+
+| Field | Meaning |
+| --- | --- |
+| `path` | The VFS path |
+| `commitOid`, `commitMode` | The blob and mode at `path` in the commit |
+| `baseOid`, `baseMode` | The blob and mode at `path` in `base` |
+| `currentOid`, `currentMode` | The blob and mode at `path` in the last synced commit |
+
+- **Readability.** The oids in a rejection are readable when it arrives. `currentOid`s are in the last synced commit. `commitOid`s and `baseOid`s, and the `oldOid`s and `newOid`s of `changes`, stay readable while those commits are recorded versions; a commit fetched for the revert is protected only for `gcGraceMs` and may go at a later `sync()` or `prune()`. A caller that then gets `NotFound` calls `revert` again, which fetches it again.
+
+Version retention
+-----------------
+
+The workspace records every commit it syncs to (see [`listVersions()`](#listversions)) and keeps their full trees, so older versions stay readable for undo and restore with no help from the caller.
+
+- **Recorded:** a version is recorded, with its time, in the transaction that moves the last synced commit: a clone, a push, a pull, a first sync to an empty remote, an adopted lost-response commit (or the child pushed on it), or a resolving `sync({ onto })`. The version it replaces gets its `supersededAt` time then. A sync that leaves the synced commit where it was records nothing.
+- **Kept:** a version is kept while both hold: it is among the newest `maxVersions` (default 500), and it is the current version or was replaced no more than `versionRetentionMs` ago (default 2592000000 ms, 30 days). The 30 days run from when the next sync replaced the version, not from when it was synced, so a replaced version stays 30 days after the sync that replaced it, however old it is. A version replaced exactly `versionRetentionMs` ago is kept; one millisecond older is dropped. The current version (the last synced commit) is never dropped.
+- **Dropped:** each prune first deletes the rows that fail the rule, then the rows of versions it cannot read (commit missing, not a commit, or tree not fully stored), and counts both in `versionsDropped`. A dropped version's objects are deleted by the same prune once they are older than `gcGraceMs` and nothing else keeps them. Reading it then rejects `NotFound` with `data.oid`.
+- **Not kept:** a version's parents. Commits another writer pushed between two of this workspace's syncs are deleted once older than `gcGraceMs`.
+- **Shallow record:** it follows the kept commits: each kept commit with a parent outside the kept set is a boundary, so later fetches and pushes stay correct.
+- **Storage cost:** shared trees and blobs are stored once, so each version costs only the trees and blobs it changed. Each prune reads every recorded version once and each distinct tree at most once.
+
+Checkpoints
+-----------
+
+A checkpoint is a snapshot of the draft (STU-6): a commit stored only in this workspace, made by [`createCheckpoint()`](#createcheckpoint).
+
+- **Never pushed.** No ref names a checkpoint, and `sync()` still pushes exactly one commit built from the draft on the last synced commit. No checkpoint reaches the remote or becomes a parent of a pushed commit.
+- **Lifetime:** a sync that moves the last synced commit (a push, a pull, or both) deletes every checkpoint, in the same transaction as the new synced state: each one's parent is the replaced commit. A sync with nothing to do, a sync stopped by a conflict, and `prune()` delete none, except that prune deletes the row of a checkpoint it cannot read. Checkpoints are never aged out; beyond `maxCheckpoints` (default 500) creating one deletes the oldest. [`deleteCheckpoints()`](#deletecheckpointscommitoids) deletes some by oid.
+- **Kept:** prune keeps each checkpoint's commit and full tree, whatever its age. Its parent is the last synced commit, so it is never a shallow boundary.
+- **Reading one:** pass its oid to `readCommitInfo`, `listFilesAt`, `readBlob` or `diffCommits`; `diffCommits(status().commit, checkpoint)` lists what the draft had changed then.
 
 ```js
-// The application's own list, newest first, in Durable Object storage (the
-// synchronous KV API), so it survives eviction.
-const readVersions = () => ctx.storage.kv.get('versions') ?? [];
-
-const ws = createWorkspace(ctx.storage, {
-    // ...remote, branch, identity...
-    retainCommits: readVersions,
-});
-
-const result = await ws.sync();
-const versions = readVersions();
-if (result.commit !== versions[0]) {        // a sync with no changes returns the same commit
-    ctx.storage.kv.put('versions', [ result.commit, ...versions ].slice(0, 500));
-}
-
-const { retainSkipped } = await ws.prune(); // oids that could not be kept
+const { commit } = await ws.createCheckpoint();        // after an agent turn
+const checkpoints = await ws.listCheckpoints();         // [ { commit, createdAt }, ... ], newest first
+const changes = await ws.diffCommits((await ws.status()).commit, commit);
 ```
-
-- Called with no arguments, synchronously and under the workspace lock, once per prune: each `prune()` and the prune that ends each sync after the clone. Never on the clone, and not on a sync that fails before its prune. The workspace does not keep or change the returned array.
-- It must return an array of 40-hex lowercase strings. Anything else rejects the prune with `TypeError`, and a throw rejects it with that error; nothing is read or deleted in either case.
-- Keep it from failing. The prune that ends a sync calls it after the push, so a broken callback rejects every sync after its work is done, and the caller never gets the `SyncResult` (see [`sync()`](#sync-message-identity-onto-) errors). Read the list synchronously from storage, and add to it only once the sync resolves.
-- Each retained commit keeps its commit object and its full tree (every tree and blob), but not its parents.
-- Duplicates, and oids that are already roots (the synced commit and the two branch refs), are ignored.
-- An oid that is missing, is not a commit, or whose tree is not fully stored (for example, pruned before the caller started retaining it) is skipped: it keeps nothing, the prune goes on, and the oid is listed in `retainSkipped` (deduplicated, in the order returned). Any other unreadable object fails the prune, deleting nothing.
-- Timing: a commit not in the list is deleted once it is older than `gcGraceMs` (10 minutes by default), and cannot be fetched back afterwards (fetches get branch tips only). To keep a commit, add its oid to the list at or right after the sync that creates it.
-- The grace period still applies to every object no root, retained commit or VFS node keeps.
-- The shallow record follows the kept commits, so later fetches and pushes stay correct. Skipped commits are not part of it.
-- Storage cost: shared trees and blobs are stored once, so each retained version costs only the trees and blobs it changed. The caller controls the total through the list it returns, for example the versions of the last 30 days, or the last 500.
-- No schema change: the caller owns the list and stores it where it likes.
-- Retained commits stay readable with [`readCommitInfo`, `listFilesAt`, `readBlob` and `diffCommits`](#reading-stored-commits).
 
 How sync works
 --------------
@@ -396,7 +496,7 @@ The VFS has no symlinks or submodules. A clone or pull that meets one (or a path
 Concurrency
 -----------
 
-Keep one workspace instance per Durable Object and reuse it. Within an instance `sync`, `status`, `diff`, `prune` and `checkInvariants` run one at a time, in call order. `isCloned`, `readCommitInfo`, `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait. A second instance over the same storage has its own lock; a sync that loses the compare-and-swap on the branch ref fails with `GitError` `Conflict`.
+Keep one workspace instance per Durable Object and reuse it. Within an instance `sync`, `status`, `diff`, `prune`, `createCheckpoint`, `deleteCheckpoints`, `restore`, `discard`, `revert` and `checkInvariants` run one at a time, in call order. `isCloned`, `listVersions`, `listCheckpoints`, `readCommitInfo`, `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait. A second instance over the same storage has its own lock; a sync that loses the compare-and-swap on the branch ref fails with `GitError` `Conflict`.
 
 Serving over HTTP
 -----------------
@@ -406,12 +506,14 @@ An HTTP layer that accepts file uploads must cap request bodies at the workspace
 Storage
 -------
 
-Tables (schema version 1, in `ws_meta.schema_version`), beside the `git_` and `vfs_` tables:
+Tables (schema version 2, in `ws_meta.schema_version`), beside the `git_` and `vfs_` tables:
 
 - `ws_meta (key, value)`: `schema_version`, `branch`, and once cloned `synced_commit` (the last synced commit) and `synced_rev` (the VFS rev it describes).
 - `ws_deferred (path)`: paths the last sync deferred.
+- `ws_versions (seq, commit_oid, synced_at, superseded_at)`: every commit the workspace synced to (see [`listVersions()`](#listversions)). `seq` orders the rows, so two versions with the same time keep their order.
+- `ws_checkpoints (seq, commit_oid, created_at)`: the [checkpoints](#checkpoints). Emptied in the transaction that moves the synced commit.
 
-The synced state lives here, not in git refs, so it changes in the same transaction as the VFS. Git refs: `HEAD`, `refs/heads/<branch>` and `refs/remotes/origin/<branch>` (see [repositories and refs](../git/README.md#repositories-and-refs)).
+The synced state, the versions and the checkpoints live here, not in git refs, so they change in the same transaction as the VFS. Upgrading a version 1 database records its synced commit, if it has one, as the current version with `synced_at` 0. Git refs: `HEAD`, `refs/heads/<branch>` and `refs/remotes/origin/<branch>` (see [repositories and refs](../git/README.md#repositories-and-refs)).
 
 Limits and defaults
 -------------------
@@ -434,7 +536,12 @@ Limits and defaults
 | Clone depth | 1 | `cloneRepo` |
 | Initial push to an empty remote | Its pack holds every committed file and is built in memory, as every push's is | `pushInitialCommit` |
 | Commit time zone | `+0000` (UTC) | `workspace/sync.js` |
-| Schema version | 1 | `workspace/schema.js` |
+| Schema version | 2 | `workspace/schema.js` |
 | `listFilesAt` and `diffCommits` results | No cap; the whole result is built in memory | `workspace/workspace.js` |
 | `readBlob` | Holds one whole blob in memory | `workspace/workspace.js` |
-| Retained commits | No fixed limit. Each prune reads every retained commit once and each distinct tree at most once, even when retained commits share a partially stored tree | `workspace/prune.js` |
+| `versionRetentionMs` | 2592000000 ms (30 days), counted from when a version was replaced | `createWorkspace` |
+| `maxVersions` | 500 | `createWorkspace` |
+| `maxCheckpoints` | 500, oldest deleted first; never aged out | `createWorkspace` |
+| Fetch of a commit by oid (`restore`, `revert`) | The commit and its whole tree at depth 1, about a clone; two requests. A revert may fetch two commits | `fetchCommit`, `git/commands/fetch.js` |
+| `conflicts` entries in a `'revert-conflict'` error | One per conflicting path, no cap | `workspace/revert.js` |
+| Prune cost | Every recorded version and checkpoint read once, each distinct tree at most once, even when versions share a partially stored tree | `workspace/prune.js` |

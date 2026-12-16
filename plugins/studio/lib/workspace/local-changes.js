@@ -246,6 +246,59 @@ export async function listTreeFilesAt(objects, treeOid, path, treeCache) {
 }
 
 /**
+ * Selects the untracked files a restore, discard or revert must remove
+ * (OP15). An untracked file is a VFS file the draft's tree, tree(V), does
+ * not hold: tree(V) leaves out exactly the ignored, untracked files. Once
+ * the draft becomes the result tree, its `.gitignore` files are the result
+ * tree's, so an untracked file those no longer ignore would be committed by
+ * the next sync. Each such file the result tree does not hold is selected.
+ * A file where the result tree holds a file or a directory, or below a
+ * file of the result tree, is left to the apply, which replaces it as an
+ * obstacle (`replacedUntracked`). Reads trees and ignore files
+ * only.
+ * @param {import('../git/stores/store-types.js').ObjectStore} objects
+ * @param {Object} options
+ * @param {import('../vfs/tree.js').FileEntry[]} options.files - Every VFS
+ *   file, listed at the snapshot's rev
+ * @param {string} options.draftTree - tree(V)
+ * @param {string} options.resultTree - The tree the draft becomes
+ * @param {Map<string, Array>} [options.treeCache] - Parsed trees by oid
+ * @returns {Promise<string[]>} VFS paths, sorted by their UTF-8 bytes
+ * @throws {GitError} `NotFound` when a tree or an ignore file's blob is
+ *   missing
+ */
+export async function selectExposedUntracked(objects, options) {
+    const { files, draftTree, resultTree } = options;
+    const treeCache = options.treeCache ?? new Map();
+
+    const draftFiles = await listTreeFilesAt(objects, draftTree, '/', treeCache);
+    const untracked = files.map((file) => file.path).filter((path) => !draftFiles.has(path));
+
+    if (untracked.length === 0) {
+        return [];
+    }
+
+    const resultFiles = await listTreeFilesAt(objects, resultTree, '/', treeCache);
+    const resultDirectories = new Set();
+    const ignoreFiles = new Map();
+    for (const [ path, { oid } ] of resultFiles) {
+        listAncestors(path).forEach((ancestor) => resultDirectories.add(ancestor));
+        if (path.endsWith(`/${ IGNORE_FILE_NAME }`)) {
+            ignoreFiles.set(getParentPath(path), oid);
+        }
+    }
+    const matcher = await loadIgnoreMatcher(objects, ignoreFiles);
+
+    const isObstacle = (path) => resultFiles.has(path)
+        || resultDirectories.has(path)
+        || listAncestors(path).some((ancestor) => resultFiles.has(ancestor));
+
+    return untracked
+        .filter((path) => !isObstacle(path) && !matcher.isIgnored(path, false))
+        .sort(compareUtf8);
+}
+
+/**
  * Builds an ignore matcher from `.gitignore` blobs.
  * @param {import('../git/stores/store-types.js').ObjectStore} objects
  * @param {Map<string, string>} ignoreFiles - Directory path to blob oid

@@ -61,8 +61,11 @@ const STATUS_LETTERS = { added: 'A', modified: 'M', deleted: 'D' };
  *   identity
  * @property {function(): number} now - Milliseconds since the epoch
  * @property {number} gcGraceMs
- * @property {(function(): string[])|null} retainCommits - The commits each
- *   prune keeps besides the roots; see `workspace/prune.js`
+ * @property {number} versionRetentionMs - How long prune keeps a version
+ *   after it was replaced; see `workspace/prune.js`
+ * @property {number} maxVersions - The most versions prune keeps
+ * @property {number} maxCheckpoints - The most checkpoints kept; see
+ *   `workspace/checkpoint.js`
  */
 
 
@@ -162,7 +165,7 @@ export async function cloneWorkspace(context, syncOptions) {
         deferred: applied.deferred,
         replacedUntracked: applied.replacedUntracked,
         attempts: 0,
-        pruned: { objects: 0, shallowAdded: 0, shallowRemoved: 0, retainSkipped: [], tombstones: applied.tombstones },
+        pruned: { objects: 0, shallowAdded: 0, shallowRemoved: 0, versionsDropped: 0, tombstones: applied.tombstones },
     };
 }
 
@@ -198,9 +201,9 @@ export async function cloneWorkspace(context, syncOptions) {
  * A failure before the apply changes nothing the next sync depends on: the
  * VFS, `ws_` tables and local changes stay as they were, and the next sync
  * starts again from S. Only refs and unreferenced objects may be left
- * behind. A failure of the final prune (for example a `retainCommits` throw
- * or bad value) rejects after the push, the apply and the branch ref
- * update: the sync's work is done, and the next sync or prune retries.
+ * behind. A failure of the final prune (for example a missing root
+ * object) rejects after the push, the apply and the branch ref update: the
+ * sync's work is done, and the next sync or prune retries.
  * @param {SyncContext} context
  * @param {Object} [syncOptions]
  * @param {string} [syncOptions.message] - The commit message; when
@@ -487,7 +490,7 @@ async function pushDraftAsInitialCommit(context, syncOptions, { rev, files, isVf
         deferred: [],
         replacedUntracked: [],
         attempts: 1,
-        pruned: { objects: 0, shallowAdded: 0, shallowRemoved: 0, retainSkipped: [], tombstones: applied.tombstones },
+        pruned: { objects: 0, shallowAdded: 0, shallowRemoved: 0, versionsDropped: 0, tombstones: applied.tombstones },
     };
 }
 
@@ -706,8 +709,14 @@ function createStaleOntoError(expected, actual) {
     });
 }
 
-// Throws Unsupported for the first new entry the VFS cannot hold.
-function assertStorableChanges(changes) {
+/**
+ * Refuses the first new entry of a set of changes the VFS cannot hold.
+ * @param {import('./local-changes.js').LocalChange[]} changes - VFS form
+ * @returns {void}
+ * @throws {GitError} `Unsupported` as `assertStorableEntry` in
+ *   `workspace/apply.js`
+ */
+export function assertStorableChanges(changes) {
     for (const change of changes) {
         if (change.newOid !== null) {
             assertStorableEntry(toGitPath(change.path), change.newMode);
@@ -788,10 +797,20 @@ async function describeConflicts(objects, conflicts, trees, treeCache) {
     return [ ...byPath.values() ].sort((a, b) => compareUtf8(a.path, b.path));
 }
 
-// Walks path's segments down from a tree to the first non-tree entry, and
-// returns it with its path; null when a segment is missing or the path is a
-// directory. Unlike listTreeFilesAt it never collects a subtree.
-async function findFirstBlob(objects, treeOid, path, treeCache) {
+/**
+ * Walks a path's segments down from a tree to the first non-tree entry, and
+ * returns it with its path: the entry at `path` itself, or a file at one of
+ * its ancestors. Unlike `listTreeFilesAt` it never collects a subtree.
+ * @param {import('../git/stores/store-types.js').ObjectStore} objects
+ * @param {string} treeOid
+ * @param {string} path - A canonical VFS path, not `/`
+ * @param {Map<string, Array>} treeCache - Parsed trees by oid, shared
+ *   between calls
+ * @returns {Promise<{path: string, oid: string, mode: string}|null>} `null`
+ *   when a segment is missing or the path is a directory
+ * @throws {GitError} `NotFound` when a tree on the walk is missing
+ */
+export async function findFirstBlob(objects, treeOid, path, treeCache) {
     const segments = path.slice(1).split('/');
     let oid = treeOid;
 
@@ -825,7 +844,13 @@ function isAncestorClash(path, remoteByPath, remoteEntryAncestors) {
     });
 }
 
-function toSignature(identity, nowMs) {
+/**
+ * The author or committer of a commit the workspace makes.
+ * @param {import('./workspace.js').Identity} identity
+ * @param {number} nowMs - Milliseconds since the epoch
+ * @returns {import('../git/object/commit.js').Identity} `timezone` `+0000`
+ */
+export function toSignature(identity, nowMs) {
     return {
         name: identity.name,
         email: identity.email,

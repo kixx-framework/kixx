@@ -1,6 +1,7 @@
 /**
  * Public entry point of the lean git core: shallow clone, incremental fetch,
- * commits built from path edits, and push over smart HTTP (protocol v1).
+ * fetch of one commit by oid, commits built from path edits, and push over
+ * smart HTTP (protocol v1).
  *
  * Commands take a `repo` plain object, `{ objects: ObjectStore, refs: RefStore }`
  * (see `stores/store-types.js`), and an options object. Every network command
@@ -13,7 +14,7 @@
  */
 
 export { cloneRepo } from './commands/clone.js';
-export { fetchBranch } from './commands/fetch.js';
+export { fetchBranch, fetchCommit } from './commands/fetch.js';
 export { pushBranch, pushInitialCommit } from './commands/push.js';
 export { collectLiveObjects, pruneShallowRecord } from './commands/prune.js';
 export { commitEdits, writeCommit, writeTreeWithEdits } from './object/commit-builder.js';

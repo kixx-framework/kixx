@@ -13,6 +13,8 @@ import {
     createTransactionContext,
     isRootEmpty,
     listChanges,
+    listDirectory,
+    listFilesAt,
     makeDirectory,
     pruneTombstones,
     removeEntry,
@@ -52,7 +54,8 @@ const IGNORE_FILE_NAME = '.gitignore';
  * untracked file at the path), create parent directories, and set the file
  * by oid, size and executable flag.
  *
- * Afterwards `synced_commit` is `commit`, `ws_deferred` holds exactly the
+ * Afterwards `synced_commit` is `commit` (recorded as the newest version
+ * when it changed), `ws_deferred` holds exactly the
  * deferred paths, and tombstones at or
  * below `synced_rev` are deleted. `synced_rev` is `rev` when a write landed
  * since `rev`, so those writes stay visible to the next snapshot. Otherwise
@@ -119,10 +122,97 @@ export function applyRemoteChanges(storage, options) {
 
         replaceDeferredPaths(sql, deferred);
         const syncedRev = canAdvanceRev ? listChanges(sql, Number.MAX_SAFE_INTEGER).rev : rev;
-        writeSyncedState(sql, commit, syncedRev);
+        writeSyncedState(sql, commit, syncedRev, now);
         const tombstones = pruneTombstones(sql, syncedRev);
 
         return { deferred, replacedUntracked, tombstones, syncedRev };
+    });
+}
+
+/**
+ * Applies changes to the draft (the VFS) in one transaction, all or
+ * nothing: restore, discard and revert use it to set the draft to a tree.
+ *
+ * `changes` must be relative to the VFS's tracked files at rev `rev`. When
+ * any write landed after `rev` the transaction rejects before writing
+ * anything; nothing is deferred. Deletions run first and remove directories
+ * they leave empty; writes replace untracked obstacles and create parent
+ * directories, as {@link applyRemoteChanges} does. The synced state,
+ * versions and checkpoints are untouched.
+ * @param {import('../vfs/file-system.js').SqliteStorage} storage
+ * @param {Object} options
+ * @param {import('./local-changes.js').LocalChange[]} options.changes -
+ *   VFS-form changes; `newOid` and `newMode` are the side to write
+ * @param {number} options.rev - The VFS rev the changes were computed at
+ * @param {number} options.now - Milliseconds since the epoch
+ * @param {boolean} [options.clearDeferred=false] - Also empties
+ *   `ws_deferred`
+ * @returns {{replacedUntracked: string[]}}
+ * @throws {GitError} `Conflict` (`'draft-changed'`, `data.rev`) when a write
+ *   landed after `rev`; `NotFound` when a blob to write is not stored (the
+ *   transaction rolls back)
+ */
+export function applyDraftChanges(storage, options) {
+    const {
+        changes,
+        rev,
+        now,
+        clearDeferred = false,
+    } = options ?? {};
+
+    const { sql } = storage;
+
+    return storage.transactionSync(() => {
+        const writesSinceRev = listChanges(sql, rev);
+        if (writesSinceRev.removed.length > 0 || writesSinceRev.changed.length > 0) {
+            throw new GitError('Conflict', `The draft changed after rev ${ rev }`, {
+                data: { reason: 'draft-changed', rev },
+            });
+        }
+
+        const context = createTransactionContext(storage, now);
+        const replacedUntracked = [];
+
+        for (const change of changes) {
+            if (change.newOid === null) {
+                removeTrackedFile(context, change.path);
+            }
+        }
+        for (const change of changes) {
+            if (change.newOid !== null) {
+                writeTrackedFile(storage, context, change, replacedUntracked);
+            }
+        }
+
+        if (clearDeferred) {
+            replaceDeferredPaths(sql, []);
+        }
+
+        return { replacedUntracked };
+    });
+}
+
+/**
+ * Removes every entry of the VFS root in one transaction, ignored files and
+ * empty directories included: discard on a never-synced workspace, so the
+ * next sync clones.
+ * @param {import('../vfs/file-system.js').SqliteStorage} storage
+ * @param {number} now - Milliseconds since the epoch
+ * @returns {string[]} The files removed, sorted by the UTF-8 bytes of the
+ *   path
+ */
+export function emptyDraft(storage, now) {
+    const { sql } = storage;
+
+    return storage.transactionSync(() => {
+        const context = createTransactionContext(storage, now);
+        const files = listFilesAt(sql, '/').map((file) => file.path);
+
+        for (const { name } of listDirectory(sql, toTarget('/'))) {
+            removeEntry(context, toTarget(`/${ name }`), true);
+        }
+
+        return files;
     });
 }
 
