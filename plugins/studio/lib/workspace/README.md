@@ -88,18 +88,43 @@ try {
 }
 ```
 
-Undo a publish: revert its commits against the previous Release's commit, then sync (see [reverting a commit](#reverting-a-commit)):
+Undo a publish: revert its commits against the previous Release's commit, then sync (see [reverting a commit](#reverting-a-commit)). On a conflict `revert` writes nothing, so apply its clean reversals (`error.data.changes`) and resolve the conflicting paths yourself:
 
 ```js
+// Puts one version at a path: a blob and its mode, or nothing when oid is null.
+async function put(path, oid, mode) {
+    const existing = await ws.fs.stat(path).catch(() => null);
+    if (existing !== null) {
+        await ws.fs.rm(path, { recursive: true });
+    }
+    if (oid !== null) {
+        await ws.fs.mkdir(path.slice(0, path.lastIndexOf('/')) || '/', { recursive: true });
+        await ws.fs.writeFile(path, await ws.readBlob(oid));
+        await ws.fs.setExecutable(path, mode === '100755');
+    }
+}
+
 try {
     await ws.revert(published.commit, { base: previous.commit });
 } catch (error) {
     if (error.name !== 'GitError' || error.code !== 'Conflict' || error.data.reason !== 'revert-conflict') {
         throw error;
     }
-    for (const { path, commitOid, baseOid, currentOid } of error.data.conflicts) {
-        // Build the result by hand from the three versions (readBlob), then write it.
-        await ws.fs.writeFile(path, undoByHand(path, commitOid, baseOid, currentOid));
+    const { changes, conflicts } = error.data;
+
+    // The clean reversals, deletions first, so a file can replace a directory they empty.
+    for (const { path, newOid, newMode } of changes.filter((change) => change.newOid === null)) {
+        await put(path, newOid, newMode);
+    }
+    for (const { path, newOid, newMode } of changes.filter((change) => change.newOid !== null)) {
+        await put(path, newOid, newMode);
+    }
+
+    for (const conflict of conflicts) {
+        // undoByHand: your own resolution from the three versions (readBlob),
+        // returning { oid, mode }, or { oid: null } to delete the path.
+        const { oid, mode } = await undoByHand(conflict);
+        await put(conflict.path, oid, mode);
     }
 }
 
@@ -193,7 +218,7 @@ Deletes the named checkpoints in one transaction and resolves how many it delete
 
 ### `restore(commitOid)`
 
-Sets the draft to a stored commit's tree in one transaction and resolves `{ commit, changes, replacedUntracked }` (`RestoreResult`, `workspace/restore.js`): `commit` the argument; `changes` the draft's files that changed, as `{ path, status }[]` sorted by path (`[]` when the draft already equals the commit); `replacedUntracked` the untracked entries removed because they blocked a file of the commit. See [restoring and discarding](#restoring-and-discarding). Waits for the lock. Errors, each changing nothing:
+Sets the draft to a stored commit's tree in one transaction and resolves `{ commit, changes, replacedUntracked, removedUntracked }` (`RestoreResult`, `workspace/restore.js`): `commit` the argument; `changes` the draft's files that changed, as `{ path, status }[]` sorted by path (`[]` when the draft already equals the commit); `replacedUntracked` the untracked entries removed because they blocked a file of the commit; `removedUntracked` the untracked files removed because the commit's `.gitignore` files no longer ignore them, sorted by path. See [restoring and discarding](#restoring-and-discarding). Waits for the lock. Errors, each changing nothing:
 
 - `TypeError` when `commitOid` is not 40 lowercase hex characters, before the lock.
 - `GitError` `NotFound` (`'not-cloned'`) before the first sync.
@@ -203,11 +228,11 @@ Sets the draft to a stored commit's tree in one transaction and resolves `{ comm
 
 ### `discard()`
 
-Discards the draft (STU-5): restores it to the last synced commit, with no request, and clears the deferred paths, so `status().changes` and `status().deferred` are empty afterwards. Checkpoints are kept. Resolves as `restore`. Before the first sync it removes every VFS entry instead, ignored files and empty directories included, and resolves `{ commit: null, changes, replacedUntracked: [] }` with each removed file as `'deleted'`; the next `sync()` then clones. Waits for the lock. Errors: `GitError` `Conflict` (`'draft-changed'`) when a write landed during the call.
+Discards the draft (STU-5): restores it to the last synced commit, with no request, and clears the deferred paths, so `status().changes` and `status().deferred` are empty afterwards. Checkpoints are kept. Resolves as `restore`. Before the first sync it removes every VFS entry instead, ignored files and empty directories included, and resolves `{ commit: null, changes, replacedUntracked: [], removedUntracked: [] }` with each removed file as `'deleted'`; the next `sync()` then clones. Waits for the lock. Errors: `GitError` `Conflict` (`'draft-changed'`) when a write landed during the call.
 
 ### `revert(commitOid, { base })`
 
-Writes into a clean draft the changes that take `commitOid` back to `base`, and resolves `{ commit, base, changes, replacedUntracked }` (`RevertResult`, `workspace/revert.js`): `commit` the argument; `base` the base commit, or `null` for the empty tree; `changes` the draft's files written or deleted, as `{ path, status }[]` sorted by path (`[]` when every path was already at `base`'s version); `replacedUntracked` as for `restore`. The next `sync()` commits them as one linear commit. `base` defaults to the commit's only parent, or the empty tree for a root commit; a merge commit needs one. See [reverting a commit](#reverting-a-commit). Waits for the lock. Errors, each changing nothing:
+Writes into a clean draft the changes that take `commitOid` back to `base`, and resolves `{ commit, base, changes, replacedUntracked, removedUntracked }` (`RevertResult`, `workspace/revert.js`): `commit` the argument; `base` the base commit, or `null` for the empty tree; `changes` the draft's files written or deleted, as `{ path, status }[]` sorted by path (`[]` when every path was already at `base`'s version); `replacedUntracked` as for `restore`; `removedUntracked` the untracked files removed because the `.gitignore` files after the reversal no longer ignore them, sorted by path. The next `sync()` commits them as one linear commit. `base` defaults to the commit's only parent, or the empty tree for a root commit; a merge commit needs one. See [reverting a commit](#reverting-a-commit). Waits for the lock. Errors, each changing nothing:
 
 - `TypeError` when `commitOid` or `base` is not 40 lowercase hex characters, or the options are not an object, before the lock.
 - `GitError` `NotFound` (`'not-cloned'`) before the first sync.
@@ -287,7 +312,7 @@ await ws.restore(release.commit);                       // restore an earlier Re
 await ws.sync({ message: 'Restore an earlier version' });
 ```
 
-- **What changes.** The draft is the tracked and unignored files a sync would commit. Ignored untracked files stay, so an ignored file survives a discard. An untracked entry where the target needs a file or a directory (an ignored file named like a directory of the target, for example) is replaced and listed in `replacedUntracked`. Directories a deletion empties are removed. Discard on a never-synced workspace is the exception: it removes everything.
+- **What changes.** The draft is the tracked and unignored files a sync would commit. Untracked files the target's `.gitignore` files still ignore stay, so an ignored file survives a discard. An untracked entry where the target needs a file or a directory (an ignored file named like a directory of the target, for example) is replaced and listed in `replacedUntracked`. An untracked file the target's `.gitignore` files no longer ignore (one hidden only by an ignore line the draft added, for example) is removed in the same transaction and listed in `removedUntracked`; otherwise the next sync would commit a file that was never part of the draft. Directories a deletion empties are removed. Discard on a never-synced workspace is the exception: it removes everything.
 - **What stays.** The last synced commit, the refs, the versions and the checkpoints never change, so returning to a checkpoint keeps the later ones and going forward again is a `restore` of a later one. Delete them with [`deleteCheckpoints()`](#deletecheckpointscommitoids). Deferred paths stay after a restore to another commit, so the next sync still stops on a remote change a path holds; `discard()` clears them, because the last synced commit already has those remote changes.
 - **All or nothing.** The changes are computed for one VFS rev and applied in one transaction that first checks no write landed after it. If one did, the call rejects `Conflict` (`'draft-changed'`) and changes nothing; call again. Nothing is ever deferred.
 - **Network.** The commit is fetched by oid at depth 1 with [`fetchCommit`](../git/README.md#fetchcommitrepo-options) only when it is not stored with its full tree. A checkpoint, a recorded version and the last synced commit are always stored, so restoring one and every `discard()` make no request and work while the remote is unreachable. A commit the workspace never held (another editor's, or one older than the clone) costs about a clone. Each call has its own rate-limit budget, as a sync does.
@@ -306,7 +331,8 @@ Reverting a commit
   - equal to `base`'s version: nothing to do;
   - otherwise: a conflict.
 - **Files against directories.** A path the reversal writes conflicts when the current tree has a directory there holding a file the reversal does not delete (reported at that path, with `currentOid` `null`), or a file at an ancestor the reversal does not delete (reported at the ancestor). Otherwise writing the file would delete files neither the commit nor `base` knows about.
-- **Always stops.** Any conflict rejects `GitError` `Conflict` (`'revert-conflict'`) and changes nothing; there is no way to apply part of a reversal. Build the result by hand: read the three versions with `readBlob`, write what the undo should leave with `fs`, then `sync()`.
+- **Always stops.** Any conflict rejects `GitError` `Conflict` (`'revert-conflict'`) and changes nothing; there is no way to apply part of a reversal. Build the result by hand: write every clean reversal the rejection lists in `changes`, read the three versions of each conflict with `readBlob` and write what the undo should leave with `fs`, then `sync()` (see the example in [examples](#examples)).
+- **Untracked files.** As for [restore](#restoring-and-discarding): an untracked file the `.gitignore` files after the reversal no longer ignore is removed and listed in `removedUntracked`.
 - **Fetching.** The commit and `base` are fetched by oid at depth 1 when they are not stored with their full trees (recorded versions are), so a revert may make two fetches.
 
 `error.data` of a `'revert-conflict'`:
@@ -318,6 +344,7 @@ Reverting a commit
 | `base` | The base commit, or `null` for the empty tree |
 | `currentCommit` | The last synced commit the paths were compared with |
 | `conflicts` | One entry per conflicting path, sorted by the UTF-8 bytes of the path, no cap |
+| `changes` | The clean reversals, not applied: `{ path, status, oldOid, newOid, oldMode, newMode }[]` sorted by the UTF-8 bytes of the path, where `old` is the commit's (and the current) version and `new` is `base`'s; `newOid` and `newMode` are `null` for a deletion |
 
 Each `conflicts` entry is `{ path, commitOid, commitMode, baseOid, baseMode, currentOid, currentMode }`, each pair `null` where that tree has no file at `path`:
 
@@ -328,7 +355,7 @@ Each `conflicts` entry is `{ path, commitOid, commitMode, baseOid, baseMode, cur
 | `baseOid`, `baseMode` | The blob and mode at `path` in `base` |
 | `currentOid`, `currentMode` | The blob and mode at `path` in the last synced commit |
 
-- **Readability.** The oids in a rejection are readable when it arrives. `currentOid`s are in the last synced commit. `commitOid`s and `baseOid`s stay readable while those commits are recorded versions; a commit fetched for the revert is protected only for `gcGraceMs` and may go at a later `sync()` or `prune()`. A caller that then gets `NotFound` calls `revert` again, which fetches it again.
+- **Readability.** The oids in a rejection are readable when it arrives. `currentOid`s are in the last synced commit. `commitOid`s and `baseOid`s, and the `oldOid`s and `newOid`s of `changes`, stay readable while those commits are recorded versions; a commit fetched for the revert is protected only for `gcGraceMs` and may go at a later `sync()` or `prune()`. A caller that then gets `NotFound` calls `revert` again, which fetches it again.
 
 Version retention
 -----------------

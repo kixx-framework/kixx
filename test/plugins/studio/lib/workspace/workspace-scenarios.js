@@ -64,7 +64,7 @@ export const STALE_ONTO_DATA_FIELDS = [ 'actual', 'expected', 'reason' ];
  * The sorted `data` keys of a `'revert-conflict'` rejection.
  * @type {string[]}
  */
-export const REVERT_CONFLICT_DATA_FIELDS = [ 'base', 'commit', 'conflicts', 'currentCommit', 'reason' ];
+export const REVERT_CONFLICT_DATA_FIELDS = [ 'base', 'changes', 'commit', 'conflicts', 'currentCommit', 'reason' ];
 
 /**
  * The sorted keys of each entry of a `'revert-conflict'` rejection's
@@ -2759,9 +2759,10 @@ export function workspaceScenarios(describe, makeSubject) {
 
             const result = await subject.restore(clone.commit);
 
-            assertEqual('changes,commit,replacedUntracked', Object.keys(result).sort().join(','));
+            assertEqual('changes,commit,removedUntracked,replacedUntracked', Object.keys(result).sort().join(','));
             assertEqual(clone.commit, result.commit);
             assertEqual('[]', JSON.stringify(result.replacedUntracked));
+            assertEqual('[]', JSON.stringify(result.removedUntracked));
             assertEqual(describeChanges(await subject.diffCommits(c1, clone.commit)), describeChanges(result.changes));
             const paths = result.changes.map((change) => change.path);
             assertEqual(paths.slice().sort(compareUtf8).join(','), paths.join(','), 'changes sorted by path');
@@ -2902,6 +2903,7 @@ export function workspaceScenarios(describe, makeSubject) {
             const subject = await newSubject(url);
             await subject.sync();
             const older = await revParse(gitDir, `${ BRANCH }~1`);
+            await subject.fs.writeFile('/exposed.log', 'ignored only by the tip\n');
             const entriesBefore = await listVfsFiles(subject.fs);
 
             const error = await catchAsyncError(() => subject.restore(older, [ {
@@ -2919,6 +2921,7 @@ export function workspaceScenarios(describe, makeSubject) {
 
             const result = await subject.restore(older);
             assertEqual('/.gitignore deleted\n/during.txt deleted', describeChanges(result.changes));
+            assertEqual('/exposed.log', result.removedUntracked.join(','));
             assertEqual(describeEntries(await listRemoteTree(gitDir, older)), describeEntries(await listVfsFiles(subject.fs)));
         });
 
@@ -2948,6 +2951,50 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual('/cache', result.replacedUntracked.join(','));
             assertEqual('/.gitignore deleted\n/cache/data.txt added', describeChanges(result.changes));
             assertEqual('data\n', await readText(other.fs, '/cache/data.txt'));
+        });
+
+        itChecked('discard removes an untracked file only the draft\'s .gitignore hid, and reports it', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n', '.gitignore': '*.log\n' });
+            const subject = await newSubject(url);
+            const clone = await subject.sync();
+            await subject.fs.writeFile('/.gitignore', '*.log\nsecret.env\n');
+            await subject.fs.writeFile('/secret.env', 'TOKEN=1\n');
+            await subject.fs.writeFile('/keep.log', 'still ignored\n');
+            assertEqual('/.gitignore modified', describeChanges((await subject.status()).changes));
+
+            const result = await subject.discard();
+
+            assertEqual('/.gitignore modified', describeChanges(result.changes));
+            assertEqual('/secret.env', result.removedUntracked.join(','));
+            assertEqual('[]', JSON.stringify(result.replacedUntracked));
+            assertEqual(false, await exists(subject.fs, '/secret.env'));
+            assertEqual('still ignored\n', await readText(subject.fs, '/keep.log'));
+            assertEqual(0, (await subject.status()).changes.length);
+
+            const next = await subject.sync();
+            assertEqual(false, next.isPushed);
+            assertEqual(clone.commit, next.commit);
+            assertEqual(false, (await listRemoteTree(gitDir, BRANCH)).has('/secret.env'));
+        });
+
+        itChecked('restore removes untracked files the target no longer ignores, and keeps the ones it still ignores', async ({ createRemote, newSubject }) => {
+            const { url } = await createRemote({ 'a.txt': 'a\n', '.gitignore': '*.log\n' });
+            const subject = await newSubject(url);
+            const c0 = (await subject.sync()).commit;
+            await syncEdits(subject, { '/.gitignore': '*.log\n*.tmp\n' });
+            await subject.fs.writeFile('/scratch.tmp', 'tmp\n');
+            await subject.fs.mkdir('/dir');
+            await subject.fs.writeFile('/dir/x.tmp', 'tmp\n');
+            await subject.fs.writeFile('/debug.log', 'log\n');
+
+            const result = await subject.restore(c0);
+
+            assertEqual('/.gitignore modified', describeChanges(result.changes));
+            assertEqual('/dir/x.tmp,/scratch.tmp', result.removedUntracked.join(','));
+            assertEqual(false, await exists(subject.fs, '/scratch.tmp'));
+            assertEqual(false, await exists(subject.fs, '/dir'), 'the emptied directory is gone');
+            assertEqual('log\n', await readText(subject.fs, '/debug.log'));
+            assertEqual('/.gitignore modified', describeChanges((await subject.status()).changes));
         });
 
         itChecked('discards edits, deletions, renames and a mode change, keeping checkpoints', async ({ createBaseRemote, newSubject }) => {
@@ -3015,6 +3062,7 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual(null, result.commit);
             assertEqual('/.gitignore deleted\n/a.txt deleted\n/x.log deleted', describeChanges(result.changes));
             assertEqual('[]', JSON.stringify(result.replacedUntracked));
+            assertEqual('[]', JSON.stringify(result.removedUntracked));
             assertEqual(0, (await fs.readdir('/')).length);
 
             const clone = await subject.sync();
@@ -3107,7 +3155,7 @@ export function workspaceScenarios(describe, makeSubject) {
 
             const result = await subject.revert(target);
 
-            assertEqual('base,changes,commit,replacedUntracked', Object.keys(result).sort().join(','));
+            assertEqual('base,changes,commit,removedUntracked,replacedUntracked', Object.keys(result).sort().join(','));
             assertEqual(target, result.commit);
             assertEqual(clone.commit, result.base);
             const reverse = describeChanges(await subject.diffCommits(target, clone.commit));
@@ -3212,6 +3260,15 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual(null, expected[0].baseOid, 'add/modify has no base version');
             assertEqual(null, expected[1].commitOid, 'delete/add has no commit version');
             assertEqual(null, expected[2].currentOid, 'modify/delete has no current version');
+            assertEqual(JSON.stringify([ {
+                path: '/clean.txt',
+                status: 'modified',
+                oldOid: trees.commit.get('/clean.txt').oid,
+                newOid: trees.base.get('/clean.txt').oid,
+                oldMode: '100644',
+                newMode: '100644',
+            } ]), JSON.stringify(error.data.changes), 'the clean reversal, not applied');
+            assertEqual('c1\n', await readText(subject.fs, '/clean.txt'));
 
             for (const oid of error.data.conflicts.flatMap((entry) => [ entry.commitOid, entry.baseOid, entry.currentOid ])) {
                 if (oid !== null) {
@@ -3223,6 +3280,47 @@ export function workspaceScenarios(describe, makeSubject) {
             assertEqual(JSON.stringify(refsBefore), JSON.stringify(await captureRefs(subject)), 'refs');
             assertEqual(versionsBefore, JSON.stringify(await subject.listVersions()), 'versions');
             assertEqual(checkpoint.commit, (await subject.listCheckpoints()).map((entry) => entry.commit).join(','), 'checkpoints');
+        });
+
+        itChecked('follows the README undo example: applies the conflict\'s clean changes, resolves the rest, and undoes the publish', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a0\n', 'b.txt': 'b0\n', 'dir/old.txt': 'old\n' });
+            const ws = await newSubject(url);
+            const previous = await ws.sync();
+            const published = await syncEdits(ws, { '/a.txt': 'a1\n', '/b.txt': 'b1\n', '/new.txt': 'new\n', '/dir/old.txt': null });
+            await syncEdits(ws, { '/b.txt': 'b2\n' });
+
+            async function put(filePath, oid, mode) {
+                const existing = await ws.fs.stat(filePath).catch(() => null);
+                if (existing !== null) {
+                    await ws.fs.rm(filePath, { recursive: true });
+                }
+                if (oid !== null) {
+                    await ws.fs.mkdir(filePath.slice(0, filePath.lastIndexOf('/')) || '/', { recursive: true });
+                    await ws.fs.writeFile(filePath, await ws.readBlob(oid));
+                    await ws.fs.setExecutable(filePath, mode === '100755');
+                }
+            }
+
+            const error = await catchAsyncError(() => ws.revert(published.commit, { base: previous.commit }));
+            assertGitError('Conflict', 'revert-conflict', error);
+            const { changes, conflicts } = error.data;
+            assertEqual('/a.txt modified\n/dir/old.txt added\n/new.txt deleted', describeChanges(changes));
+            assertEqual('/b.txt', conflicts.map((conflict) => conflict.path).join(','));
+            assertEqual(0, (await ws.status()).changes.length, 'the rejection wrote nothing');
+
+            for (const { path: filePath, newOid, newMode } of changes.filter((change) => change.newOid === null)) {
+                await put(filePath, newOid, newMode);
+            }
+            for (const { path: filePath, newOid, newMode } of changes.filter((change) => change.newOid !== null)) {
+                await put(filePath, newOid, newMode);
+            }
+            for (const conflict of conflicts) {
+                await put(conflict.path, conflict.baseOid, conflict.baseMode);
+            }
+
+            const pushed = await ws.sync({ message: 'Undo the last publish' });
+            assertEqual(true, pushed.isPushed);
+            assertEqual(await revParse(gitDir, `${ previous.commit }^{tree}`), await revParse(gitDir, `${ pushed.commit }^{tree}`));
         });
 
         itChecked('skips paths already at the base\'s version, and an all no-op revert pushes nothing', async ({ createRemote, newSubject }) => {
@@ -3425,6 +3523,28 @@ export function workspaceScenarios(describe, makeSubject) {
             assertGitError('Conflict', 'draft-changed', error);
             assertEqual('a1\n', await readText(subject.fs, '/a.txt'));
             assertEqual('/during.txt added', describeChanges((await subject.status()).changes));
+        });
+
+        itChecked('revert removes an untracked file the reversal\'s .gitignore exposes, and the sync does not push it', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n', '.gitignore': '*.log\n' });
+            const subject = await newSubject(url);
+            const clone = await subject.sync();
+            const c1 = (await syncEdits(subject, { '/.gitignore': '*.log\nsecret.env\n' })).commit;
+            await subject.fs.writeFile('/secret.env', 'TOKEN=1\n');
+            await subject.fs.writeFile('/keep.log', 'still ignored\n');
+
+            const result = await subject.revert(c1);
+
+            assertEqual('/.gitignore modified', describeChanges(result.changes));
+            assertEqual('/secret.env', result.removedUntracked.join(','));
+            assertEqual(false, await exists(subject.fs, '/secret.env'));
+            assertEqual('still ignored\n', await readText(subject.fs, '/keep.log'));
+            assertEqual('/.gitignore modified', describeChanges((await subject.status()).changes));
+
+            const pushed = await subject.sync();
+            assertEqual('/.gitignore modified', describeChanges(pushed.committed));
+            assertEqual(false, (await listRemoteTree(gitDir, BRANCH)).has('/secret.env'));
+            assertEqual(await revParse(gitDir, `${ clone.commit }^{tree}`), await revParse(gitDir, `${ pushed.commit }^{tree}`));
         });
 
         itChecked('syncs a revert through a moved remote: replayed on other paths, stopped on the same path', async ({ createRemote, newSubject }) => {

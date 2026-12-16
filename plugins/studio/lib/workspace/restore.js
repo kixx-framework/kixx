@@ -9,7 +9,8 @@
 
 import { diffTrees, fetchCommit, readCommit, writeTreeWithEdits } from '../git/index.js';
 import { applyDraftChanges, emptyDraft } from './apply.js';
-import { buildLocalChanges, fromTreeChange, takeSnapshot, toTreeEdits } from './local-changes.js';
+import { listFilesAt } from '../vfs/tree.js';
+import { buildLocalChanges, fromTreeChange, selectExposedUntracked, takeSnapshot, toTreeEdits } from './local-changes.js';
 import { compareUtf8 } from './paths.js';
 import { assertStorableChanges } from './sync.js';
 
@@ -23,6 +24,9 @@ import { assertStorableChanges } from './sync.js';
  *   `'added' | 'modified' | 'deleted'`
  * @property {string[]} replacedUntracked - Untracked VFS entries replaced
  *   because they blocked a file of the target
+ * @property {string[]} removedUntracked - Untracked files removed because
+ *   the target's `.gitignore` files no longer ignore them (OP15), sorted by
+ *   the UTF-8 bytes of the path
  */
 
 
@@ -31,8 +35,9 @@ import { assertStorableChanges } from './sync.js';
  * a write that lands during the fetch or the diff rejects `'draft-changed'`
  * instead of being overwritten. The commit is fetched by oid only when it is
  * not stored with its full tree, so a checkpoint, a recorded version or S
- * needs no request. Ignored untracked files stay unless they block a target
- * file. Run it under the workspace lock, once cloned.
+ * needs no request. Untracked files the target still ignores stay unless
+ * they block a target file; those it no longer ignores are removed in the
+ * same transaction (OP15). Run it under the workspace lock, once cloned.
  * @param {import('./sync.js').SyncContext} context - With the per-call
  *   backoff `network`
  * @param {string} commitOid
@@ -53,6 +58,7 @@ export async function restoreDraft(context, commitOid, options) {
 
     // The snapshot is one synchronous block; the apply checks against its rev.
     const snapshot = takeSnapshot(storage);
+    const files = listFilesAt(storage.sql, '/');
 
     await fetchCommit(repo, { ...network, oid: commitOid });
 
@@ -71,8 +77,14 @@ export async function restoreDraft(context, commitOid, options) {
 
     assertStorableChanges(changes);
 
+    const removedUntracked = await selectExposedUntracked(objects, {
+        files,
+        draftTree: vfsTree,
+        resultTree: targetTree,
+    });
+
     const { replacedUntracked } = applyDraftChanges(storage, {
-        changes,
+        changes: [ ...changes, ...removedUntracked.map((path) => ({ path, newOid: null })) ],
         rev: snapshot.rev,
         now: now(),
         clearDeferred,
@@ -82,6 +94,7 @@ export async function restoreDraft(context, commitOid, options) {
         commit: commitOid,
         changes: changes.map(({ path, status }) => ({ path, status })),
         replacedUntracked,
+        removedUntracked,
     };
 }
 
@@ -100,5 +113,6 @@ export function discardUnsyncedDraft(context) {
         commit: null,
         changes: removed.map((path) => ({ path, status: 'deleted' })),
         replacedUntracked: [],
+        removedUntracked: [],
     };
 }

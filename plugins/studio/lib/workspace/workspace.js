@@ -191,10 +191,12 @@ import { formatUnifiedDiff } from './unified-diff.js';
  * @property {function(string): Promise<import('./restore.js').RestoreResult>} restore -
  *   `restore(commitOid)`: sets the draft's tracked and unignored files to
  *   the commit's tree in one transaction and resolves `{ commit, changes,
- *   replacedUntracked }`. Fetches the commit by oid (depth 1) only when it
- *   is not stored with its full tree, so a checkpoint, a recorded version
- *   or the synced commit needs no request. Ignored untracked files stay
- *   unless they block a target file. The synced commit, refs, versions,
+ *   replacedUntracked, removedUntracked }`. Fetches the commit by oid
+ *   (depth 1) only when it is not stored with its full tree, so a
+ *   checkpoint, a recorded version or the synced commit needs no request.
+ *   Untracked files the commit's `.gitignore` files still ignore stay
+ *   unless they block a target file; the others are removed and listed in
+ *   `removedUntracked`. The synced commit, refs, versions,
  *   checkpoints and deferred paths are unchanged; the next `sync()` commits
  *   the difference. Rejects with `TypeError` for a bad oid; rejects as `status`,
  *   with `NotFound` (`'commit-unavailable'`) for a commit the remote will
@@ -207,20 +209,23 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   Restores the draft to the last synced commit with no request and
  *   clears the deferred paths; checkpoints are kept. Before the first sync
  *   it removes every VFS entry (ignored files and empty directories
- *   included), resolves `commit` `null`, and the next `sync()` clones.
+ *   included), resolves `commit` `null` and `removedUntracked` `[]`, and
+ *   the next `sync()` clones.
  *   Rejects with `Conflict` (`'draft-changed'`) when a write landed during
  *   the call.
  * @property {function(string, Object=): Promise<import('./revert.js').RevertResult>} revert -
  *   `revert(commitOid, { base })`: writes into a clean draft the changes
  *   that take the commit back to `base` (default: its only parent; the
  *   empty tree for a root commit) and resolves `{ commit, base, changes,
- *   replacedUntracked }`; the next `sync()` commits them as one linear
+ *   replacedUntracked, removedUntracked }`; the next `sync()` commits them as one linear
  *   commit. Per path, against the last synced commit: equal to the
  *   commit's version, it is reversed; equal to `base`'s, nothing is done;
  *   otherwise it conflicts. Any conflict rejects `GitError` `Conflict`
  *   (`'revert-conflict'`, `data.commit`, `base`, `currentCommit`,
  *   `conflicts`: `{ path, commitOid, commitMode, baseOid, baseMode,
- *   currentOid, currentMode }[]`). Fetches the commit and `base` by oid
+ *   currentOid, currentMode }[]`, and `changes`: the clean reversals, not
+ *   applied, as `{ path, status, oldOid, newOid, oldMode, newMode }[]`).
+ *   Fetches the commit and `base` by oid
  *   when not stored. Rejects with `TypeError` for a bad oid or options; rejects
  *   as `status`, with `Conflict` (`'draft-not-clean'`, `data.changes`,
  *   `data.deferred`) before any request when the draft has a local change

@@ -7,9 +7,10 @@
  * @module workspace/revert
  */
 
-import { EMPTY_TREE_OID, GitError, diffTrees, fetchCommit, readCommit } from '../git/index.js';
+import { EMPTY_TREE_OID, GitError, diffTrees, fetchCommit, readCommit, writeTreeWithEdits } from '../git/index.js';
+import { listFilesAt } from '../vfs/tree.js';
 import { applyDraftChanges } from './apply.js';
-import { buildLocalChanges, fromTreeChange, listTreeFilesAt, takeSnapshot } from './local-changes.js';
+import { buildLocalChanges, fromTreeChange, listTreeFilesAt, selectExposedUntracked, takeSnapshot, toTreeEdits } from './local-changes.js';
 import { compareUtf8 } from './paths.js';
 import { assertStorableChanges, findFirstBlob } from './sync.js';
 
@@ -45,6 +46,9 @@ import { assertStorableChanges, findFirstBlob } from './sync.js';
  *   already at B's version
  * @property {string[]} replacedUntracked - Untracked VFS entries replaced
  *   because they blocked a file the reversal writes
+ * @property {string[]} removedUntracked - Untracked files removed because
+ *   the `.gitignore` files after the reversal no longer ignore them (OP15),
+ *   sorted by the UTF-8 bytes of the path
  */
 
 
@@ -146,9 +150,10 @@ export async function planRevert(objects, options) {
  * Writes the reversal of C (against B) into a clean draft, in one
  * transaction. The snapshot (rev r1) comes first, so a write that lands
  * during a fetch rejects `'draft-changed'`. C and B are fetched by oid only
- * when they are not stored with their full trees. Commits nothing: the
- * caller's next `sync()` commits the reversal. Run it under the workspace
- * lock, once cloned.
+ * when they are not stored with their full trees. Untracked files that the
+ * `.gitignore` files after the reversal no longer ignore are removed in the
+ * same transaction (OP15). Commits nothing: the caller's next `sync()`
+ * commits the reversal. Run it under the workspace lock, once cloned.
  * @param {import('./sync.js').SyncContext} context - With the per-call
  *   backoff `network`
  * @param {string} commitOid - C
@@ -162,8 +167,8 @@ export async function planRevert(objects, options) {
  *   (`'commit-unavailable'`) or `ParseError` (`'type-mismatch'`) for C or B;
  *   `Unsupported` (`'symlink'`, `'submodule'`, `'invalid-path'`) for content
  *   the VFS cannot hold, before conflicts; `Conflict` (`'revert-conflict'`,
- *   `data.commit`, `base`, `currentCommit`, `conflicts`) when a path cannot
- *   be reversed cleanly; `Conflict` (`'draft-changed'`) when a write landed
+ *   `data.commit`, `base`, `currentCommit`, `conflicts`, and `changes`, the
+ *   clean reversals) when a path cannot be reversed cleanly; `Conflict` (`'draft-changed'`) when a write landed
  *   during the call; any fetch error. A rejection changes nothing.
  */
 export async function revertCommit(context, commitOid, baseOid) {
@@ -172,6 +177,7 @@ export async function revertCommit(context, commitOid, baseOid) {
 
     // The snapshot is one synchronous block; the apply checks against its rev.
     const snapshot = takeSnapshot(storage);
+    const files = listFilesAt(storage.sql, '/');
     const localChanges = await buildLocalChanges(objects, snapshot);
 
     if (localChanges.length > 0 || snapshot.deferred.length > 0) {
@@ -223,12 +229,24 @@ export async function revertCommit(context, commitOid, baseOid) {
                 base,
                 currentCommit: snapshot.syncedCommit,
                 conflicts,
+                changes,
             },
         });
     }
 
+    // The draft is clean, so tree(V) is tree(S).
+    const resultTree = changes.length === 0
+        ? currentTree
+        : await writeTreeWithEdits(objects, currentTree, toTreeEdits(changes));
+
+    const removedUntracked = await selectExposedUntracked(objects, {
+        files,
+        draftTree: currentTree,
+        resultTree,
+    });
+
     const { replacedUntracked } = applyDraftChanges(storage, {
-        changes,
+        changes: [ ...changes, ...removedUntracked.map((path) => ({ path, newOid: null })) ],
         rev: snapshot.rev,
         now: now(),
     });
@@ -238,6 +256,7 @@ export async function revertCommit(context, commitOid, baseOid) {
         base,
         changes: changes.map(toPathStatus),
         replacedUntracked,
+        removedUntracked,
     };
 }
 

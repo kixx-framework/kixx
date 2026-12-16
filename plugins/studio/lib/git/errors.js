@@ -47,7 +47,8 @@
  *   during `restore()`, `discard()` or `revert()`, `'draft-not-clean'`
  *   (`data.changes`, `data.deferred`) when `revert()` finds local changes
  *   or deferred paths, and `'revert-conflict'` (`data.commit`, `base`,
- *   `currentCommit`, `conflicts`) when a path cannot be reverted cleanly.
+ *   `currentCommit`, `conflicts`, `changes`) when a path cannot be
+ *   reverted cleanly.
  * - `PushRejected`: the remote refused or moved. Reasons:
  *   `'remote-moved'` (`data.ref`, `data.expected`, `data.actual`),
  *   `'remote-not-empty'` (`data.url`, `data.ref`, `data.actual`),
