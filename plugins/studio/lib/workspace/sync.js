@@ -797,10 +797,20 @@ async function describeConflicts(objects, conflicts, trees, treeCache) {
     return [ ...byPath.values() ].sort((a, b) => compareUtf8(a.path, b.path));
 }
 
-// Walks path's segments down from a tree to the first non-tree entry, and
-// returns it with its path; null when a segment is missing or the path is a
-// directory. Unlike listTreeFilesAt it never collects a subtree.
-async function findFirstBlob(objects, treeOid, path, treeCache) {
+/**
+ * Walks a path's segments down from a tree to the first non-tree entry, and
+ * returns it with its path: the entry at `path` itself, or a file at one of
+ * its ancestors. Unlike `listTreeFilesAt` it never collects a subtree.
+ * @param {import('../git/stores/store-types.js').ObjectStore} objects
+ * @param {string} treeOid
+ * @param {string} path - A canonical VFS path, not `/`
+ * @param {Map<string, Array>} treeCache - Parsed trees by oid, shared
+ *   between calls
+ * @returns {Promise<{path: string, oid: string, mode: string}|null>} `null`
+ *   when a segment is missing or the path is a directory
+ * @throws {GitError} `NotFound` when a tree on the walk is missing
+ */
+export async function findFirstBlob(objects, treeOid, path, treeCache) {
     const segments = path.slice(1).split('/');
     let oid = treeOid;
 

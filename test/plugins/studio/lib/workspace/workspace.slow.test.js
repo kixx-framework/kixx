@@ -144,6 +144,7 @@ function makeNodeSubject(args) {
         deleteCheckpoints: (commitOids) => workspace.deleteCheckpoints(commitOids),
         restore: (commitOid, callHooks) => withHooks(callHooks, () => workspace.restore(commitOid)),
         discard: (callHooks) => withHooks(callHooks, () => workspace.discard()),
+        revert: (commitOid, revertOptions, callHooks) => withHooks(callHooks, () => workspace.revert(commitOid, revertOptions)),
         readCommitInfo: (oid) => workspace.readCommitInfo(oid),
         listFilesAt: (commitOid) => workspace.listFilesAt(commitOid),
         readBlob: (oid) => workspace.readBlob(oid),

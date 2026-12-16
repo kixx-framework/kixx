@@ -60,6 +60,19 @@ export const DIVERGED_CONFLICT_FIELDS = [ 'baseMode', 'baseOid', 'localMode', 'l
  */
 export const STALE_ONTO_DATA_FIELDS = [ 'actual', 'expected', 'reason' ];
 
+/**
+ * The sorted `data` keys of a `'revert-conflict'` rejection.
+ * @type {string[]}
+ */
+export const REVERT_CONFLICT_DATA_FIELDS = [ 'base', 'commit', 'conflicts', 'currentCommit', 'reason' ];
+
+/**
+ * The sorted keys of each entry of a `'revert-conflict'` rejection's
+ * `conflicts`.
+ * @type {string[]}
+ */
+export const REVERT_CONFLICT_FIELDS = [ 'baseMode', 'baseOid', 'commitMode', 'commitOid', 'currentMode', 'currentOid', 'path' ];
+
 const BRANCH = 'main';
 
 // The keys of a sync result and of status(): stop is the only conflict
@@ -950,6 +963,9 @@ async function pushRandomOtherWriterCommit(gitDir, random, options) {
  *   of a running sync stay in place
  * @property {function(Array=): Promise<Object>} discard - `discard(hooks)`:
  *   the workspace's `discard()`, with hooks as for `restore`
+ * @property {function(string, Object=, Array=): Promise<Object>} revert -
+ *   `revert(commitOid, revertOptions, hooks)`: the workspace's
+ *   `revert(commitOid, revertOptions)`, with hooks as for `restore`
  * @property {function(): Promise<string[]>} listShallow - The oids of the
  *   workspace's shallow record, in any order
  * @property {function(string): Promise<?{type: string, data: Uint8Array}>} readObject -
@@ -1081,6 +1097,10 @@ export function workspaceScenarios(describe, makeSubject) {
         //   sync pushes it as one commit" through "runs restore and discard
         //   after a running sync, and answers reads during a restore"
         //   (STU-5, STU-6, CONT-9's restore).
+        // - WFS-10, revert: from "reverts the latest pushed commit, and sync
+        //   pushes one linear commit that undoes it" through "rejects revert
+        //   before the first sync, and bad arguments with TypeError"; the
+        //   planner's per-path and directory rules in revert.test.js.
 
         itChecked('clones the branch into the VFS by blob oid, with modes', async ({ createBaseRemote, newSubject }) => {
             const { gitDir, url } = await createBaseRemote();
@@ -3067,6 +3087,386 @@ export function workspaceScenarios(describe, makeSubject) {
             assert(during !== null, 'the hook read during the restore');
             assertEqual(result.commit, during.info.oid);
             assertEqual(result.commit, during.versions[0].commit);
+        });
+
+        itChecked('reverts the latest pushed commit, and sync pushes one linear commit that undoes it', async ({ createBaseRemote, newSubject }) => {
+            const { gitDir, url } = await createBaseRemote();
+            await runGit([ '--git-dir', gitDir, 'config', 'core.logAllRefUpdates', 'always' ]);
+            const subject = await newSubject(url);
+            const clone = await subject.sync();
+            const { fs } = subject;
+
+            await fs.writeFile('/README.md', '# Reverted\n');
+            await fs.writeFile('/new.txt', 'new\n');
+            await fs.rm('/docs/guide/intro.md');
+            await fs.setExecutable('/src/main.js', true);
+            await fs.rm('/src/lib/util.js');
+            await fs.mkdir('/src/lib/util.js');
+            await fs.writeFile('/src/lib/util.js/inner.js', 'inner\n');
+            const target = (await subject.sync()).commit;
+
+            const result = await subject.revert(target);
+
+            assertEqual('base,changes,commit,replacedUntracked', Object.keys(result).sort().join(','));
+            assertEqual(target, result.commit);
+            assertEqual(clone.commit, result.base);
+            const reverse = describeChanges(await subject.diffCommits(target, clone.commit));
+            assertEqual(reverse, describeChanges(result.changes));
+            assertEqual(reverse, describeChanges((await subject.status()).changes));
+            assertEqual(target, (await subject.status()).commit);
+
+            const pushed = await subject.sync();
+            assertEqual(true, pushed.isPushed);
+            assertEqual(target, await readCommitField(gitDir, pushed.commit, '%P'));
+            assertEqual(await revParse(gitDir, `${ clone.commit }^{tree}`), await revParse(gitDir, `${ pushed.commit }^{tree}`));
+            assertLinearHistory(await listParents(gitDir, BRANCH));
+            await assertFastForwardHistory(gitDir);
+        });
+
+        itChecked('reverts an older commit\'s own paths under a later commit', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n', 'b.txt': 'b\n' });
+            const subject = await newSubject(url);
+            await subject.sync();
+            const c1 = (await syncEdits(subject, { '/a.txt': 'a1\n' })).commit;
+            await syncEdits(subject, { '/b.txt': 'b2\n' });
+
+            const result = await subject.revert(c1);
+
+            assertEqual('/a.txt modified', describeChanges(result.changes));
+            await subject.sync();
+            assertEqual('a\n', await readRemoteText(gitDir, BRANCH, '/a.txt'));
+            assertEqual('b2\n', await readRemoteText(gitDir, BRANCH, '/b.txt'));
+        });
+
+        itChecked('reverts the whole range from base to commit in one sync', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n', 'b.txt': 'b\n' });
+            const subject = await newSubject(url);
+            const clone = await subject.sync();
+            await syncEdits(subject, { '/a.txt': 'a1\n' });
+            await syncEdits(subject, { '/b.txt': 'b2\n', '/c.txt': 'c\n' });
+            const c3 = (await syncEdits(subject, { '/a.txt': 'a3\n' })).commit;
+
+            const result = await subject.revert(c3, { base: clone.commit });
+
+            assertEqual(clone.commit, result.base);
+            assertEqual('/a.txt modified\n/b.txt modified\n/c.txt deleted', describeChanges(result.changes));
+            const pushed = await subject.sync();
+            assertEqual(c3, await readCommitField(gitDir, pushed.commit, '%P'));
+            assertEqual(await revParse(gitDir, `${ clone.commit }^{tree}`), await revParse(gitDir, `${ pushed.commit }^{tree}`));
+        });
+
+        itChecked('rejects every conflicting path with its three versions and changes nothing', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'm.txt': 'm0\n', 'del.txt': 'd0\n', 'gone.txt': 'g0\n', 'clean.txt': 'c0\n' });
+            const subject = await newSubject(url);
+            const clone = await subject.sync();
+            const c1 = (await syncEdits(subject, {
+                '/m.txt': 'm1\n',
+                '/del.txt': null,
+                '/gone.txt': 'g1\n',
+                '/add.txt': 'x1\n',
+                '/clean.txt': 'c1\n',
+            })).commit;
+            const c2 = (await syncEdits(subject, {
+                '/m.txt': 'm2\n',
+                '/del.txt': 'd2\n',
+                '/gone.txt': null,
+                '/add.txt': 'x2\n',
+            })).commit;
+            const checkpoint = await subject.createCheckpoint();
+            const before = await captureWorkspaceState(subject);
+            const refsBefore = await captureRefs(subject);
+            const versionsBefore = JSON.stringify(await subject.listVersions());
+
+            const error = await catchAsyncError(() => subject.revert(c1));
+
+            assertGitError('Conflict', 'revert-conflict', error);
+            assertEqual(REVERT_CONFLICT_DATA_FIELDS.join(','), Object.keys(error.data).sort().join(','));
+            assertEqual(c1, error.data.commit);
+            assertEqual(clone.commit, error.data.base);
+            assertEqual(c2, error.data.currentCommit);
+
+            const trees = {
+                commit: await listRemoteTree(gitDir, c1),
+                base: await listRemoteTree(gitDir, clone.commit),
+                current: await listRemoteTree(gitDir, c2),
+            };
+            const expected = [ '/add.txt', '/del.txt', '/gone.txt', '/m.txt' ].map((filePath) => ({
+                path: filePath,
+                commitOid: trees.commit.get(filePath)?.oid ?? null,
+                commitMode: trees.commit.get(filePath)?.mode ?? null,
+                baseOid: trees.base.get(filePath)?.oid ?? null,
+                baseMode: trees.base.get(filePath)?.mode ?? null,
+                currentOid: trees.current.get(filePath)?.oid ?? null,
+                currentMode: trees.current.get(filePath)?.mode ?? null,
+            }));
+            for (const entry of error.data.conflicts) {
+                assertEqual(REVERT_CONFLICT_FIELDS.join(','), Object.keys(entry).sort().join(','), `fields of ${ entry.path }`);
+            }
+            assertEqual(JSON.stringify(expected), JSON.stringify(error.data.conflicts.map((entry) => {
+                const sorted = {};
+                for (const field of [ 'path', 'commitOid', 'commitMode', 'baseOid', 'baseMode', 'currentOid', 'currentMode' ]) {
+                    sorted[field] = entry[field];
+                }
+                return sorted;
+            })));
+            assertEqual(null, expected[0].baseOid, 'add/modify has no base version');
+            assertEqual(null, expected[1].commitOid, 'delete/add has no commit version');
+            assertEqual(null, expected[2].currentOid, 'modify/delete has no current version');
+
+            for (const oid of error.data.conflicts.flatMap((entry) => [ entry.commitOid, entry.baseOid, entry.currentOid ])) {
+                if (oid !== null) {
+                    assert((await subject.readBlob(oid)) instanceof Uint8Array, `blob ${ oid } reads`);
+                }
+            }
+
+            await assertWorkspaceStateUnchanged(before, subject);
+            assertEqual(JSON.stringify(refsBefore), JSON.stringify(await captureRefs(subject)), 'refs');
+            assertEqual(versionsBefore, JSON.stringify(await subject.listVersions()), 'versions');
+            assertEqual(checkpoint.commit, (await subject.listCheckpoints()).map((entry) => entry.commit).join(','), 'checkpoints');
+        });
+
+        itChecked('skips paths already at the base\'s version, and an all no-op revert pushes nothing', async ({ createRemote, newSubject }) => {
+            const { url } = await createRemote({ 'a.txt': 'a\n', 'b.txt': 'b\n' });
+            const subject = await newSubject(url);
+            await subject.sync();
+            const c1 = (await syncEdits(subject, { '/a.txt': 'a1\n', '/b.txt': 'b1\n' })).commit;
+            await syncEdits(subject, { '/a.txt': 'a\n' });
+
+            const result = await subject.revert(c1);
+            assertEqual('/b.txt modified', describeChanges(result.changes));
+            const reverted = await subject.sync();
+            assertEqual(true, reverted.isPushed);
+
+            const again = await subject.revert(c1);
+            assertEqual('[]', JSON.stringify(again.changes));
+            assertEqual(0, (await subject.status()).changes.length);
+            const idle = await subject.sync();
+            assertEqual(false, idle.isPushed);
+            assertEqual(reverted.commit, idle.commit);
+        });
+
+        itChecked('conflicts at a directory where the reversal would write a file over a later file', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a': 'file\n', 'keep.txt': 'keep\n' });
+            const subject = await newSubject(url);
+            const clone = await subject.sync();
+            await subject.fs.rm('/a');
+            await subject.fs.mkdir('/a');
+            await subject.fs.writeFile('/a/x.txt', 'x\n');
+            const c1 = (await subject.sync()).commit;
+            await syncEdits(subject, { '/a/later.txt': 'later\n' });
+            const before = await captureWorkspaceState(subject);
+
+            const error = await catchAsyncError(() => subject.revert(c1));
+
+            assertGitError('Conflict', 'revert-conflict', error);
+            assertEqual('/a', error.data.conflicts.map((entry) => entry.path).join(','));
+            const [ conflict ] = error.data.conflicts;
+            assertEqual(null, conflict.currentOid);
+            assertEqual(null, conflict.currentMode);
+            assertEqual(null, conflict.commitOid);
+            assertEqual((await listRemoteTree(gitDir, clone.commit)).get('/a').oid, conflict.baseOid);
+            await assertWorkspaceStateUnchanged(before, subject);
+        });
+
+        itChecked('reverts a root commit the workspace made against the empty tree', async ({ createRemote, newSubject }) => {
+            const empty = await createRemote(null);
+            const subject = await newSubject(empty.url);
+            await subject.fs.writeFile('/a.txt', 'a\n');
+            await subject.fs.mkdir('/dir');
+            await subject.fs.writeFile('/dir/b.txt', 'b\n');
+            const root = await subject.sync();
+            assertEqual('', (await subject.readCommitInfo(root.commit)).parents.join(','));
+
+            const result = await subject.revert(root.commit);
+            assertEqual(null, result.base);
+            assertEqual('/a.txt deleted\n/dir/b.txt deleted', describeChanges(result.changes));
+            const pushed = await subject.sync();
+            assertEqual(EMPTY_TREE_OID, await revParse(empty.gitDir, `${ pushed.commit }^{tree}`));
+
+            const other = await createRemote(null);
+            const second = await newSubject(other.url);
+            await second.fs.writeFile('/a.txt', 'a\n');
+            const secondRoot = await second.sync();
+            await syncEdits(second, { '/later.txt': 'later\n' });
+
+            const partial = await second.revert(secondRoot.commit);
+            assertEqual('/a.txt deleted', describeChanges(partial.changes));
+            await second.sync();
+            assertEqual('/later.txt', [ ...(await listRemoteTree(other.gitDir, BRANCH)).keys() ].join(','));
+        });
+
+        itChecked('refuses a merge commit without base, and reverts it against a given base', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n' });
+            const first = await revParse(gitDir, BRANCH);
+            const side = await pushOtherWriterCommit(gitDir, { files: { 'b.txt': 'b\n' }, date: FIXED_DATE });
+            const tree = await revParse(gitDir, `${ side }^{tree}`);
+            const { stdout } = await runGit([ '--git-dir', gitDir, 'commit-tree', tree, '-p', first, '-p', side, '-m', 'Merge' ]);
+            const merge = Buffer.from(stdout).toString('utf8').trim();
+            await runGit([ '--git-dir', gitDir, 'update-ref', `refs/heads/${ BRANCH }`, merge ]);
+            const subject = await newSubject(url);
+            await subject.sync();
+            const before = await captureWorkspaceState(subject);
+
+            const error = await catchAsyncError(() => subject.revert(merge));
+
+            assertGitError('InvalidArgument', 'base-required', error);
+            assertEqual(merge, error.data.oid);
+            assertEqual(`${ first },${ side }`, error.data.parents.join(','));
+            await assertWorkspaceStateUnchanged(before, subject);
+
+            const result = await subject.revert(merge, { base: first });
+            assertEqual(first, result.base);
+            assertEqual('/b.txt deleted', describeChanges(result.changes));
+        });
+
+        itChecked('rejects a dirty draft and a deferred path with draft-not-clean before any request', async ({ createBaseRemote, newSubject }) => {
+            const { gitDir, url } = await createBaseRemote();
+            const subject = await newSubject(url);
+            const clone = await subject.sync();
+            const target = (await syncEdits(subject, { '/new.txt': 'new\n' })).commit;
+
+            let requests = 0;
+            const counting = () => [ 'upload-pack-discovery', 'upload-pack-post', 'receive-pack-discovery', 'receive-pack-post' ]
+                .map((when) => ({
+                    when,
+                    nth: 'every',
+                    run() {
+                        requests += 1;
+                    },
+                }));
+
+            await subject.fs.writeFile('/README.md', '# Dirty\n');
+            const dirty = await catchAsyncError(() => subject.revert(target, { base: clone.commit }, counting()));
+            assertGitError('Conflict', 'draft-not-clean', dirty);
+            assertEqual('changes,deferred,reason', Object.keys(dirty.data).sort().join(','));
+            assertEqual(JSON.stringify([ { path: '/README.md', status: 'modified' } ]), JSON.stringify(dirty.data.changes));
+            assertEqual('[]', JSON.stringify(dirty.data.deferred));
+            await subject.discard();
+
+            await deferTwoPaths(gitDir, subject);
+            await subject.fs.writeFile('/README.md', '# Remote\n');
+            await subject.fs.rm('/src/lib/util.js');
+            assertEqual(0, (await subject.status()).changes.length);
+            const before = await captureWorkspaceState(subject);
+
+            const deferred = await catchAsyncError(() => subject.revert(target, undefined, counting()));
+            assertGitError('Conflict', 'draft-not-clean', deferred);
+            assertEqual('[]', JSON.stringify(deferred.data.changes));
+            assertEqual('/README.md,/src/lib/util.js', deferred.data.deferred.join(','));
+            await assertWorkspaceStateUnchanged(before, subject);
+            assertEqual(0, requests, 'no request');
+        });
+
+        itChecked('fetches a commit and base the workspace never held, and rejects one no ref reaches', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n' });
+            const r0 = await revParse(gitDir, BRANCH);
+            const r1 = await pushOtherWriterCommit(gitDir, { files: { 'a.txt': 'a1\n' }, date: FIXED_DATE });
+            const r2 = await pushOtherWriterCommit(gitDir, { files: { 'b.txt': 'b\n' }, date: FIXED_DATE });
+            const subject = await newSubject(url);
+            await subject.sync();
+            assertEqual(false, await isStored(subject, r1));
+            assertEqual(false, await isStored(subject, r0));
+
+            let fetches = 0;
+            const result = await subject.revert(r1, undefined, [ {
+                when: 'upload-pack-post',
+                nth: 'every',
+                run() {
+                    fetches += 1;
+                },
+            } ]);
+
+            assertEqual(2, fetches, 'the commit and its parent');
+            assertEqual(r0, result.base);
+            assertEqual('/a.txt modified', describeChanges(result.changes));
+            assertEqual('a\n', await readText(subject.fs, '/a.txt'));
+            await subject.discard();
+
+            const unreachable = await pushOtherWriterCommit(gitDir, { files: { 'gone.txt': 'gone\n' }, date: FIXED_DATE });
+            await runGit([ '--git-dir', gitDir, 'update-ref', `refs/heads/${ BRANCH }`, r2 ]);
+            const before = await captureWorkspaceState(subject);
+
+            const error = await catchAsyncError(() => subject.revert(unreachable));
+
+            assertGitError('NotFound', 'commit-unavailable', error);
+            assertEqual(unreachable, error.data.oid);
+            await assertWorkspaceStateUnchanged(before, subject);
+        });
+
+        itChecked('refuses a base holding a symlink at a reversed path before reporting conflicts', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n' });
+            await pushOtherWriterCommit(gitDir, { files: { 'link': { symlink: 'a.txt' } }, date: FIXED_DATE });
+            const target = await pushOtherWriterCommit(gitDir, { files: { 'a.txt': 'a1\n' }, deletes: [ 'link' ], date: FIXED_DATE });
+            await pushOtherWriterCommit(gitDir, { files: { 'a.txt': 'a2\n' }, date: FIXED_DATE });
+            const subject = await newSubject(url);
+            await subject.sync();
+            const before = await captureWorkspaceState(subject);
+
+            const error = await catchAsyncError(() => subject.revert(target));
+
+            assertGitError('Unsupported', 'symlink', error);
+            assertEqual('/link', error.data.path);
+            await assertWorkspaceStateUnchanged(before, subject);
+        });
+
+        itChecked('rejects draft-changed when a write lands during a revert\'s fetch', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n' });
+            const r1 = await pushOtherWriterCommit(gitDir, { files: { 'a.txt': 'a1\n' }, date: FIXED_DATE });
+            await pushOtherWriterCommit(gitDir, { files: { 'b.txt': 'b\n' }, date: FIXED_DATE });
+            const subject = await newSubject(url);
+            await subject.sync();
+
+            const error = await catchAsyncError(() => subject.revert(r1, undefined, [ {
+                when: 'upload-pack-post',
+                nth: 1,
+                vfsCalls: [ { method: 'writeFile', args: [ '/during.txt', 'during\n' ] } ],
+            } ]));
+
+            assertGitError('Conflict', 'draft-changed', error);
+            assertEqual('a1\n', await readText(subject.fs, '/a.txt'));
+            assertEqual('/during.txt added', describeChanges((await subject.status()).changes));
+        });
+
+        itChecked('syncs a revert through a moved remote: replayed on other paths, stopped on the same path', async ({ createRemote, newSubject }) => {
+            const { gitDir, url } = await createRemote({ 'a.txt': 'a\n', 'b.txt': 'b\n' });
+            const subject = await newSubject(url);
+            await subject.sync();
+
+            const c1 = (await syncEdits(subject, { '/a.txt': 'a1\n' })).commit;
+            await subject.revert(c1);
+            await pushOtherWriterCommit(gitDir, { files: { 'b.txt': 'b2\n' }, date: FIXED_DATE });
+            const replayed = await subject.sync();
+            assertEqual(true, replayed.isPushed);
+            assertEqual('/b.txt modified', describeChanges(replayed.pulled));
+            assertEqual('a\n', await readRemoteText(gitDir, BRANCH, '/a.txt'));
+            assertEqual('b2\n', await readRemoteText(gitDir, BRANCH, '/b.txt'));
+            assertLinearHistory(await listParents(gitDir, BRANCH));
+
+            const c2 = (await syncEdits(subject, { '/a.txt': 'a2\n' })).commit;
+            await subject.revert(c2);
+            await pushOtherWriterCommit(gitDir, { files: { 'a.txt': 'a3\n' }, date: FIXED_DATE });
+            const stopped = await stopAndCatch(subject);
+            assertEqual('/a.txt', stopped.conflicts.map((entry) => entry.path).join(','));
+        });
+
+        itChecked('rejects revert before the first sync, and bad arguments with TypeError', async ({ createBaseRemote, newSubject }) => {
+            const { url } = await createBaseRemote();
+            const subject = await newSubject(url);
+
+            assertGitError('NotFound', 'not-cloned', await catchAsyncError(() => subject.revert(ZERO_OID)));
+            const bad = [
+                [ 'abc' ],
+                [ ZERO_OID.replace(/0/g, 'A') ],
+                [ null ],
+                [ ZERO_OID, null ],
+                [ ZERO_OID, 'base' ],
+                [ ZERO_OID, { base: 'abc' } ],
+                [ ZERO_OID, { base: null } ],
+            ];
+            for (const args of bad) {
+                const error = await catchAsyncError(() => subject.revert(...args));
+                assertEqual('TypeError', error?.name, `rejects ${ JSON.stringify(args) }`);
+            }
         });
 
         itChecked('finds files a .gitignore edit un-ignores after a sync', async ({ createBaseRemote, newSubject }) => {

@@ -88,6 +88,24 @@ try {
 }
 ```
 
+Undo a publish: revert its commits against the previous Release's commit, then sync (see [reverting a commit](#reverting-a-commit)):
+
+```js
+try {
+    await ws.revert(published.commit, { base: previous.commit });
+} catch (error) {
+    if (error.name !== 'GitError' || error.code !== 'Conflict' || error.data.reason !== 'revert-conflict') {
+        throw error;
+    }
+    for (const { path, commitOid, baseOid, currentOid } of error.data.conflicts) {
+        // Build the result by hand from the three versions (readBlob), then write it.
+        await ws.fs.writeFile(path, undoByHand(path, commitOid, baseOid, currentOid));
+    }
+}
+
+await ws.sync({ message: 'Undo the last publish' });
+```
+
 `createWorkspace(storage, options)`
 -----------------------------------
 
@@ -187,6 +205,17 @@ Sets the draft to a stored commit's tree in one transaction and resolves `{ comm
 
 Discards the draft (STU-5): restores it to the last synced commit, with no request, and clears the deferred paths, so `status().changes` and `status().deferred` are empty afterwards. Checkpoints are kept. Resolves as `restore`. Before the first sync it removes every VFS entry instead, ignored files and empty directories included, and resolves `{ commit: null, changes, replacedUntracked: [] }` with each removed file as `'deleted'`; the next `sync()` then clones. Waits for the lock. Errors: `GitError` `Conflict` (`'draft-changed'`) when a write landed during the call.
 
+### `revert(commitOid, { base })`
+
+Writes into a clean draft the changes that take `commitOid` back to `base`, and resolves `{ commit, base, changes, replacedUntracked }` (`RevertResult`, `workspace/revert.js`): `commit` the argument; `base` the base commit, or `null` for the empty tree; `changes` the draft's files written or deleted, as `{ path, status }[]` sorted by path (`[]` when every path was already at `base`'s version); `replacedUntracked` as for `restore`. The next `sync()` commits them as one linear commit. `base` defaults to the commit's only parent, or the empty tree for a root commit; a merge commit needs one. See [reverting a commit](#reverting-a-commit). Waits for the lock. Errors, each changing nothing:
+
+- `TypeError` when `commitOid` or `base` is not 40 lowercase hex characters, or the options are not an object, before the lock.
+- `GitError` `NotFound` (`'not-cloned'`) before the first sync.
+- `GitError` `Conflict` (`'draft-not-clean'`, `data.changes` as `{ path, status }[]`, `data.deferred`) when the draft has a local change or a deferred path, before any request.
+- `GitError` `InvalidArgument` (`'base-required'`, `data.oid`, `data.parents`) for a merge commit without `base`.
+- As `restore` for a commit or base that is unavailable (`'commit-unavailable'`), not a commit (`'type-mismatch'`), holds content the VFS cannot store at a path the reversal writes (`Unsupported`, checked before conflicts), or for a write landing during the call (`'draft-changed'`).
+- `GitError` `Conflict` (`'revert-conflict'`) when any path cannot be reversed cleanly; see the data below.
+
 ### `status()`
 
 Resolves a `WorkspaceStatus` (`workspace/workspace.js`):
@@ -264,6 +293,42 @@ await ws.sync({ message: 'Restore an earlier version' });
 - **Network.** The commit is fetched by oid at depth 1 with [`fetchCommit`](../git/README.md#fetchcommitrepo-options) only when it is not stored with its full tree. A checkpoint, a recorded version and the last synced commit are always stored, so restoring one and every `discard()` make no request and work while the remote is unreachable. A commit the workspace never held (another editor's, or one older than the clone) costs about a clone. Each call has its own rate-limit budget, as a sync does.
 - **Fetched commits.** A fetched commit is not recorded as a version. It is protected from prune for `gcGraceMs` only; after the restore the VFS references every blob written, which prune always keeps.
 - **Refused content.** A target with a symlink, a submodule or a path the VFS cannot store is refused `Unsupported` before anything changes.
+
+Reverting a commit
+------------------
+
+[`revert(commitOid, { base })`](#revertcommitoid--base-) undoes a commit (WFS-10, CONT-9's undo): it writes into the draft the changes from the commit's tree back to `base`'s tree, and the caller's next `sync()` commits them as one commit on the last synced commit. That sync is an ordinary sync: it replays the commit onto a moved remote, or stops on a conflict with a remote change, as for any draft. There is no merge commit and no force push. An empty reversal leaves nothing to commit, and the sync pushes nothing.
+
+- **Clean draft.** The draft must have no local change and no deferred path (what `status()` reports), so the undo commit holds nothing else. Otherwise it rejects `'draft-not-clean'` before any request; sync or discard first.
+- **Base.** `base` defaults to the commit's only parent. A root commit (no parent) reverses against the empty tree, so its files are deleted. A merge commit without `base` is refused `'base-required'`. A given `base` wins for any commit; to undo a publish that spanned several commits, pass the previous Release's commit.
+- **Per path,** for each path that differs between the commit and `base`, comparing blob oid and mode with the last synced commit (the current version; none when the path is absent or a directory):
+  - equal to the commit's version: reversed (`base`'s version is written, or the file deleted when `base` has none);
+  - equal to `base`'s version: nothing to do;
+  - otherwise: a conflict.
+- **Files against directories.** A path the reversal writes conflicts when the current tree has a directory there holding a file the reversal does not delete (reported at that path, with `currentOid` `null`), or a file at an ancestor the reversal does not delete (reported at the ancestor). Otherwise writing the file would delete files neither the commit nor `base` knows about.
+- **Always stops.** Any conflict rejects `GitError` `Conflict` (`'revert-conflict'`) and changes nothing; there is no way to apply part of a reversal. Build the result by hand: read the three versions with `readBlob`, write what the undo should leave with `fs`, then `sync()`.
+- **Fetching.** The commit and `base` are fetched by oid at depth 1 when they are not stored with their full trees (recorded versions are), so a revert may make two fetches.
+
+`error.data` of a `'revert-conflict'`:
+
+| Field | Meaning |
+| --- | --- |
+| `reason` | `'revert-conflict'` |
+| `commit` | The commit being reverted |
+| `base` | The base commit, or `null` for the empty tree |
+| `currentCommit` | The last synced commit the paths were compared with |
+| `conflicts` | One entry per conflicting path, sorted by the UTF-8 bytes of the path, no cap |
+
+Each `conflicts` entry is `{ path, commitOid, commitMode, baseOid, baseMode, currentOid, currentMode }`, each pair `null` where that tree has no file at `path`:
+
+| Field | Meaning |
+| --- | --- |
+| `path` | The VFS path |
+| `commitOid`, `commitMode` | The blob and mode at `path` in the commit |
+| `baseOid`, `baseMode` | The blob and mode at `path` in `base` |
+| `currentOid`, `currentMode` | The blob and mode at `path` in the last synced commit |
+
+- **Readability.** The oids in a rejection are readable when it arrives. `currentOid`s are in the last synced commit. `commitOid`s and `baseOid`s stay readable while those commits are recorded versions; a commit fetched for the revert is protected only for `gcGraceMs` and may go at a later `sync()` or `prune()`. A caller that then gets `NotFound` calls `revert` again, which fetches it again.
 
 Version retention
 -----------------
@@ -404,7 +469,7 @@ The VFS has no symlinks or submodules. A clone or pull that meets one (or a path
 Concurrency
 -----------
 
-Keep one workspace instance per Durable Object and reuse it. Within an instance `sync`, `status`, `diff`, `prune`, `createCheckpoint`, `deleteCheckpoints`, `restore`, `discard` and `checkInvariants` run one at a time, in call order. `isCloned`, `listVersions`, `listCheckpoints`, `readCommitInfo`, `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait. A second instance over the same storage has its own lock; a sync that loses the compare-and-swap on the branch ref fails with `GitError` `Conflict`.
+Keep one workspace instance per Durable Object and reuse it. Within an instance `sync`, `status`, `diff`, `prune`, `createCheckpoint`, `deleteCheckpoints`, `restore`, `discard`, `revert` and `checkInvariants` run one at a time, in call order. `isCloned`, `listVersions`, `listCheckpoints`, `readCommitInfo`, `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait. A second instance over the same storage has its own lock; a sync that loses the compare-and-swap on the branch ref fails with `GitError` `Conflict`.
 
 Serving over HTTP
 -----------------
@@ -450,5 +515,6 @@ Limits and defaults
 | `versionRetentionMs` | 2592000000 ms (30 days), counted from when a version was replaced | `createWorkspace` |
 | `maxVersions` | 500 | `createWorkspace` |
 | `maxCheckpoints` | 500, oldest deleted first; never aged out | `createWorkspace` |
-| Fetch of a commit by oid (`restore`) | The commit and its whole tree at depth 1, about a clone; two requests | `fetchCommit`, `git/commands/fetch.js` |
+| Fetch of a commit by oid (`restore`, `revert`) | The commit and its whole tree at depth 1, about a clone; two requests. A revert may fetch two commits | `fetchCommit`, `git/commands/fetch.js` |
+| `conflicts` entries in a `'revert-conflict'` error | One per conflicting path, no cap | `workspace/revert.js` |
 | Prune cost | Every recorded version and checkpoint read once, each distinct tree at most once, even when versions share a partially stored tree | `workspace/prune.js` |

@@ -3,7 +3,13 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { DIVERGED_CONFLICT_FIELDS, DIVERGED_DATA_FIELDS, STALE_ONTO_DATA_FIELDS } from './workspace/workspace-scenarios.js';
+import {
+    DIVERGED_CONFLICT_FIELDS,
+    DIVERGED_DATA_FIELDS,
+    REVERT_CONFLICT_DATA_FIELDS,
+    REVERT_CONFLICT_FIELDS,
+    STALE_ONTO_DATA_FIELDS,
+} from './workspace/workspace-scenarios.js';
 
 
 const LIB_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', '..', 'plugins', 'studio', 'lib');
@@ -23,6 +29,14 @@ const CONFLICT_STOP_TOKENS = [
     ...DIVERGED_CONFLICT_FIELDS,
 ];
 
+// Code tokens of the revert conflict contract; the scenarios pin the field
+// lists to a real rejection.
+const REVERT_CONFLICT_TOKENS = [
+    '\'revert-conflict\'',
+    ...REVERT_CONFLICT_DATA_FIELDS,
+    ...REVERT_CONFLICT_FIELDS,
+];
+
 // Code tokens of the sync({ onto }) contract; the scenarios pin the fields to real errors.
 const ONTO_TOKENS = [ 'onto', '\'stale-onto\'', ...STALE_ONTO_DATA_FIELDS ];
 
@@ -37,7 +51,7 @@ const ONTO_PHRASES = [
 
 // Workspace members that are not exports of index.js, so the export check
 // above does not cover them.
-const WORKSPACE_READ_METHODS = [ 'listVersions', 'createCheckpoint', 'listCheckpoints', 'deleteCheckpoints', 'restore', 'discard', 'readCommitInfo', 'listFilesAt', 'readBlob', 'diffCommits' ];
+const WORKSPACE_READ_METHODS = [ 'listVersions', 'createCheckpoint', 'listCheckpoints', 'deleteCheckpoints', 'restore', 'discard', 'revert', 'readCommitInfo', 'listFilesAt', 'readBlob', 'diffCommits' ];
 
 
 async function listMarkdownFiles(directory) {
@@ -92,6 +106,13 @@ describe('lib/ documentation guard', ({ it }) => {
     it('documents the conflict stop contract', async () => {
         const readme = await fsp.readFile(path.join(LIB_DIRECTORY, 'workspace', 'README.md'), 'utf8');
         const missing = CONFLICT_STOP_TOKENS.filter((token) => !readme.includes(`\`${ token }\``));
+
+        assertEqual('', missing.map((token) => `workspace/README.md does not mention \`${ token }\``).join('\n'));
+    });
+
+    it('documents the revert conflict contract in workspace/README.md', async () => {
+        const readme = await fsp.readFile(path.join(LIB_DIRECTORY, 'workspace', 'README.md'), 'utf8');
+        const missing = REVERT_CONFLICT_TOKENS.filter((token) => !readme.includes(`\`${ token }\``));
 
         assertEqual('', missing.map((token) => `workspace/README.md does not mention \`${ token }\``).join('\n'));
     });

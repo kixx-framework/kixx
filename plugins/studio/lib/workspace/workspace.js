@@ -27,6 +27,7 @@ import { compareUtf8, getParentPath, isAtOrBelow, toGitPath } from './paths.js';
 import { createCheckpoint } from './checkpoint.js';
 import { pruneWorkspace } from './prune.js';
 import { discardUnsyncedDraft, restoreDraft } from './restore.js';
+import { revertCommit } from './revert.js';
 import {
     deleteCheckpoint,
     openWorkspaceSchema,
@@ -209,6 +210,23 @@ import { formatUnifiedDiff } from './unified-diff.js';
  *   included), resolves `commit` `null`, and the next `sync()` clones.
  *   Rejects with `Conflict` (`'draft-changed'`) when a write landed during
  *   the call.
+ * @property {function(string, Object=): Promise<import('./revert.js').RevertResult>} revert -
+ *   `revert(commitOid, { base })`: writes into a clean draft the changes
+ *   that take the commit back to `base` (default: its only parent; the
+ *   empty tree for a root commit) and resolves `{ commit, base, changes,
+ *   replacedUntracked }`; the next `sync()` commits them as one linear
+ *   commit. Per path, against the last synced commit: equal to the
+ *   commit's version, it is reversed; equal to `base`'s, nothing is done;
+ *   otherwise it conflicts. Any conflict rejects `GitError` `Conflict`
+ *   (`'revert-conflict'`, `data.commit`, `base`, `currentCommit`,
+ *   `conflicts`: `{ path, commitOid, commitMode, baseOid, baseMode,
+ *   currentOid, currentMode }[]`). Fetches the commit and `base` by oid
+ *   when not stored. Throws `TypeError` for a bad oid or options; rejects
+ *   as `status`, with `Conflict` (`'draft-not-clean'`, `data.changes`,
+ *   `data.deferred`) before any request when the draft has a local change
+ *   or a deferred path, `InvalidArgument` (`'base-required'`, `data.oid`,
+ *   `data.parents`) for a merge commit without `base`, and as `restore`
+ *   otherwise. A rejection changes nothing.
  * @property {function(): Promise<boolean>} isCloned - Resolves `true` once
  *   the first sync has cloned the branch; `false` before and during it. Does
  *   not wait for a running sync.
@@ -275,8 +293,9 @@ const FORBIDDEN_REF_CHARACTERS = /[\x00-\x20\x7f~^:?*[\\]/;
  * Creates a workspace over a Durable Object's storage, creating or upgrading
  * the `git_`, `vfs_` and `ws_` tables. Keep one instance per Durable Object:
  * `sync`, `status`, `diff`, `prune`, `createCheckpoint`,
- * `deleteCheckpoints`, `restore`, `discard` and `checkInvariants` run one
- * at a time within an instance, and a second instance over the same storage has its own lock.
+ * `deleteCheckpoints`, `restore`, `discard`, `revert` and `checkInvariants`
+ * run one at a time within an instance, and a second instance over the
+ * same storage has its own lock.
  * `isCloned`, `listVersions`, `listCheckpoints`, `readCommitInfo`,
  * `listFilesAt`, `readBlob`, `diffCommits` and `fs` never wait.
  * @param {import('../vfs/file-system.js').SqliteStorage} storage - The
@@ -547,6 +566,22 @@ export function createWorkspace(storage, options) {
                     return discardUnsyncedDraft(context);
                 }
                 return await restoreDraft(createCallContext(), syncedCommit, { clearDeferred: true });
+            });
+        },
+
+        async revert(commitOid, revertOptions) {
+            assertOid(commitOid, 'revert commitOid');
+            if (revertOptions !== undefined && (revertOptions === null || typeof revertOptions !== 'object')) {
+                throw new TypeError('revert options must be an object');
+            }
+            const base = revertOptions?.base;
+            if (base !== undefined) {
+                assertOid(base, 'revert options.base');
+            }
+
+            return await withLock(async () => {
+                assertCloned();
+                return await revertCommit(createCallContext(), commitOid, base);
             });
         },
 

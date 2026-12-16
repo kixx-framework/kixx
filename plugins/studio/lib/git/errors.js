@@ -30,7 +30,8 @@
  *   belongs to another branch, and `'stale-onto'` (`data.expected`, the
  *   remote-tracking commit or `null` before the first sync; `data.actual`,
  *   the given oid) when `sync({ onto })` is not the remote-tracking
- *   commit. Other cases carry the bad value (`data.name`, `data.oid`,
+ *   commit, and `'base-required'` (`data.oid`, `data.parents`) when
+ *   `revert()` gets a merge commit without a base. Other cases carry the bad value (`data.name`, `data.oid`,
  *   `data.depth`, `data.type`, `data.service`, `data.url` or `data.length`)
  *   and no reason.
  * - `InvalidRef`: a ref whose value is malformed, nests symbolic refs too
@@ -42,7 +43,10 @@
  *   `'diverged'` (`data.baseCommit`, `localCommit`, `remoteCommit`,
  *   `conflicts`) when `sync()` meets a conflict, and `'draft-changed'`
  *   (`data.rev`, the VFS rev the call started from) when a write lands
- *   during `restore()` or `discard()`.
+ *   during `restore()`, `discard()` or `revert()`, `'draft-not-clean'`
+ *   (`data.changes`, `data.deferred`) when `revert()` finds local changes
+ *   or deferred paths, and `'revert-conflict'` (`data.commit`, `base`,
+ *   `currentCommit`, `conflicts`) when a path cannot be reverted cleanly.
  * - `PushRejected`: the remote refused or moved. Reasons:
  *   `'remote-moved'` (`data.ref`, `data.expected`, `data.actual`),
  *   `'remote-not-empty'` (`data.url`, `data.ref`, `data.actual`),
