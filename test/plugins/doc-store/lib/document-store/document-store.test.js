@@ -9,12 +9,11 @@ import {
 import DocumentStore, {
     MAX_SORT_KEY_CHAR,
     sortKeyPrefixRange,
-} from '../../../kixx/document-store/document-store.js';
-import Logger from '../../../kixx/logger/logger.js';
-import { base64UrlToBytes } from '../../../kixx/utils/base64url.js';
+} from '../../../../../plugins/doc-store/lib/document-store/document-store.js';
+import Logger from '../../../../../kixx/logger/logger.js';
+import { base64UrlToBytes, bytesToBase64Url } from '../../../../../kixx/utils/base64url.js';
 
 
-const CURSOR_SIGNING_SECRET = 'document-store-test-signing-secret';
 const RANGE_OPTION_KEYS = [
     'equalTo',
     'greaterThan',
@@ -55,14 +54,13 @@ function makeEngine(tracker, implementations) {
 function makeStore(args) {
     const {
         indexes = INDEXES,
-        cursorSigningSecret = CURSOR_SIGNING_SECRET,
         implementations,
     } = args ?? {};
     const tracker = new MockTracker();
     const engine = makeEngine(tracker, implementations);
     const store = new DocumentStore({ logger: makeLogger() });
 
-    store.initialize({ engine, indexes, cursorSigningSecret });
+    store.initialize({ engine, indexes });
 
     return { store, engine, tracker };
 }
@@ -91,9 +89,20 @@ function assertAssertionError(error, message) {
     assertMatches(message, error.message);
 }
 
+function decodeCursor(cursor) {
+    return JSON.parse(new TextDecoder().decode(base64UrlToBytes(cursor)));
+}
+
 function decodeCursorScope(cursor) {
-    const [ encodedPayload ] = cursor.split('.');
-    return JSON.parse(new TextDecoder().decode(base64UrlToBytes(encodedPayload))).scope;
+    return decodeCursor(cursor).scope;
+}
+
+function encodeText(text) {
+    return bytesToBase64Url(new TextEncoder().encode(text));
+}
+
+function encodeJson(value) {
+    return encodeText(JSON.stringify(value));
 }
 
 function assertInvalidCursorError(error) {
@@ -101,6 +110,7 @@ function assertInvalidCursorError(error) {
     assertEqual('InvalidCursorError', error.name);
     assertEqual('InvalidCursorError', error.code);
     assertEqual(true, error.expected);
+    assertEqual(400, error.httpStatusCode);
     assertEqual('Invalid document store cursor', error.message);
 }
 
@@ -138,7 +148,6 @@ describe('DocumentStore', ({ describe }) => {
             store.initialize({
                 engine,
                 indexes: INDEXES,
-                cursorSigningSecret: CURSOR_SIGNING_SECRET,
             });
 
             assertEqual(1, engine.setIndexDefinitions.mock.callCount());
@@ -157,7 +166,6 @@ describe('DocumentStore', ({ describe }) => {
                     { name: 'by_email', jsonPath: '$.email', unique: Object(true) },
                     { name: 'by_name', jsonPath: '$.name', unique: Object(false) },
                 ],
-                cursorSigningSecret: CURSOR_SIGNING_SECRET,
             });
             const configuredIndexes = engine.setIndexDefinitions.mock.getCall(0).arguments[0];
 
@@ -173,20 +181,12 @@ describe('DocumentStore', ({ describe }) => {
                     message: 'requires a DocumentStoreEngine',
                 },
                 {
-                    config: { indexes: [], cursorSigningSecret: CURSOR_SIGNING_SECRET },
+                    config: { indexes: [] },
                     message: 'requires a DocumentStoreEngine',
                 },
                 {
-                    config: { engine: true, cursorSigningSecret: CURSOR_SIGNING_SECRET },
+                    config: { engine: true },
                     message: 'requires an Array as "indexes"',
-                },
-                {
-                    config: { engine: true, indexes: [] },
-                    message: 'requires a non-empty cursorSigningSecret',
-                },
-                {
-                    config: { engine: true, indexes: [], cursorSigningSecret: '' },
-                    message: 'requires a non-empty cursorSigningSecret',
                 },
             ];
 
@@ -245,7 +245,6 @@ describe('DocumentStore', ({ describe }) => {
                 const caught = catchError(() => store.initialize({
                     engine,
                     indexes: [ testCase.index ],
-                    cursorSigningSecret: CURSOR_SIGNING_SECRET,
                 }));
 
                 assertAssertionError(caught, testCase.message);
@@ -264,7 +263,6 @@ describe('DocumentStore', ({ describe }) => {
                     { name: 'by_name', jsonPath: '$.name' },
                     { name: 'by_name', jsonPath: '$.display_name' },
                 ],
-                cursorSigningSecret: CURSOR_SIGNING_SECRET,
             }));
 
             assertAssertionError(caught, 'index name "by_name" must be unique');
@@ -283,7 +281,6 @@ describe('DocumentStore', ({ describe }) => {
             const initializationError = catchError(() => store.initialize({
                 engine,
                 indexes: INDEXES,
-                cursorSigningSecret: CURSOR_SIGNING_SECRET,
             }));
 
             assertEqual('engine configuration failed', initializationError.message);
@@ -295,37 +292,6 @@ describe('DocumentStore', ({ describe }) => {
 
             assertAssertionError(operationError, 'DocumentStore has not been initialized');
             assertEqual(0, engine.put.mock.callCount());
-            tracker.reset();
-        });
-
-        it('preserves the active signing key when reinitialization fails', async () => {
-            let configurationCount = 0;
-            const { store, engine, tracker } = makeStore({
-                implementations: {
-                    setIndexDefinitions() {
-                        configurationCount += 1;
-                        if (configurationCount > 1) {
-                            throw new Error('engine configuration failed');
-                        }
-                    },
-                    scan: async () => {
-                        return { records: [], cursor: { key: 'a', id: 'note-1' } };
-                    },
-                },
-            });
-            const firstPage = await store.scan({}, 'Note');
-
-            const initializationError = catchError(() => store.initialize({
-                engine,
-                indexes: INDEXES,
-                cursorSigningSecret: 'replacement-signing-secret',
-            }));
-
-            assertEqual('engine configuration failed', initializationError.message);
-
-            await store.scan({}, 'Note', { cursor: firstPage.cursor });
-
-            assertEqual(2, engine.scan.mock.callCount());
             tracker.reset();
         });
     });
@@ -678,8 +644,8 @@ describe('DocumentStore', ({ describe }) => {
             tracker.reset();
         });
 
-        it('signs an engine continuation and unseals it for the next page', async () => {
-            const engineCursor = { sortKey: '2026-07-17', id: 'note-1' };
+        it('encodes an engine continuation and decodes it for the next page', async () => {
+            const engineCursor = { key: '2026-07-17', id: 'note-1' };
             let callCount = 0;
             const { store, engine, tracker } = makeStore({
                 implementations: {
@@ -707,30 +673,81 @@ describe('DocumentStore', ({ describe }) => {
             const secondOptions = engine.scan.mock.getCall(1).arguments[2];
 
             assertEqual('string', typeof firstPage.cursor);
-            assertMatches(/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/, firstPage.cursor);
-            assertEqual('2026-07-17', secondOptions.cursor.sortKey);
-            assertEqual('note-1', secondOptions.cursor.id);
+            assertMatches(/^[A-Za-z0-9_-]+$/, firstPage.cursor);
+            assertEqual(
+                JSON.stringify({ key: '2026-07-17', id: 'note-1' }),
+                JSON.stringify(secondOptions.cursor),
+            );
             assertEqual(5, secondOptions.limit);
             assertEqual('note-2', secondPage.records[0].id);
             assertEqual(null, secondPage.cursor);
             tracker.reset();
         });
 
-        it('rejects malformed or tampered cursors before calling the engine', async () => {
+        it('is one unpadded base64url segment of { scope, key, id }', async () => {
+            const { store, tracker } = makeStore({
+                implementations: {
+                    scan: async () => ({ records: [], cursor: { key: null, id: 'note-1', extra: 'dropped' } }),
+                },
+            });
+
+            const page = await store.scan({}, 'Note', { greaterThan: 'a' });
+
+            assertMatches(/^[A-Za-z0-9_-]+$/, page.cursor);
+            assertEqual(
+                JSON.stringify({
+                    scope: { method: 'scan', type: 'Note', descending: false, range: [ [ 'greaterThan', 'a' ] ] },
+                    key: null,
+                    id: 'note-1',
+                }),
+                JSON.stringify(decodeCursor(page.cursor)),
+            );
+            tracker.reset();
+        });
+
+        it('rejects every malformed cursor with a 400 before calling the engine', async () => {
             const { store, engine, tracker } = makeStore({
                 implementations: {
-                    scan: async () => {
-                        return { records: [], cursor: { id: 'note-1' } };
-                    },
+                    scan: async () => ({ records: [], cursor: { key: 'k', id: 'note-1' } }),
                 },
             });
             const page = await store.scan({}, 'Note');
-            const replacement = page.cursor.endsWith('A') ? 'B' : 'A';
-            const tamperedCursor = `${ page.cursor.slice(0, -1) }${ replacement }`;
+            const scope = decodeCursorScope(page.cursor);
             const cursors = [
-                'not-a-cursor',
+                // Too long, even when otherwise valid.
+                encodeJson({ scope, key: 'x'.repeat(2048), id: 'note-1' }),
+                // Outside the base64url alphabet, padded, or a two-segment token.
+                'not a cursor',
+                `${ page.cursor }=`,
                 `${ page.cursor }.extra`,
-                tamperedCursor,
+                page.cursor.replace(/[A-Za-z0-9_-]$/, '+'),
+                // Not canonical base64url.
+                'A',
+                // Not UTF-8.
+                bytesToBase64Url(new Uint8Array([ 0xff, 0xfe, 0x7b ])),
+                // Not JSON.
+                encodeText('{"scope":'),
+                // Not a plain object with exactly scope, key, and id.
+                encodeJson(null),
+                encodeJson([ scope, 'k', 'note-1' ]),
+                encodeJson('note-1'),
+                encodeJson({ scope, key: 'k' }),
+                encodeJson({ scope, id: 'note-1' }),
+                encodeJson({ key: 'k', id: 'note-1' }),
+                encodeJson({ scope, key: 'k', id: 'note-1', extra: true }),
+                encodeText(`{"scope":${ JSON.stringify(scope) },"key":"k","id":"note-1","__proto__":{}}`),
+                // A bad id.
+                encodeJson({ scope, key: 'k', id: '' }),
+                encodeJson({ scope, key: 'k', id: 7 }),
+                encodeJson({ scope, key: 'k', id: null }),
+                // A bad key.
+                encodeJson({ scope, key: true, id: 'note-1' }),
+                encodeJson({ scope, key: { sql: 'x' }, id: 'note-1' }),
+                encodeJson({ scope, key: [ 'k' ], id: 'note-1' }),
+                encodeText(`{"scope":${ JSON.stringify(scope) },"key":1e999,"id":"note-1"}`),
+                // A scope that is not the request's.
+                encodeJson({ scope: null, key: 'k', id: 'note-1' }),
+                encodeJson({ scope: { ...scope, type: 'Other' }, key: 'k', id: 'note-1' }),
             ];
 
             for (const cursor of cursors) {
@@ -738,7 +755,26 @@ describe('DocumentStore', ({ describe }) => {
 
                 assertInvalidCursorError(caught);
             }
+
             assertEqual(1, engine.scan.mock.callCount());
+            tracker.reset();
+        });
+
+        it('accepts a hand-made cursor and passes only its key and id to the engine', async () => {
+            const { store, engine, tracker } = makeStore();
+            const scope = { method: 'scan', type: 'Note', descending: false, range: [] };
+
+            for (const key of [ 'k', 42, -1.5, null ]) {
+                await store.scan({}, 'Note', { cursor: encodeJson({ scope, key, id: 'note-9' }) });
+            }
+
+            const passed = [ 0, 1, 2, 3 ].map((index) => {
+                return JSON.stringify(engine.scan.mock.getCall(index).arguments[2].cursor);
+            });
+            assertEqual(
+                [ 'k', 42, -1.5, null ].map((key) => JSON.stringify({ key, id: 'note-9' })).join('|'),
+                passed.join('|'),
+            );
             tracker.reset();
         });
 
@@ -746,7 +782,7 @@ describe('DocumentStore', ({ describe }) => {
             const { store, engine, tracker } = makeStore({
                 implementations: {
                     scan: async () => {
-                        return { records: [], cursor: { id: 'note-1' } };
+                        return { records: [], cursor: { key: 'a', id: 'note-1' } };
                     },
                 },
             });
@@ -809,7 +845,16 @@ describe('DocumentStore', ({ describe }) => {
                 tracker.reset();
             }
 
-            const invalidEngineCursors = [ undefined, [], 'private-cursor' ];
+            const invalidEngineCursors = [
+                undefined,
+                [],
+                'private-cursor',
+                { id: 'note-1' },
+                { key: 'k' },
+                { key: 'k', id: '' },
+                { key: true, id: 'note-1' },
+                { key: Number.NaN, id: 'note-1' },
+            ];
 
             for (const cursor of invalidEngineCursors) {
                 const { store, tracker } = makeStore({
@@ -819,7 +864,7 @@ describe('DocumentStore', ({ describe }) => {
                 });
                 const caught = await catchAsyncError(() => store.scan({}, 'Note'));
 
-                assertAssertionError(caught, 'engine result cursor must be a plain object or null');
+                assertAssertionError(caught, 'engine result cursor must be { key, id } or null');
                 tracker.reset();
             }
         });
@@ -964,7 +1009,7 @@ describe('DocumentStore', ({ describe }) => {
             const { store, tracker } = makeStore({
                 implementations: {
                     scan: async () => {
-                        return { records: [], cursor: { id: 'note-1' } };
+                        return { records: [], cursor: { key: 'a', id: 'note-1' } };
                     },
                 },
             });
@@ -1054,7 +1099,7 @@ describe('DocumentStore', ({ describe }) => {
             tracker.reset();
         });
 
-        it('round trips an engine continuation through a signed query cursor', async () => {
+        it('round trips an engine continuation through a query cursor', async () => {
             let callCount = 0;
             const { store, engine, tracker } = makeStore({
                 implementations: {
@@ -1063,7 +1108,7 @@ describe('DocumentStore', ({ describe }) => {
                         if (callCount === 1) {
                             return {
                                 records: [],
-                                cursor: { key: 'm', type: 'User', id: 'user-1' },
+                                cursor: { key: 'm', id: 'user-1' },
                             };
                         }
                         return { records: [], cursor: null };
@@ -1082,9 +1127,7 @@ describe('DocumentStore', ({ describe }) => {
             });
             const cursor = engine.query.mock.getCall(1).arguments[2].cursor;
 
-            assertEqual('m', cursor.key);
-            assertEqual('User', cursor.type);
-            assertEqual('user-1', cursor.id);
+            assertEqual(JSON.stringify({ key: 'm', id: 'user-1' }), JSON.stringify(cursor));
             tracker.reset();
         });
 
@@ -1125,28 +1168,6 @@ describe('DocumentStore', ({ describe }) => {
             }
             assertEqual(1, engine.query.mock.callCount());
             tracker.reset();
-        });
-
-        it('rejects cursors signed with a different runtime secret', async () => {
-            const first = makeStore({
-                implementations: {
-                    query: async () => {
-                        return { records: [], cursor: { key: 'a', id: 'user-1' } };
-                    },
-                },
-            });
-            const second = makeStore({ cursorSigningSecret: 'different-signing-secret' });
-            const page = await first.store.query({}, 'User', { index: 'by_name' });
-
-            const caught = await catchAsyncError(() => second.store.query({}, 'User', {
-                index: 'by_name',
-                cursor: page.cursor,
-            }));
-
-            assertInvalidCursorError(caught);
-            assertEqual(0, second.engine.query.mock.callCount());
-            first.tracker.reset();
-            second.tracker.reset();
         });
 
         it('treats a null cursor like an absent cursor and starts from the first page', async () => {

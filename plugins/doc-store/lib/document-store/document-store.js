@@ -2,16 +2,15 @@ import {
     AssertionError,
     isString,
     isBoolean,
-    isObjectNotNull,
     isPlainObject,
     isUndefined,
     isNonEmptyString,
     assert,
     assertArray,
     assertNonEmptyString,
-} from '../assertions/mod.js';
+} from '../../../../kixx/assertions/mod.js';
 import InvalidCursorError from './invalid-cursor-error.js';
-import { bytesToBase64Url, base64UrlToBytes } from '../utils/base64url.js';
+import { bytesToBase64Url, base64UrlToBytes } from '../../../../kixx/utils/base64url.js';
 
 
 const TYPE_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
@@ -26,6 +25,8 @@ const CURSOR_RANGE_OPTION_KEYS = [
 ];
 const SCAN_ORDER_BY_VALUES = new Set([ 'sortKey', 'createdAt' ]);
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+const MAX_CURSOR_LENGTH = 2048;
+const CURSOR_KEYS = [ 'id', 'key', 'scope' ];
 
 
 /**
@@ -55,30 +56,31 @@ export const MAX_SORT_KEY_CHAR = '\uFFFF';
  * must be non-empty strings without control characters, and optional `sortKey`
  * values must be strings. `scan()` orders documents by sort key or by their
  * store-assigned creation time. `initialize()` must be called before the store is
- * used. Pagination cursors exposed by `scan()` and `query()` are public,
- * signed tokens issued and verified by this facade. `initialize()` requires a
- * runtime cursor-signing secret; its HMAC-SHA-256 envelope uses Web Crypto so
- * the same public token works across supported platforms. The envelope also
- * binds each cursor to the query that produced it, so engines receive only
- * their own private continuation value, for the query that issued it, and
- * never encode or scope-check a cursor themselves. Invalid public tokens —
- * unsigned, tampered, or replayed against a different query — reject with
- * `InvalidCursorError`, allowing the calling transport layer to classify
- * them as expected input failures.
+ * used.
+ *
+ * Pagination cursors exposed by `scan()` and `query()` are opaque but
+ * unsigned position tokens: base64url-encoded JSON holding the last returned
+ * row's ordering value (`key`), its `id`, and the scope of the query that
+ * issued it. A cursor carries no query parameter the store trusts. The type,
+ * index, ordering, direction, and range always come from the call, and the
+ * engine binds `key` and `id` as parameters of its keyset clause, so a forged
+ * cursor can only move the start position inside the caller's own query. The
+ * facade decodes every cursor strictly and compares its scope with the call's;
+ * a malformed cursor, or one issued for a different query, rejects with
+ * `InvalidCursorError` (HTTP 400) before the engine is called.
  *
  * @see DocumentStoreEngineInterface in ./document-store-engine-interface.js for the engine contract
- * @see DocumentStoreEngine in ../../plugins/cloudflare-document-store-engine/lib/document-store-engine.js for the Cloudflare D1 implementation
- * @see DocumentStoreEngine in ../../plugins/node-document-store-engine/lib/document-store-engine.js for the Node.js SQLite implementation
+ * @see DocumentStoreEngine in ../../adapters/cloudflare/lib/document-store-engine.js for the Cloudflare D1 implementation
+ * @see DocumentStoreEngine in ../../adapters/node/lib/document-store-engine.js for the Node.js SQLite implementation
  */
 export default class DocumentStore {
 
     #logger;
     #engine;
-    #cursorSigningKey;
 
     /**
      * @param {Object} options
-     * @param {import('../logger/logger.js').default} options.logger - Root logger used to create a DocumentStore child logger
+     * @param {import('../../../../kixx/logger/logger.js').default} options.logger - Root logger used to create a DocumentStore child logger
      * @throws {AssertionError} When logger is not provided
      */
     constructor(options) {
@@ -97,22 +99,17 @@ export default class DocumentStore {
      * @param {Object} config - Store configuration
      * @param {Object} config.engine - DocumentStoreEngineInterface-compatible engine
      * @param {Object[]} config.indexes - Secondary index definitions
-     * @param {string} config.cursorSigningSecret - Non-empty runtime secret used to sign public pagination cursors
      * @param {string} config.indexes[].name - Query index name, limited to lowercase letters, numbers, and underscores
      * @param {string} config.indexes[].jsonPath - JSON path beginning with `$.`
      * @param {boolean} [config.indexes[].unique=false] - When true, the engine enforces uniqueness on
      *   `(type, indexed-value)` and rejects conflicting writes with `DocumentUniqueIndexViolationError`.
      * @returns {void}
-     * @throws {AssertionError} When the engine, cursor-signing secret, or index definitions are invalid
+     * @throws {AssertionError} When the engine or index definitions are invalid
      */
     initialize(config) {
-        const { engine, indexes, cursorSigningSecret } = config ?? {};
+        const { engine, indexes } = config ?? {};
         assert(engine, 'DocumentStore#initialize() requires a DocumentStoreEngine as "engine"');
         assertArray(indexes, 'DocumentStore#initialize() requires an Array as "indexes"');
-        assertNonEmptyString(
-            cursorSigningSecret,
-            'DocumentStore#initialize() requires a non-empty cursorSigningSecret',
-        );
 
         this.#logger.info('initialize');
 
@@ -159,108 +156,30 @@ export default class DocumentStore {
             }
         }
 
-        const cursorSigningKey = crypto.subtle.importKey(
-            'raw',
-            new TextEncoder().encode(cursorSigningSecret),
-            {
-                name: 'HMAC',
-                hash: 'SHA-256',
-            },
-            false,
-            [ 'sign', 'verify' ],
-        );
         engine.setIndexDefinitions(configuredIndexes);
 
         // Publish the replacement only after the engine accepts its one-shot
         // configuration, leaving any active facade intact when setup fails.
         this.#engine = engine;
-        this.#cursorSigningKey = cursorSigningKey;
     }
 
     /**
      * Ensures callers receive the public method as the AssertionError stack source.
      */
     #assertInitialized(method) {
-        if (!this.#engine || !this.#cursorSigningKey) {
+        if (!this.#engine) {
             throw new AssertionError('DocumentStore has not been initialized', null, method);
         }
     }
 
-    // The engine continuation is embedded as a JSON value rather than a
-    // pre-encoded string, so it is serialized once here instead of being
-    // base64'd by the engine and then base64'd again inside this payload.
-    async #sealCursor(scope, cursor) {
-        const payload = new TextEncoder().encode(JSON.stringify({ scope, cursor }));
-        const key = await this.#cursorSigningKey;
-        const signature = new Uint8Array(await crypto.subtle.sign('HMAC', key, payload));
-
-        return `${ bytesToBase64Url(payload) }.${ bytesToBase64Url(signature) }`;
-    }
-
-    async #unsealCursor(cursor, expectedScope) {
-        const [ encodedPayload, encodedSignature, ...extraSegments ] = cursor.split('.');
-        if (extraSegments.length > 0 || !encodedPayload || !encodedSignature) {
-            throw new InvalidCursorError();
-        }
-
-        let payload;
-        let signature;
-        try {
-            payload = base64UrlToBytes(encodedPayload);
-            signature = base64UrlToBytes(encodedSignature);
-        } catch {
-            throw new InvalidCursorError();
-        }
-
-        const key = await this.#cursorSigningKey;
-        const isValidSignature = await crypto.subtle.verify('HMAC', key, signature, payload);
-        if (!isValidSignature) {
-            throw new InvalidCursorError();
-        }
-
-        let envelope;
-        try {
-            envelope = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(payload));
-        } catch {
-            throw new InvalidCursorError();
-        }
-
-        if (!isObjectNotNull(envelope)
-            || Array.isArray(envelope)
-            || !isPlainObject(envelope.cursor)) {
-            throw new InvalidCursorError();
-        }
-
-        // A cursor marks a position in one specific ordering, so replaying it
-        // against different bounds, a different index, or a flipped sort would
-        // resume from a meaningless offset. The signature proves we issued the
-        // token but not that it belongs to this query, so the scope is compared
-        // here. Mismatches arrive as ordinary request input — a stale page link
-        // after a filter change — and are rejected as expected input, not as a
-        // broken internal invariant.
-        if (!areCursorScopesEqual(envelope.scope, expectedScope)) {
-            throw new InvalidCursorError();
-        }
-
-        return envelope.cursor;
-    }
-
-    async #sealPaginationResult(scope, result) {
+    #encodePaginationResult(scope, result) {
         if (result.cursor === null) {
             return result;
         }
 
-        // The continuation is opaque to this facade but must survive JSON, so
-        // the shape contract is asserted here rather than failing later inside
-        // an unrelated encode step.
-        assert(
-            isPlainObject(result.cursor),
-            'DocumentStore engine result cursor must be a plain object or null',
-        );
-
         return {
             records: result.records,
-            cursor: await this.#sealCursor(scope, result.cursor),
+            cursor: encodeCursor(scope, result.cursor),
         };
     }
 
@@ -466,9 +385,10 @@ export default class DocumentStore {
      * query strings, into `orderBy` or range options must validate it first and
      * report failures as user input errors at that layer.
      *
-     * The cursor is an opaque signed public token. It is bound to the method,
-     * type, ordering column, sort direction, and range options that produced
-     * it, and reusing it with any of those changed throws `InvalidCursorError`.
+     * The cursor is an opaque, unsigned position token. It is bound to the
+     * method, type, ordering column, sort direction, and range options that
+     * produced it, and reusing it with any of those changed throws
+     * `InvalidCursorError`.
      * `limit` is not bound and may vary between pages.
      *
      * @param {Object} context - Request or execution context consumed by the configured engine
@@ -476,16 +396,16 @@ export default class DocumentStore {
      * @param {Object} [options] - Scan options
      * @param {boolean} [options.descending=false] - Sort in descending order when true
      * @param {number} [options.limit=100] - Positive integer maximum number of records per page
-     * @param {string} [options.cursor] - Non-empty signed public pagination token returned by a previous call; null or undefined starts from the first page
+     * @param {string} [options.cursor] - Non-empty pagination cursor returned by a previous call; null or undefined starts from the first page
      * @param {('sortKey'|'createdAt')} [options.orderBy='sortKey'] - Ordering column for results and range options
      * @param {*} [options.equalTo] - Exact match on the column selected by `orderBy`; mutually exclusive with range bounds
      * @param {*} [options.greaterThan] - Exclusive lower bound on the column selected by `orderBy`
      * @param {*} [options.greaterThanOrEqualTo] - Inclusive lower bound on the column selected by `orderBy`
      * @param {*} [options.lessThan] - Exclusive upper bound on the column selected by `orderBy`
      * @param {*} [options.lessThanOrEqualTo] - Inclusive upper bound on the column selected by `orderBy`
-     * @returns {Promise<{records: Object[], cursor: string|null}>} Page of records containing `type`, `id`, `sortKey`, `version`, `createdAt`, `updatedAt`, and `doc`, plus a signed public next-page cursor or null on the last page
+     * @returns {Promise<{records: Object[], cursor: string|null}>} Page of records containing `type`, `id`, `sortKey`, `version`, `createdAt`, `updatedAt`, and `doc`, plus a next-page cursor or null on the last page
      * @throws {AssertionError} When the store is not initialized or the arguments are invalid, including an unknown `orderBy` or a non-ISO range option under `'createdAt'`
-     * @throws {InvalidCursorError} When options.cursor was not issued by this facade, or was issued for a different query
+     * @throws {InvalidCursorError} When options.cursor is malformed, or was issued for a different query
      */
     async scan(context, type, options) {
         this.#assertInitialized(this.scan);
@@ -513,7 +433,7 @@ export default class DocumentStore {
 
         const cursor = isUndefined(publicCursor)
             ? undefined
-            : await this.#unsealCursor(publicCursor, scope);
+            : decodeCursor(publicCursor, scope);
 
         this.#logger.info('scan', { type, options });
         const result = await this.#engine.scan(context, type, {
@@ -528,15 +448,15 @@ export default class DocumentStore {
             lessThanOrEqualTo: options.lessThanOrEqualTo,
         });
 
-        return await this.#sealPaginationResult(scope, result);
+        return this.#encodePaginationResult(scope, result);
     }
 
     /**
      * Returns a keyset-paginated page of documents ordered by a named secondary index.
      *
-     * The cursor is an opaque signed public token. It is bound to the method,
-     * type, index, sort direction, and range options that produced it, and
-     * reusing it with any of those changed throws `InvalidCursorError`. `limit`
+     * The cursor is an opaque, unsigned position token. It is bound to the
+     * method, type, index, sort direction, and range options that produced it,
+     * and reusing it with any of those changed throws `InvalidCursorError`. `limit`
      * is not bound and may vary between pages.
      *
      * @param {Object} context - Request or execution context consumed by the configured engine
@@ -545,15 +465,15 @@ export default class DocumentStore {
      * @param {string} options.index - Name of the configured index key to query
      * @param {boolean} [options.descending=false] - Sort in descending order when true
      * @param {number} [options.limit=100] - Positive integer maximum number of records per page
-     * @param {string} [options.cursor] - Non-empty signed public pagination token returned by a previous call; null or undefined starts from the first page
+     * @param {string} [options.cursor] - Non-empty pagination cursor returned by a previous call; null or undefined starts from the first page
      * @param {*} [options.equalTo] - Exact match on the index value; mutually exclusive with range bounds
      * @param {*} [options.greaterThan] - Exclusive lower bound on the index value
      * @param {*} [options.greaterThanOrEqualTo] - Inclusive lower bound on the index value
      * @param {*} [options.lessThan] - Exclusive upper bound on the index value
      * @param {*} [options.lessThanOrEqualTo] - Inclusive upper bound on the index value
-     * @returns {Promise<{records: Object[], cursor: string|null}>} Page of records containing `type`, `id`, `sortKey`, `version`, `createdAt`, `updatedAt`, and `doc`, plus a signed public next-page cursor or null on the last page
+     * @returns {Promise<{records: Object[], cursor: string|null}>} Page of records containing `type`, `id`, `sortKey`, `version`, `createdAt`, `updatedAt`, and `doc`, plus a next-page cursor or null on the last page
      * @throws {AssertionError} When the arguments are invalid or the index is not configured
-     * @throws {InvalidCursorError} When options.cursor was not issued by this facade, or was issued for a different query
+     * @throws {InvalidCursorError} When options.cursor is malformed, or was issued for a different query
      */
     async query(context, type, options) {
         this.#assertInitialized(this.query);
@@ -576,7 +496,7 @@ export default class DocumentStore {
 
         const cursor = isUndefined(publicCursor)
             ? undefined
-            : await this.#unsealCursor(publicCursor, scope);
+            : decodeCursor(publicCursor, scope);
 
         this.#logger.info('query', { type, options });
         const result = await this.#engine.query(context, type, {
@@ -591,7 +511,7 @@ export default class DocumentStore {
             lessThanOrEqualTo: options.lessThanOrEqualTo,
         });
 
-        return await this.#sealPaginationResult(scope, result);
+        return this.#encodePaginationResult(scope, result);
     }
 }
 
@@ -736,4 +656,65 @@ function buildCursorScope(args) {
 
 function areCursorScopesEqual(actualScope, expectedScope) {
     return JSON.stringify(actualScope) === JSON.stringify(expectedScope);
+}
+
+// The public cursor is one unpadded base64url segment of UTF-8 JSON holding
+// the query scope and the engine's continuation, `{ scope, key, id }`.
+function encodeCursor(scope, continuation) {
+    // The continuation must survive JSON and the strict decode below, so its
+    // shape is asserted here rather than failing on the next page.
+    assert(
+        isPlainObject(continuation)
+            && Object.hasOwn(continuation, 'key')
+            && isCursorKey(continuation.key)
+            && isNonEmptyString(continuation.id),
+        'DocumentStore engine result cursor must be { key, id } or null',
+    );
+
+    const payload = JSON.stringify({ scope, key: continuation.key, id: continuation.id });
+
+    return bytesToBase64Url(new TextEncoder().encode(payload));
+}
+
+// Cursors arrive as request input, so every malformed or foreign token is an
+// expected InvalidCursorError, never an AssertionError from deeper down. Only
+// `key` and `id` reach the engine; the scope is compared, never used.
+function decodeCursor(cursor, expectedScope) {
+    if (cursor.length > MAX_CURSOR_LENGTH) {
+        throw new InvalidCursorError();
+    }
+
+    let payload;
+    try {
+        const bytes = base64UrlToBytes(cursor);
+        payload = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
+    } catch {
+        throw new InvalidCursorError();
+    }
+
+    if (!isPlainObject(payload)
+        || Object.keys(payload).sort().join(',') !== CURSOR_KEYS.join(',')
+        || !isNonEmptyString(payload.id)
+        || !isCursorKey(payload.key)) {
+        throw new InvalidCursorError();
+    }
+
+    // A cursor marks a position in one specific ordering, so replaying it
+    // against different bounds, a different index, or a flipped sort would
+    // resume from a meaningless offset. Mismatches arrive as ordinary request
+    // input — a stale page link after a filter change — and are rejected as
+    // expected input, not as a broken internal invariant.
+    if (!areCursorScopesEqual(payload.scope, expectedScope)) {
+        throw new InvalidCursorError();
+    }
+
+    return { key: payload.key, id: payload.id };
+}
+
+// An ordering value: a sort key, a created_at timestamp, or an indexed value,
+// which may be null.
+function isCursorKey(value) {
+    return value === null
+        || typeof value === 'string'
+        || (typeof value === 'number' && Number.isFinite(value));
 }
