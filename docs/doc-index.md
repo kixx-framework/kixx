@@ -78,6 +78,12 @@ kixx/publish-gates/README.md
 
 The server's publish rules (CONT-4, CONT-5, CONT-6): the `prestage` and `publish` intents, the field table, `findBuildAssignmentProblems()` and `findReleaseProvenanceProblems()`, `assignReleaseThroughGates()` and its error codes (`BuildNotFound`, `BuildCodeUnknown`, `CodeFingerprintMismatch`), what `force` does and doesn't do, the development rule (`isDevelopmentEnvironment()`), and how Studio calls the gates in-process.
 
+### Doc Store Plugin
+
+plugins/doc-store/README.md
+
+The document store plugin: its two services (`DocumentStore` and the platform `DocumentStoreEngine`), the `DOCUMENT_STORE` config per target and its D1 database, no secret and no database opened before the first operation, declaring secondary indexes with `defineIndexes()`, unsigned paging cursors and the 400 for a malformed one, backups through platform tools, its layout, and the engine conformance suite.
+
 ### Studio Plugin and Workspace Engine
 
 plugins/studio/README.md, plugins/studio/lib/README.md, plugins/studio/lib/git/README.md, plugins/studio/lib/vfs/README.md, plugins/studio/lib/workspace/README.md

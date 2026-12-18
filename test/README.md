@@ -277,6 +277,7 @@ Every port has one, and both of its adapters run it:
 |---|---|
 | Content source | `test/kixx/content-compiler/content-source-conformance.js` |
 | Content store | `test/kixx/content-addressable-store/content-store-conformance.js` |
+| Document store engine (`plugins/doc-store/lib/document-store/document-store-engine-interface.js`) | `test/plugins/doc-store/lib/document-store/document-store-engine-conformance.js` |
 | Key/value store | `test/kixx/key-value-store/key-value-store-conformance.js` |
 | Logger writer | `test/kixx/logger/logger-writer-conformance.js` |
 | Server request | `test/kixx/http-router/server-request-conformance.js` |

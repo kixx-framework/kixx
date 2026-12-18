@@ -40,9 +40,10 @@ kixx/
 │   ├── plugin.json              # Core's manifest, in the plugin manifest schema
 │   ├── tooling/                 # Manifest validation, the registry generator, and the entry a CLI loads
 │   ├── vendor/                  # Third-party code, vendored unmodified: acorn, marked, path-to-regexp, templating
-│   └── document-store/, jobs/, object-store/, permissions/
+│   └── jobs/, object-store/, permissions/
 │                                # Leaving core in later sections (see test/kixx/import-hygiene.test.js)
 ├── plugins/                     # First-party plugins, and README.md, the plugin guide
+│   ├── doc-store/               # The document store on SQLite and D1, and its Collection bases
 │   └── studio/                  # The workspace engine (git, vfs, workspace); no plugin.json yet, so not shipped
 ├── themes/                      # Starter themes, whose content is copied into new projects
 │   └── 2027/                    # The 2027 Theme: pages/, templates/, static-assets/, public/
@@ -111,7 +112,7 @@ Kixx core lives in `kixx/`. When we say "Kixx", we mean core (not `devkit/`). It
 - Modules - HTTP routing, server-rendered HTML pages and templates, data storage (key/value and published content), the content compiler and its pre-publish checks, the Publishing API and its deploy key, logging, and configuration.
 - `adapters/` - Connectors that run the same app on Node.js (`node/`, which Deno also uses) or Cloudflare (`cloudflare/`). Your app code doesn't change between platforms.
 
-A plugin is a directory in `plugins/` with a manifest, `plugin.json`. Core has one too (`kixx/plugin.json`). From the installed manifests a generator writes registries, which wire core and the plugins into each platform's entry point, so adding a plugin never edits an entry point. The registries are committed. See [plugins/README.md](plugins/README.md). No plugin ships yet, and none is needed: a project with no plugins boots, serves its pages, and takes a publish. `test/skeleton/` proves it on every run.
+A plugin is a directory in `plugins/` with a manifest, `plugin.json`. Core has one too (`kixx/plugin.json`). From the installed manifests a generator writes registries, which wire core and the plugins into each platform's entry point, so adding a plugin never edits an entry point. The registries are committed. See [plugins/README.md](plugins/README.md). The first plugin that ships is doc-store (`plugins/doc-store/`), the document store; a new project installs none, and needs none: a project with no plugins boots, serves its pages, and takes a publish. `test/skeleton/` proves it on every run.
 
 Kixx Devkit
 -----------
