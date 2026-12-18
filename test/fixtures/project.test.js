@@ -229,7 +229,7 @@ describe('fixture project', ({ describe }) => {
     describe('registries', ({ it }) => {
         it('export the same names for both targets', () => {
             assertEqual(
-                'LoggerWriter,ServerRequest,configDefaults,contentRoots,plugins,secrets,templateHelpers',
+                'LoggerWriter,ServerRequest,configDefaults,contentRoots,migrations,plugins,secrets,templateHelpers',
                 Object.keys(nodeRegistry).sort().join(','),
             );
             assertEqual(
@@ -291,6 +291,23 @@ describe('fixture project', ({ describe }) => {
                 nodeRegistry.templateHelpers.join(','),
             );
             assertEqual(nodeRegistry.templateHelpers.join(','), cloudflareRegistry.templateHelpers.join(','));
+        });
+
+        it('list the migrations of the app and the visits plugin, sorted by id, with their modules', () => {
+            for (const registry of [ nodeRegistry, cloudflareRegistry ]) {
+                assertEqual(
+                    'app:2026-12-16-seed-pages,visits:2026-12-17-seed-visits',
+                    registry.migrations.map((migration) => `${ migration.owner }:${ migration.id }`).join(','),
+                );
+
+                assertEqual('Seeds the pages.', registry.migrations[0].module.description);
+                assert(isFunction(registry.migrations[1].module.migrate));
+            }
+        });
+
+        it('give the panel plugin\'s D1 database its binding name on Cloudflare only', () => {
+            assertEqual('PANEL_DATABASE', cloudflareRegistry.configDefaults.PANEL.database.bindingName);
+            assertFalsy(Object.hasOwn(nodeRegistry.configDefaults.PANEL, 'database'));
         });
 
         it('list the visits plugin\'s content root', () => {
@@ -436,6 +453,15 @@ describe('fixture project', ({ describe }) => {
 
             assertEqual(503, response.status);
             assertEqual(NO_RELEASE_CODE, body.errors[0].code);
+        });
+
+        it('exposes the declared migrations on the app context, frozen', () => {
+            const { migrations } = booted.appContext;
+
+            assertEqual('2026-12-16-seed-pages,2026-12-17-seed-visits', migrations.map((m) => m.id).join(','));
+            assertEqual(nodeRegistry.migrations[1].module, migrations[1].module);
+            assert(Object.isFrozen(migrations));
+            assert(Object.isFrozen(migrations[0]));
         });
 
         it('registers every service the manifests declare', () => {
@@ -795,6 +821,11 @@ describe('fixture project', ({ describe }) => {
             assertEqual(2, secondVisit.body.count);
         });
 
+        it('exposes the declared migrations on the app context', () => {
+            assertEqual('2026-12-16-seed-pages,2026-12-17-seed-visits', booted.appContext.migrations.map((m) => m.id).join(','));
+            assertEqual(cloudflareRegistry.migrations[0].module, booted.appContext.migrations[0].module);
+        });
+
         it('keeps the count in the namespace bound as KEY_VALUE_STORE', () => {
             const puts = booted.env.KEY_VALUE_STORE.calls.filter(({ method }) => method === 'put');
             const isFailureCount = ({ key }) => key.startsWith('kixx:deploy-key-failures:');
@@ -927,6 +958,32 @@ describe('fixture project', ({ describe }) => {
             const response = await booted.fetch('/visits');
 
             assertEqual(200, response.status);
+        });
+    });
+
+    describe('booted from a registry generated before migrations existed', ({ it }) => {
+        it('boots a Cloudflare registry made before migrations with an empty list', () => {
+            const { migrations, ...registry } = cloudflareRegistry;
+            const booted = bootOnCloudflare({
+                DEPLOY_KEY_HASH: SECRET_VALUES.DEPLOY_KEY_HASH,
+                FIXTURE_APP_SECRET: SECRET_VALUES.FIXTURE_APP_SECRET,
+                PANEL_SIGNING_SECRET: SECRET_VALUES.PANEL_SIGNING_SECRET,
+            }, registry);
+
+            assertEqual(2, migrations.length);
+            assertEqual(0, booted.appContext.migrations.length);
+        });
+
+        it('boots a Node.js registry made before migrations with an empty list', async () => {
+            const { migrations, ...registry } = nodeRegistry;
+            const booted = await bootOnNode(registry);
+
+            try {
+                assertEqual(2, migrations.length);
+                assertEqual(0, booted.appContext.migrations.length);
+            } finally {
+                await booted.close();
+            }
         });
     });
 

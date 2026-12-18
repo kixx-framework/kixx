@@ -36,6 +36,9 @@ A subclass that needs its own exit code declares `static code` equal to a name i
 | `WorkerVersionNotDeployedError` | `lib/cloudflare/errors.js` | `WorkerVersionNotDeployed` | 22 |
 | `BundleError` | `lib/bundler/bundle-error.js` | `BundleFailed` | 23 |
 | `DeployIncompleteError` | `lib/cloudflare/errors.js` | `DeployIncomplete` | 24 |
+| `MigrationNotFoundError` | `lib/admin/migrations.js` | `MigrationNotFound` | 25 |
+| `MigrationConflictError` | `lib/admin/migrations.js` | `MigrationConflict` | 26 |
+| `MigrationFailedError` | `lib/admin/migrations.js` | `MigrationFailed` | 27 |
 
 Rows 15 to 21 are what a publish refuses. The two modules that hold them are the exception to "beside the code that throws it": several modules throw each one. Their classes take `(message, { cause, data })` and expose a plain-object `data`.
 
@@ -84,11 +87,13 @@ Each API client throws its own error class, carrying protocol details as propert
 
 | Class | Module | Extra properties |
 |---|---|---|
-| `AdminApiError` | `lib/admin/admin-api-error.js` | `status`, `errors`, `method`, `url`, `attempts` |
+| `AdminApiError` | `lib/admin/admin-api-error.js` | `status`, `apiCode`, `errors`, `method`, `url`, `attempts`, `retryAfterSeconds` |
 | `PublishingApiError` | `lib/publishing/publishing-api-error.js` | `status`, `apiCode`, `errors`, `method`, `url`, `attempts`, `retryAfterSeconds` |
 | `CloudflareApiError` | `lib/cloudflare/cloudflare-api-error.js` | `status`, `errors`, `method`, `url`, `tokenStatus` |
 
-`status` is `null` for a network failure. The Admin module exports a `createAdminApiError()` factory that maps a server JSON:API error `code` to a typed subclass (`MigrationConcurrencyError`, ...). Add a subclass and a map entry when a command needs to react to a new server code.
+`status` is `null` for a network failure. The Admin module exports a `createAdminApiError()` factory that maps a server JSON:API error `code` to a typed subclass (`MigrationConcurrencyError`, ...). Add a subclass and a map entry when a command needs to react to a new server code. The client redacts the deploy key, and an invite's token and password, from the message and from `errors`, and never attaches a network failure's own error.
+
+`lib/admin/migrations.js` turns what the client throws under `admin migrations` into refusals, with the transport error as `cause`. It reuses the publishing refusals for the answers every deploy-key request can meet (a network failure, `401`, `429` `TooManyFailedAttempts`, `503`), and a `404` on the list is a `ServerUnreachableError`: the app has no migrations endpoint. On a run, a `404` is `MigrationNotFoundError` (25), each of the three `409` codes is `MigrationConflictError` (26), a dry run's `400` for a given cursor is a `UsageError`, and any other failure is `MigrationFailedError` (27). After a real batch fails, it reads the list once to quote the ledger's `failed` status and error; the batch itself is never sent again. Each refusal's `data` holds `{ id }` and what the table in `commands/README.md` lists.
 
 `BundleError` (`lib/bundler/bundle-error.js`) is not an API error but a `UsageError`: the Worker's modules can't be bundled. Its `name` is `BundleError`, its `code` is `BundleFailed` (exit 23), it carries the bundler's `diagnostics`, and its `data` is `{ diagnostics }`, each `{ importer, specifier, line, column, message }`, which the `--json` envelope carries.
 
@@ -132,7 +137,7 @@ API clients retry only when repeating the request is safe:
 - Idempotent Publishing API writes (object `PUT`, Release `POST`) retry like reads: repeating them stores the same bytes or returns the same Release.
 - Publishing API build assignment never retries: a write that was applied, but whose answer was lost, fails its precondition when sent again. The client makes no read to find out. Running the same command again is safe, because an assignment that names the Release the build already serves moves nothing.
 - The Publishing API client also retries a `404` whose body isn't JSON, waiting from 1 s, wherever it would retry a 5xx. Every Publishing API answer is JSON, so that `404` is the platform's: a new workers.dev address answers with Cloudflare's HTML page for some seconds before it routes to the Worker. Its error message names an HTML page and doesn't quote it.
-- A Publishing API `429` whose code is `TooManyFailedAttempts` never retries, on any request. The server is counting requests with a wrong deploy key, so waiting and sending the same key again can't help, and each try counts.
+- A Publishing API or Admin API `429` whose code is `TooManyFailedAttempts` never retries, on any request. Both clients wait at least the `Retry-After` of any other `429` they retry. The server is counting requests with a wrong deploy key, so waiting and sending the same key again can't help, and each try counts.
 
 - The Cloudflare client (`lib/cloudflare/cloudflare-api-client.js`) retries a `GET` on a 5xx or a network failure, three tries in all, waiting 250 ms and then 1 s. It never retries a write, and never retries a `429` on any request: Cloudflare then blocks the token for five minutes, so the client throws `CloudflareRateLimitedError` with the `retry-after` wait at once. Each Cloudflare command is safe to run again instead.
 

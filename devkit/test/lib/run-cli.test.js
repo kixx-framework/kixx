@@ -1232,14 +1232,14 @@ describe('runCli()', ({ describe }) => {
             assertEqual('true,true,false', data.commands.map(({ available }) => available).join(','));
             assertEqual('Build the thing', data.commands[0].description);
             assertEqual(
-                '0,1,2,3,3,4,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24',
+                '0,1,2,3,3,4,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27',
                 data.exitCodes.map(({ code: exitCode }) => exitCode).join(','),
             );
             assertEqual(
                 'WorkingTreeDirty,CommitNotPushed,LiveCommitNotContained,CodeFingerprintMismatch,'
                 + 'BuildCodeUnknown,BuildCodeMismatch,BuildNotFound,WorkerVersionNotDeployed,BundleFailed,'
-                + 'DeployIncomplete',
-                data.exitCodes.slice(-10).map(({ name }) => name).join(','),
+                + 'DeployIncomplete,MigrationNotFound,MigrationConflict,MigrationFailed',
+                data.exitCodes.slice(-13).map(({ name }) => name).join(','),
             );
             assert(data.exitCodes.every(({ meaning }) => meaning.length > 0), 'every code has a meaning');
         });

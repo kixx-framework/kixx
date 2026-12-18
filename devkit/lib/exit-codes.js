@@ -44,6 +44,9 @@ export const EXIT_CODES = Object.freeze([
     { code: 22, name: 'WorkerVersionNotDeployed', meaning: 'The Worker\'s newest version is not the one it serves, so a secret change would put that version live.' },
     { code: 23, name: 'BundleFailed', meaning: 'The Worker\'s modules can\'t be bundled.' },
     { code: 24, name: 'DeployIncomplete', meaning: 'The code was deployed, but its content was not assigned: pages answer 503 until the deploy is run again.' },
+    { code: 25, name: 'MigrationNotFound', meaning: 'The environment\'s app declares no migration with that id.' },
+    { code: 26, name: 'MigrationConflict', meaning: 'The migration\'s ledger refused the batch: it is already applied, its stored cursor is invalid, or another run advanced it first.' },
+    { code: 27, name: 'MigrationFailed', meaning: 'A batch of the migration failed on the server. After a real batch, the ledger records it as failed.' },
 ].map((row) => Object.freeze(row)));
 
 const SUCCESS = 'Success';

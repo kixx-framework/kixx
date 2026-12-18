@@ -155,6 +155,7 @@ This is what lets a unit test hand the module a fake:
 - A module that needs Workers KV takes the KV binding. An adapter reads it from the `context` it is passed (`context.env`). Its test passes `createFakeKVNamespace()` from `test/fakes/workers-kv.js`.
 - A module that needs the current time takes a clock: a function that returns milliseconds, with `() => Date.now()` as its default. Its test passes a clock it controls.
 - A module that writes output takes its sink. The logger writers do: `new LoggerWriter({ console })` on Cloudflare, and `new LoggerWriter({ stdout, stderr })` on Node.js. With no argument they write to the global console or the process streams, looked up on each write. Their tests pass a sink that records each line.
+- A module that needs D1 takes the D1 binding from `context.env`. Its test passes `createFakeD1Database()` from `test/fakes/d1-database.js`.
 - A class that runs inside a Durable Object takes the object's `ctx`. Its test passes `createFakeDurableObjectState()` (see "Thin Shells").
 
 A test that needs time to pass moves a clock. It never waits:
@@ -231,8 +232,9 @@ A fake stands in for a platform service in unit tests. Fakes live in `test/fakes
 | `test/fakes/workers-kv.js` | `createFakeKVNamespace({ initial, now })` | A Workers KV namespace binding. It keeps a log of calls in `calls`. |
 | `test/fakes/durable-object-storage.js` | `createFakeDurableObjectStorage({ path })` | SQLite-backed Durable Object storage (`ctx.storage`), built on `node:sqlite`. |
 | `test/fakes/durable-object.js` | `createFakeDurableObjectState({ storage })` and `createFakeDurableObjectNamespace(createObject)` | A Durable Object's `ctx`, and a namespace binding whose stubs behave like RPC. |
+| `test/fakes/d1-database.js` | `createFakeD1Database()` | A D1 database binding, built on an in-memory `node:sqlite` database. `startInvocation()` resets its count toward D1's 1,000 queries per Worker invocation. |
 
-Read a fake's header before you use it. It says what the fake models and what it doesn't. Fakes for D1 and R2 arrive with their first users.
+Read a fake's header before you use it. It says what the fake models and what it doesn't. A fake for R2 arrives with its first user.
 
 A fake doesn't script failures. To test how a client handles a retryable error, an overloaded object, or a call that never settles, write a small stub in the test file.
 
@@ -275,6 +277,8 @@ Every port has one, and both of its adapters run it:
 |---|---|
 | Content source | `test/kixx/content-compiler/content-source-conformance.js` |
 | Content store | `test/kixx/content-addressable-store/content-store-conformance.js` |
+| Document store engine (`plugins/doc-store/lib/document-store/document-store-engine-interface.js`) | `test/plugins/doc-store/lib/document-store/document-store-engine-conformance.js` |
+| Doc-store SQL database (`plugins/doc-store/lib/database/doc-store-database-interface.js`) | `test/plugins/doc-store/lib/database/doc-store-database-conformance.js` |
 | Key/value store | `test/kixx/key-value-store/key-value-store-conformance.js` |
 | Logger writer | `test/kixx/logger/logger-writer-conformance.js` |
 | Server request | `test/kixx/http-router/server-request-conformance.js` |
@@ -330,7 +334,7 @@ To let the integration suite run a suite, import it in `test-app/probe/probe-sui
 - **The project skeleton** (`devkit/templates/project/`). Each of its entry points imports exactly the modules a thin shell may (`SKELETON_ENTRY_POINT_IMPORTS`). Every import of `./kixx/` names a module core has. It holds no generated file and no `kixx/` directory.
 - **App and plugin code (CORE-5).** Nothing that the skeleton's `app/` files, its `virtual-hosts.js`, or a first-party plugin's files outside its `adapters/` import, directly or through other modules, is a `node:*` or `cloudflare:*` module or a core adapter. A plugin is covered as soon as its directory under `plugins/` has a `plugin.json`. Nothing enforces the rule inside a project.
 - **What the probe may reach.** Everything reachable from `test-app/probe/` imports by relative path only: the probe, the suites it registers, and the core modules under them. Nothing under `test-app/` imports a `cloudflare:*` module but the test-only Durable Object shell listed in `TEST_APP_DURABLE_OBJECT_SHELLS`; the built test app in `test-app/build/` is skipped.
-- **The test app's plugin** (`test-app/integration-probe/`). Its files outside `adapters/` are held to the CORE-5 rule above. Everything it reaches imports by relative path only, except `node:*` modules in its own `adapters/node/` and what core's adapters import. Nothing its `adapters/cloudflare/` reaches imports a `node:*` module. Its Durable Object shell imports only `cloudflare:workers` and the plain class beside it, delegates each method in one line, is declared in the plugin's manifest, and is reached by none of the plugin's other files, so the plugin's lifecycle module and routes load in a unit test.
+- **The test app's plugin** (`test-app/integration-probe/`). Its files outside `adapters/` are held to the CORE-5 rule above. Everything it reaches imports by relative path only, except `node:*` modules in its own `adapters/node/` and what the adapters of core and of a first-party plugin, such as doc-store, import. Nothing its `adapters/cloudflare/` reaches imports a `node:*` module. Its Durable Object shell imports only `cloudflare:workers` and the plain class beside it, delegates each method in one line, is declared in the plugin's manifest, and is reached by none of the plugin's other files, so the plugin's lifecycle module and routes load in a unit test.
 
 Its lists are constants at the top of the file:
 

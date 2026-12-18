@@ -35,6 +35,7 @@ function makeManifest() {
                 cloudflare: {
                     VISITS: {
                         kvNamespace: { bindingName: 'VISITS_KV' },
+                        database: { bindingName: 'VISITS_DATABASE' },
                         durableObject: { bindingName: 'VISITS_DURABLE_OBJECT' },
                     },
                 },
@@ -45,6 +46,7 @@ function makeManifest() {
         ],
         cloudflare: {
             kvNamespaces: [ { config: 'VISITS.kvNamespace' } ],
+            d1Databases: [ { config: 'VISITS.database' } ],
             durableObjects: [
                 {
                     className: 'VisitsStore',
@@ -62,6 +64,10 @@ function makeManifest() {
             staticAssetsDirectory: './static-assets',
         },
         templateHelpers: [ 'formatVisits', '_count2' ],
+        migrations: [
+            { id: '2026-12-17-create-visits-table', module: './migrations/2026-12-17-create-visits-table.js' },
+            { id: '2026-12-18-backfill', module: './migrations/2026-12-18-backfill.js' },
+        ],
         whenInstalled: {
             admin: {
                 routes: [ { module: './admin-routes.js', mount: '/admin/visits', name: 'admin-visits' } ],
@@ -183,6 +189,8 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual(true, result.secrets[0].required);
             assertEqual('Signs visit tokens.', result.secrets[0].description);
             assertEqual('VISITS.kvNamespace', result.cloudflare.kvNamespaces[0].config);
+            assertEqual('VISITS.database', result.cloudflare.d1Databases[0].config);
+            assertEqual('config', Object.keys(result.cloudflare.d1Databases[0]).join(','));
             assertEqual('VisitsStore', result.cloudflare.durableObjects[0].className);
             assertEqual('./adapters/cloudflare/lib/visits-store.js', result.cloudflare.durableObjects[0].module);
             assertEqual('VISITS.durableObject', result.cloudflare.durableObjects[0].config);
@@ -193,6 +201,9 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual('./templates', result.content.templatesDirectory);
             assertEqual('./static-assets', result.content.staticAssetsDirectory);
             assertEqual('formatVisits,_count2', result.templateHelpers.join(','));
+            assertEqual('2026-12-17-create-visits-table,2026-12-18-backfill', result.migrations.map((m) => m.id).join(','));
+            assertEqual('./migrations/2026-12-18-backfill.js', result.migrations[1].module);
+            assertEqual('id,module', Object.keys(result.migrations[0]).join(','));
             assertEqual('/admin/visits', result.whenInstalled.admin.routes[0].mount);
             assertEqual(0, result.whenInstalled.admin.lifecycle.length);
             assertEqual(0, Object.keys(result.whenInstalled.admin.content).length);
@@ -213,6 +224,8 @@ describe('plugin-manifest', ({ describe }) => {
             assert(Object.isFrozen(result.cloudflare.durableObjects[0]));
             assert(Object.isFrozen(result.routes[0]));
             assert(Object.isFrozen(result.templateHelpers));
+            assert(Object.isFrozen(result.cloudflare.d1Databases[0]));
+            assert(Object.isFrozen(result.migrations[0]));
             assert(Object.isFrozen(result.whenInstalled.admin.routes[0]));
 
             assertEqual(before, JSON.stringify(manifest));
@@ -233,10 +246,12 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual('{"all":{},"node":{},"cloudflare":{}}', JSON.stringify(result.config.defaults));
             assertEqual(0, result.secrets.length);
             assertEqual(0, result.cloudflare.kvNamespaces.length);
+            assertEqual(0, result.cloudflare.d1Databases.length);
             assertEqual(0, result.cloudflare.durableObjects.length);
             assertEqual(0, result.routes.length);
             assertEqual(0, Object.keys(result.content).length);
             assertEqual(0, result.templateHelpers.length);
+            assertEqual(0, result.migrations.length);
             assertEqual(0, Object.keys(result.whenInstalled).length);
         });
 
@@ -378,7 +393,12 @@ describe('plugin-manifest', ({ describe }) => {
             },
 
             // cloudflare and the config path rule
-            { rule: 'cloudflare holds no d1Databases yet', change: set('cloudflare.d1Databases', []), source: 'cloudflare.d1Databases', value: 'not a manifest key' },
+            { rule: 'd1Databases is an array', change: set('cloudflare.d1Databases', {}), source: 'cloudflare.d1Databases', value: 'array' },
+            { rule: 'a D1 database holds only config', change: set('cloudflare.d1Databases.0.databaseName', 'x'), source: 'cloudflare.d1Databases[0].databaseName', value: 'not a manifest key' },
+            { rule: 'a D1 database config is required', change: set('cloudflare.d1Databases', [ {} ]), source: 'cloudflare.d1Databases[0].config', value: 'is required' },
+            { rule: 'a D1 database config begins with a key in config.keys', change: set('cloudflare.d1Databases.0.config', 'OTHER.database'), source: 'cloudflare.d1Databases[0].config', value: '"OTHER.database"' },
+            { rule: 'a D1 database config is not a KV namespace\'s', change: set('cloudflare.d1Databases.0.config', 'VISITS.kvNamespace'), source: 'cloudflare.d1Databases[0].config', value: '"VISITS.kvNamespace"' },
+            { rule: 'a Durable Object config is not a D1 database\'s', change: set('cloudflare.durableObjects.0.config', 'VISITS.database'), source: 'cloudflare.durableObjects[0].config', value: '"VISITS.database"' },
             { rule: 'cloudflare holds no r2Buckets yet', change: set('cloudflare.r2Buckets', []), source: 'cloudflare.r2Buckets', value: 'not a manifest key' },
             {
                 rule: 'cloudflare holds no durableObjectMigrations yet',
@@ -449,8 +469,31 @@ describe('plugin-manifest', ({ describe }) => {
             { rule: 'a whenInstalled route follows the route rules', change: unset('whenInstalled.admin.routes.0.name'), source: 'whenInstalled.admin.routes[0].name', value: 'is required' },
             { rule: 'whenInstalled content follows the content rules', change: set('whenInstalled.admin.content', { pagesDirectory: 'pages' }), source: 'whenInstalled.admin.content.pagesDirectory', value: '"pages"' },
 
+            // migrations
+            { rule: 'migrations is an array', change: set('migrations', {}), source: 'migrations', value: 'array' },
+            { rule: 'a migration is an object', change: set('migrations.0', './a.js'), source: 'migrations[0]', value: 'JSON object' },
+            { rule: 'a migration holds only id and module', change: set('migrations.0.description', 'x'), source: 'migrations[0].description', value: 'not a manifest key' },
+            { rule: 'a migration id is required', change: unset('migrations.0.id'), source: 'migrations[0].id', value: 'is required' },
+            { rule: 'a migration id starts with a date', change: set('migrations.0.id', 'create-visits-table'), source: 'migrations[0].id', value: '"create-visits-table"' },
+            { rule: 'a migration id is kebab-case', change: set('migrations.0.id', '2026-12-17-Create_Table'), source: 'migrations[0].id', value: '"2026-12-17-Create_Table"' },
+            { rule: 'a migration id has a name after its date', change: set('migrations.0.id', '2026-12-17'), source: 'migrations[0].id', value: '"2026-12-17"' },
+            { rule: 'a migration module is required', change: unset('migrations.0.module'), source: 'migrations[0].module', value: 'is required' },
+            { rule: 'a migration module is a module path', change: set('migrations.0.module', '../migrations/a.js'), source: 'migrations[0].module', value: '"../migrations/a.js"' },
+            {
+                rule: 'a migration id is declared once',
+                change: set('migrations.1.id', '2026-12-17-create-visits-table'),
+                source: 'migrations[1].id',
+                value: '"2026-12-17-create-visits-table" is declared more than once',
+            },
+            {
+                rule: 'a whenInstalled block declares no migrations',
+                change: set('whenInstalled.admin.migrations', [ { id: '2026-12-19-admin', module: './a.js' } ]),
+                source: 'whenInstalled.admin.migrations',
+                value: 'not a manifest key',
+            },
+
             // unknown keys
-            { rule: 'an unknown top-level key', change: set('migrations', []), source: 'migrations', value: '"migrations" is not a manifest key' },
+            { rule: 'an unknown top-level key', change: set('jobs', []), source: 'jobs', value: '"jobs" is not a manifest key' },
         ];
 
         for (const { rule, change, source, value } of cases) {
@@ -619,9 +662,42 @@ describe('plugin-manifest', ({ describe }) => {
 
             assertEqual(0, result.secrets.length);
             assertEqual(0, result.templateHelpers.length);
+            assertEqual(0, result.migrations.length);
             assert(Object.isFrozen(result));
             assert(Object.isFrozen(result.secrets));
             assert(Object.isFrozen(result.templateHelpers));
+            assert(Object.isFrozen(result.migrations));
+        });
+
+        it('accepts migrations, with module paths as written', () => {
+            const result = validateApp({
+                migrations: [ { id: '2026-12-17-seed-pages', module: './migrations/2026-12-17-seed-pages.js' } ],
+            });
+
+            assertEqual('2026-12-17-seed-pages', result.migrations[0].id);
+            assertEqual('./migrations/2026-12-17-seed-pages.js', result.migrations[0].module);
+            assert(Object.isFrozen(result.migrations[0]));
+        });
+
+        it('applies the migration rules', () => {
+            const caught = catchError(() => {
+                validateApp({
+                    migrations: [
+                        { id: '2026-12-17-a', module: './a.js' },
+                        { id: 'bad id', module: 'b.js' },
+                        { id: '2026-12-17-a', module: './c.js', when: 'always' },
+                    ],
+                });
+            });
+
+            assert(caught, 'expected an error to be thrown');
+
+            assertEqual(
+                'migrations[2].when | migrations[1].id | migrations[1].module | migrations[2].id',
+                caught.errors.map((p) => p.source).join(' | '),
+            );
+
+            assertMatches('migrations[2].id "2026-12-17-a" is declared more than once', caught.message);
         });
 
         it('accepts secrets and normalizes them', () => {

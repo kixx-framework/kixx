@@ -61,8 +61,12 @@ function makePlugin(name, overrides) {
     return validatePluginManifest(manifest, { file: `plugins/${ name }/plugin.json`, directoryName: name });
 }
 
-function makeApp(secrets, templateHelpers) {
-    return validateAppManifest({ secrets, templateHelpers }, { file: 'app/app.json' });
+function makeApp(secrets, templateHelpers, migrations) {
+    return validateAppManifest({ secrets, templateHelpers, migrations }, { file: 'app/app.json' });
+}
+
+function migration(id) {
+    return { id, module: `./migrations/${ id }.js` };
 }
 
 // A plugin that uses every part of a manifest the model reads.
@@ -355,6 +359,40 @@ describe('resolveInstallation', ({ describe }) => {
             assertEqual(JSON.stringify([ { owner: 'kixx', config: 'KEY_VALUE_STORE' } ]), JSON.stringify(installation.kvNamespaces));
         });
 
+        it('lists the D1 databases with their owners, in entry order', () => {
+            const database = (key) => ({
+                config: { keys: [ key ] },
+                cloudflare: { d1Databases: [ { config: `${ key }.database` } ] },
+            });
+
+            const installation = resolve([ makePlugin('visits', database('VISITS')), makePlugin('admin', database('ADMIN')) ]);
+
+            assertEqual(
+                JSON.stringify([ { owner: 'admin', config: 'ADMIN.database' }, { owner: 'visits', config: 'VISITS.database' } ]),
+                JSON.stringify(installation.d1Databases),
+            );
+
+            assert(Object.isFrozen(installation.d1Databases[0]));
+        });
+
+        it('lists the migrations of the plugins and the app with their owners, sorted by id', () => {
+            const installation = resolve(
+                [
+                    makePlugin('visits', { migrations: [ migration('2026-12-20-b'), migration('2026-12-10-a') ] }),
+                    makePlugin('admin', { migrations: [ migration('2026-12-15-c') ] }),
+                ],
+                { app: makeApp([], [], [ migration('2026-12-12-d') ]) },
+            );
+
+            assertEqual(
+                'visits:2026-12-10-a,app:2026-12-12-d,admin:2026-12-15-c,visits:2026-12-20-b',
+                installation.migrations.map((m) => `${ m.owner }:${ m.id }`).join(','),
+            );
+
+            assertEqual('./migrations/2026-12-12-d.js', installation.migrations[1].module);
+            assert(Object.isFrozen(installation.migrations[0]));
+        });
+
         it('lists the template helper names of core, the plugins, and the app, sorted, each once', () => {
             const installation = resolveInstallation({
                 core: makeCore({ templateHelpers: [ 'if', 'each', 'formatDate' ] }),
@@ -376,6 +414,8 @@ describe('resolveInstallation', ({ describe }) => {
             assertEqual(0, installation.secrets.length);
             assertEqual(0, installation.routes.length);
             assertEqual(0, installation.templateHelpers.length);
+            assertEqual(0, installation.migrations.length);
+            assertEqual(0, installation.d1Databases.length);
         });
     });
 
@@ -461,6 +501,20 @@ describe('resolveInstallation', ({ describe }) => {
             const caught = catchError(() => resolve([ makePlugin('visits', { secrets }) ], { app: makeApp(secrets) }));
 
             assertProblems(caught, [ 'secret "SHARED_SECRET" is declared by visits and the app' ]);
+        });
+
+        it('reports a migration id two plugins declare', () => {
+            const migrations = [ migration('2026-12-17-shared') ];
+            const caught = catchError(() => resolve([ makePlugin('admin', { migrations }), makePlugin('visits', { migrations }) ]));
+
+            assertProblems(caught, [ 'migration id "2026-12-17-shared" is declared by admin and visits' ]);
+        });
+
+        it('reports a migration id a plugin and the app declare', () => {
+            const migrations = [ migration('2026-12-17-shared') ];
+            const caught = catchError(() => resolve([ makePlugin('visits', { migrations }) ], { app: makeApp([], [], migrations) }));
+
+            assertProblems(caught, [ 'migration id "2026-12-17-shared" is declared by visits and the app' ]);
         });
 
         it('allows a template helper name in several manifests', () => {

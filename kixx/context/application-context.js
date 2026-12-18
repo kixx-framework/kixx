@@ -5,6 +5,7 @@ import {
     assert,
     isFunction,
     isObjectNotNull,
+    assertArray,
     assertNonEmptyString,
 } from '../assertions/mod.js';
 
@@ -15,6 +16,16 @@ import {
 
 /**
  * @typedef {import('./app-runtime.js').default} AppRuntime
+ */
+
+/**
+ * A migration a manifest declares, as the generated registry lists it. Core
+ * only carries the list; the plugin that runs migrations defines what the
+ * module must export.
+ * @typedef {Object} DeclaredMigration
+ * @property {string} owner - `kixx`, a plugin's name, or `app`
+ * @property {string} id - The migration's id, such as `2026-12-17-add-index`
+ * @property {Object} module - The migration module's namespace object
  */
 
 
@@ -36,6 +47,7 @@ export default class ApplicationContext extends BaseContext {
     #services = new Map();
     #collections = new Map();
     #closed = false;
+    #migrations;
 
     /**
      * @param {Object} options
@@ -43,6 +55,8 @@ export default class ApplicationContext extends BaseContext {
      * @param {Object} [options.config] - Resolved application configuration shared with every request context.
      * @param {Object} options.env - Environment variables, secrets, and platform bindings.
      * @param {AppRuntime} options.runtime - Runtime metadata shared with every request context.
+     * @param {DeclaredMigration[]} [options.migrations] - Declared migrations, sorted by id. Defaults to an empty list.
+     * @throws {AssertionError} When options.migrations is given and is not an array
      */
     constructor(options) {
         const {
@@ -50,9 +64,25 @@ export default class ApplicationContext extends BaseContext {
             env,
             logger,
             runtime,
+            migrations = [],
         } = options ?? {};
 
         super({ config, env, logger, runtime });
+
+        assertArray(migrations, 'ApplicationContext: options.migrations');
+
+        // Frozen one level deep only: each `module` is a module namespace,
+        // which is already sealed and must not be walked.
+        this.#migrations = Object.freeze(migrations.map((migration) => Object.freeze({ ...migration })));
+    }
+
+    /**
+     * Every migration the installed manifests declare, sorted by id, as the
+     * generated registry lists it. Frozen. Core never runs them.
+     * @type {ReadonlyArray<DeclaredMigration>}
+     */
+    get migrations() {
+        return this.#migrations;
     }
 
     /**

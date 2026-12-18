@@ -35,6 +35,9 @@
     ],
     "content": { "pagesDirectory": "./pages" },
     "templateHelpers": [ "visitCount" ],
+    "migrations": [
+        { "id": "2026-12-17-seed-visits", "module": "./migrations/2026-12-17-seed-visits.js" }
+    ],
     "whenInstalled": {
         "panel": {
             "routes": [

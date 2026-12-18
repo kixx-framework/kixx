@@ -77,6 +77,17 @@ describe('cloudflare/worker-upload', ({ describe }) => {
             }
         });
 
+        it('carries a plugin\'s D1 database binding in the metadata', () => {
+            const model = makeCloudflareModel({
+                d1Databases: [ { owner: 'doc-store', config: 'DOCUMENT_STORE', bindingName: 'DOCUMENT_STORE', databaseName: 'db', databaseId: 'd1-uuid' } ],
+            });
+
+            const { metadata } = build({ model });
+            const binding = metadata.bindings.find(({ name }) => name === 'DOCUMENT_STORE');
+
+            assertEqual('{"type":"d1","name":"DOCUMENT_STORE","database_id":"d1-uuid"}', JSON.stringify(binding));
+        });
+
         it('gives every module the module content type, in the bundler\'s order', () => {
             const { modules } = build();
 

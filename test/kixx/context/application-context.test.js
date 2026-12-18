@@ -68,6 +68,35 @@ describe('ApplicationContext', ({ describe }) => {
         });
     });
 
+    describe('migrations', ({ it }) => {
+        it('is an empty frozen list when the option is absent', () => {
+            const context = makeApplicationContext();
+
+            assertEqual(0, context.migrations.length);
+            assert(Object.isFrozen(context.migrations));
+        });
+
+        it('is a frozen copy of the given list, each entry frozen and each module untouched', () => {
+            const module = { description: 'Adds a table.' };
+            const migrations = [ { owner: 'app', id: '2026-12-17-add-table', module } ];
+
+            const context = new ApplicationContext({ logger: {}, env: {}, runtime: {}, migrations });
+
+            assert(context.migrations !== migrations, 'expected a copy');
+            assert(Object.isFrozen(context.migrations));
+            assert(Object.isFrozen(context.migrations[0]));
+            assertEqual(module, context.migrations[0].module);
+            assertEqual(false, Object.isFrozen(module));
+        });
+
+        it('throws an AssertionError when the option is not an array', () => {
+            const error = catchError(() => new ApplicationContext({ logger: {}, env: {}, runtime: {}, migrations: {} }));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches('options.migrations', error.message);
+        });
+    });
+
     describe('registerService / getService', ({ it }) => {
         it('registers a service and returns this for chaining', () => {
             const context = makeApplicationContext();

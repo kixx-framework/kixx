@@ -3,6 +3,7 @@
     "version": "7.0.0-alpha.0",
     "core": "7.0.0",
     "description": "Test only. Mounts the integration suite's probe behind the deploy key.",
+    "dependencies": [ "doc-store" ],
     "services": [ "IntegrationProbe" ],
     "adapters": {
         "node": { "lifecycle": [ "./adapters/node/plugin.js" ] },
@@ -26,6 +27,10 @@
         ]
     },
     "content": { "pagesDirectory": "./pages" },
+    "migrations": [
+        { "id": "2026-12-18-create-probe-rows", "module": "./migrations/2026-12-18-create-probe-rows.js" },
+        { "id": "2026-12-18-fill-probe-rows", "module": "./migrations/2026-12-18-fill-probe-rows.js" }
+    ],
     "routes": [
         { "module": "./routes.js", "mount": "/integration-probe", "name": "integration-probe" }
     ]

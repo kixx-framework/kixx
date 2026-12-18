@@ -5,53 +5,6 @@ import * as AdminAPI from '../app/presentation/request-handlers/admin-api/mod.js
 
 export default [
     {
-        pattern: '/migrations',
-        name: 'migrations',
-        inboundMiddleware: [
-            authenticateAdminApiRequest,
-        ],
-        routes: [
-            {
-                pattern: '{/}',
-                name: 'list',
-                targets: [
-                    {
-                        name: 'get',
-                        methods: [ 'GET' ],
-                        requestHandlers: [
-                            authorize([
-                                {
-                                    action: 'urn:kixx:list',
-                                    resource: 'urn:kixx:admin:migrations',
-                                },
-                            ]),
-                            AdminAPI.listMigrations,
-                        ],
-                    },
-                ],
-            },
-            {
-                pattern: '/:id/run',
-                name: 'run',
-                targets: [
-                    {
-                        name: 'post',
-                        methods: [ 'POST' ],
-                        requestHandlers: [
-                            authorize([
-                                {
-                                    action: 'urn:kixx:run',
-                                    resource: 'urn:kixx:admin:migrations',
-                                },
-                            ]),
-                            AdminAPI.runMigration,
-                        ],
-                    },
-                ],
-            },
-        ],
-    },
-    {
         pattern: '/jobs',
         name: 'jobs',
         inboundMiddleware: [

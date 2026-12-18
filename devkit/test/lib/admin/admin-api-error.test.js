@@ -5,7 +5,6 @@ import AdminApiError, {
     MigrationAlreadyAppliedError,
     MigrationCursorConflictError,
     MigrationConcurrencyError,
-    InvalidCredentialsError,
     InvalidInviteError,
     NewUserConflictError,
     InviteSpentInEmailRaceError,
@@ -18,7 +17,6 @@ describe('admin/admin-api-error', ({ it }) => {
             [ 'MigrationAlreadyAppliedError', MigrationAlreadyAppliedError ],
             [ 'MigrationCursorConflictError', MigrationCursorConflictError ],
             [ 'MigrationConcurrencyError', MigrationConcurrencyError ],
-            [ 'InvalidCredentials', InvalidCredentialsError ],
             [ 'InvalidInvite', InvalidInviteError ],
             [ 'NewUserConflictError', NewUserConflictError ],
             [ 'InviteSpentInEmailRace', InviteSpentInEmailRaceError ],
@@ -63,5 +61,24 @@ describe('admin/admin-api-error', ({ it }) => {
         });
 
         assertEqual(JSON.stringify(errors), JSON.stringify(error.errors));
+    });
+
+    it('holds the server\'s own code and the Retry-After wait', () => {
+        const error = createAdminApiError('failed', {
+            status: 429,
+            errors: [ { status: '429' }, { code: 'TooManyFailedAttempts' } ],
+            method: 'GET',
+            url: 'https://admin.example.test/admin-api/v1/migrations',
+            attempts: 1,
+            retryAfterSeconds: 60,
+        });
+
+        assertEqual('TooManyFailedAttempts', error.apiCode);
+        assertEqual(60, error.retryAfterSeconds);
+
+        const bare = createAdminApiError('failed', { status: 500, method: 'GET', url: 'https://x', attempts: 1 });
+
+        assertEqual(null, bare.apiCode);
+        assertEqual(null, bare.retryAfterSeconds);
     });
 });
