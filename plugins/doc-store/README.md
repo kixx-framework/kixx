@@ -9,7 +9,17 @@ It registers three services:
 - `DocumentStoreEngine` - the platform's engine underneath, registered by the plugin's Node.js or Cloudflare adapter. You don't call it directly.
 - `DocStoreDatabase` - SQL on the same database, for tables of your own beside the documents. Its handle has D1's statement API (`prepare`, `bind`, `first`, `all`, `run`, `batch`) and keeps to D1's rules on every platform.
 
-Import the plugin's classes from `mod.js`, never from a file inside it: the Collection and Record bases for documents and for tables of your own, the error classes, and the ISO date-time helpers. `docs/collections.md` is the guide to Collections, Records, indexes, table collections, and the SQL interface.
+Import the plugin's classes from `mod.js`, never from a file inside it: the Collection and Record bases for documents and for tables of your own, the error classes, the ISO date-time helpers, and the migration transaction scripts. `docs/collections.md` is the guide to Collections, Records, indexes, table collections, and the SQL interface.
+
+Migrations
+----------
+
+The app and plugins declare migrations in their manifests (`migrations`). An operator runs each one, one bounded batch per request, through two endpoints the plugin mounts behind the deploy key:
+
+- `GET /admin-api/v1/migrations` lists every declared migration with its owner and status.
+- `POST /admin-api/v1/migrations/:id/run` runs one batch, or a dry run, or restarts with `force`.
+
+Progress is kept in the `Migration` collection, a ledger in the document store, which the plugin registers. Nothing runs at startup. `docs/migrations.md` is the guide; `usage-docs/kixx-app/admin-api.md` documents the endpoints.
 
 Configuration
 -------------
@@ -57,12 +67,15 @@ Layout
 
 ```
 plugins/doc-store/
-├── plugin.json, plugin.js           the manifest; registers DocumentStore
+├── plugin.json, plugin.js           the manifest; registers DocumentStore and the Migration ledger
+├── routes.js                        the migrations endpoints, behind the deploy key
 ├── mod.js                           the public classes and helpers; import from here
 ├── docs/collections.md              the guide to Collections, table collections, and the SQL interface
+├── docs/migrations.md               the guide to declaring, writing, and running migrations
 ├── lib/document-store/              the store, the engine contract, and the error classes
 ├── lib/collections/                 the Collection and Record bases, documents and tables
 ├── lib/database/                    the DocStoreDatabase contract
+├── lib/migrations/                  the registry, the ledger, the run scripts, and the request handlers
 ├── lib/iso-date-time.js             ISO date-time checks for Record validation
 └── adapters/
     ├── node/                        the engine and DocStoreDatabase on node:sqlite

@@ -82,13 +82,25 @@ The server's publish rules (CONT-4, CONT-5, CONT-6): the `prestage` and `publish
 
 plugins/doc-store/README.md
 
-The document store plugin: its three services (`DocumentStore`, the platform `DocumentStoreEngine`, and `DocStoreDatabase` for SQL on the same database), importing its classes only from `mod.js`, the `DOCUMENT_STORE` config per target and its D1 database, no secret and no database opened before the first operation, declaring secondary indexes with `defineIndexes()`, unsigned paging cursors and the 400 for a malformed one, backups through platform tools, its layout (`mod.js`, `lib/collections/`, `lib/database/`), and its two conformance suites.
+The document store plugin: its three services (`DocumentStore`, the platform `DocumentStoreEngine`, and `DocStoreDatabase` for SQL on the same database), the `Migration` ledger and the migrations endpoints at `/admin-api/v1/migrations`, importing its classes only from `mod.js`, the `DOCUMENT_STORE` config per target and its D1 database, no secret and no database opened before the first operation, declaring secondary indexes with `defineIndexes()`, unsigned paging cursors and the 400 for a malformed one, backups through platform tools, its layout (`mod.js`, `lib/collections/`, `lib/database/`), and its two conformance suites.
 
 ### Collections
 
 plugins/doc-store/docs/collections.md
 
 The data source layer over doc-store: importing the bases from `mod.js`, backing stores, defining document store Collections and custom helpers, writes, reads, cursors, deletes, IDs and sort keys, secondary indexes, Records, table collections over SQL tables of your own (`BaseTableCollection`, `TableNotReadyError`), and the `DocStoreDatabase` SQL interface and its portable rules.
+
+### Data Migrations
+
+plugins/doc-store/docs/migrations.md
+
+Migrations the app and plugins declare in their manifests and an operator runs one batch at a time through the Admin API with the deploy key: declaring one, the module contract, table-creating migrations through `DocStoreDatabase#batch()`, expand/contract deployment ordering, and an authoring checklist. Endpoints are documented in `usage-docs/kixx-app/admin-api.md`.
+
+### Admin API
+
+usage-docs/kixx-app/admin-api.md
+
+For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) take the deploy key; the jobs and invite endpoints describe code that isn't a plugin yet.
 
 ### Key/Value Store
 
@@ -153,12 +165,6 @@ HTTP and Hyperview integration: route patterns, handler and middleware execution
 reference-app/app/jobs/README.md
 
 The durable job queue (port contract in `kixx/jobs/job-queue-interface.js`): registering jobs, handlers, enqueueing now, later, or on a UTC cron schedule, errors and retries, operating the queue (including the admin panel at `/admin/jobs`: inspect, retry, and Run now), and testing.
-
-### Data Migrations
-
-reference-app/app/migrations/README.md
-
-Statically registered migrations an operator runs in batches from the admin panel (`/admin/migrations`) or through the Admin API: registration, the module contract, expand/contract deployment ordering, and an authoring checklist. Endpoints are documented in `usage-docs/kixx-app/admin-api.md`.
 
 ### Administrative Data API Resources
 

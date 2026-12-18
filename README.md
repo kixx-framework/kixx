@@ -43,7 +43,7 @@ kixx/
 │   └── jobs/, object-store/, permissions/
 │                                # Leaving core in later sections (see test/kixx/import-hygiene.test.js)
 ├── plugins/                     # First-party plugins, and README.md, the plugin guide
-│   ├── doc-store/               # The document store on SQLite and D1, and its Collection bases
+│   ├── doc-store/               # The document store on SQLite and D1, its Collection bases, and migrations
 │   └── studio/                  # The workspace engine (git, vfs, workspace); no plugin.json yet, so not shipped
 ├── themes/                      # Starter themes, whose content is copied into new projects
 │   └── 2027/                    # The 2027 Theme: pages/, templates/, static-assets/, public/

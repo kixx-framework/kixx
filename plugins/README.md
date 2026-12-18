@@ -372,7 +372,9 @@ A plugin lists its migrations under `migrations` in `plugin.json`, and the app l
 - **The module** is a module path, relative to the manifest's directory (`app/` for the app).
 - **Not in a `whenInstalled` block.**
 
-Core runs no migration. It only carries the declared list from the manifests, through the generated registries, to `context.migrations`. The plugin that runs migrations defines what a migration module exports.
+Core runs no migration. It only carries the declared list from the manifests, through the generated registries, to `context.migrations`.
+
+The doc-store plugin runs them, so a plugin that declares migrations depends on doc-store. A migration module exports `description`, a string for operators, and `migrate(context, { cursor, dryRun })`, which runs one bounded batch and resolves `{ done, cursor, stats }`. Nothing runs a migration at startup or deploy: an operator runs each one, one batch per request, through the deploy-key endpoints doc-store mounts at `/admin-api/v1/migrations`, and its `Migration` ledger records the progress. A table-creating migration is an ordinary one that sends idempotent `CREATE … IF NOT EXISTS` statements in one `DocStoreDatabase` `batch()`. The contract, dry runs, and an example are in `plugins/doc-store/docs/migrations.md`.
 
 ## Deploy Key
 

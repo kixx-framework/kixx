@@ -1,33 +1,31 @@
 # Data Migrations
 
-Migrations are statically registered modules that an operator advances from the admin panel (`/admin/migrations`) or through the Admin API, one bounded batch per request. The `Migration` ledger records committed real-run progress; dry-run progress belongs to the caller. Endpoints and the run lifecycle (resume, `force`, conflicts) are in `usage-docs/kixx-app/admin-api.md`.
+A migration is a module the app or a plugin declares in its manifest. An operator runs it, one bounded batch per request, through the Admin API's migrations endpoints, which take the deploy key. Nothing runs a migration automatically: not startup, not a deploy. The `Migration` ledger, a document store collection, records committed real-run progress; dry-run progress belongs to the caller.
 
-## Running from the Admin Panel
+The endpoints and the run lifecycle (resume, `force`, conflicts) are in `usage-docs/kixx-app/admin-api.md`.
 
-Developers → Data Migrations (`/admin/migrations`) lists every registered migration; each detail page shows its ledger record and offers Run, Dry run, and Force re-run. Listing needs `urn:kixx:list` and running needs `urn:kixx:run` on `urn:kixx:admin:migrations` (Developer and Root Admin). The panel calls the same Transaction Scripts as the Admin API.
+## Declaring a Migration
 
-- **One batch per request.** Without JavaScript, each click runs one batch. With JavaScript, Run and Dry run keep posting batches until done, the first error, or Stop (which lets the batch in flight finish).
-- **Run** resumes from the ledger's committed cursor and is hidden once the migration is `applied`.
-- **Dry run** writes nothing. The page carries the dry-run cursor in a hidden form field; the server never stores it. With JavaScript:
-  - Totals accumulate in the page.
-  - If a batch fails (other than an invalid cursor), its cursor and the totals are kept, so pressing the button again retries that batch.
-  - After Stop, the button becomes "Continue dry run". Reload the page to start over.
-  - An expired form shows its message in place.
-- **Force re-run** (only for `applied` or `failed`) goes through a confirmation page. It resets the ledger record and runs the first batch; it never undoes data changes.
-- **Unexpected batch failures** are logged at error level and shown as a notice, and the server keeps running. The Admin API instead lets them propagate; see [Sanctioned Exception: Admin Panel Migration Runs](../../docs/server-error-handling.md#sanctioned-exception-admin-panel-migration-runs).
+Ids are permanent and unique across the app and every installed plugin: `YYYY-MM-DD-short-kebab-description` (for example `2026-12-20-create-visits`). Never rename or reuse an id after deployment, even after removing its migration.
 
-## Registration
+1. Write the module, for example `app/migrations/2026-12-20-create-visits.js` (a plugin keeps its own under its directory).
+2. List it in the manifest: the app in `app/app.json`, a plugin in its `plugin.json`. Module paths are relative to the manifest's directory (`app/` for the app).
 
-Ids are permanent and unique: `YYYY-MM-DD-short-kebab-description` (e.g. `2026-07-17-backfill-user-roles`). Never rename or reuse an id after deployment, even after retiring its entry.
+    ```json
+    "migrations": [
+        { "id": "2026-12-20-create-visits", "module": "./migrations/2026-12-20-create-visits.js" }
+    ]
+    ```
 
-1. Add `<id>.js` in this directory exporting `async migrate(context, params)`. `2026-07-17-example-noop.js` is a minimal template.
-2. Import it statically in `mod.js` and add a `Map` entry: `[ id, { id, description, migrate } ]`. The key must equal `id`; `description` is operator-facing.
+3. Regenerate the project's generated files (`kixx-dev generate`). The generated registries import every declared module statically and hand the list to the app.
 
-No runtime file discovery or I/O while building the registry. Registry order is the order the status API lists. Keep deployed entries so their ledger history stays visible.
+The endpoints list migrations in id order, so the date orders them across plugins and the app. A declared migration's module is checked on the first request to the endpoints: it must export `description` and `migrate`, and a bad one fails the request with a message naming its owner and id. Keep deployed migrations declared so their ledger history stays visible.
 
 ## Module Contract
 
 ```js
+export const description = 'Backfill the role on every user.';
+
 export async function migrate(context, params) {
     const { cursor, dryRun } = params;
 
@@ -41,13 +39,41 @@ export async function migrate(context, params) {
 }
 ```
 
-- **Input.** `context` is the RequestContext; access data only through its Collections or gateways. `params.cursor` is `null` on the first batch, otherwise the previous batch's cursor (from the ledger for real runs, from the caller for dry runs).
+- **`description`** is a non-empty string for operators. The endpoints show it.
+- **Input.** `context` is the request context; access data only through its Collections, gateways, and services. `params.cursor` is `null` on the first batch, otherwise the previous batch's cursor (from the ledger for real runs, from the caller for dry runs).
 - **Output.** `done` is a boolean. `cursor` is `null` exactly when `done`, otherwise a non-empty string different from the input. `stats` holds finite numeric counters; keep names stable so real runs can sum them.
-- **Cursors are opaque.** Pass Collection cursors through unchanged; never parse, alter, combine, or synthesize them. Rebuild the identical scan/query (type, index, order, bounds) on every batch.
-- **One bounded batch per call**, with comfortable headroom under every runtime limit. The caller drives the next batch.
-- **Idempotent writes.** Check current state and skip writes already applied. Application writes and the ledger commit are not atomic, so a batch may replay after an interruption or ledger race.
+- **Cursors are opaque.** Pass Collection cursors through unchanged; never parse, alter, combine, or synthesize them. Rebuild the identical scan or query (type, index, order, bounds) on every batch.
+- **One bounded batch per call**, with comfortable headroom under every runtime limit. On Cloudflare a request may make at most 1,000 database queries. The caller drives the next batch.
+- **Idempotent writes.** Check current state and skip writes already applied. Application writes and the ledger commit are not atomic, so a batch may replay after an interruption or a ledger race.
 - **Dry runs** (`params.dryRun`) do the same reads, selection, skips, and counting as a real run, but no application-data writes or external mutations.
 - **Errors.** Handle expected record-level concurrency and domain failures deliberately. On a real run any throw marks the ledger `failed` (best effort), and the next run resumes from the last committed cursor. Expected errors (`error.expected === true`) reach the operator unchanged; others are wrapped in `AssertionError`. On a real run, `InvalidCursorError` becomes a `409` requiring `force`; a dry run rethrows it unchanged.
+
+## Creating Tables
+
+A table collection's table (see `collections.md`) is created by an ordinary migration. Its one batch sends idempotent `CREATE … IF NOT EXISTS` statements through the `DocStoreDatabase` service's `batch()`, so they all take effect or none does, and a re-run changes nothing. A dry run does nothing.
+
+`app/migrations/2026-12-20-create-visits.js`:
+
+```js
+export const description = 'Create the visits table.';
+
+export async function migrate(context, { dryRun }) {
+    if (!dryRun) {
+        const db = context.getService('DocStoreDatabase').getDatabase(context);
+
+        await db.batch([
+            db.prepare('CREATE TABLE IF NOT EXISTS visits (id INTEGER PRIMARY KEY, path TEXT NOT NULL, visited_at TEXT NOT NULL)'),
+            db.prepare('CREATE INDEX IF NOT EXISTS visits_path_visited_at ON visits (path, visited_at)'),
+        ]);
+    }
+
+    return { done: true, cursor: null, stats: {} };
+}
+```
+
+Don't use `BEGIN` or `COMMIT`: D1 refuses them, and so does the service on Node.js. Until the operator runs the migration, the table's collection throws `TableNotReadyError`, naming the migration when the collection sets `static MIGRATION`.
+
+To change a table later, add a new migration. Prefer adding a column (`ALTER TABLE … ADD COLUMN`) over rebuilding the table, and make the statement safe to repeat: check `PRAGMA table_info(<table>)` first, because `ADD COLUMN` has no `IF NOT EXISTS`.
 
 ## Expand/Contract Deployment
 
@@ -63,10 +89,11 @@ A migration must never depend on code absent from its deployed build.
 
 Confirm every item before calling a migration ready to deploy:
 
-- [ ] Id is permanent, unique, date-prefixed, and registered in `mod.js`.
+- [ ] Id is permanent, unique, date-prefixed, and declared in the manifest.
+- [ ] The module exports `description` and `migrate`.
 - [ ] The deployed build tolerates both old and new data shapes.
 - [ ] One call processes one bounded batch that fits every runtime limit with headroom.
-- [ ] Data access goes only through Collections or gateways, with identical scan/query options on every batch.
+- [ ] Data access goes only through Collections, gateways, or services, with identical scan and query options on every batch.
 - [ ] The Collection cursor is returned unchanged, differs from the input, and is `null` exactly at completion.
 - [ ] Every write has a current-state idempotency check.
 - [ ] Dry runs share real-run selection logic and perform no writes or external mutations.

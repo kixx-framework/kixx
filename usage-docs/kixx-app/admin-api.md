@@ -1,32 +1,35 @@
 # Admin API v1
 
-The Admin API provides operator-only JSON endpoints for data migrations and job
-queue inspection, plus a token-authenticated endpoint for redeeming a
-one-time admin invite. Publishing uses the [Publishing API](publishing-api.md),
-which takes the app's deploy key, not an admin login.
-
-The API is mounted at:
+The Admin API provides operator-only JSON endpoints under one URL prefix:
 
 ```text
 /admin-api/v1
 ```
+
+- **Migrations** come with the doc-store plugin and take the app's
+  [deploy key](#authentication-the-deploy-key), the same key as the
+  [Publishing API](publishing-api.md). Nothing else is needed: no admin
+  account, no roles, no permissions.
+- **Jobs** and the **admin invite** endpoint describe code that isn't a
+  plugin yet. Until the job queue and the admin plugin ship, a project doesn't
+  serve them. Their sections are kept for reference.
 
 Examples in this document use `http://localhost:2026`, the default development
 server origin.
 
 ## Endpoint summary
 
-| Method | Path | Authentication | Required permission | Purpose |
-| --- | --- | --- | --- | --- |
-| `GET` | `/admin-api/v1/migrations` | Admin HTTP Basic | `urn:kixx:list` on `urn:kixx:admin:migrations` | List registered migrations and their durable status |
-| `POST` | `/admin-api/v1/migrations/:id/run` | Admin HTTP Basic | `urn:kixx:run` on `urn:kixx:admin:migrations` | Run one migration batch |
-| `GET` | `/admin-api/v1/jobs` | Admin HTTP Basic | `urn:kixx:list` on `urn:kixx:admin:jobs` | List queued, running, and finished jobs |
-| `GET` | `/admin-api/v1/jobs/:id` | Admin HTTP Basic | `urn:kixx:get` on `urn:kixx:admin:jobs` | Get one job |
-| `POST` | `/admin-api/v1/jobs/:id/retry` | Admin HTTP Basic | `urn:kixx:update` on `urn:kixx:admin:jobs` | Re-queue a failed job |
-| `GET` | `/admin-api/v1/job-schedules` | Admin HTTP Basic | `urn:kixx:list` on `urn:kixx:admin:jobs` | List recurring job schedules |
-| `POST` | `/admin-api/v1/users/invite` | Invite bearer token | None | Redeem an invite and create an admin account |
+| Method | Path | Authentication | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/admin-api/v1/migrations` | Deploy key | List declared migrations and their durable status |
+| `POST` | `/admin-api/v1/migrations/:id/run` | Deploy key | Run one migration batch |
+| `GET` | `/admin-api/v1/jobs` | Admin HTTP Basic, `urn:kixx:list` on `urn:kixx:admin:jobs` | List queued, running, and finished jobs |
+| `GET` | `/admin-api/v1/jobs/:id` | Admin HTTP Basic, `urn:kixx:get` on `urn:kixx:admin:jobs` | Get one job |
+| `POST` | `/admin-api/v1/jobs/:id/retry` | Admin HTTP Basic, `urn:kixx:update` on `urn:kixx:admin:jobs` | Re-queue a failed job |
+| `GET` | `/admin-api/v1/job-schedules` | Admin HTTP Basic, `urn:kixx:list` on `urn:kixx:admin:jobs` | List recurring job schedules |
+| `POST` | `/admin-api/v1/users/invite` | Invite bearer token | Redeem an invite and create an admin account |
 
-Every endpoint path accepts an optional trailing slash.
+The list endpoints accept an optional trailing slash.
 
 Only the methods shown above are allowed. A different method on a recognized
 path returns `405 Method Not Allowed` with an `Allow` header.
@@ -85,62 +88,56 @@ return more than one error object:
             "status": "422",
             "code": "VALIDATION_ERROR",
             "title": "ValidationError",
-            "detail": "Password must be at least 12 characters",
-            "source": "password"
+            "detail": "Force cannot be used during a dry run",
+            "source": "force"
         }
     ]
 }
 ```
 
-`source` names the invalid field and may be omitted for other errors. It
-usually matches the JSON attribute, except admin email validation uses
-`email_address` for `emailAddress`.
+`source` names the invalid field and may be omitted for other errors.
 
 Common failures:
 
 | Status | Code | Meaning |
 | --- | --- | --- |
 | `400` | `BAD_REQUEST_ERROR` | Invalid JSON, malformed JSON:API envelope, invalid query parameter, or invalid cursor |
-| `401` | `UNAUTHENTICATED_ERROR` | Required credentials are absent or malformed |
-| `401` | `InvalidCredentials` | Admin email or password was rejected |
-| `403` | `FORBIDDEN_ERROR` | Authenticated admin lacks the required permission |
+| `401` | `DeployKeyRequired` | The deploy key is missing, malformed, or wrong (migrations) |
+| `401` | `UNAUTHENTICATED_ERROR` | Required credentials are absent or malformed (jobs, invite) |
+| `401` | `InvalidCredentials` | Admin email or password was rejected (jobs) |
+| `403` | `FORBIDDEN_ERROR` | Authenticated admin lacks the required permission (jobs) |
 | `404` | `NOT_FOUND_ERROR` | A requested migration or job ID does not exist |
 | `405` | `METHOD_NOT_ALLOWED_ERROR` | Method is not allowed on the recognized path |
 | `409` | `JsonApiResourceTypeMismatch` | Request resource type is wrong |
 | `415` | `UNSUPPORTED_MEDIA_TYPE_ERROR` | Request `Content-Type` is not JSON:API |
 | `422` | `VALIDATION_ERROR` | One or more attributes are invalid |
+| `429` | `TooManyFailedAttempts` | Too many wrong deploy keys from this IP (migrations) |
 
 Endpoint-specific errors are listed with their endpoints. Unexpected failures
 return a generic server error without internal details.
 
-## Admin authentication and authorization
+## Authentication: the deploy key
 
-Every endpoint except the invite endpoint uses HTTP Basic credentials: an admin
-email address and password.
+The migrations endpoints take the app's deploy key as a bearer credential,
+exactly as the Publishing API does:
 
 ```http
-Authorization: Basic <base64(email:password)>
+Authorization: Bearer kxdk_<64 hex characters>
 ```
 
-The email is trimmed and case-insensitive. The first colon separates the
-email from the password, so passwords may contain colons. Missing, malformed, empty-username, and empty-password Basic
-credentials return `401`. An unknown email and an incorrect password return the
-same `InvalidCredentials` response to avoid account enumeration.
+The key is checked before the body is read. A missing, malformed, or wrong
+key returns `401` with code `DeployKeyRequired`; repeated failures from one IP
+return `429` with code `TooManyFailedAttempts`. A valid key grants every
+migrations endpoint. Making a key, storing its hash as `DEPLOY_KEY_HASH`, and
+the failure limit are described in
+[the Publishing API](publishing-api.md#authentication-the-deploy-key).
 
-Permissions come from the account's stored role IDs on every request:
+**In `development` with no `DEPLOY_KEY_HASH` set, the endpoints are open**:
+every request is accepted, with or without a credential. Every other
+environment requires the hash, and boot fails without it.
 
-| Role | Migrations and jobs |
-| --- | --- |
-| `root-admin` | Yes |
-| `developer` | Yes |
-| `admin` | No |
-| `editor` | No |
-
-Unknown role IDs grant nothing.
-
-Basic-auth endpoints authenticate and authorize before checking the body. The
-invite endpoint checks, in order: media type, Bearer credential, JSON shape,
-invite state, account attributes.
+The ledger records who started a run as the deploy key actor: the first 12
+characters of `DEPLOY_KEY_HASH`, or `development` when the key is open.
 
 ## List migrations
 
@@ -148,8 +145,9 @@ invite state, account attributes.
 GET /admin-api/v1/migrations
 ```
 
-Returns every migration registered in the deployed build, in registry order.
-Ledger records for migrations not in the registry are not returned.
+Returns every migration the app and its installed plugins declare in the
+deployed build, in id order. Ledger records for migrations no longer declared
+are not returned.
 
 ### Response
 
@@ -163,9 +161,10 @@ Content-Type: application/vnd.api+json; charset=utf-8
     "data": [
         {
             "type": "Migration",
-            "id": "2026-07-17-example-noop",
+            "id": "2026-12-20-create-visits",
             "attributes": {
-                "description": "Verify the remote migration workflow without reading or changing application data.",
+                "owner": "app",
+                "description": "Create the visits table.",
                 "status": "pending",
                 "stats": null,
                 "batchCount": null,
@@ -183,11 +182,12 @@ Migration attributes are:
 
 | Attribute | Type | Meaning |
 | --- | --- | --- |
-| `description` | string | Operator-facing description from the deployed registry |
+| `owner` | string | `app`, or the name of the plugin that declares the migration |
+| `description` | string | Operator-facing description from the migration module |
 | `status` | `pending`, `running`, `applied`, or `failed` | Current lifecycle state |
 | `stats` | object or `null` | Finite numeric counters accumulated across committed real batches |
 | `batchCount` | integer or `null` | Number of successfully committed real batches |
-| `startedBy` | string or `null` | Admin ID that started the current real run |
+| `startedBy` | string or `null` | Id of the actor that started the current real run (the deploy key actor) |
 | `startedAt` | ISO date-time string or `null` | Time the current real run began |
 | `completedAt` | ISO date-time string or `null` | Time the run applied or failed |
 | `error` | string or `null` | Client-safe failure message for a failed run |
@@ -198,7 +198,7 @@ A migration with no ledger record is `pending` with all nullable fields
 ### Example
 
 ```bash
-curl --user 'admin@example.com:password' \
+curl --header "Authorization: Bearer $DEPLOY_KEY" \
     http://localhost:2026/admin-api/v1/migrations
 ```
 
@@ -210,7 +210,7 @@ Content-Type: application/vnd.api+json
 ```
 
 One request runs one bounded batch. Repeat until the response has
-`done: true`. An unregistered `:id` returns `404`.
+`done: true`. An `:id` no migration declares returns `404`.
 
 ### Request
 
@@ -263,13 +263,11 @@ Content-Type: application/vnd.api+json; charset=utf-8
 {
     "data": {
         "type": "MigrationRun",
-        "id": "2026-07-17-example-noop",
+        "id": "2026-12-20-create-visits",
         "attributes": {
             "done": true,
             "cursor": null,
-            "stats": {
-                "scanned": 0
-            },
+            "stats": {},
             "status": "applied",
             "dryRun": false
         }
@@ -297,7 +295,8 @@ Content-Type: application/vnd.api+json; charset=utf-8
   `force` is false. Its accumulated stats and original start identity/time are
   preserved.
 - `force: true` resets an `applied` or `failed` migration to a fresh run. Its
-  cursor, stats, batch count, start identity, and timestamps are reset.
+  cursor, stats, batch count, start identity, and timestamps are reset. It
+  never undoes data a migration changed.
   `force` is ignored for a `running` migration, which resumes.
 - Running an already-applied migration without force returns `409` with code
   `MigrationAlreadyAppliedError`.
@@ -326,29 +325,49 @@ returned cursor to the next request until `done`. An invalid cursor returns
 Run one real batch:
 
 ```bash
-curl --user 'admin@example.com:password' \
+curl --header "Authorization: Bearer $DEPLOY_KEY" \
     --header 'Content-Type: application/vnd.api+json' \
     --data '{"data":{"type":"MigrationRun","attributes":{}}}' \
-    http://localhost:2026/admin-api/v1/migrations/2026-07-17-example-noop/run
+    http://localhost:2026/admin-api/v1/migrations/2026-12-20-create-visits/run
 ```
 
 Run the first dry-run batch:
 
 ```bash
-curl --user 'admin@example.com:password' \
+curl --header "Authorization: Bearer $DEPLOY_KEY" \
     --header 'Content-Type: application/vnd.api+json' \
     --data '{"data":{"type":"MigrationRun","attributes":{"dryRun":true}}}' \
-    http://localhost:2026/admin-api/v1/migrations/2026-07-17-example-noop/run
+    http://localhost:2026/admin-api/v1/migrations/2026-12-20-create-visits/run
 ```
 
-### Admin panel
+## Admin HTTP Basic authentication (jobs)
 
-The admin panel at `/admin/migrations` (Developers → Data Migrations) drives
-the same scripts, ledger, and permissions, with cookie sign-in and CSRF
-protection instead of HTTP Basic. It also runs one batch per request. Unlike
-the API's `force: true`, the panel's Force re-run asks for confirmation first.
-An unexpected batch failure in the panel is logged and shown as a notice
-instead of a `500`.
+The jobs endpoints use HTTP Basic credentials: an admin email address and
+password. The migrations endpoints don't; they take the deploy key.
+
+```http
+Authorization: Basic <base64(email:password)>
+```
+
+The email is trimmed and case-insensitive. The first colon separates the
+email from the password, so passwords may contain colons. Missing, malformed, empty-username, and empty-password Basic
+credentials return `401`. An unknown email and an incorrect password return the
+same `InvalidCredentials` response to avoid account enumeration.
+
+Permissions come from the account's stored role IDs on every request:
+
+| Role | Jobs |
+| --- | --- |
+| `root-admin` | Yes |
+| `developer` | Yes |
+| `admin` | No |
+| `editor` | No |
+
+Unknown role IDs grant nothing.
+
+Basic-auth endpoints authenticate and authorize before checking the body. The
+invite endpoint checks, in order: media type, Bearer credential, JSON shape,
+invite state, account attributes.
 
 ## Jobs
 

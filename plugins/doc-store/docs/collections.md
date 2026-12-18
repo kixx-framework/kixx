@@ -236,7 +236,7 @@ Read-only metadata:
 
 Some data is relational: usage logs, counters, join tables. Keep it in a table of your own, in the same database as the documents (a SQLite file on Node.js and Deno, D1 on Cloudflare), behind a table collection. Nothing requires the base class; it is the default path.
 
-The table must exist before the collection uses it. Create it with a migration that the operator runs. Until then, every helper throws `TableNotReadyError`, a `ServiceUnavailableError` (503) whose message names the migration to run.
+The table must exist before the collection uses it. Create it with a migration that the operator runs (see `migrations.md`, "Creating Tables"). Until then, every helper throws `TableNotReadyError`, a `ServiceUnavailableError` (503) whose message names the migration to run.
 
 `app/collections/visit-collection.js`:
 
