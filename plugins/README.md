@@ -15,6 +15,7 @@ plugins/visits/
 ├── plugin.json                     the manifest
 ├── plugin.js                       platform-neutral lifecycle module
 ├── routes.js                       a routes module
+├── mod.js                          classes and helpers other code may import
 ├── lib/                            platform-neutral implementation
 ├── adapters/node/plugin.js         Node.js lifecycle module
 ├── adapters/node/lib/              Node.js implementation
@@ -26,6 +27,8 @@ plugins/visits/
 Only `plugin.json` is required, and it must sit directly in the plugin's directory. Every other file is found through the manifest; the names above are the convention. A directory under `plugins/` with no `plugin.json` is not a plugin and is ignored. `plugins/studio/` is such a directory today: it holds the workspace engine and gets its manifest when Studio is wired in (see `plugins/studio/README.md`).
 
 Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no adapter.
+
+**Import another plugin only through its `mod.js`.** A plugin that has classes or helpers for other code to import puts them behind one entry module, `plugins/<name>/mod.js`, which imports nothing platform-specific. `app/app.js` imports `../plugins/<name>/mod.js`, and another plugin's `plugin.js` imports `../<name>/mod.js`. Everything else in a plugin is internal and may move between versions. Services are still reached with `context.getService()`. Nothing enforces the rule; it is what keeps an upgrade from breaking your imports. doc-store's `plugins/doc-store/mod.js` is the example.
 
 ## The Manifest
 

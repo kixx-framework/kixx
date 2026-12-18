@@ -3,12 +3,13 @@ Doc Store
 
 The doc-store plugin: a document store with secondary indexes. Documents are JSON, stored by `type` and `id` in one SQLite table: a `node:sqlite` database file on Node.js and Deno, a D1 database on Cloudflare. Your app code is the same on both.
 
-It registers two services:
+It registers three services:
 
 - `DocumentStore` - the store your code calls: `get`, `put`, `create`, `update` (with optimistic concurrency), `delete`, `scan` (ordered by sort key or creation time), and `query` (ordered by a secondary index). It checks every argument before the engine sees it.
 - `DocumentStoreEngine` - the platform's engine underneath, registered by the plugin's Node.js or Cloudflare adapter. You don't call it directly.
+- `DocStoreDatabase` - SQL on the same database, for tables of your own beside the documents. Its handle has D1's statement API (`prepare`, `bind`, `first`, `all`, `run`, `batch`) and keeps to D1's rules on every platform.
 
-The Collection and Record base classes in `lib/collections/` give each document type a class of its own over the store.
+Import the plugin's classes from `mod.js`, never from a file inside it: the Collection and Record bases for documents and for tables of your own, the error classes, and the ISO date-time helpers. `docs/collections.md` is the guide to Collections, Records, indexes, table collections, and the SQL interface.
 
 Configuration
 -------------
@@ -20,7 +21,7 @@ One config key, `DOCUMENT_STORE`. The plugin declares no secret.
 | Node.js and Deno | `{ "path": "<file>" }` | `data/document-store.sqlite`, resolved like core's other store paths |
 | Cloudflare | `{ "bindingName", "databaseName", "databaseId" }` | `bindingName` is `"DOCUMENT_STORE"`; the database name and id are each environment's own |
 
-The manifest declares the Cloudflare block as a D1 database (`cloudflare.d1Databases`). Nothing opens a database at startup: Node.js opens the file on the first operation, and Cloudflare reads the binding from the request's environment on every call. Closing the app closes the file.
+The manifest declares the Cloudflare block as a D1 database (`cloudflare.d1Databases`). Nothing opens a database at startup: Node.js opens the file on the first operation, and Cloudflare reads the binding from the request's environment on every call. On Node.js the engine and `DocStoreDatabase` share one connection to the file. Closing the app closes it.
 
 Secondary indexes
 -----------------
@@ -57,17 +58,21 @@ Layout
 ```
 plugins/doc-store/
 ├── plugin.json, plugin.js           the manifest; registers DocumentStore
+├── mod.js                           the public classes and helpers; import from here
+├── docs/collections.md              the guide to Collections, table collections, and the SQL interface
 ├── lib/document-store/              the store, the engine contract, and the error classes
-├── lib/collections/                 the Collection and Record base classes
+├── lib/collections/                 the Collection and Record bases, documents and tables
+├── lib/database/                    the DocStoreDatabase contract
+├── lib/iso-date-time.js             ISO date-time checks for Record validation
 └── adapters/
-    ├── node/                        the engine on node:sqlite
-    └── cloudflare/                  the engine on D1
+    ├── node/                        the engine and DocStoreDatabase on node:sqlite
+    └── cloudflare/                  the engine on D1, and DocStoreDatabase as the D1 binding
 ```
 
 Tests
 -----
 
-The tests mirror this directory under `test/plugins/doc-store/`. The engine contract suite, `test/plugins/doc-store/lib/document-store/document-store-engine-conformance.js`, runs against both engines: over `node:sqlite`, and over the shared D1 fake.
+The tests mirror this directory under `test/plugins/doc-store/`. Two contract suites run against both adapters, over `node:sqlite` and over the shared D1 fake: the engine's, `test/plugins/doc-store/lib/document-store/document-store-engine-conformance.js`, and `DocStoreDatabase`'s, `test/plugins/doc-store/lib/database/doc-store-database-conformance.js`.
 
 ```
 node run-tests.js test/plugins/doc-store

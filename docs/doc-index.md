@@ -82,7 +82,19 @@ The server's publish rules (CONT-4, CONT-5, CONT-6): the `prestage` and `publish
 
 plugins/doc-store/README.md
 
-The document store plugin: its two services (`DocumentStore` and the platform `DocumentStoreEngine`), the `DOCUMENT_STORE` config per target and its D1 database, no secret and no database opened before the first operation, declaring secondary indexes with `defineIndexes()`, unsigned paging cursors and the 400 for a malformed one, backups through platform tools, its layout, and the engine conformance suite.
+The document store plugin: its three services (`DocumentStore`, the platform `DocumentStoreEngine`, and `DocStoreDatabase` for SQL on the same database), importing its classes only from `mod.js`, the `DOCUMENT_STORE` config per target and its D1 database, no secret and no database opened before the first operation, declaring secondary indexes with `defineIndexes()`, unsigned paging cursors and the 400 for a malformed one, backups through platform tools, its layout (`mod.js`, `lib/collections/`, `lib/database/`), and its two conformance suites.
+
+### Collections
+
+plugins/doc-store/docs/collections.md
+
+The data source layer over doc-store: importing the bases from `mod.js`, backing stores, defining document store Collections and custom helpers, writes, reads, cursors, deletes, IDs and sort keys, secondary indexes, Records, table collections over SQL tables of your own (`BaseTableCollection`, `TableNotReadyError`), and the `DocStoreDatabase` SQL interface and its portable rules.
+
+### Key/Value Store
+
+kixx/key-value-store/README.md
+
+Core's `KeyValueStore` service and its Collection and Record bases: records as JSON at `<TYPE>_<id>`, eventual consistency, `get`, `put` with expiration, and `delete`.
 
 ### Studio Plugin and Workspace Engine
 
@@ -123,12 +135,6 @@ HTML, CSS, and browser JavaScript conventions: where frontend source lives (`pag
 ## v6 Reference App
 
 Guides for code that is still in `reference-app/`: v6 starter-app material, not maintained or runnable. Read them when extracting that code.
-
-### Collections
-
-reference-app/app/collections/README.md
-
-The data source layer: backing stores, defining Collections and custom helpers, document store writes, reads, deletes, IDs and sort keys, secondary indexes, Records, key/value store Collections, and custom gateways.
 
 ### Transaction Scripts
 
