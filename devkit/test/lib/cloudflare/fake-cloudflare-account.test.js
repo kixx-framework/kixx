@@ -288,6 +288,19 @@ describe('test helper: fake Cloudflare account', ({ it }) => {
         assertEqual(400, error.status);
     });
 
+    it('creates D1 databases, lists them by uuid as id, and refuses a name in use', async () => {
+        const account = createFakeCloudflareAccount({ d1Databases: [ { uuid: 'd1-a', name: 'a' } ] });
+
+        const created = await account.createD1Database('b');
+        const error = await catchAsyncError(() => account.createD1Database('a'));
+
+        assertEqual('b', created.name);
+        assertEqual('d1-a,' + created.id, (await account.listD1Databases()).map(({ id }) => id).join(','));
+        assertEqual('a,b', account.state.d1Databases.map(({ name }) => name).join(','));
+        assertEqual('CloudflareApiError', error.name);
+        assertEqual(400, error.status);
+    });
+
     it('enables workers.dev and reads the account subdomain', async () => {
         const account = createFakeCloudflareAccount({ scripts: { 'my-site': { versions: [ 'v1' ] } } });
 

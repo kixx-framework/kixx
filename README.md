@@ -130,7 +130,7 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 - `kixx-dev render` - Print the HTML your working tree renders for one page.
 - `kixx-dev env create` - Set up an environment in your project's files: its git branch, site origin, config sections, and `.env` file.
 - `kixx-dev env list` - List your environments, each with its git branch and its site origin.
-- `kixx-dev cloudflare provision` - Create or verify everything an environment needs on Cloudflare: its Worker, KV namespaces, secrets, workers.dev, and custom domain.
+- `kixx-dev cloudflare provision` - Create or verify everything an environment needs on Cloudflare: its Worker, KV namespaces, D1 databases, secrets, workers.dev, and custom domain.
 - `kixx-dev secrets set`, `kixx-dev secrets rotate` - Add, replace, or rotate one of your app's secrets on an environment's Worker.
 - `kixx-dev deploy-key generate` - Make a new deploy key and its hash.
 - `kixx-dev deploy-key rotate` - Replace an environment's deploy key on Cloudflare.

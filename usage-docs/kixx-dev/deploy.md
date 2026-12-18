@@ -142,6 +142,7 @@ The Worker gets these bindings:
 | `BRANCH` | The environment's git branch. |
 | Each name in `.env.<environment>` | Its value, as plain text. The file is optional. |
 | Each KV namespace | The namespace id recorded in `cloudflare-config.jsonc`. |
+| Each D1 database | The database id recorded in `cloudflare-config.jsonc`, for each D1 database your plugins declare. |
 | Each Durable Object class | The classes Kixx and your plugins declare. Cloudflare creates a class's storage the first time a deploy declares it. |
 | Each secret on the Worker | Carried over from the Worker's newest version, which is normally the one it serves. |
 
@@ -158,7 +159,7 @@ live by itself.
 
 **`.env.<environment>`** may not hold `BUILD_ID`. An `ENVIRONMENT` or
 `BRANCH` line in it is ignored. A name that is also a KV or Durable Object
-binding, a declared secret, or a secret on the Worker is refused.
+binding, a D1 binding, a declared secret, or a secret on the Worker is refused.
 
 **The Worker's settings.** An optional `WORKER_VERSION` block under the
 environment in `cloudflare-config.jsonc` may set `compatibility_date`,
@@ -227,7 +228,7 @@ These exit `2`, each with a message that names the fix:
   key, no API token, or a project with no `cloudflare-config.jsonc`.
 - `--force` without `--reason`, or `--reason` without `--force`; a
   `--build-id` that is not a build id, or that is the running build's.
-- The environment has no Worker yet, a KV namespace has no recorded id, or
+- The environment has no Worker yet, a KV namespace or D1 database has no recorded id, or
   the Worker lacks a required secret: run `kixx-dev cloudflare provision`.
 - A name in `.env.<environment>` that can't be bound, or a `WORKER_VERSION`
   key that is not one of the six.

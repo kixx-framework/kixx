@@ -48,12 +48,16 @@ export function renderProvisionResult(result) {
 }
 
 function listItems(result) {
-    const { worker, kvNamespaces, durableObjects, secrets, workersDev, customDomain, origin, environment } = result;
+    const { worker, kvNamespaces, d1Databases = [], durableObjects, secrets, workersDev, customDomain, origin, environment } = result;
 
     const rows = [ [ 'Worker', worker.name, worker.action ] ];
 
     for (const namespace of kvNamespaces) {
         rows.push([ `KV namespace ${ namespace.bindingName }`, namespace.namespaceName, namespace.action ]);
+    }
+
+    for (const database of d1Databases) {
+        rows.push([ `D1 database ${ database.bindingName }`, database.databaseName, database.action ]);
     }
 
     for (const durableObject of durableObjects) {

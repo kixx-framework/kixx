@@ -1,5 +1,5 @@
 import { describe } from 'kixx-test';
-import { assertEqual } from '../../../../lib/vendor/kixx-assert/mod.js';
+import { assertEqual, assertMatches } from '../../../../lib/vendor/kixx-assert/mod.js';
 import { renderProvisionResult } from '../../../../lib/cloudflare/provision/render-provision-result.js';
 
 
@@ -69,6 +69,16 @@ describe('cloudflare/provision/renderProvisionResult()', ({ it }) => {
             ].join('\n'),
             renderProvisionResult(makeResult()),
         );
+    });
+
+    it('prints a row for each D1 database after the KV namespaces', () => {
+        const text = renderProvisionResult(makeResult({
+            d1Databases: [
+                { owner: 'doc-store', config: 'DOCUMENT_STORE', bindingName: 'DOCUMENT_STORE', databaseName: 'my-site-document-store', databaseId: 'u', action: 'created' },
+            ],
+        }));
+
+        assertMatches(/KV namespace KEY_VALUE_STORE +my-site-kv +adopted\nD1 database DOCUMENT_STORE +my-site-document-store +created\n/, text);
     });
 
     it('says when no file changed, and prints no next steps when there are none', () => {

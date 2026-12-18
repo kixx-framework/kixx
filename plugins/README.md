@@ -417,7 +417,7 @@ Core's own resources follow the same model: `KEY_VALUE_STORE`, `CONTENT_STORE.kv
 
 **Durable Object classes.** The module's default export is the class. It is a thin shell: it imports `cloudflare:workers`, hands `ctx` and `env` to a plain class that holds the behavior, and delegates each method in one line (see "Thin Shells" in `test/README.md`). `cloudflare-durable-objects.generated.js` exports every declared class by its `className`, and the Cloudflare entry point re-exports that file. No other generated file imports a shell, so the Cloudflare registry loads in a unit test.
 
-Only KV namespaces, D1 databases, and Durable Object classes can be declared today. `kixx-dev cloudflare provision` and `deploy` don't create or bind a D1 database yet.
+Only KV namespaces, D1 databases, and Durable Object classes can be declared today. `kixx-dev cloudflare provision` creates or finds each KV namespace and D1 database by the name its block records and writes the id back, and `kixx-dev deploy` binds each one to the Worker under its `bindingName`.
 
 ## Contributing Only When Another Plugin Is Installed
 

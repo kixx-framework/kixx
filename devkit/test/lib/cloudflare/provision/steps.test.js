@@ -2,6 +2,7 @@ import { describe } from 'kixx-test';
 import { assertEqual, assertMatches } from '../../../../lib/vendor/kixx-assert/mod.js';
 import { editCloudflareConfig } from '../../../../lib/cloudflare/provision/cloudflare-config-edit.js';
 import { decideKVNamespaces, listKVNamespaceIdChanges } from '../../../../lib/cloudflare/provision/kv-namespaces.js';
+import { createD1Databases, decideD1Databases, listD1DatabaseIdChanges } from '../../../../lib/cloudflare/provision/d1-databases.js';
 import { reportDurableObjects } from '../../../../lib/cloudflare/provision/durable-objects.js';
 import { parseJsonc } from '../../../helpers/fake-parsers.js';
 
@@ -145,6 +146,102 @@ describe('cloudflare/provision/kv-namespaces', ({ it }) => {
         const real = listKVNamespaceIdChanges({ decisions, environment: 'staging' });
 
         assertEqual('id-b,null', real.map(({ value }) => String(value)).join(','));
+    });
+});
+
+describe('cloudflare/provision/d1-databases', ({ it }) => {
+    const database = (config, databaseName, databaseId = null) => ({
+        owner: 'doc-store',
+        config,
+        bindingName: config,
+        databaseName,
+        databaseId,
+    });
+
+    it('decides verified, adopted, and created from one listing', () => {
+        const decisions = decideD1Databases({
+            d1Databases: [ database('A', 'site-a', 'id-a'), database('B', 'site-b'), database('C', 'site-c') ],
+            existing: [ { id: 'id-a', name: 'site-a' }, { id: 'id-b', name: 'site-b' } ],
+            environment: 'production',
+            configFilepath: FILEPATH,
+        });
+
+        assertEqual(
+            'verified:id-a,adopted:id-b,created:null',
+            decisions.map(({ action, databaseId }) => `${ action }:${ databaseId }`).join(','),
+        );
+        assertEqual('doc-store', decisions[0].owner);
+    });
+
+    it('refuses a recorded id the account lacks, or whose database has another name', () => {
+        const unknown = catchError(() => decideD1Databases({
+            d1Databases: [ database('DOCUMENT_STORE', 'site-docs', 'id-gone') ],
+            existing: [],
+            environment: 'production',
+            configFilepath: FILEPATH,
+        }));
+        const renamed = catchError(() => decideD1Databases({
+            d1Databases: [ database('DOCUMENT_STORE', 'site-docs', 'id-a') ],
+            existing: [ { id: 'id-a', name: 'other-db' } ],
+            environment: 'production',
+            configFilepath: FILEPATH,
+        }));
+
+        assertEqual('UsageError', unknown?.name);
+        assertMatches('environments.production.DOCUMENT_STORE.databaseId', unknown.message);
+        assertMatches('not a D1 database in this Cloudflare account', unknown.message);
+        assertMatches('the id of the D1 database "other-db"', renamed.message);
+        assertMatches('DOCUMENT_STORE.databaseName is "site-docs"', renamed.message);
+    });
+
+    it('never adopts a database another environment records', () => {
+        const error = catchError(() => decideD1Databases({
+            d1Databases: [ database('DOCUMENT_STORE', 'site-docs') ],
+            existing: [ { id: 'id-a', name: 'site-docs' } ],
+            recordedElsewhere: [ { databaseId: 'id-a', path: 'environments.production.DOCUMENT_STORE.databaseId' } ],
+            environment: 'staging',
+            configFilepath: FILEPATH,
+        }));
+
+        assertEqual('UsageError', error?.name);
+        assertMatches('environments.production.DOCUMENT_STORE.databaseId records', error.message);
+    });
+
+    it('creates each planned database in order, with its new id', async () => {
+        const created = [];
+        const client = {
+            async createD1Database(name) {
+                created.push(name);
+                return { id: `new-${ name }`, name };
+            },
+        };
+        const decisions = decideD1Databases({
+            d1Databases: [ database('A', 'site-a', 'id-a'), database('B', 'site-b'), database('C', 'site-c') ],
+            existing: [ { id: 'id-a', name: 'site-a' } ],
+            environment: 'production',
+            configFilepath: FILEPATH,
+        });
+
+        const results = await createD1Databases({ client, decisions });
+
+        assertEqual('site-b,site-c', created.join(','));
+        assertEqual('id-a,new-site-b,new-site-c', results.map(({ databaseId }) => databaseId).join(','));
+    });
+
+    it('lists an id change for each database not already recorded, with stand-ins when planning', () => {
+        const decisions = [
+            { ...database('A', 'site-a', 'id-a'), action: 'verified' },
+            { ...database('PLUGIN.database', 'site-b', 'id-b'), action: 'adopted' },
+        ];
+
+        const real = listD1DatabaseIdChanges({ decisions, environment: 'production' });
+        const planned = listD1DatabaseIdChanges({ decisions, environment: 'production', standInId: '0000' });
+
+        assertEqual(1, real.length);
+        assertEqual('environments.production.PLUGIN.database.databaseId', real[0].path.join('.'));
+        assertEqual('id-b', real[0].value);
+        assertEqual('0000', planned[0].value);
+        assertEqual('replace-with-database-id', planned[0].hint);
     });
 });
 

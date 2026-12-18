@@ -168,7 +168,8 @@ Commands
   key on Cloudflare: save a new key in `.kixx/secrets.json` and set its hash
   on the Worker. The key is never printed.
 - `kixx-dev cloudflare provision -e <env>` — create or verify everything an
-  environment needs on Cloudflare: its Worker, its KV namespaces, the deploy
+  environment needs on Cloudflare: its Worker, its KV namespaces and D1
+  databases, the deploy
   key hash and the required secrets, workers.dev, and the custom domain. It
   checks everything before its first change, and is safe to run again.
 - `kixx-dev secrets set -e <env> NAME` — add or replace one of the app's

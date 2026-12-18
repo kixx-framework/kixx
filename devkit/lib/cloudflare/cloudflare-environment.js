@@ -31,6 +31,9 @@ const WORKER_NAME_PATTERN = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 // Cloudflare's limit on a KV namespace title.
 const MAX_NAMESPACE_NAME_LENGTH = 512;
 
+// The name rule of Cloudflare's create-database endpoint.
+const D1_DATABASE_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+
 const WORKER_NAME_PATH = 'WORKER.name';
 
 /**
@@ -40,6 +43,15 @@ const WORKER_NAME_PATH = 'WORKER.name';
  * @property {string} bindingName
  * @property {string} namespaceName - The namespace's title on Cloudflare
  * @property {?string} namespaceId - Null when absent or a placeholder
+ */
+
+/**
+ * @typedef {Object} CloudflareD1Database
+ * @property {string} owner - The plugin that declares it
+ * @property {string} config - The block's dotted config path, such as `DOCUMENT_STORE`
+ * @property {string} bindingName
+ * @property {string} databaseName - The database's name on Cloudflare
+ * @property {?string} databaseId - Null when absent or a placeholder
  */
 
 /**
@@ -60,6 +72,10 @@ const WORKER_NAME_PATH = 'WORKER.name';
  * @property {string} workerName
  * @property {CloudflareKVNamespace[]} kvNamespaces - In manifest order
  * @property {Array<{ namespaceId: string, path: string }>} kvNamespaceIdsElsewhere - Every KV namespace id
+ *     another environment's block records, with its dotted path in the file
+ * @property {CloudflareD1Database[]} d1Databases - In manifest order; empty for a project whose core
+ *     declares none
+ * @property {Array<{ databaseId: string, path: string }>} d1DatabaseIdsElsewhere - Every D1 database id
  *     another environment's block records, with its dotted path in the file
  * @property {CloudflareDurableObject[]} durableObjects - In manifest order
  * @property {{ required: string[], optional: string[], requiredOutsideDevelopment: string[] }} secretsManifest
@@ -137,6 +153,11 @@ export async function readCloudflareEnvironment(args) {
         return readKVNamespace({ owner, configPath, merged, problem });
     });
 
+    // A project whose core predates D1 databases resolves none.
+    const d1Databases = (installation.d1Databases ?? []).map(({ owner, config: configPath }) => {
+        return readD1Database({ owner, configPath, merged, problem });
+    });
+
     const durableObjects = installation.durableObjects.map(({ owner, className, config: configPath }) => {
         const block = readBlock(merged, configPath);
 
@@ -155,13 +176,21 @@ export async function readCloudflareEnvironment(args) {
         fileSystem,
     });
 
-    checkBindingNames({ kvNamespaces, durableObjects, secretsManifest, problem });
+    checkBindingNames({ kvNamespaces, d1Databases, durableObjects, secretsManifest, problem });
     checkKVNamespacesUnique(kvNamespaces, problem);
+    checkD1DatabasesUnique(d1Databases, problem);
     const kvNamespaceIdsElsewhere = checkOtherEnvironments({
         environments,
         name,
         workerName,
         kvNamespaces,
+        configFilepath,
+        problem,
+    });
+    const d1DatabaseIdsElsewhere = checkD1OtherEnvironments({
+        environments,
+        name,
+        d1Databases,
         configFilepath,
         problem,
     });
@@ -175,6 +204,8 @@ export async function readCloudflareEnvironment(args) {
         workerName,
         kvNamespaces,
         kvNamespaceIdsElsewhere,
+        d1Databases,
+        d1DatabaseIdsElsewhere,
         durableObjects,
         secretsManifest,
     });
@@ -238,6 +269,47 @@ function readKVNamespace({ owner, configPath, merged, problem }) {
     return { owner, config: configPath, bindingName, namespaceName, namespaceId };
 }
 
+// OP16 applied to D1: a block must name its database. Nothing is derived.
+function readD1Database({ owner, configPath, merged, problem }) {
+    const block = readBlock(merged, configPath);
+    const addName = `Add "databaseName" with the database's name on Cloudflare, such as "${ suggestName(merged, configPath) }".`;
+
+    if (!block) {
+        throw problem(configPath, `is missing, and the D1 database it describes needs one. ${ addName }`);
+    }
+
+    const databaseName = readOwn(block, 'databaseName');
+
+    if (!isNonEmptyString(databaseName) || databaseName.startsWith(PLACEHOLDER_PREFIX)) {
+        throw problem(`${ configPath }.databaseName`, `must name the D1 database. ${ addName }`);
+    }
+
+    if (!D1_DATABASE_NAME_PATTERN.test(databaseName)) {
+        throw problem(
+            `${ configPath }.databaseName`,
+            `is "${ databaseName }". A D1 database name is letters, digits, "_", and "-", starting with a letter or `
+            + 'a digit.',
+        );
+    }
+
+    const recordedId = readOwn(block, 'databaseId');
+    let databaseId = null;
+
+    if (recordedId !== undefined && recordedId !== null) {
+        if (!isString(recordedId)) {
+            throw problem(`${ configPath }.databaseId`, 'must be a string: the database\'s id on Cloudflare.');
+        }
+
+        if (recordedId.trim() !== '' && !recordedId.startsWith(PLACEHOLDER_PREFIX)) {
+            databaseId = recordedId;
+        }
+    }
+
+    const bindingName = readBindingName(block, configPath, problem);
+
+    return { owner, config: configPath, bindingName, databaseName, databaseId };
+}
+
 // Only for the message: an example, never used as a name.
 function suggestName(merged, configPath) {
     const worker = readPath(merged, WORKER_NAME_PATH);
@@ -267,7 +339,7 @@ function readBindingName(block, configPath, problem) {
 }
 
 // A secret is a binding too, so its name can't be another binding's.
-function checkBindingNames({ kvNamespaces, durableObjects, secretsManifest, problem }) {
+function checkBindingNames({ kvNamespaces, d1Databases, durableObjects, secretsManifest, problem }) {
     const owners = new Map();
 
     const claim = (bindingName, configPath) => {
@@ -296,7 +368,7 @@ function checkBindingNames({ kvNamespaces, durableObjects, secretsManifest, prob
         owners.set(secretName, { configPath: null });
     }
 
-    for (const { bindingName, config: configPath } of [ ...kvNamespaces, ...durableObjects ]) {
+    for (const { bindingName, config: configPath } of [ ...kvNamespaces, ...d1Databases, ...durableObjects ]) {
         claim(bindingName, configPath);
     }
 }
@@ -321,6 +393,74 @@ function checkKVNamespacesUnique(kvNamespaces, problem) {
             }
         }
     }
+}
+
+function checkD1DatabasesUnique(d1Databases, problem) {
+    for (const [ index, database ] of d1Databases.entries()) {
+        for (const earlier of d1Databases.slice(0, index)) {
+            if (earlier.databaseName === database.databaseName) {
+                throw problem(
+                    `${ database.config }.databaseName`,
+                    `is "${ database.databaseName }", which ${ earlier.config }.databaseName also names. `
+                    + 'Each D1 database needs its own name.',
+                );
+            }
+
+            if (database.databaseId !== null && earlier.databaseId === database.databaseId) {
+                throw problem(
+                    `${ database.config }.databaseId`,
+                    `is "${ database.databaseId }", which ${ earlier.config }.databaseId also records. `
+                    + 'Each D1 database needs its own id.',
+                );
+            }
+        }
+    }
+}
+
+// Each environment has its own databases, as it has its own KV namespaces:
+// the same checks as checkOtherEnvironments(). Returns the ids the other
+// environments record, so provisioning adopts none of them.
+function checkD1OtherEnvironments({ environments, name, d1Databases, configFilepath, problem }) {
+    const idsElsewhere = [];
+
+    for (const otherName of Object.keys(environments)) {
+        const otherBlock = environments[otherName];
+
+        if (otherName === name || !isRecord(otherBlock)) {
+            continue;
+        }
+
+        for (const { config: otherConfig } of d1Databases) {
+            const otherPath = `environments.${ otherName }.${ otherConfig }`;
+            const otherDatabaseName = readPath(otherBlock, `${ otherConfig }.databaseName`);
+            const otherDatabaseId = readRecordedId(otherBlock, `${ otherConfig }.databaseId`);
+
+            if (otherDatabaseId !== null) {
+                idsElsewhere.push({ databaseId: otherDatabaseId, path: `${ otherPath }.databaseId` });
+            }
+
+            for (const database of d1Databases) {
+                if (otherDatabaseName === database.databaseName) {
+                    throw problem(
+                        `${ database.config }.databaseName`,
+                        `is "${ database.databaseName }", which ${ otherPath }.databaseName also names. `
+                        + 'Each environment needs its own D1 database: give this one its own name.',
+                    );
+                }
+
+                if (database.databaseId !== null && otherDatabaseId === database.databaseId) {
+                    throw problem(
+                        `${ database.config }.databaseId`,
+                        `is "${ database.databaseId }", which ${ otherPath }.databaseId `
+                        + `in ${ configFilepath } also records. Each environment needs its own D1 database: put back the `
+                        + '"replace-with-" placeholder, and provisioning finds or creates one by name.',
+                    );
+                }
+            }
+        }
+    }
+
+    return idsElsewhere;
 }
 
 // CF-1: each environment has its own Worker and its own stores, so a block

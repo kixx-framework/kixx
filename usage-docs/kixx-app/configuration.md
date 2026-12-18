@@ -412,7 +412,9 @@ On Cloudflare the block names the environment's D1 database:
 ```
 
 `bindingName` defaults to `"DOCUMENT_STORE"`. `kixx-dev cloudflare provision`
-and `deploy` don't create or bind a D1 database yet. See
+finds or creates the database by `databaseName` and records its id, and
+`kixx-dev deploy` binds it to the Worker; see
+[the provision guide](../kixx-dev/cloudflare.md#d1-databases). See
 `plugins/doc-store/README.md` in your project for the store itself.
 
 ## Admin rate limits

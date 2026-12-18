@@ -28,7 +28,7 @@ and both words of a two-word name go together, before the command's options:
 | `render` | Prints the HTML your working tree renders for one page. See [render.md](render.md). |
 | `env create` | Sets up an environment in your project's files: its git branch and site origin, its config sections, and its `.env` file. See [env.md](env.md). |
 | `env list` | Lists your environments, each with its git branch and its site origin. See [env.md](env.md). |
-| `cloudflare provision` | Creates or verifies everything an environment needs on Cloudflare: its Worker, KV namespaces, secrets, workers.dev, and custom domain. See [cloudflare.md](cloudflare.md). |
+| `cloudflare provision` | Creates or verifies everything an environment needs on Cloudflare: its Worker, KV namespaces, D1 databases, secrets, workers.dev, and custom domain. See [cloudflare.md](cloudflare.md). |
 | `secrets set` | Adds or replaces one of your app's secrets on an environment's Worker, with the value from stdin, a prompt, or a dotenv file. See [secrets.md](secrets.md). |
 | `secrets rotate` | Replaces a secret the Worker already has. See [secrets.md](secrets.md). |
 | `deploy-key generate` | Makes a new deploy key and its hash, and shows the key once. See [deploy-key.md](deploy-key.md). |

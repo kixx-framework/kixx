@@ -63,8 +63,8 @@ Every command has `--help` and `--json`. See the
   site origin of each, where they and the deploy key are recorded,
   `kixx-dev env create`, and `kixx-dev env list`.
 - [`kixx-dev cloudflare`](kixx-dev/cloudflare.md) — `kixx-dev cloudflare
-  provision`: create or verify an environment's Worker, KV namespaces,
-  secrets, workers.dev, and custom domain; the API token and its
+  provision`: create or verify an environment's Worker, KV namespaces, D1
+  databases, secrets, workers.dev, and custom domain; the API token and its
   permissions, the account id, and everything it refuses.
 - [`kixx-dev secrets`](kixx-dev/secrets.md) — `kixx-dev secrets set` and
   `kixx-dev secrets rotate`: put one of your app's secrets on an

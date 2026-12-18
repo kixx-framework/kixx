@@ -23,6 +23,7 @@ function makeInstallation(extra) {
             { owner: 'kixx', className: 'ContentAddressableIndexStore', module: 'x.js', config: 'CONTENT_STORE.durableObject' },
             ...(extra?.durableObjects ?? []),
         ],
+        ...(extra?.d1Databases ? { d1Databases: extra.d1Databases } : {}),
         targets: {
             cloudflare: {
                 configDefaults: mergeRecords({
@@ -129,7 +130,7 @@ function withBlock(change) {
 }
 
 
-describe('cloudflare/readCloudflareEnvironment()', ({ it }) => {
+describe('cloudflare/readCloudflareEnvironment()', ({ describe, it }) => {
     it('reads core\'s resources for production, merged over the manifests\' defaults', async () => {
         const { model, tooling } = await read();
 
@@ -379,6 +380,149 @@ describe('cloudflare/readCloudflareEnvironment()', ({ it }) => {
         assertEqual(1, model.kvNamespaceIdsElsewhere.length);
         assertEqual('staging-id', model.kvNamespaceIdsElsewhere[0].namespaceId);
         assertEqual('environments.staging.KEY_VALUE_STORE.namespaceId', model.kvNamespaceIdsElsewhere[0].path);
+    });
+
+    it('reads no D1 database from an installation that has no d1Databases', async () => {
+        const { model } = await read();
+
+        assertEqual(0, model.d1Databases.length);
+        assertEqual(0, model.d1DatabaseIdsElsewhere.length);
+    });
+
+    describe('D1 databases', ({ it }) => {
+        const docStore = () => makeInstallation({
+            d1Databases: [ { owner: 'doc-store', config: 'DOCUMENT_STORE' } ],
+            configDefaults: { DOCUMENT_STORE: { bindingName: 'DOCUMENT_STORE' } },
+        });
+
+        const withDatabase = (database) => withBlock((block) => {
+            block.DOCUMENT_STORE = database;
+        });
+
+        it('reads a plugin\'s D1 database with its binding default, a placeholder id as none', async () => {
+            const { model } = await read({
+                installation: docStore(),
+                environments: withDatabase({ databaseName: 'my-site-document-store', databaseId: 'replace-with-database-id' }),
+            });
+
+            assertEqual(1, model.d1Databases.length);
+            assertEqual(JSON.stringify({
+                owner: 'doc-store',
+                config: 'DOCUMENT_STORE',
+                bindingName: 'DOCUMENT_STORE',
+                databaseName: 'my-site-document-store',
+                databaseId: null,
+            }), JSON.stringify(model.d1Databases[0]));
+            assert(Object.isFrozen(model.d1Databases[0]), 'deeply frozen');
+
+            const recorded = await read({
+                installation: docStore(),
+                environments: withDatabase({ databaseName: 'my-site-document-store', databaseId: 'uuid-1' }),
+            });
+
+            assertEqual('uuid-1', recorded.model.d1Databases[0].databaseId);
+        });
+
+        it('refuses a missing block, or a missing, placeholder, or invalid name, deriving nothing', async () => {
+            // The defaults give the block a binding name only.
+            const noName = await catchRead({ installation: docStore() });
+
+            assertMatches('environments.production.DOCUMENT_STORE.databaseName', noName.message);
+            assertMatches('Add "databaseName"', noName.message);
+
+            const noBlock = await catchRead({
+                installation: makeInstallation({ d1Databases: [ { owner: 'doc-store', config: 'DOCUMENT_STORE' } ] }),
+            });
+
+            assertMatches('environments.production.DOCUMENT_STORE in', noBlock.message);
+            assertMatches('is missing', noBlock.message);
+            assertMatches('Add "databaseName" with the database\'s name on Cloudflare, such as "my-site-document-store"', noBlock.message);
+
+            const cases = [
+                [ { databaseId: 'replace-with-database-id' }, 'must name the D1 database' ],
+                [ { databaseName: 'replace-with-database-name' }, 'must name the D1 database' ],
+                [ { databaseName: '-leading-hyphen' }, 'A D1 database name is letters, digits' ],
+                [ { databaseName: 'has space' }, 'A D1 database name is letters, digits' ],
+                [ { databaseName: 'ok', databaseId: 42 }, 'DOCUMENT_STORE.databaseId' ],
+            ];
+
+            for (const [ database, phrase ] of cases) {
+                // eslint-disable-next-line no-await-in-loop
+                const error = await catchRead({ installation: docStore(), environments: withDatabase(database) });
+
+                assertEqual('UsageError', error?.name, JSON.stringify(database));
+                assertMatches(phrase, error.message);
+            }
+        });
+
+        it('refuses a D1 binding name a KV namespace, a Durable Object, or a secret also binds', async () => {
+            const cases = [
+                [ { databaseName: 'db', bindingName: 'KEY_VALUE_STORE' }, undefined, 'KEY_VALUE_STORE.bindingName also binds' ],
+                [ { databaseName: 'db', bindingName: 'CA_STORE_DURABLE_OBJECT' }, undefined, 'DOCUMENT_STORE.bindingName also binds' ],
+                [ { databaseName: 'db' }, 'DOCUMENT_STORE=\n', 'a secret declared in example.env.secrets' ],
+            ];
+
+            for (const [ database, secretsManifest, phrase ] of cases) {
+                // eslint-disable-next-line no-await-in-loop
+                const error = await catchRead({ installation: docStore(), environments: withDatabase(database), secretsManifest });
+
+                assertEqual('UsageError', error?.name);
+                assertMatches(phrase, error.message);
+            }
+        });
+
+        it('refuses a D1 name or id used twice in the environment', async () => {
+            const installation = makeInstallation({
+                d1Databases: [ { owner: 'doc-store', config: 'DOCUMENT_STORE' }, { owner: 'blog', config: 'BLOG.database' } ],
+                configDefaults: { DOCUMENT_STORE: { bindingName: 'DOCUMENT_STORE' }, BLOG: { database: { bindingName: 'BLOG_DB' } } },
+            });
+
+            const sameName = await catchRead({
+                installation,
+                environments: withBlock((block) => {
+                    block.DOCUMENT_STORE = { databaseName: 'db' };
+                    block.BLOG = { database: { databaseName: 'db' } };
+                }),
+            });
+            const sameId = await catchRead({
+                installation,
+                environments: withBlock((block) => {
+                    block.DOCUMENT_STORE = { databaseName: 'db-a', databaseId: 'id-1' };
+                    block.BLOG = { database: { databaseName: 'db-b', databaseId: 'id-1' } };
+                }),
+            });
+
+            assertMatches('BLOG.database.databaseName', sameName.message);
+            assertMatches('DOCUMENT_STORE.databaseName also names', sameName.message);
+            assertMatches('BLOG.database.databaseId', sameId.message);
+            assertMatches('also records', sameId.message);
+        });
+
+        it('refuses a D1 name or id another environment records, and lists the ids recorded elsewhere', async () => {
+            const production = makeEnvironmentBlock();
+            const staging = makeEnvironmentBlock('my-site-staging');
+
+            production.DOCUMENT_STORE = { databaseName: 'my-site-staging-document-store' };
+            staging.DOCUMENT_STORE = { databaseName: 'my-site-staging-document-store', databaseId: 'staging-id' };
+
+            const sameName = await catchRead({ installation: docStore(), environments: { production, staging } });
+
+            assertMatches('environments.staging.DOCUMENT_STORE.databaseName also names', sameName.message);
+
+            production.DOCUMENT_STORE = { databaseName: 'my-site-document-store', databaseId: 'staging-id' };
+
+            const sameId = await catchRead({ installation: docStore(), environments: { production, staging } });
+
+            assertMatches('environments.staging.DOCUMENT_STORE.databaseId', sameId.message);
+            assertMatches('replace-with-', sameId.message);
+
+            production.DOCUMENT_STORE = { databaseName: 'my-site-document-store' };
+
+            const { model } = await read({ installation: docStore(), environments: { production, staging } });
+
+            assertEqual(JSON.stringify([ { databaseId: 'staging-id', path: 'environments.staging.DOCUMENT_STORE.databaseId' } ]),
+                JSON.stringify(model.d1DatabaseIdsElsewhere));
+        });
     });
 
     it('never puts the token in the model\'s errors', async () => {
