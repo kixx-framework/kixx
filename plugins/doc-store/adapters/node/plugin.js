@@ -1,4 +1,5 @@
 import DocumentStoreEngine from './lib/document-store-engine.js';
+import DocStoreDatabase from './lib/doc-store-database.js';
 import {
     assertFunction,
     assertNonEmptyString,
@@ -23,9 +24,13 @@ export function register(context) {
         'doc-store node adapter context.config.resolveFilepath() must return a non-empty string',
     );
 
-    context.registerService('DocumentStoreEngine', new DocumentStoreEngine({
+    const engine = new DocumentStoreEngine({
         logger,
         path: storePath,
         sqliteOptions: storeConfig.sqliteOptions ?? {},
-    }));
+    });
+
+    // Both services share the engine's connection, opened on first use.
+    context.registerService('DocumentStoreEngine', engine);
+    context.registerService('DocStoreDatabase', new DocStoreDatabase({ engine }));
 }

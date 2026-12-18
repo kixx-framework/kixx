@@ -1,11 +1,11 @@
-import deepMerge from '../../kixx/utils/deep-merge.js';
+import deepMerge from '../utils/deep-merge.js';
 import {
     AssertionError,
     isNonEmptyString,
     isObjectNotNull,
     isPlainObject,
     toFriendlyString,
-} from '../../kixx/assertions/mod.js';
+} from '../assertions/mod.js';
 
 
 /**

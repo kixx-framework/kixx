@@ -781,6 +781,21 @@ export default class DocumentStoreEngine {
     }
 
     /**
+     * Returns the engine's SQLite connection, opening it on first use.
+     *
+     * The doc-store's `DocStoreDatabase` service runs its SQL on this same
+     * connection, so one database file has one connection. The engine still
+     * owns it: only `close()` closes it. Callers must not close it themselves.
+     *
+     * @returns {import('node:sqlite').DatabaseSync} SQLite connection
+     * @throws {AssertionError} When the engine has been closed
+     * @throws {OperationalError} When the database can't be opened
+     */
+    getConnection() {
+        return this.#getDatabase();
+    }
+
+    /**
      * Releases the SQLite connection when the engine owns it.
      *
      * Safe to call more than once: subsequent calls are no-ops. An injected

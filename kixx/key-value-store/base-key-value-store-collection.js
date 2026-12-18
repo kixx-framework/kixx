@@ -7,7 +7,7 @@ import {
     isNonEmptyString,
     isPlainObject,
     toFriendlyString,
-} from '../../kixx/assertions/mod.js';
+} from '../assertions/mod.js';
 
 
 /**
@@ -37,7 +37,7 @@ export default class Collection {
 
     /**
      * @param {Object} config
-     * @param {import('../../kixx/key-value-store/key-value-store-interface.js').KeyValueStoreInterface} config.db - Initialized KeyValueStore instance
+     * @param {import('./key-value-store-interface.js').KeyValueStoreInterface} config.db - Initialized KeyValueStore instance
      * @throws {AssertionError} When `db` is missing or `TYPE` has not been overridden from the base class
      */
     constructor(config) {
@@ -98,7 +98,7 @@ export default class Collection {
      *
      * @param {Object} context - Request or execution context passed through to the key/value store
      * @param {Object|Record} input - Plain attributes object, or Record instance to persist
-     * @param {import('../../kixx/key-value-store/key-value-store-interface.js').KeyValuePutOptions} [options] - Expiration options; `type` is always forced to `'json'`
+     * @param {import('./key-value-store-interface.js').KeyValuePutOptions} [options] - Expiration options; `type` is always forced to `'json'`
      * @returns {Promise<Record>} The validated pre-persistence DTO written to the store
      * @throws {AssertionError} When arguments are invalid
      * @throws {ValidationError} When the Record subclass `validate()` rejects the input

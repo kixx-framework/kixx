@@ -161,11 +161,18 @@ describe('doc-store plugin', ({ describe }) => {
             assertEqual(true, fs.existsSync(databaseFile), 'the first operation opens it');
             assertEqual('Hello', (await store.get(context, 'Note', 'n1')).doc.title);
 
+            // DocStoreDatabase runs SQL on the same database.
+            const db = appContext.getService('DocStoreDatabase').getDatabase(context);
+            assertEqual('n1', await db.prepare('SELECT id FROM documents WHERE type = ?').bind('Note').first('id'));
+
             await appContext.close();
 
             const error = await catchRejection(store.get(context, 'Note', 'n1'));
             assertEqual('AssertionError', error?.name);
             assertMatches('has been closed', error.message);
+
+            const sqlError = await catchRejection(db.prepare('SELECT 1').all());
+            assertEqual('AssertionError', sqlError?.name, 'closing the app closes the shared connection');
         });
     });
 
@@ -201,6 +208,8 @@ describe('doc-store plugin', ({ describe }) => {
 
                 assert(prepareCount > 0, 'the first operation uses the binding');
                 assertEqual('Hello', (await store.get(context, 'Note', 'n1')).doc.title);
+
+                assertEqual(binding, appContext.getService('DocStoreDatabase').getDatabase(context));
 
                 await appContext.close();
             } finally {
