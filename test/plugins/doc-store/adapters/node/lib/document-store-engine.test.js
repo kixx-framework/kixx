@@ -11,11 +11,11 @@ import {
     assertUndefined,
 } from 'kixx-assert';
 
-import Collection from '../../../../app/collections/base-document-store-collection.js';
-import DocumentStore from '../../../../kixx/document-store/document-store.js';
-import DocumentStoreEngine from '../../../../plugins/node-document-store-engine/lib/document-store-engine.js';
-import Logger from '../../../../kixx/logger/logger.js';
-import { documentStoreEngineConformance } from '../../../kixx/document-store/document-store-engine-conformance.js';
+import Collection from '../../../../../../plugins/doc-store/lib/collections/base-document-store-collection.js';
+import DocumentStore from '../../../../../../plugins/doc-store/lib/document-store/document-store.js';
+import DocumentStoreEngine from '../../../../../../plugins/doc-store/adapters/node/lib/document-store-engine.js';
+import Logger from '../../../../../../kixx/logger/logger.js';
+import documentStoreEngineConformance from '../../../lib/document-store/document-store-engine-conformance.js';
 
 
 const tempDirs = [];
@@ -40,10 +40,10 @@ function makeContext() {
     return { logger: makeLogger() };
 }
 
-// Conformance factory: wraps an in-memory or caller-supplied database.
+// Conformance factory: wraps an in-memory database.
 async function makeConformanceEngine(options) {
-    const { database: suppliedDatabase, indexDefinitions = [] } = options ?? {};
-    const database = suppliedDatabase ?? new DatabaseSync(':memory:');
+    const { indexDefinitions = [] } = options ?? {};
+    const database = new DatabaseSync(':memory:');
     const engine = new DocumentStoreEngine({ logger: makeLogger(), database });
 
     if (indexDefinitions !== null) {
@@ -53,12 +53,22 @@ async function makeConformanceEngine(options) {
     return {
         engine,
         context: makeContext(),
-        database,
+        logger: makeLogger(),
+        async setCreatedAt(type, id, createdAt) {
+            database.prepare('UPDATE documents SET created_at = ? WHERE type = ? AND id = ?').run(createdAt, type, id);
+        },
+        async listIndexNames() {
+            return listIndexNames(database);
+        },
         close() {
             engine.close();
             database.close();
         },
     };
+}
+
+function listIndexNames(database) {
+    return database.prepare('PRAGMA index_list(documents)').all().map(({ name }) => name);
 }
 
 function catchError(fn) {
@@ -151,6 +161,52 @@ describe('Node DocumentStoreEngine', ({ after, describe }) => {
 
             assert(row, 'expected the caller-owned database to remain open');
             database.close();
+        });
+    });
+
+    describe('schema preparation', ({ it }) => {
+        it('adds idx_type_created_at to an older schema without disturbing rows', async () => {
+            const database = new DatabaseSync(':memory:');
+
+            database.exec(`
+                CREATE TABLE documents (
+                    type       TEXT    NOT NULL,
+                    id         TEXT    NOT NULL,
+                    sort_key   TEXT,
+                    version    INTEGER NOT NULL DEFAULT 1,
+                    created_at TEXT    NOT NULL,
+                    updated_at TEXT    NOT NULL,
+                    doc        TEXT    NOT NULL,
+                    PRIMARY KEY (type, id)
+                )
+            `);
+            database.exec('CREATE INDEX idx_type_sort_key ON documents (type, sort_key)');
+            database
+                .prepare('INSERT INTO documents (type, id, sort_key, version, created_at, updated_at, doc) VALUES (?, ?, ?, ?, ?, ?, ?)')
+                .run('Note', 'legacy', 'k1', 3, '2026-01-01T00:00:00.001Z', '2026-01-01T00:00:00.002Z', JSON.stringify({ title: 'Legacy' }));
+
+            assert(!listIndexNames(database).includes('idx_type_created_at'), 'the older schema lacks the index');
+
+            const engine = new DocumentStoreEngine({ logger: makeLogger(), database });
+            engine.setIndexDefinitions([]);
+            try {
+                const record = await engine.get(makeContext(), 'Note', 'legacy');
+
+                assert(listIndexNames(database).includes('idx_type_created_at'), 'idx_type_created_at exists');
+                assertEqual('legacy', record.id);
+                assertEqual('k1', record.sortKey);
+                assertEqual(3, record.version);
+                assertEqual('2026-01-01T00:00:00.001Z', record.createdAt);
+                assertEqual('2026-01-01T00:00:00.002Z', record.updatedAt);
+                assertEqual('Legacy', record.doc.title);
+
+                // A second prepare is idempotent.
+                await engine.prepareDatabase(makeContext());
+                assert(listIndexNames(database).includes('idx_type_created_at'), 'the index survives a second prepare');
+            } finally {
+                engine.close();
+                database.close();
+            }
         });
     });
 
@@ -264,11 +320,7 @@ describe('Node DocumentStoreEngine', ({ after, describe }) => {
             const database = new DatabaseSync(':memory:');
             const engine = new DocumentStoreEngine({ logger: makeLogger(), database });
             const store = new DocumentStore({ logger: makeLogger() });
-            store.initialize({
-                engine,
-                indexes: [],
-                cursorSigningSecret: 'document-store-engine-test-secret',
-            });
+            store.initialize({ engine });
             const notes = new NoteCollection({ db: store });
 
             await notes.create(makeContext(), {

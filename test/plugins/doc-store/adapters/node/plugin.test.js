@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
@@ -5,8 +6,8 @@ import os from 'node:os';
 import { describe, MockTracker } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
 
-import { register } from '../../../plugins/node-document-store-engine/plugin.js';
-import Logger from '../../../kixx/logger/logger.js';
+import { register } from '../../../../../plugins/doc-store/adapters/node/plugin.js';
+import Logger from '../../../../../kixx/logger/logger.js';
 
 
 const tempDirs = [];
@@ -32,7 +33,7 @@ function makeLogger() {
 }
 
 
-describe('node-document-store-engine plugin', ({ after, it }) => {
+describe('doc-store Node.js adapter plugin', ({ after, it }) => {
 
     after(async () => {
         for (const engine of engines) {
@@ -66,6 +67,8 @@ describe('node-document-store-engine plugin', ({ after, it }) => {
         engines.push(registered.service);
         registered.service.setIndexDefinitions([]);
 
+        assertEqual(false, fs.existsSync(sqlitePath), 'register() opens no database');
+
         assertEqual('DocumentStoreEngine', registered.name);
         assertEqual(1, resolveFilepath.mock.callCount());
         assertEqual('../data/document_store.sqlite', resolveFilepath.mock.getCall(0).arguments[0]);
@@ -74,6 +77,7 @@ describe('node-document-store-engine plugin', ({ after, it }) => {
         const record = await registered.service.get({ logger: makeLogger() }, 'Note', 'n1');
 
         assertEqual('Hello', record.doc.title);
+        assertEqual(true, fs.existsSync(sqlitePath), 'the first operation opens the database');
     });
 
     it('throws during registration when the application config path is missing', () => {

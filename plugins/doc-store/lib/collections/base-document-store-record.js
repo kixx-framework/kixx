@@ -1,4 +1,4 @@
-import deepMerge from '../../kixx/utils/deep-merge.js';
+import deepMerge from '../../../../kixx/utils/deep-merge.js';
 import {
     AssertionError,
     isNonEmptyString,
@@ -7,7 +7,7 @@ import {
     isString,
     isValidDate,
     toFriendlyString,
-} from '../../kixx/assertions/mod.js';
+} from '../../../../kixx/assertions/mod.js';
 
 
 /**

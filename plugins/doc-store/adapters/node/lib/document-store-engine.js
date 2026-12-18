@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import DocumentAlreadyExistsError from '../../../kixx/document-store/document-already-exists-error.js';
-import DocumentNotFoundError from '../../../kixx/document-store/document-not-found-error.js';
-import DocumentUniqueIndexViolationError from '../../../kixx/document-store/document-unique-index-violation-error.js';
-import VersionConflictError from '../../../kixx/document-store/version-conflict-error.js';
-import { OperationalError } from '../../../kixx/errors/mod.js';
+import DocumentAlreadyExistsError from '../../../lib/document-store/document-already-exists-error.js';
+import DocumentNotFoundError from '../../../lib/document-store/document-not-found-error.js';
+import DocumentUniqueIndexViolationError from '../../../lib/document-store/document-unique-index-violation-error.js';
+import VersionConflictError from '../../../lib/document-store/version-conflict-error.js';
+import { OperationalError } from '../../../../../kixx/errors/mod.js';
 import {
     AssertionError,
     isBoolean,
@@ -15,8 +15,8 @@ import {
     assert,
     assertArray,
     assertNonEmptyString,
-} from '../../../kixx/assertions/mod.js';
-import TraceLogger from '../../../kixx/logger/trace-logger.js';
+} from '../../../../../kixx/assertions/mod.js';
+import TraceLogger from '../../../../../kixx/logger/trace-logger.js';
 
 
 // Maps scan() orderBy values to literal column names. Only these mapped values
@@ -49,8 +49,8 @@ const SCAN_ORDER_COLUMNS = new Map([
  * the `doc` column; queryable fields are exposed as VIRTUAL generated columns
  * backed by `json_extract()`.
  *
- * @see DocumentStoreEngineInterface in ../../../kixx/document-store/document-store-engine-interface.js for the engine contract
- * @see DocumentStoreEngine in ../../cloudflare-document-store-engine/lib/document-store-engine.js for the Cloudflare D1 implementation
+ * @see DocumentStoreEngineInterface in ../../../lib/document-store/document-store-engine-interface.js for the engine contract
+ * @see DocumentStoreEngine in ../../cloudflare/lib/document-store-engine.js for the Cloudflare D1 implementation
  */
 export default class DocumentStoreEngine {
 
@@ -71,7 +71,7 @@ export default class DocumentStoreEngine {
 
     /**
      * @param {Object} options - Configuration options
-     * @param {import('../../../kixx/logger/logger.js').default} options.logger - Root logger used to create a named child logger
+     * @param {import('../../../../../kixx/logger/logger.js').default} options.logger - Root logger used to create a named child logger
      * @param {string} [options.path] - File system path or `':memory:'`. Required when no `database` is supplied.
      * @param {Object} [options.sqliteOptions] - Options forwarded to the `DatabaseSync` constructor when opening `path`
      * @param {import('node:sqlite').DatabaseSync} [options.database] - Pre-opened SQLite connection to use instead of opening `path`

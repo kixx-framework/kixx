@@ -118,7 +118,6 @@ const APPROVED_CORE_ADDITIONS = {
 
 // Modules still in core that a later section removes.
 const LEAVING_CORE = {
-    'document-store': 'S25',
     'jobs': 'S28',
     'object-store': 'S27',
     'permissions': 'S29',

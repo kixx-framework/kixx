@@ -1,5 +1,3 @@
-import { DatabaseSync } from 'node:sqlite';
-
 import { describe } from 'kixx-test';
 import {
     assert,
@@ -7,72 +5,43 @@ import {
     assertMatches,
 } from 'kixx-assert';
 
-import DocumentStoreEngine from '../../../../plugins/cloudflare-document-store-engine/lib/document-store-engine.js';
-import Logger from '../../../../kixx/logger/logger.js';
-import { documentStoreEngineConformance } from '../../../kixx/document-store/document-store-engine-conformance.js';
+import DocumentStoreEngine from '../../../../../../plugins/doc-store/adapters/cloudflare/lib/document-store-engine.js';
+import Logger from '../../../../../../kixx/logger/logger.js';
+import { createFakeD1Database } from '../../../../../fakes/d1-database.js';
+import documentStoreEngineConformance from '../../../lib/document-store/document-store-engine-conformance.js';
 
-
-// Minimal D1 binding double over node:sqlite. Implements only the surface the
-// engine uses: prepare(), bind(), run(), and first(). SQL is compiled lazily in
-// run()/first() so errors surface from the awaited call, as they do in D1.
-class D1DatabaseDouble {
-
-    prepareCount = 0;
-
-    #database = null;
-
-    constructor(database) {
-        this.#database = database;
-    }
-
-    prepare(sql) {
-        this.prepareCount += 1;
-        return new D1StatementDouble(this.#database, sql, []);
-    }
-}
-
-class D1StatementDouble {
-
-    #database = null;
-    #sql = null;
-    #params = null;
-
-    constructor(database, sql, params) {
-        this.#database = database;
-        this.#sql = sql;
-        this.#params = params;
-    }
-
-    // D1 returns a new bound statement rather than mutating this one.
-    bind(...params) {
-        return new D1StatementDouble(this.#database, this.#sql, params);
-    }
-
-    async run() {
-        const stmt = this.#database.prepare(this.#sql);
-
-        // Row-returning statements (SELECT, PRAGMA, RETURNING) report columns.
-        if (stmt.columns().length > 0) {
-            return { success: true, results: stmt.all(...this.#params), meta: { changes: 0 } };
-        }
-
-        const info = stmt.run(...this.#params);
-        return { success: true, results: [], meta: { changes: info.changes } };
-    }
-
-    async first() {
-        return this.#database.prepare(this.#sql).get(...this.#params) ?? null;
-    }
-}
 
 function makeLogger() {
     return new Logger({ name: 'Test', level: 'NONE' });
 }
 
+// Counts prepare() calls on the fake, so a test can show the engine made none.
+function makeCountingBinding(d1) {
+    const binding = {
+        prepareCount: 0,
+        prepare(sql) {
+            binding.prepareCount += 1;
+            return d1.prepare(sql);
+        },
+        batch(statements) {
+            return d1.batch(statements);
+        },
+    };
+    return binding;
+}
+
+function makeContext(binding, bindingName = 'DOCUMENT_STORE') {
+    return {
+        logger: makeLogger(),
+        env: { [bindingName]: binding },
+        config: { env: { DOCUMENT_STORE: { bindingName } } },
+    };
+}
+
 function makeFixture(options) {
-    const { database: suppliedDatabase, indexDefinitions = [] } = options ?? {};
-    const database = suppliedDatabase ?? new DatabaseSync(':memory:');
-    const d1 = new D1DatabaseDouble(database);
+    const { indexDefinitions = [] } = options ?? {};
+    const d1 = createFakeD1Database();
+    const binding = makeCountingBinding(d1);
     const engine = new DocumentStoreEngine({ logger: makeLogger() });
 
     if (indexDefinitions !== null) {
@@ -81,64 +50,90 @@ function makeFixture(options) {
 
     return {
         engine,
-        context: { logger: makeLogger(), env: { DOCUMENT_STORE: d1 }, config: {} },
-        database,
         d1,
+        binding,
+        context: makeContext(binding),
         close() {
             engine.close();
-            database.close();
+            d1.close();
         },
     };
 }
 
-// Conformance factory: the suite never sees the D1 double directly.
+// Conformance factory: the suite reaches the fake only through these hooks.
 async function makeConformanceEngine(options) {
-    const { engine, context, database, close } = makeFixture(options);
-    return { engine, context, database, close };
+    const { engine, d1, context, close } = makeFixture(options);
+
+    return {
+        engine,
+        context,
+        logger: makeLogger(),
+        async setCreatedAt(type, id, createdAt) {
+            await d1.prepare('UPDATE documents SET created_at = ? WHERE type = ? AND id = ?')
+                .bind(createdAt, type, id)
+                .run();
+        },
+        async listIndexNames() {
+            const { results } = await d1.prepare('PRAGMA index_list(documents)').all();
+            return results.map(({ name }) => name);
+        },
+        close,
+    };
+}
+
+async function catchRejection(promise) {
+    try {
+        await promise;
+    } catch (error) {
+        return error;
+    }
+    return null;
 }
 
 describe('Cloudflare DocumentStoreEngine', ({ describe }) => {
 
-    describe('D1 double smoke test', ({ it }) => {
-        it('round-trips a document through put and get', async () => {
-            const { engine, context, close } = makeFixture();
+    describe('D1 binding', ({ it }) => {
+        it('reads the binding named by DOCUMENT_STORE.bindingName on each call', async () => {
+            const d1 = createFakeD1Database();
+            const engine = new DocumentStoreEngine({ logger: makeLogger() });
+            engine.setIndexDefinitions([]);
             try {
-                const stored = await engine.put(context, {
-                    type: 'Note',
-                    id: 'n1',
-                    sortKey: 'rank:1',
-                    title: 'Hello',
-                });
-                const loaded = await engine.get(context, 'Note', 'n1');
+                const context = makeContext(d1, 'MY_DOCUMENTS');
 
-                assertEqual(1, stored.version);
-                assertEqual('n1', loaded.id);
-                assertEqual('rank:1', loaded.sortKey);
-                assertEqual(1, loaded.version);
-                assertEqual(stored.createdAt, loaded.createdAt);
-                assertEqual('Hello', loaded.doc.title);
-                assertEqual(null, await engine.get(context, 'Note', 'missing'));
+                await engine.put(context, { type: 'Note', id: 'n1', title: 'Hello' });
+                const record = await engine.get(context, 'Note', 'n1');
+
+                assertEqual('Hello', record.doc.title);
             } finally {
-                close();
+                engine.close();
+                d1.close();
             }
+        });
+
+        it('rejects a call when the binding name is missing or not bound', async () => {
+            const engine = new DocumentStoreEngine({ logger: makeLogger() });
+            engine.setIndexDefinitions([]);
+
+            const missingName = await catchRejection(engine.get({ logger: makeLogger(), env: {}, config: { env: {} } }, 'Note', 'n1'));
+            assertEqual('AssertionError', missingName?.name);
+            assertMatches('DOCUMENT_STORE.bindingName', missingName.message);
+
+            const unbound = await catchRejection(engine.get(makeContext(undefined), 'Note', 'n1'));
+            assertEqual('AssertionError', unbound?.name);
+            assertMatches('is not bound', unbound.message);
         });
     });
 
     describe('scan()', ({ it }) => {
         it('rejects an unknown orderBy before any D1 call', async () => {
-            const { engine, context, d1, close } = makeFixture();
+            const { engine, context, binding, close } = makeFixture();
             try {
-                let caught = null;
-                try {
-                    await engine.scan(context, 'Note', { orderBy: 'updatedAt' });
-                } catch (error) {
-                    caught = error;
-                }
+                const error = await catchRejection(engine.scan(context, 'Note', { orderBy: 'updatedAt' }));
 
-                assert(caught, 'expected a rejection');
-                assertEqual('AssertionError', caught.name);
-                assertMatches('options.orderBy must be "sortKey" or "createdAt"', caught.message);
-                assertEqual(0, d1.prepareCount);
+                assert(error, 'expected a rejection');
+                assertEqual('AssertionError', error.name);
+                assertMatches('options.orderBy must be "sortKey" or "createdAt"', error.message);
+                assertEqual(0, binding.prepareCount);
             } finally {
                 close();
             }

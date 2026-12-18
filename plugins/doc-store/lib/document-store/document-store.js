@@ -56,7 +56,8 @@ export const MAX_SORT_KEY_CHAR = '\uFFFF';
  * must be non-empty strings without control characters, and optional `sortKey`
  * values must be strings. `scan()` orders documents by sort key or by their
  * store-assigned creation time. `initialize()` must be called before the store is
- * used.
+ * used. Secondary indexes are declared with `defineIndexes()` before the first
+ * operation.
  *
  * Pagination cursors exposed by `scan()` and `query()` are opaque but
  * unsigned position tokens: base64url-encoded JSON holding the last returned
@@ -77,6 +78,8 @@ export default class DocumentStore {
 
     #logger;
     #engine;
+    #indexes = [];
+    #indexesHandedOff = false;
 
     /**
      * @param {Object} options
@@ -90,35 +93,59 @@ export default class DocumentStore {
     }
 
     /**
-     * Configures the engine and secondary indexes used by this store.
+     * Sets the engine this store runs on. Call it once.
      *
-     * The index definitions are validated before being passed through to the
-     * engine. Each index name must be safe for use as a generated key name, and
-     * each JSON path must reference a document field beneath `$`.
+     * Secondary indexes are declared separately with `defineIndexes()`, before
+     * or after this call, and reach the engine on the store's first operation.
      *
      * @param {Object} config - Store configuration
      * @param {Object} config.engine - DocumentStoreEngineInterface-compatible engine
-     * @param {Object[]} config.indexes - Secondary index definitions
-     * @param {string} config.indexes[].name - Query index name, limited to lowercase letters, numbers, and underscores
-     * @param {string} config.indexes[].jsonPath - JSON path beginning with `$.`
-     * @param {boolean} [config.indexes[].unique=false] - When true, the engine enforces uniqueness on
-     *   `(type, indexed-value)` and rejects conflicting writes with `DocumentUniqueIndexViolationError`.
      * @returns {void}
-     * @throws {AssertionError} When the engine or index definitions are invalid
+     * @throws {AssertionError} When the engine is missing or the store is already initialized
      */
     initialize(config) {
-        const { engine, indexes } = config ?? {};
+        const { engine } = config ?? {};
         assert(engine, 'DocumentStore#initialize() requires a DocumentStoreEngine as "engine"');
-        assertArray(indexes, 'DocumentStore#initialize() requires an Array as "indexes"');
+
+        if (this.#engine) {
+            throw new AssertionError('DocumentStore#initialize() must not be called more than once');
+        }
 
         this.#logger.info('initialize');
+        this.#engine = engine;
+    }
 
-        const indexNames = new Set();
-        let configuredIndexes = indexes;
+    /**
+     * Declares secondary indexes for `query()`.
+     *
+     * Any plugin or the app may call it from its `register()` or
+     * `initialize()` hook, before the store's first operation. Each call adds
+     * to the indexes already declared. The full set is handed to the engine on
+     * the first operation, and declaring more after that throws. Each index
+     * name must be unique across every call and safe for use as a generated
+     * key name, and each JSON path must reference a document field beneath `$`.
+     *
+     * @param {Object[]} indexes - Secondary index definitions
+     * @param {string} indexes[].name - Query index name, limited to lowercase letters, numbers, and underscores
+     * @param {string} indexes[].jsonPath - JSON path beginning with `$.`
+     * @param {boolean} [indexes[].unique=false] - When true, the engine enforces uniqueness on
+     *   `(type, indexed-value)` and rejects conflicting writes with `DocumentUniqueIndexViolationError`.
+     * @returns {void}
+     * @throws {AssertionError} When a definition is invalid, a name is already declared, or the store has been used
+     */
+    defineIndexes(indexes) {
+        if (this.#indexesHandedOff) {
+            throw new AssertionError('DocumentStore#defineIndexes() must be called before the first operation');
+        }
+
+        assertArray(indexes, 'DocumentStore#defineIndexes() requires an Array of index definitions');
+
+        const indexNames = new Set(this.#indexes.map(({ name }) => name));
+        const definitions = [];
 
         for (let i = 0; i < indexes.length; i += 1) {
             const def = indexes[i];
-            assertNonEmptyString(def.name, `indexes[${ i }].name must be a non-empty string`);
+            assertNonEmptyString(def?.name, `indexes[${ i }].name must be a non-empty string`);
             if (def.name.length > 80) {
                 throw new AssertionError(`indexes[${ i }].name must not be more than 80 characters long`);
             }
@@ -130,7 +157,7 @@ export default class DocumentStore {
             }
             const indexName = def.name.valueOf();
             if (indexNames.has(indexName)) {
-                throw new AssertionError(`DocumentStore#initialize() index name "${ indexName }" must be unique`);
+                throw new AssertionError(`DocumentStore#defineIndexes() index name "${ indexName }" must be unique`);
             }
             indexNames.add(indexName);
 
@@ -139,36 +166,37 @@ export default class DocumentStore {
             if (!def.jsonPath.startsWith('$.') || def.jsonPath.length <= 2) {
                 throw new AssertionError(`indexes[${ i }].jsonPath must start with "$." followed by at least one character`);
             }
+
             if ('unique' in def) {
                 if (!isBoolean(def.unique)) {
                     throw new AssertionError(`indexes[${ i }].unique must be a boolean when present`);
                 }
 
+                // Keep the caller's definition object unless a boxed boolean
+                // actually requires normalization.
                 const unique = toPrimitiveBoolean(def.unique);
-                if (unique !== def.unique) {
-                    // Preserve the original array and definition objects unless
-                    // a boxed boolean actually requires normalization.
-                    if (configuredIndexes === indexes) {
-                        configuredIndexes = indexes.slice();
-                    }
-                    configuredIndexes[i] = Object.assign({}, def, { unique });
-                }
+                definitions.push(unique === def.unique ? def : Object.assign({}, def, { unique }));
+            } else {
+                definitions.push(def);
             }
         }
 
-        engine.setIndexDefinitions(configuredIndexes);
-
-        // Publish the replacement only after the engine accepts its one-shot
-        // configuration, leaving any active facade intact when setup fails.
-        this.#engine = engine;
+        // Add the whole call or nothing, so a rejected call leaves no partial set.
+        this.#indexes = this.#indexes.concat(definitions);
     }
 
     /**
-     * Ensures callers receive the public method as the AssertionError stack source.
+     * Ensures callers receive the public method as the AssertionError stack
+     * source, and hands the declared indexes to the engine on first use.
      */
     #assertInitialized(method) {
         if (!this.#engine) {
             throw new AssertionError('DocumentStore has not been initialized', null, method);
+        }
+
+        if (!this.#indexesHandedOff) {
+            this.#engine.setIndexDefinitions(this.#indexes);
+            this.#indexesHandedOff = true;
         }
     }
 

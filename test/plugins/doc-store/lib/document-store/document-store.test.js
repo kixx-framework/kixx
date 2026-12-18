@@ -60,7 +60,8 @@ function makeStore(args) {
     const engine = makeEngine(tracker, implementations);
     const store = new DocumentStore({ logger: makeLogger() });
 
-    store.initialize({ engine, indexes });
+    store.defineIndexes(indexes);
+    store.initialize({ engine });
 
     return { store, engine, tracker };
 }
@@ -140,33 +141,74 @@ describe('DocumentStore', ({ describe }) => {
     });
 
     describe('initialize', ({ it }) => {
-        it('passes validated index definitions to the engine', () => {
+        it('rejects a missing engine', () => {
+            for (const config of [ undefined, null, {} ]) {
+                const store = new DocumentStore({ logger: makeLogger() });
+                const caught = catchError(() => store.initialize(config));
+
+                assertAssertionError(caught, 'requires a DocumentStoreEngine');
+            }
+        });
+
+        it('rejects a second call', () => {
             const tracker = new MockTracker();
-            const engine = makeEngine(tracker);
             const store = new DocumentStore({ logger: makeLogger() });
+            store.initialize({ engine: makeEngine(tracker) });
 
-            store.initialize({
-                engine,
-                indexes: INDEXES,
-            });
+            const caught = catchError(() => store.initialize({ engine: makeEngine(tracker) }));
 
-            assertEqual(1, engine.setIndexDefinitions.mock.callCount());
-            assertEqual(INDEXES, engine.setIndexDefinitions.mock.getCall(0).arguments[0]);
+            assertAssertionError(caught, 'must not be called more than once');
             tracker.reset();
         });
 
-        it('normalizes boxed unique booleans before configuring the engine', () => {
+        it('configures nothing on the engine until the first operation', async () => {
             const tracker = new MockTracker();
             const engine = makeEngine(tracker);
             const store = new DocumentStore({ logger: makeLogger() });
 
-            store.initialize({
-                engine,
+            store.initialize({ engine });
+            assertEqual(0, engine.setIndexDefinitions.mock.callCount());
+
+            await store.get({}, 'Note', 'note-1');
+            await store.get({}, 'Note', 'note-2');
+
+            assertEqual(1, engine.setIndexDefinitions.mock.callCount());
+            assertEqual(0, engine.setIndexDefinitions.mock.getCall(0).arguments[0].length);
+            tracker.reset();
+        });
+    });
+
+    describe('defineIndexes', ({ it }) => {
+        it('hands indexes from every caller to the engine on the first operation', async () => {
+            const tracker = new MockTracker();
+            const engine = makeEngine(tracker);
+            const store = new DocumentStore({ logger: makeLogger() });
+
+            store.defineIndexes([ INDEXES[0] ]);
+            store.initialize({ engine });
+            store.defineIndexes([ INDEXES[1] ]);
+            store.defineIndexes([]);
+            assertEqual(0, engine.setIndexDefinitions.mock.callCount());
+
+            await store.query({}, 'User', { index: 'by_name' });
+
+            const configured = engine.setIndexDefinitions.mock.getCall(0).arguments[0];
+            assertEqual(1, engine.setIndexDefinitions.mock.callCount());
+            assertEqual(2, configured.length);
+            assertEqual(INDEXES[0], configured[0]);
+            assertEqual(INDEXES[1], configured[1]);
+            tracker.reset();
+        });
+
+        it('normalizes boxed unique booleans', async () => {
+            const { store, engine, tracker } = makeStore({
                 indexes: [
                     { name: 'by_email', jsonPath: '$.email', unique: Object(true) },
                     { name: 'by_name', jsonPath: '$.name', unique: Object(false) },
                 ],
             });
+
+            await store.get({}, 'User', 'user-1');
             const configuredIndexes = engine.setIndexDefinitions.mock.getCall(0).arguments[0];
 
             assertEqual(true, configuredIndexes[0].unique);
@@ -174,31 +216,14 @@ describe('DocumentStore', ({ describe }) => {
             tracker.reset();
         });
 
-        it('rejects missing configuration values before configuring the engine', () => {
-            const cases = [
-                {
-                    config: null,
-                    message: 'requires a DocumentStoreEngine',
-                },
-                {
-                    config: { indexes: [] },
-                    message: 'requires a DocumentStoreEngine',
-                },
-                {
-                    config: { engine: true },
-                    message: 'requires an Array as "indexes"',
-                },
-            ];
+        it('rejects a value that is not an Array', () => {
+            const store = new DocumentStore({ logger: makeLogger() });
+            const caught = catchError(() => store.defineIndexes({ name: 'by_name', jsonPath: '$.name' }));
 
-            for (const testCase of cases) {
-                const store = new DocumentStore({ logger: makeLogger() });
-                const caught = catchError(() => store.initialize(testCase.config));
-
-                assertAssertionError(caught, testCase.message);
-            }
+            assertAssertionError(caught, 'requires an Array of index definitions');
         });
 
-        it('rejects invalid index definitions before configuring the engine', () => {
+        it('rejects invalid index definitions and adds none of the call', async () => {
             const cases = [
                 {
                     index: { name: '', jsonPath: '$.value' },
@@ -242,55 +267,64 @@ describe('DocumentStore', ({ describe }) => {
                 const tracker = new MockTracker();
                 const engine = makeEngine(tracker);
                 const store = new DocumentStore({ logger: makeLogger() });
-                const caught = catchError(() => store.initialize({
-                    engine,
-                    indexes: [ testCase.index ],
-                }));
+                const caught = catchError(() => store.defineIndexes([
+                    { name: 'valid_first', jsonPath: '$.first' },
+                    testCase.index,
+                ]));
 
                 assertAssertionError(caught, testCase.message);
-                assertEqual(0, engine.setIndexDefinitions.mock.callCount());
+
+                store.initialize({ engine });
+                await store.get({}, 'Note', 'note-1');
+                assertEqual(0, engine.setIndexDefinitions.mock.getCall(0).arguments[0].length);
                 tracker.reset();
             }
         });
 
-        it('rejects duplicate index names before configuring the engine', () => {
-            const tracker = new MockTracker();
-            const engine = makeEngine(tracker);
+        it('rejects a duplicate name within one call', () => {
             const store = new DocumentStore({ logger: makeLogger() });
-            const caught = catchError(() => store.initialize({
-                engine,
-                indexes: [
-                    { name: 'by_name', jsonPath: '$.name' },
-                    { name: 'by_name', jsonPath: '$.display_name' },
-                ],
-            }));
+            const caught = catchError(() => store.defineIndexes([
+                { name: 'by_name', jsonPath: '$.name' },
+                { name: 'by_name', jsonPath: '$.display_name' },
+            ]));
 
             assertAssertionError(caught, 'index name "by_name" must be unique');
-            assertEqual(0, engine.setIndexDefinitions.mock.callCount());
+        });
+
+        it('rejects a name another caller declared', () => {
+            const store = new DocumentStore({ logger: makeLogger() });
+            store.defineIndexes([ { name: 'by_name', jsonPath: '$.name' } ]);
+
+            const caught = catchError(() => store.defineIndexes([
+                { name: 'by_name', jsonPath: '$.display_name' },
+            ]));
+
+            assertAssertionError(caught, 'index name "by_name" must be unique');
+        });
+
+        it('rejects a call after the first operation', async () => {
+            const { store, engine, tracker } = makeStore();
+            await store.get({}, 'Note', 'note-1');
+
+            const caught = catchError(() => store.defineIndexes([ { name: 'late', jsonPath: '$.late' } ]));
+
+            assertAssertionError(caught, 'must be called before the first operation');
+            assertEqual(1, engine.setIndexDefinitions.mock.callCount());
             tracker.reset();
         });
 
-        it('remains uninitialized when engine configuration fails', async () => {
-            const tracker = new MockTracker();
-            const engine = makeEngine(tracker, {
-                setIndexDefinitions() {
-                    throw new Error('engine configuration failed');
+        it('fails the operation without calling the engine when the engine refuses the indexes', async () => {
+            const { store, engine, tracker } = makeStore({
+                implementations: {
+                    setIndexDefinitions() {
+                        throw new Error('engine configuration failed');
+                    },
                 },
             });
-            const store = new DocumentStore({ logger: makeLogger() });
-            const initializationError = catchError(() => store.initialize({
-                engine,
-                indexes: INDEXES,
-            }));
 
-            assertEqual('engine configuration failed', initializationError.message);
+            const caught = await catchAsyncError(() => store.put({}, { type: 'Note', id: 'note-1' }));
 
-            const operationError = await catchAsyncError(() => store.put(
-                {},
-                { type: 'Note', id: 'note-1' },
-            ));
-
-            assertAssertionError(operationError, 'DocumentStore has not been initialized');
+            assertEqual('engine configuration failed', caught.message);
             assertEqual(0, engine.put.mock.callCount());
             tracker.reset();
         });

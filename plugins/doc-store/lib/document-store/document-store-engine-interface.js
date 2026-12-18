@@ -32,12 +32,12 @@
  *   selected by `orderBy`, breaking ties by `id`. `record.sortKey` MUST always
  *   come from `sort_key`, whichever column orders the scan.
  * - Pagination cursors received and returned by engines are private
- *   continuation values: JSON-serializable plain objects of the engine's own
- *   choosing, describing only the position to resume from. Engines MUST NOT
- *   encode, sign, or otherwise serialize them. The DocumentStore facade owns
- *   the public token: it embeds the continuation in a signed envelope using its
- *   runtime signing secret, so engines MUST NOT depend on or validate that
- *   envelope.
+ *   continuation values `{ key, id }`: the last returned row's ordering value
+ *   (a string, a finite number, or `null`) and its document id. Engines MUST
+ *   NOT encode or serialize them, and MUST use them only as bound parameters
+ *   of the keyset clause. The DocumentStore facade owns the public token: it
+ *   encodes the continuation, decodes it strictly, and hands the engine only
+ *   `{ key, id }`.
  * - The facade binds each public cursor to the method, document type, index,
  *   ordering column, sort direction, and range options that produced it, and rejects a cursor
  *   replayed against a different query with `InvalidCursorError`. Engines
@@ -60,8 +60,8 @@
  * ## Runtime adapters
  * Runtime adapters are implemented separately by design rather than sharing a
  * SQLite base class, because their connection models and SQL drivers differ.
- * @see DocumentStoreEngine in ../../plugins/cloudflare-document-store-engine/lib/document-store-engine.js for the Cloudflare D1 implementation
- * @see DocumentStoreEngine in ../../plugins/node-document-store-engine/lib/document-store-engine.js for the Node.js SQLite implementation
+ * @see DocumentStoreEngine in ../../adapters/cloudflare/lib/document-store-engine.js for the Cloudflare D1 implementation
+ * @see DocumentStoreEngine in ../../adapters/node/lib/document-store-engine.js for the Node.js SQLite implementation
  */
 
 /**
@@ -115,13 +115,13 @@
 /**
  * @typedef {Object} DocumentStoreQueryResult
  * @property {DocumentStoreRecord[]} records - Page of matching records, each including `sortKey`.
- * @property {Object|null} cursor - Private JSON-serializable continuation value for the next page, or null on the last page.
+ * @property {Object|null} cursor - Private `{ key, id }` continuation for the next page, or null on the last page.
  */
 
 /**
  * @typedef {Object} DocumentStoreScanResult
  * @property {DocumentStoreRecord[]} records - Page of matching records, each including `sortKey`.
- * @property {Object|null} cursor - Private JSON-serializable continuation value for the next page, or null on the last page.
+ * @property {Object|null} cursor - Private `{ key, id }` continuation for the next page, or null on the last page.
  */
 
 /**

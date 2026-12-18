@@ -1,4 +1,4 @@
-import { WrappedError } from '../../kixx/errors/mod.js';
+import { WrappedError } from '../../../../kixx/errors/mod.js';
 
 
 /**

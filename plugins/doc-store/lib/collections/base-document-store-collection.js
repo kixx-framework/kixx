@@ -1,6 +1,6 @@
 import Record from './base-document-store-record.js';
 import RetryLimitExceededError from './retry-limit-exceeded-error.js';
-import DocumentNotFoundError from '../../kixx/document-store/document-not-found-error.js';
+import DocumentNotFoundError from '../document-store/document-not-found-error.js';
 import {
     assert,
     assertEqual,
@@ -13,7 +13,7 @@ import {
     isUndefined,
     isString,
     toFriendlyString,
-} from '../../kixx/assertions/mod.js';
+} from '../../../../kixx/assertions/mod.js';
 
 
 /**
@@ -52,7 +52,7 @@ export default class Collection {
 
     /**
      * @param {Object} config
-     * @param {import('../../kixx/document-store/document-store.js').default} config.db - Initialized DocumentStore instance
+     * @param {import('../document-store/document-store.js').default} config.db - Initialized DocumentStore instance
      * @throws {AssertionError} When `db` is missing or `TYPE` has not been overridden from the base class
      */
     constructor(config) {

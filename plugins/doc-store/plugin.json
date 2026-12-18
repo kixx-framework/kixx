@@ -1,0 +1,22 @@
+{
+    "name": "doc-store",
+    "version": "7.0.0-alpha.2",
+    "core": "7.0.0",
+    "description": "A document store with secondary indexes, on SQLite under Node.js and Deno and on D1 on Cloudflare.",
+    "services": [ "DocumentStore", "DocumentStoreEngine" ],
+    "lifecycle": [ "./plugin.js" ],
+    "adapters": {
+        "node": { "lifecycle": [ "./adapters/node/plugin.js" ] },
+        "cloudflare": { "lifecycle": [ "./adapters/cloudflare/plugin.js" ] }
+    },
+    "config": {
+        "keys": [ "DOCUMENT_STORE" ],
+        "defaults": {
+            "node": { "DOCUMENT_STORE": { "path": "data/document-store.sqlite" } },
+            "cloudflare": { "DOCUMENT_STORE": { "bindingName": "DOCUMENT_STORE" } }
+        }
+    },
+    "cloudflare": {
+        "d1Databases": [ { "config": "DOCUMENT_STORE" } ]
+    }
+}
