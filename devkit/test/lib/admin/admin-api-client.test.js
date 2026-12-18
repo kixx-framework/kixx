@@ -10,21 +10,21 @@ import {
 import AdminAPIClient from '../../../lib/admin/admin-api-client.js';
 
 const ORIGIN = 'https://admin.example.test';
-const EMAIL = 'root@example.test';
-const PASSWORD = 'a-very-secret-password';
+// Made up. No message or error may ever hold it.
+const DEPLOY_KEY = 'not-a-real-deploy-key-sentinel-0123456789';
 const INVITE_TOKEN = 'invite-secret-value';
 const JSON_API_CONTENT_TYPE = 'application/vnd.api+json';
 
 
 describe('admin/admin-api-client', ({ it }) => {
 
-    it('lists migrations with Basic auth and returns each record', async () => {
+    it('lists migrations with the deploy key and returns each record', async () => {
         const fetchMock = makeRecordingFetch(() => makeResponse(200, {
             data: [
                 {
                     type: 'Migration',
                     id: '2026-07-17-example-noop',
-                    attributes: { description: 'Example', status: 'pending' },
+                    attributes: { owner: 'app', description: 'Example', status: 'pending' },
                 },
             ],
         }));
@@ -35,21 +35,33 @@ describe('admin/admin-api-client', ({ it }) => {
         assertEqual(1, migrations.length);
         assertEqual('2026-07-17-example-noop', migrations[0].id);
         assertEqual('pending', migrations[0].status);
+        assertEqual('app', migrations[0].owner);
         assertEqual(`${ ORIGIN }/admin-api/v1/migrations`, fetchMock.calls[0].url.href);
         assertEqual('GET', fetchMock.calls[0].init.method);
-        assertEqual(basicAuthHeader(), fetchMock.calls[0].init.headers.authorization);
+        assertEqual(`Bearer ${ DEPLOY_KEY }`, fetchMock.calls[0].init.headers.authorization);
         assertUndefined(fetchMock.calls[0].init.body);
     });
 
-    it('encodes non-ASCII Basic credentials as UTF-8', async () => {
-        const fetchMock = makeRecordingFetch(() => makeResponse(200, { data: [] }));
-        const client = makeClient(fetchMock, { email: 'rené@example.test', password: 'pässwörd' });
+    it('refuses a migrations call on a client made without a deploy key, before any request', async () => {
+        const fetchMock = makeRecordingFetch();
+        const client = new AdminAPIClient({ origin: ORIGIN, fetch: fetchMock });
 
-        await client.listMigrations();
+        const listed = await catchAsyncError(() => client.listMigrations());
+        const ran = await catchAsyncError(() => client.runMigration('x', {}));
 
-        const encoded = fetchMock.calls[0].init.headers.authorization.replace('Basic ', '');
-        const bytes = Uint8Array.from(atob(encoded), (char) => char.charCodeAt(0));
-        assertEqual('rené@example.test:pässwörd', new TextDecoder().decode(bytes));
+        assertEqual('AssertionError', listed?.name);
+        assertEqual('AssertionError', ran?.name);
+        assertEqual(0, fetchMock.calls.length);
+    });
+
+    it('refuses a blank deploy key', () => {
+        let caught = null;
+        try {
+            new AdminAPIClient({ origin: ORIGIN, deployKey: '', fetch: async () => {} });
+        } catch (error) {
+            caught = error;
+        }
+        assertEqual('AssertionError', caught?.name);
     });
 
     it('runs a migration batch sending only supplied attributes', async () => {
@@ -72,7 +84,7 @@ describe('admin/admin-api-client', ({ it }) => {
         const { url, init } = fetchMock.calls[0];
         assertEqual(`${ ORIGIN }/admin-api/v1/migrations/example-noop/run`, url.href);
         assertEqual('POST', init.method);
-        assertEqual(basicAuthHeader(), init.headers.authorization);
+        assertEqual(`Bearer ${ DEPLOY_KEY }`, init.headers.authorization);
         assertEqual(JSON_API_CONTENT_TYPE, init.headers['content-type']);
 
         const resource = JSON.parse(init.body).data;
@@ -118,7 +130,7 @@ describe('admin/admin-api-client', ({ it }) => {
         assertEqual(0, fetchMock.calls.length);
     });
 
-    it('accepts an invite with a Bearer token and sends no Basic credentials', async () => {
+    it('accepts an invite with the invite token, on a client with no deploy key', async () => {
         const fetchMock = makeRecordingFetch(() => makeResponse(201, {
             data: {
                 type: 'AdminUser',
@@ -157,7 +169,6 @@ describe('admin/admin-api-client', ({ it }) => {
             [ 409, 'MigrationAlreadyAppliedError', 'MigrationAlreadyAppliedError' ],
             [ 409, 'MigrationCursorConflictError', 'MigrationCursorConflictError' ],
             [ 409, 'MigrationConcurrencyError', 'MigrationConcurrencyError' ],
-            [ 401, 'InvalidCredentials', 'InvalidCredentialsError' ],
             [ 403, 'InvalidInvite', 'InvalidInviteError' ],
             [ 409, 'NewUserConflictError', 'NewUserConflictError' ],
             [ 409, 'InviteSpentInEmailRace', 'InviteSpentInEmailRaceError' ],
@@ -239,24 +250,72 @@ describe('admin/admin-api-client', ({ it }) => {
         assertEqual(null, caught.status);
     });
 
-    it('redacts the password and Basic credentials from error messages and error objects', async () => {
+    it('redacts the deploy key from error messages and error objects', async () => {
         const client = makeClient(async () => makeResponse(422, {
             errors: [
                 {
                     status: '422',
                     code: 'VALIDATION_ERROR',
-                    detail: `Rejected ${ PASSWORD } in ${ basicAuthHeader() }`,
+                    detail: `Rejected Bearer ${ DEPLOY_KEY }`,
+                    source: { header: DEPLOY_KEY },
                 },
             ],
         }));
 
         const caught = await catchAsyncError(() => client.listMigrations());
-        const credentials = basicAuthHeader().replace('Basic ', '');
 
-        assertNotMatches(PASSWORD, caught.message);
-        assertNotMatches(PASSWORD, JSON.stringify(caught.errors));
-        assertNotMatches(credentials, caught.message);
+        assertNotMatches(DEPLOY_KEY, caught.message);
+        assertNotMatches(DEPLOY_KEY, JSON.stringify(caught.errors));
         assertMatches('[redacted]', caught.message);
+    });
+
+    it('sends the invite token, not the deploy key, to accept an invite', async () => {
+        const fetchMock = makeRecordingFetch(() => makeResponse(201, {
+            data: { type: 'AdminUser', id: 'admin-id', attributes: {} },
+        }));
+        const client = makeClient(fetchMock);
+
+        await client.acceptInvite(INVITE_TOKEN, { emailAddress: 'a@example.test', password: 'twelve-chars' });
+
+        assertEqual(`Bearer ${ INVITE_TOKEN }`, fetchMock.calls[0].init.headers.authorization);
+    });
+
+    it('waits the Retry-After of a 429 before trying again', async () => {
+        const waits = [];
+        let callCount = 0;
+        const client = makeClient(async () => {
+            callCount += 1;
+            if (callCount === 1) {
+                return makeResponse(429, { errors: [] }, { 'retry-after': '2' });
+            }
+            return makeResponse(200, {
+                data: { type: 'MigrationRun', id: 'x', attributes: { done: true } },
+            });
+        }, { wait: async (ms) => waits.push(ms) });
+
+        const result = await client.runMigration('x', {});
+
+        assertEqual(true, result.done);
+        assertEqual(2, callCount);
+        assertEqual(1, waits.length);
+        assert(waits[0] >= 2000, `waited ${ waits[0] } ms`);
+    });
+
+    it('never retries a 429 for too many wrong deploy keys, and keeps its wait', async () => {
+        let callCount = 0;
+        const client = makeClient(async () => {
+            callCount += 1;
+            return makeResponse(429, {
+                errors: [ { status: '429', code: 'TooManyFailedAttempts', detail: 'Too many' } ],
+            }, { 'retry-after': '90' });
+        });
+
+        const caught = await catchAsyncError(() => client.listMigrations());
+
+        assertEqual(1, callCount);
+        assertEqual(429, caught.status);
+        assertEqual('TooManyFailedAttempts', caught.apiCode);
+        assertEqual(90, caught.retryAfterSeconds);
     });
 
     it('redacts an echoed invite token and new password from an accept-invite failure', async () => {
@@ -289,13 +348,13 @@ describe('admin/admin-api-client', ({ it }) => {
             ok: false,
             status: 500,
             async text() {
-                return `upstream failure for ${ PASSWORD }`;
+                return `upstream failure for ${ DEPLOY_KEY }`;
             },
         }));
 
         const caught = await catchAsyncError(() => client.runMigration('x', {}));
 
-        assertNotMatches(PASSWORD, caught.message);
+        assertNotMatches(DEPLOY_KEY, caught.message);
     });
 
     it('produces an AdminApiError instead of a runtime error for a malformed response', async () => {
@@ -317,17 +376,12 @@ describe('admin/admin-api-client', ({ it }) => {
 function makeClient(fetchImpl, options) {
     return new AdminAPIClient({
         origin: ORIGIN,
-        email: EMAIL,
-        password: PASSWORD,
+        deployKey: DEPLOY_KEY,
         fetch: fetchImpl,
         wait: async () => {},
         random: () => 0,
         ...options,
     });
-}
-
-function basicAuthHeader() {
-    return `Basic ${ btoa(`${ EMAIL }:${ PASSWORD }`) }`;
 }
 
 function makeRecordingFetch(responder = () => makeResponse(200, { data: {} })) {
@@ -339,10 +393,11 @@ function makeRecordingFetch(responder = () => makeResponse(200, { data: {} })) {
     return fetchMock;
 }
 
-function makeResponse(status, document) {
+function makeResponse(status, document, headers = {}) {
     return {
         ok: status >= 200 && status < 300,
         status,
+        headers: new Headers(headers),
         async text() {
             return JSON.stringify(document);
         },

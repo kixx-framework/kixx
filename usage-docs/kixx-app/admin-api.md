@@ -601,6 +601,7 @@ deliberately rerun an applied one.
 3. Remove the environment value after the root admin is created. The consumed
    marker prevents reuse even before removal.
 
-The `kixx-dev admin` commands will wrap the migration and invite endpoints.
-They are not available in this version; see the
-[command list](../kixx-dev/commands.md).
+[`kixx-dev admin migrations`](../kixx-dev/admin.md) speaks the migrations
+endpoints for you, with the deploy key: it lists, and runs one batch per
+command. The `kixx-dev admin` commands for invites are not available in this
+version; see the [command list](../kixx-dev/commands.md).

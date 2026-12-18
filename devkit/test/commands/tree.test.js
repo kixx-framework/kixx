@@ -33,7 +33,7 @@ const TREE = [
     [ 'cloudflare provision', true ],
     [ 'secrets set', true ], [ 'secrets rotate', true ],
     [ 'deploy-key generate', true ], [ 'deploy-key rotate', true ],
-    [ 'admin invite', false ], [ 'admin reset', false ], [ 'admin migrations', false ], [ 'admin jobs', false ],
+    [ 'admin invite', false ], [ 'admin reset', false ], [ 'admin migrations', true ], [ 'admin jobs', false ],
 
     // Not in the CLI-5 table: the command a project regenerates with.
     [ 'generate', true ],
@@ -93,9 +93,9 @@ async function readCommandSources() {
 
 describe('the command tree', ({ it }) => {
 
-    it('is the CLI-5 table and generate: 21 working commands and 11 placeholders', () => {
-        assertEqual(21, WORKING.length);
-        assertEqual(11, PLACEHOLDERS.length);
+    it('is the CLI-5 table and generate: 22 working commands and 10 placeholders', () => {
+        assertEqual(22, WORKING.length);
+        assertEqual(10, PLACEHOLDERS.length);
 
         assertEqual(
             TREE.map(([ name ]) => name).toSorted().join('\n'),
@@ -151,9 +151,8 @@ describe('the command tree', ({ it }) => {
         assertMatches(/\nCommands:\n(?: .*\n)* {2}local create {2}/, local.stdout);
         assertMatches(/\nNot available in this version:\n(?: .*\n)* {2}local seed {2}/, local.stdout);
 
-        // A group with nothing built yet.
+        assertMatches(/\nCommands:\n(?: .*\n)* {2}admin migrations {2}/, admin.stdout);
         assertMatches(/\nNot available in this version:\n(?: .*\n)* {2}admin invite {2}/, admin.stdout);
-        assert(!admin.stdout.includes('Commands:'), 'an empty "Commands:" heading');
 
         // A group with every command built.
         assertMatches(/\nCommands:\n(?: .*\n)* {2}release assign {2}/, release.stdout);

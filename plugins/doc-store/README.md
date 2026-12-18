@@ -19,7 +19,7 @@ The app and plugins declare migrations in their manifests (`migrations`). An ope
 - `GET /admin-api/v1/migrations` lists every declared migration with its owner and status.
 - `POST /admin-api/v1/migrations/:id/run` runs one batch, or a dry run, or restarts with `force`.
 
-Progress is kept in the `Migration` collection, a ledger in the document store, which the plugin registers. Nothing runs at startup. `docs/migrations.md` is the guide; `usage-docs/kixx-app/admin-api.md` documents the endpoints.
+Progress is kept in the `Migration` collection, a ledger in the document store, which the plugin registers. Nothing runs at startup. `docs/migrations.md` is the guide; `usage-docs/kixx-app/admin-api.md` documents the endpoints, and `kixx-dev admin migrations` (`usage-docs/kixx-dev/admin.md`) calls them for you.
 
 Configuration
 -------------

@@ -84,3 +84,7 @@ Every command has `--help` and `--json`. See the
   has been published and what the site is serving; and
   `kixx-dev release assign`: the emergency rollback, which Releases it can
   go back to, and how to make it last.
+- [`kixx-dev admin`](kixx-dev/admin.md) — `kixx-dev admin migrations`: list
+  the migrations an environment's app declares and run them one batch at a
+  time with the deploy key; dry runs, `--force`, and what each refusal
+  means.

@@ -1,6 +1,6 @@
 # Data Migrations
 
-A migration is a module the app or a plugin declares in its manifest. An operator runs it, one bounded batch per request, through the Admin API's migrations endpoints, which take the deploy key. Nothing runs a migration automatically: not startup, not a deploy. The `Migration` ledger, a document store collection, records committed real-run progress; dry-run progress belongs to the caller.
+A migration is a module the app or a plugin declares in its manifest. An operator runs it, one bounded batch per request, through the Admin API's migrations endpoints, which take the deploy key; `kixx-dev admin migrations` is their command-line client. Nothing runs a migration automatically: not startup, not a deploy. The `Migration` ledger, a document store collection, records committed real-run progress; dry-run progress belongs to the caller.
 
 The endpoints and the run lifecycle (resume, `force`, conflicts) are in `usage-docs/kixx-app/admin-api.md`.
 

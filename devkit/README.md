@@ -190,6 +190,10 @@ Commands
 - `kixx-dev release assign <release-id> -e <env>` — emergency rollback:
   point the running site back at a Release it served before. It changes
   nothing in git.
+- `kixx-dev admin migrations -e <env>` — list the migrations the
+  environment's app and its plugins declare, with each one's status. With
+  `--run <id>` it runs one batch of one, with `--dry-run` to preview it or
+  `--force` to restart it, using the deploy key.
 
 `kixx-dev --help` also lists the commands that are not available in this
 version, under their own heading. Each has `--help`, and running one exits
@@ -199,7 +203,7 @@ version, under their own heading. Each has `--help`, and running one exits
 - `agents sync`
 - `local seed`, `local publish`
 - `media upload`
-- `admin invite`, `admin reset`, `admin migrations`, `admin jobs`
+- `admin invite`, `admin reset`, `admin jobs`
 
 The Kixx 6 command names (`kixx dev start`, the `app` commands, the
 `cloudflare` worker commands, and the old `admin` commands) are gone, with no
@@ -228,6 +232,8 @@ Documentation:
   deploy is refused.
 - [release.md][release-doc]: the release history, and the emergency
   rollback.
+- [admin.md][admin-doc]: listing and running migrations with the deploy
+  key.
 
 <!-- Absolute links so they resolve on npmjs.com and jsr.io. -->
 [new-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/new.md
@@ -243,6 +249,7 @@ Documentation:
 [publish-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/publish.md
 [deploy-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/deploy.md
 [release-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/release.md
+[admin-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/admin.md
 
 Development
 -----------

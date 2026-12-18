@@ -37,6 +37,7 @@ and both words of a two-word name go together, before the command's options:
 | `deploy` | Deploys the checked-out commit to an environment on Cloudflare: its code and its content together. Publishes content only when the code has not changed. See [deploy.md](deploy.md). |
 | `release list` | Shows what has been published to an environment and what its site is serving. See [release.md](release.md). |
 | `release assign` | Emergency rollback: points the running site back at a Release it served before. See [release.md](release.md). |
+| `admin migrations` | Lists the migrations an environment's app declares, and runs one batch of one, with the deploy key. See [admin.md](admin.md). |
 
 ## Commands that are not available in this version
 
@@ -55,7 +56,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `media upload` | Upload media to the site media bucket |
 | `admin invite` | Invite an admin, with the deploy key |
 | `admin reset` | Reset an admin, with the deploy key |
-| `admin migrations` | List and run migrations, with the deploy key |
 | `admin jobs` | Inspect background jobs, with the deploy key |
 
 The commands of Kixx 6 (`kixx dev start`, `kixx app publish`, the
@@ -288,6 +288,9 @@ Each number means the same thing for every command.
 | `22` | `WorkerVersionNotDeployed` | The Worker's newest version is not the one it serves, so a secret change would put that version live. |
 | `23` | `BundleFailed` | The Worker's modules can't be bundled. |
 | `24` | `DeployIncomplete` | The code was deployed, but its content was not assigned: pages answer 503 until the deploy is run again. |
+| `25` | `MigrationNotFound` | The environment's app declares no migration with that id. |
+| `26` | `MigrationConflict` | The migration's ledger refused the batch: it is already applied, its stored cursor is invalid, or another run advanced it first. |
+| `27` | `MigrationFailed` | A batch of the migration failed on the server. After a real batch, the ledger records it as failed. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an
@@ -295,7 +298,9 @@ invalid manifest. Check `error.exitCode` to tell the kind of failure, and
 `error.code` to tell which one.
 
 `publish`, `release list`, and `release assign` give five of their exit `2`
-failures a code of their own, because a script handles each one differently:
+failures a code of their own, because a script handles each one differently
+(`admin migrations` gives the same codes to the same failures, but
+`GitFetchFailedError` and `BuildPointerConflictError`):
 
 | `error.code` | What happened |
 | --- | --- |

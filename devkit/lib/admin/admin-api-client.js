@@ -1,5 +1,15 @@
 /**
- * Authenticated client for the Kixx Admin API.
+ * Client for the Kixx Admin API. It owns the wire format: nothing above it
+ * knows HTTP.
+ *
+ * The migrations endpoints are authenticated by the deploy key
+ * (`Authorization: Bearer <key>`). Accepting an invite is authenticated by
+ * the invite token instead, so a client made without a deploy key can still
+ * accept one.
+ *
+ * It throws `AdminApiError`, or a subclass named after the server's error
+ * code, for every answer that is not a success, and decides nothing about
+ * what an answer means to the user.
  * @module admin-api-client
  */
 
@@ -7,93 +17,115 @@ import {
     assert,
     assertNonEmptyString,
     isFunction,
+    isNonEmptyString,
+    isString,
     isUndefined,
 } from '../vendor/kixx-assert/mod.js';
 
+import { parseRetryAfter } from '../parse-retry-after.js';
 import AdminApiError, { createAdminApiError } from './admin-api-error.js';
 
 const JSON_API_CONTENT_TYPE = 'application/vnd.api+json';
 const MAX_ATTEMPTS = 4;
 const RETRY_BASE_DELAY_MS = 100;
+// Bounds a server's Retry-After so one bad hint cannot stall a command.
+const MAX_RETRY_AFTER_MS = 30000;
+// Spreads out concurrent requests that all received the same Retry-After.
+const RETRY_AFTER_JITTER_MS = 1000;
+// The server's answer to too many requests with a wrong deploy key. Sending
+// the same key again can't help, and each wrong-key request counts against
+// the address, so it is never retried.
+const TOO_MANY_FAILED_ATTEMPTS = 'TooManyFailedAttempts';
+
 
 /**
  * Sends Admin API requests to one application environment.
  *
- * Read requests (`GET`) retry on 429 and 5xx responses and on network
- * failures. Write requests (`POST`) retry on 429 only; a 5xx response or a
- * network failure on a write surfaces immediately, because
- * `POST /migrations/:id/run` mutates durable ledger state and the client
- * should not rely on migration idempotency to paper over its own retries.
+ * Read requests (`GET`) retry on 429 and 5xx answers and on network
+ * failures. Write requests (`POST`) retry on 429 only: a 5xx answer or a
+ * network failure on a write surfaces at once, because
+ * `POST /migrations/:id/run` changes the migration ledger, and the client
+ * must not rely on a migration being idempotent to cover its own retries.
+ * A 429 honors the server's `Retry-After`.
  */
 export default class AdminAPIClient {
 
     #baseUrl;
-    #email;
-    #password;
+    #deployKey;
     #fetch;
     #wait;
     #random;
+    #now;
 
     /**
      * @param {Object} options - Client configuration
-     * @param {string} options.origin - Admin deployment's origin
-     * @param {string} [options.email] - Admin account email for HTTP Basic auth
-     * @param {string} [options.password] - Admin account password for HTTP Basic auth
+     * @param {string} options.origin - The environment's site origin
+     * @param {string} [options.deployKey] - The environment's deploy key; required by the migrations methods. Never printed
      * @param {typeof fetch} [options.fetch] - Fetch implementation
      * @param {(milliseconds: number) => Promise<void>} [options.wait] - Retry wait implementation
      * @param {() => number} [options.random] - Retry jitter source
+     * @param {() => number} [options.now] - Current time in epoch milliseconds, for HTTP-date `Retry-After` values
      */
     constructor(options) {
         const {
             origin,
-            email,
-            password,
+            deployKey,
             fetch: fetchImpl = globalThis.fetch,
             wait = delay,
             random = Math.random,
+            now = Date.now,
         } = options ?? {};
 
-        assertNonEmptyString(origin);
+        assertNonEmptyString(origin, 'AdminAPIClient() requires an origin');
+        assert(isUndefined(deployKey) || isNonEmptyString(deployKey), 'AdminAPIClient() deployKey must be a non-empty string');
         assert(isFunction(fetchImpl), 'AdminAPIClient() requires a fetch function');
         assert(isFunction(wait), 'AdminAPIClient() requires a wait function');
         assert(isFunction(random), 'AdminAPIClient() requires a random function');
+        assert(isFunction(now), 'AdminAPIClient() requires a now function');
 
         this.#baseUrl = new URL('/admin-api/v1/', origin);
-        this.#email = email;
-        this.#password = password;
+        this.#deployKey = deployKey;
         this.#fetch = fetchImpl;
         this.#wait = wait;
         this.#random = random;
+        this.#now = now;
     }
 
     /**
-     * Lists every registered migration with its durable status, in registry order.
-     * @returns {Promise<Object[]>} Migration records
+     * Lists every declared migration with its ledger status, in id order.
+     * @returns {Promise<Object[]>} One record per migration: `id` and the attributes the server sent
      */
     async listMigrations() {
-        const response = await this.#request('migrations', { isWrite: false });
+        const response = await this.#request('migrations', {
+            isWrite: false,
+            authorization: this.#deployKeyAuthorization('listMigrations()'),
+        });
+
+        assert(Array.isArray(response.data), 'listMigrations() expected a list of resources');
+
         return response.data.map(migrationRecord);
     }
 
     /**
      * Runs one bounded batch of a migration.
-     * @param {string} id - Permanent migration id
+     * @param {string} id - Migration id
      * @param {Object} [options] - Batch options
-     * @param {boolean} [options.dryRun] - Preview the batch without mutating anything
+     * @param {boolean} [options.dryRun] - Preview the batch without writing anything
      * @param {boolean} [options.force] - Restart an applied or failed real run from the beginning
-     * @param {?string} [options.cursor] - Opaque dry-run cursor from a prior batch
+     * @param {?string} [options.cursor] - Dry-run cursor from a prior batch
      * @returns {Promise<Object>} `done`, `cursor`, `stats`, `status`, and `dryRun`
      * @throws {AssertionError} When `dryRun` and `force` are both `true`
      * @throws {MigrationAlreadyAppliedError} When rerunning an applied migration without `force`
      * @throws {MigrationCursorConflictError} When the stored ledger cursor is invalid; restart with `force`
-     * @throws {MigrationConcurrencyError} When another operator advanced the migration first
+     * @throws {MigrationConcurrencyError} When another run advanced the migration first
      */
     async runMigration(id, options) {
         const { dryRun, force, cursor } = options ?? {};
 
-        assertNonEmptyString(id);
+        assertNonEmptyString(id, 'runMigration() requires a migration id');
         assert(!(dryRun && force), 'runMigration() cannot pass both dryRun and force');
 
+        const authorization = this.#deployKeyAuthorization('runMigration()');
         const attributes = {};
 
         if (!isUndefined(dryRun)) {
@@ -106,8 +138,13 @@ export default class AdminAPIClient {
             attributes.cursor = cursor;
         }
 
-        const endpoint = `migrations/${ encodeURIComponent(id) }/run`;
-        const response = await this.#postJsonApi(endpoint, 'MigrationRun', attributes);
+        const response = await this.#request(`migrations/${ encodeURIComponent(id) }/run`, {
+            method: 'POST',
+            isWrite: true,
+            authorization,
+            body: JSON.stringify({ data: { type: 'MigrationRun', attributes } }),
+            headers: { 'content-type': JSON_API_CONTENT_TYPE },
+        });
 
         return { ...response.data.attributes };
     }
@@ -150,15 +187,9 @@ export default class AdminAPIClient {
         };
     }
 
-    async #postJsonApi(endpoint, type, attributes) {
-        return await this.#request(endpoint, {
-            method: 'POST',
-            isWrite: true,
-            body: JSON.stringify({
-                data: { type, attributes },
-            }),
-            headers: { 'content-type': JSON_API_CONTENT_TYPE },
-        });
+    #deployKeyAuthorization(caller) {
+        assert(isNonEmptyString(this.#deployKey), `${ caller } requires a client made with a deploy key`);
+        return `Bearer ${ this.#deployKey }`;
     }
 
     async #request(endpoint, options) {
@@ -172,54 +203,41 @@ export default class AdminAPIClient {
         } = options;
 
         const url = new URL(endpoint, this.#baseUrl);
-        const secrets = [ ...redact ];
-        let requestAuthorization = authorization;
-
-        if (!requestAuthorization) {
-            const credentials = this.#basicCredentials();
-            requestAuthorization = `Basic ${ credentials }`;
-            secrets.push(this.#password, credentials);
-        }
-
-        const requestHeaders = { authorization: requestAuthorization, ...headers };
+        const secrets = [ this.#deployKey, ...redact ];
+        const requestHeaders = { authorization, ...headers };
 
         for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt += 1) {
             let response;
 
             try {
                 response = await this.#fetch(url, { method, headers: requestHeaders, body });
-            } catch (cause) {
+            } catch {
                 if (!isWrite && attempt < MAX_ATTEMPTS) {
                     await this.#waitBeforeRetry(attempt);
                     continue;
                 }
 
+                // The failure's own text is left out: it is not ours, and
+                // may quote the request.
                 throw new AdminApiError(
-                    `Admin API network request failed after ${ attempt } attempts: ${ method } ${ url.href }`,
-                    { status: null, method, url: url.href, attempts: attempt, cause },
+                    `Admin API network request failed after ${ attempt } `
+                    + `${ attempt === 1 ? 'attempt' : 'attempts' }: ${ method } ${ url.href }`,
+                    { status: null, method, url: url.href, attempts: attempt },
                 );
             }
 
-            if (this.#isRetryable(response.status, isWrite) && attempt < MAX_ATTEMPTS) {
-                await this.#waitBeforeRetry(attempt);
+            // Read before deciding: the error code says whether a 429 is
+            // worth sending again.
+            const text = await response.text();
+            const document = parseJson(text);
+
+            if (attempt < MAX_ATTEMPTS && isRetryable(response.status, document, isWrite)) {
+                await this.#waitBeforeRetryingResponse(response, attempt);
                 continue;
             }
 
-            return await this.#readResponse(response, { method, url, attempt, secrets });
+            return this.#readResponse(response, text, document, { method, url, attempt, secrets });
         }
-    }
-
-    #isRetryable(status, isWrite) {
-        if (status === 429) {
-            return true;
-        }
-        return !isWrite && status >= 500;
-    }
-
-    #basicCredentials() {
-        assertNonEmptyString(this.#email);
-        assertNonEmptyString(this.#password);
-        return encodeBase64(`${ this.#email }:${ this.#password }`);
     }
 
     async #waitBeforeRetry(attempt) {
@@ -228,21 +246,36 @@ export default class AdminAPIClient {
         await this.#wait(jitteredDelay);
     }
 
-    async #readResponse(response, request) {
+    async #waitBeforeRetryingResponse(response, attempt) {
+        const retryAfterMs = this.#readRetryAfter(response);
+
+        if (retryAfterMs !== null) {
+            // Never wait less than the (capped) delay the server asked for.
+            const delayMs = Math.min(retryAfterMs, MAX_RETRY_AFTER_MS) + (this.#random() * RETRY_AFTER_JITTER_MS);
+            await this.#wait(delayMs);
+            return;
+        }
+
+        await this.#waitBeforeRetry(attempt);
+    }
+
+    // Milliseconds, or null when the response names no delay.
+    #readRetryAfter(response) {
+        // Test fakes and unusual fetch implementations may omit headers.
+        return parseRetryAfter(response.headers?.get?.('retry-after'), this.#now());
+    }
+
+    #readResponse(response, text, document, request) {
         const { method, url, attempt, secrets } = request;
-        const text = await response.text();
-        const document = parseJson(text);
 
         if (!response.ok) {
-            const errors = redactErrors(
-                Array.isArray(document?.errors) ? document.errors : [],
-                secrets,
-            );
-            const message = redactAll(
+            const errors = redactValue(readErrors(document), secrets);
+            const message = redactValue(
                 `Admin API returned HTTP ${ response.status } from ${ method } ${ url.href }`
                 + formatErrorsSuffix(errors, text),
                 secrets,
             );
+            const retryAfterMs = this.#readRetryAfter(response);
 
             throw createAdminApiError(message, {
                 status: response.status,
@@ -250,6 +283,7 @@ export default class AdminAPIClient {
                 method,
                 url: url.href,
                 attempts: attempt,
+                retryAfterSeconds: retryAfterMs === null ? null : Math.ceil(retryAfterMs / 1000),
             });
         }
 
@@ -268,22 +302,24 @@ function migrationRecord(resource) {
     return { id: resource.id, ...resource.attributes };
 }
 
-// HTTP Basic credentials are base64 of the UTF-8 bytes. btoa() alone only
-// accepts Latin-1, so encode first.
-function encodeBase64(text) {
-    const bytes = new TextEncoder().encode(text);
-    let binary = '';
-
-    for (const byte of bytes) {
-        binary += String.fromCharCode(byte);
+function isRetryable(status, document, isWrite) {
+    if (status === 429) {
+        return readErrors(document)[0]?.code !== TOO_MANY_FAILED_ATTEMPTS;
     }
+    return !isWrite && status >= 500;
+}
 
-    return btoa(binary);
+function readErrors(document) {
+    return Array.isArray(document?.errors) ? document.errors : [];
 }
 
 function formatErrorsSuffix(errors, text) {
     if (errors.length > 0) {
         return `\n${ errors.map(formatJsonApiError).join('\n') }`;
+    }
+    if (/^\s*</.test(text)) {
+        // Not ours: a platform's error page. Its markup helps no one.
+        return ': an HTML page, not an Admin API answer.';
     }
     if (text) {
         return `\n${ text }`;
@@ -322,14 +358,26 @@ function parseJson(text) {
     }
 }
 
-function redactAll(message, secrets) {
-    return secrets
-        .filter(Boolean)
-        .reduce((result, secret) => result.split(secret).join('[redacted]'), message);
-}
+// Replaces each secret in every string of a JSON value. A server that echoes
+// a request must not put a secret in an error.
+function redactValue(value, secrets) {
+    if (isString(value)) {
+        return secrets
+            .filter(isNonEmptyString)
+            .reduce((result, secret) => result.split(secret).join('[redacted]'), value);
+    }
 
-function redactErrors(errors, secrets) {
-    return errors.map((error) => JSON.parse(redactAll(JSON.stringify(error), secrets)));
+    if (Array.isArray(value)) {
+        return value.map((item) => redactValue(item, secrets));
+    }
+
+    if (value !== null && typeof value === 'object') {
+        return Object.fromEntries(Object.entries(value).map(([ key, item ]) => {
+            return [ redactValue(key, secrets), redactValue(item, secrets) ];
+        }));
+    }
+
+    return value;
 }
 
 function delay(milliseconds) {
