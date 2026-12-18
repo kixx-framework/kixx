@@ -9,6 +9,9 @@ const CORE_DIRECTORY_PATTERN = /^[A-Za-z0-9_.-]+(?:\/[A-Za-z0-9_.-]+)*$/;
 
 export const CORE_OWNER = 'kixx';
 
+// The owner name of what the app manifest declares. No plugin may take it.
+export const APP_OWNER = 'app';
+
 const CONTENT_DIRECTORY_KEYS = [ 'pagesDirectory', 'templatesDirectory', 'staticAssetsDirectory' ];
 
 
@@ -48,12 +51,19 @@ export function readCoreDirectoryOption(options) {
  * Turns a path its manifest wrote, relative to the owner's directory, into a
  * path from the project root.
  * @param {string} coreDirectory - As readCoreDirectoryOption() returned it
- * @param {string} owner - `kixx` for core, or a plugin's name
+ * @param {string} owner - `kixx` for core, `app` for the app (paths relative to `app/`), or a plugin's name
  * @param {string} path - Begins with `./`
  * @returns {string}
  */
 export function toProjectPath(coreDirectory, owner, path) {
-    const directory = owner === CORE_OWNER ? coreDirectory : `plugins/${ owner }`;
+    let directory = `plugins/${ owner }`;
+
+    if (owner === CORE_OWNER) {
+        directory = coreDirectory;
+    } else if (owner === APP_OWNER) {
+        directory = 'app';
+    }
+
     return `${ directory }/${ path.slice(2) }`;
 }
 

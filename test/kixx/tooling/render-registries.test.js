@@ -149,6 +149,7 @@ function makeVisits(overrides) {
         routes: [ { module: './routes.js' } ],
         content: { pagesDirectory: './pages', staticAssetsDirectory: './static-assets' },
         templateHelpers: [ 'visitCount', 'Ordinal' ],
+        migrations: [ { id: '2026-12-17-create-visits-table', module: './migrations/create-visits-table.js' } ],
         whenInstalled: {
             admin: {
                 routes: [ { module: './admin-routes.js', mount: '/admin/visits', name: 'admin-visits' } ],
@@ -161,6 +162,7 @@ function makeApp() {
     return validateAppManifest({
         secrets: [ { name: 'SUPPORT_TOKEN', required: false, description: 'Lets support staff sign in.' } ],
         templateHelpers: [ 'initials', 'formatDate' ],
+        migrations: [ { id: '2026-12-16-seed', module: './migrations/seed.js' } ],
     }, { file: 'app/app.json' });
 }
 
@@ -245,6 +247,8 @@ describe('renderRegistryFiles', ({ describe }) => {
                 'import * as adminPlugin from "./plugins/admin/plugin.js";',
                 'import * as visitsPlugin from "./plugins/visits/plugin.js";',
                 'import * as visitsAdaptersNodePlugin from "./plugins/visits/adapters/node/plugin.js";',
+                'import * as appMigrationsSeed from "./app/migrations/seed.js";',
+                'import * as visitsMigrationsCreateVisitsTable from "./plugins/visits/migrations/create-visits-table.js";',
                 '',
                 'export { LoggerWriter, ServerRequest };',
                 '',
@@ -300,6 +304,12 @@ describe('renderRegistryFiles', ({ describe }) => {
                 '    "initials",',
                 '    "visitCount"',
                 '];',
+                '',
+                '// Every declared migration, sorted by id. `module` is the migration module.',
+                'export const migrations = [',
+                '    { owner: "app", id: "2026-12-16-seed", module: appMigrationsSeed },',
+                '    { owner: "visits", id: "2026-12-17-create-visits-table", module: visitsMigrationsCreateVisitsTable },',
+                '];',
             ]), files.get(NODE_REGISTRY_FILE_NAME));
         });
 
@@ -314,6 +324,8 @@ describe('renderRegistryFiles', ({ describe }) => {
                 'import * as adminPlugin from "./plugins/admin/plugin.js";',
                 'import * as visitsPlugin from "./plugins/visits/plugin.js";',
                 'import * as visitsAdaptersCloudflarePlugin from "./plugins/visits/adapters/cloudflare/plugin.js";',
+                'import * as appMigrationsSeed from "./app/migrations/seed.js";',
+                'import * as visitsMigrationsCreateVisitsTable from "./plugins/visits/migrations/create-visits-table.js";',
                 '',
                 'export { LoggerWriter, ServerRequest };',
                 '',
@@ -378,6 +390,12 @@ describe('renderRegistryFiles', ({ describe }) => {
                 '    "if",',
                 '    "initials",',
                 '    "visitCount"',
+                '];',
+                '',
+                '// Every declared migration, sorted by id. `module` is the migration module.',
+                'export const migrations = [',
+                '    { owner: "app", id: "2026-12-16-seed", module: appMigrationsSeed },',
+                '    { owner: "visits", id: "2026-12-17-create-visits-table", module: visitsMigrationsCreateVisitsTable },',
                 '];',
             ]), files.get(CLOUDFLARE_REGISTRY_FILE_NAME));
         });
@@ -505,7 +523,7 @@ describe('renderRegistryFiles', ({ describe }) => {
         const cloudflare = files.get(CLOUDFLARE_REGISTRY_FILE_NAME);
 
         it('gives both targets the same export names', () => {
-            assertEqual('LoggerWriter,ServerRequest,configDefaults,contentRoots,plugins,secrets,templateHelpers', exportNames(node));
+            assertEqual('LoggerWriter,ServerRequest,configDefaults,contentRoots,migrations,plugins,secrets,templateHelpers', exportNames(node));
             assertEqual(exportNames(node), exportNames(cloudflare));
         });
 
@@ -529,8 +547,9 @@ describe('renderRegistryFiles', ({ describe }) => {
             for (const text of [ node, cloudflare ]) {
                 const imported = linesMatching(text, /^import \* as /).map((line) => line.split(' ')[3]);
                 const listed = linesMatching(text, /^ {4}\[ /).map((line) => line.split(', ')[1].replace(' ],', ''));
+                const migrations = linesMatching(text, /^ {4}\{ owner: /).map((line) => line.split('module: ')[1].replace(' },', ''));
 
-                assertEqual(listed.join(','), imported.join(','));
+                assertEqual(listed.concat(migrations).join(','), imported.join(','));
             }
         });
 
@@ -589,7 +608,44 @@ describe('renderRegistryFiles', ({ describe }) => {
             assert(text.includes('\nexport const configDefaults = {};\n'));
             assert(text.includes('\nexport const contentRoots = [];\n'));
             assert(text.includes('\nexport const templateHelpers = [];\n'));
+            assert(text.endsWith('\nexport const migrations = [];\n'));
             assertEqual(0, linesMatching(text, /^import \* as /).length);
+        });
+
+        it('lists the same migrations for both targets, sorted by id whatever the owner', () => {
+            const expected = [
+                '    { owner: "app", id: "2026-12-16-seed", module: appMigrationsSeed },',
+                '    { owner: "visits", id: "2026-12-17-create-visits-table", module: visitsMigrationsCreateVisitsTable },',
+            ].join('\n');
+
+            assertEqual(expected, linesMatching(node, /^ {4}\{ owner: /).join('\n'));
+            assertEqual(expected, linesMatching(cloudflare, /^ {4}\{ owner: /).join('\n'));
+        });
+
+        it('resolves an app migration from app/ and a core migration from core\'s directory', () => {
+            const core = makeBareCore({ migrations: [ { id: '2026-12-01-core', module: './migrations/core.js' } ] });
+            const app = validateAppManifest({ migrations: [ { id: '2026-12-02-app', module: './a.js' } ] }, { file: 'app/app.json' });
+
+            const text = render(resolveInstallation({ core, plugins: [], app }), { coreDirectory: '../../../kixx' })
+                .get(NODE_REGISTRY_FILE_NAME);
+
+            assert(text.includes('import * as kixxMigrationsCore from "../../../kixx/migrations/core.js";'));
+            assert(text.includes('import * as appA from "./app/a.js";'));
+            assert(text.includes('    { owner: "kixx", id: "2026-12-01-core", module: kixxMigrationsCore },'));
+        });
+
+        it('imports a module once when it is both a lifecycle module and a migration', () => {
+            const plugin = makePlugin('visits', {
+                lifecycle: [ './plugin.js' ],
+                migrations: [ { id: '2026-12-17-a', module: './plugin.js' } ],
+            });
+
+            const text = render(resolveInstallation({ core: makeBareCore(), plugins: [ plugin ] }))
+                .get(NODE_REGISTRY_FILE_NAME);
+
+            assertEqual(1, linesMatching(text, /^import \* as visitsPlugin /).length);
+            assert(text.includes('    [ "visits:./plugin.js", visitsPlugin ],'));
+            assert(text.includes('    { owner: "visits", id: "2026-12-17-a", module: visitsPlugin },'));
         });
     });
 
@@ -720,7 +776,7 @@ describe('renderRegistryFiles', ({ describe }) => {
             const files = render(makeInstallation());
 
             for (const name of JAVASCRIPT_FILE_NAMES) {
-                const core = specifiers(files.get(name)).filter((specifier) => !specifier.startsWith('./plugins/'));
+                const core = specifiers(files.get(name)).filter((specifier) => !/^\.\/(?:plugins|app)\//.test(specifier));
 
                 assert(core.length > 0, name);
                 assert(core.every((specifier) => specifier.startsWith('./kixx/')), name);
@@ -731,7 +787,7 @@ describe('renderRegistryFiles', ({ describe }) => {
             const files = render(makeInstallation(), { coreDirectory: '../../../kixx' });
 
             for (const name of JAVASCRIPT_FILE_NAMES) {
-                const core = specifiers(files.get(name)).filter((specifier) => !specifier.startsWith('./plugins/'));
+                const core = specifiers(files.get(name)).filter((specifier) => !/^\.\/(?:plugins|app)\//.test(specifier));
 
                 assert(core.length > 0, name);
                 assert(core.every((specifier) => specifier.startsWith('../../../kixx/')), name);

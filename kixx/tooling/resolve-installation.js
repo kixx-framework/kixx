@@ -64,6 +64,8 @@ const APP_OWNER = 'app';
  * @property {Array<{ owner: string, pagesDirectory: (string|undefined), templatesDirectory: (string|undefined), staticAssetsDirectory: (string|undefined) }>} contentRoots - Only the directories a root declares are present
  * @property {Array<{ owner: string, className: string, module: string, config: string }>} durableObjects - Durable Object classes; `config` is the config path of the block that describes the binding
  * @property {Array<{ owner: string, config: string }>} kvNamespaces - KV namespaces; `config` is the config path of the block that describes the namespace
+ * @property {Array<{ owner: string, config: string }>} d1Databases - D1 databases; `config` is the config path of the block that describes the database
+ * @property {Array<{ owner: string, id: string, module: string }>} migrations - Every migration core, the plugins, and the app declare, sorted by id; `module` is relative to the owner's directory (`app/` for the app)
  * @property {string[]} templateHelpers - Every template helper name core, the plugins, and the app declare, without repeats, sorted by code unit
  */
 
@@ -76,7 +78,8 @@ const APP_OWNER = 'app';
  * Every problem between the manifests is collected before one error is
  * thrown: a dependency that is not installed, a dependency cycle, a plugin
  * that needs another core version, and a service, config key, secret, Durable
- * Object class, route mount, or route name that is declared twice.
+ * Object class, route mount, route name, or migration id that is declared
+ * twice.
  *
  * @param {Object} options
  * @param {PluginManifest} options.core - Core's manifest, as validatePluginManifest() returned it
@@ -115,6 +118,8 @@ export function resolveInstallation(options) {
         contentRoots: collect(entries, (manifest) => manifest.contentRoots),
         durableObjects: collect(entries, (manifest) => manifest.cloudflare.durableObjects),
         kvNamespaces: collect(entries, (manifest) => manifest.cloudflare.kvNamespaces),
+        d1Databases: collect(entries, (manifest) => manifest.cloudflare.d1Databases),
+        migrations: collectMigrations(entries, app),
         templateHelpers: collectTemplateHelpers(entries, app),
     };
 
@@ -134,6 +139,7 @@ export function resolveInstallation(options) {
     reportShared(problems, 'Durable Object class', 'is declared by', installation.durableObjects.map(toClaim('className')));
     reportShared(problems, 'route mount', 'is used by', mountedRoutes.map(toClaim('mount')));
     reportShared(problems, 'route name', 'is used by', mountedRoutes.map(toClaim('name')));
+    reportShared(problems, 'migration id', 'is declared by', installation.migrations.map(toClaim('id')));
 
     if (problems.length > 0) {
         const error = new ValidationError(
@@ -314,6 +320,24 @@ function createTarget(entries, core, target) {
 function collect(entries, getRecords) {
     return entries.flatMap((entry) => {
         return getRecords(entry.manifest).map((record) => ({ owner: entry.name, ...record }));
+    });
+}
+
+// In entry order, then the app's, then sorted by id. The sort is stable, so
+// an id two owners declare (a problem reported on its own) keeps entry order.
+function collectMigrations(entries, app) {
+    const migrations = collect(entries, (manifest) => manifest.migrations);
+
+    for (const migration of app?.migrations ?? []) {
+        migrations.push({ owner: APP_OWNER, ...migration });
+    }
+
+    return migrations.sort((a, b) => {
+        if (a.id < b.id) {
+            return -1;
+        }
+
+        return a.id > b.id ? 1 : 0;
     });
 }
 

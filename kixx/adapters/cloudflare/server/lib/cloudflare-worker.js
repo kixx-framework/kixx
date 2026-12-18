@@ -14,6 +14,7 @@ import { assert, assertFunction, isObjectNotNull } from '../../../../assertions/
  * @property {Object} configDefaults - Config defaults, merged under the selected environment's config
  * @property {{ required: string[], optional: string[], requiredOutsideDevelopment: string[] }} secrets - Every declared secret name
  * @property {string[]} [templateHelpers] - Every declared template helper name; when given, boot warns about each difference from the helpers registered
+ * @property {Array<{ owner: string, id: string, module: Object }>} [migrations] - Every declared migration, sorted by id; the app context exposes them
  */
 
 /**
@@ -80,6 +81,8 @@ export function createWorker(options) {
         app,
         secrets: registry.secrets,
         templateHelpers: registry.templateHelpers,
+        // A registry generated before migrations existed has no export.
+        migrations: registry.migrations ?? [],
     });
 
     const router = new HttpRouter(virtualHosts);

@@ -14,6 +14,12 @@
                     "namespaceId": "not-a-real-namespace-id"
                 }
             },
+            "PANEL": {
+                "database": {
+                    "databaseName": "fixture-panel",
+                    "databaseId": "not-a-real-database-id"
+                }
+            },
             // Overrides one default of the visits plugin and leaves the rest.
             "VISITS": { "greeting": "hello from the fixture" }
         }

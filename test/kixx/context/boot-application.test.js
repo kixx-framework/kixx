@@ -223,6 +223,58 @@ describe('bootApplication', ({ it, describe }) => {
         assertEqual(0, handed.length);
     });
 
+    describe('with declared migrations', ({ it }) => {
+        const migrationModule = { description: 'Adds a table.', migrate() {} };
+
+        it('exposes them on the application context, frozen, before any hook runs', () => {
+            const migrations = [ { owner: 'visits', id: '2026-12-17-add-table', module: migrationModule } ];
+            let seen = null;
+
+            const { appContext } = boot({
+                migrations,
+                plugins: new Map([ [ 'visits', {
+                    register(context) {
+                        seen = context.migrations;
+                    },
+                } ] ]),
+            });
+
+            assertEqual(appContext.migrations, seen);
+            assertEqual(1, appContext.migrations.length);
+            assertEqual('visits', appContext.migrations[0].owner);
+            assertEqual('2026-12-17-add-table', appContext.migrations[0].id);
+            assertEqual(migrationModule, appContext.migrations[0].module);
+            assert(Object.isFrozen(appContext.migrations));
+            assert(Object.isFrozen(appContext.migrations[0]));
+            assertEqual(false, Object.isFrozen(migrationModule), 'leaves the module alone');
+            assertEqual(false, Object.isFrozen(migrations), 'leaves the caller\'s list alone');
+        });
+
+        it('exposes an empty list when the option is absent', () => {
+            const { appContext } = boot();
+
+            assertEqual(0, appContext.migrations.length);
+            assert(Object.isFrozen(appContext.migrations));
+        });
+
+        it('throws an AssertionError before any hook runs when the option is not an array', () => {
+            let registered = false;
+
+            const error = catchError(() => boot({
+                migrations: new Map(),
+                plugins: new Map([ [ 'visits', {
+                    register() {
+                        registered = true;
+                    },
+                } ] ]),
+            }));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches('options.migrations', error.message);
+            assertEqual(false, registered);
+        });
+    });
+
     describe('with declared secrets', ({ it }) => {
         const secrets = {
             required: [ 'ZEBRA_SECRET', 'ALPHA_SECRET' ],

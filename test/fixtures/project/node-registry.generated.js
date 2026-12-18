@@ -12,6 +12,8 @@ import * as kixxAdaptersNodeContentStorePlugin from "../../../kixx/adapters/node
 import * as visitsPlugin from "./plugins/visits/plugin.js";
 import * as visitsAdaptersNodePlugin from "./plugins/visits/adapters/node/plugin.js";
 import * as panelPlugin from "./plugins/panel/plugin.js";
+import * as appMigrations20261216SeedPages from "./app/migrations/2026-12-16-seed-pages.js";
+import * as visitsMigrations20261217SeedVisits from "./plugins/visits/migrations/2026-12-17-seed-visits.js";
 
 export { LoggerWriter, ServerRequest };
 
@@ -96,4 +98,10 @@ export const templateHelpers = [
     "unless",
     "visitCount",
     "with"
+];
+
+// Every declared migration, sorted by id. `module` is the migration module.
+export const migrations = [
+    { owner: "app", id: "2026-12-16-seed-pages", module: appMigrations20261216SeedPages },
+    { owner: "visits", id: "2026-12-17-seed-visits", module: visitsMigrations20261217SeedVisits },
 ];

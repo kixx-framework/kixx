@@ -12,6 +12,8 @@ import * as kixxAdaptersCloudflareContentStorePlugin from "../../../kixx/adapter
 import * as visitsPlugin from "./plugins/visits/plugin.js";
 import * as visitsAdaptersCloudflarePlugin from "./plugins/visits/adapters/cloudflare/plugin.js";
 import * as panelPlugin from "./plugins/panel/plugin.js";
+import * as appMigrations20261216SeedPages from "./app/migrations/2026-12-16-seed-pages.js";
+import * as visitsMigrations20261217SeedVisits from "./plugins/visits/migrations/2026-12-17-seed-visits.js";
 
 export { LoggerWriter, ServerRequest };
 
@@ -62,7 +64,10 @@ export const configDefaults = {
         "platformNote": "a default for Cloudflare"
     },
     "PANEL": {
-        "title": "Fixture panel"
+        "title": "Fixture panel",
+        "database": {
+            "bindingName": "PANEL_DATABASE"
+        }
     }
 };
 
@@ -103,4 +108,10 @@ export const templateHelpers = [
     "unless",
     "visitCount",
     "with"
+];
+
+// Every declared migration, sorted by id. `module` is the migration module.
+export const migrations = [
+    { owner: "app", id: "2026-12-16-seed-pages", module: appMigrations20261216SeedPages },
+    { owner: "visits", id: "2026-12-17-seed-visits", module: visitsMigrations20261217SeedVisits },
 ];

@@ -52,6 +52,7 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
             "cloudflare": {
                 "VISITS": {
                     "kvNamespace": { "bindingName": "VISITS_KV" },
+                    "database": { "bindingName": "VISITS_DATABASE" },
                     "durableObject": { "bindingName": "VISITS_DURABLE_OBJECT" }
                 }
             }
@@ -62,6 +63,7 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
     ],
     "cloudflare": {
         "kvNamespaces": [ { "config": "VISITS.kvNamespace" } ],
+        "d1Databases": [ { "config": "VISITS.database" } ],
         "durableObjects": [
             {
                 "className": "VisitsStore",
@@ -79,6 +81,9 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
         "staticAssetsDirectory": "./static-assets"
     },
     "templateHelpers": [ "visitCount" ],
+    "migrations": [
+        { "id": "2026-12-17-create-visits-table", "module": "./migrations/2026-12-17-create-visits-table.js" }
+    ],
     "whenInstalled": {
         "admin": {
             "routes": [ { "module": "./admin-routes.js", "mount": "/admin/visits", "name": "admin-visits" } ]
@@ -103,23 +108,25 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
 | `config.defaults` | Only `all`, `node`, and `cloudflare`. Each is an object whose top-level keys are all in `config.keys`. See "Config". |
 | `secrets` | Objects with `name`, `description` (one line), and `required`: `true` (the default), `false`, or `"outsideDevelopment"`. `BUILD_ID`, `ENVIRONMENT`, and `BRANCH` are reserved: the deploy sets them, so none is a secret name. See "Secrets". |
 | `cloudflare.kvNamespaces` | Objects with only `config`: a config path. See "Cloudflare Resources". |
+| `cloudflare.d1Databases` | Objects with only `config`: a config path. See "Cloudflare Resources". |
 | `cloudflare.durableObjects` | Objects with `className`, `module` (a module path), and `config` (a config path). |
 | `routes` | Objects with `module` (a module path) and, to mount it, `mount` and `name`. `mount` starts with `/`. `name` is lowercase letters, digits, and hyphens. Give both or neither. See "Routes". |
 | `content` | `pagesDirectory`, `templatesDirectory`, and `staticAssetsDirectory`: at least one, each a directory path. Recorded in the registries as `contentRoots`, which the content compiler reads. See "Content". |
 | `templateHelpers` | The names of the template helpers the plugin registers with `registerTemplateHelper()`. Letters, digits, and underscores, not starting with a digit. See "Template Helpers". |
+| `migrations` | Objects with only `id` and `module` (a module path). See "Migrations". |
 | `whenInstalled` | An object keyed by another plugin's name. Each value holds `lifecycle`, `routes`, or `content`, at least one, under the rules above. See "Contributing Only When Another Plugin Is Installed". |
 
 Three kinds of path appear:
 
 - **A module path** is relative to the manifest's directory, starts with `./`, ends in `.js`, and can't leave the directory: `./adapters/node/plugin.js`.
 - **A directory path** is the same without a file name: `./pages`.
-- **A config path** names a block in the environment config: a key from `config.keys`, then property names joined by dots (`VISITS.kvNamespace`).
+- **A config path** names a block in the environment config: a key from `config.keys`, then property names joined by dots (`VISITS.kvNamespace`). One manifest uses each config path once, across KV namespaces, D1 databases, and Durable Objects.
 
 **Core's manifest** (`kixx/plugin.json`) uses the same keys, with three differences. It has no `core`, `dependencies`, or `whenInstalled`. Each of its adapters must also name `loggerWriter` and `serverRequest`: a module path whose default export is the class. A plugin's manifest can't hold either.
 
-**The app manifest** (`app/app.json`) holds only `secrets` and `templateHelpers`. A project without the file declares none.
+**The app manifest** (`app/app.json`) holds only `secrets`, `templateHelpers`, and `migrations`. Its module paths are relative to `app/`. A project without the file declares none.
 
-**Across manifests**, the generator rejects: a dependency that isn't installed, a dependency cycle, a plugin whose `core` is newer than core or of another major version, and a service, config key, secret, Durable Object class, route mount, or route name declared twice. It reports every such problem in one error.
+**Across manifests**, the generator rejects: a dependency that isn't installed, a dependency cycle, a plugin whose `core` is newer than core or of another major version, and a service, config key, secret, Durable Object class, route mount, route name, or migration id declared twice. It reports every such problem in one error.
 
 The validator is `validatePluginManifest()` in `kixx/tooling/plugin-manifest.js`. A new manifest key goes into the validator, the resolver (`kixx/tooling/resolve-installation.js`), and this guide in one change.
 
@@ -163,7 +170,7 @@ The generator reads `kixx/plugin.json`, each `plugins/<name>/plugin.json`, and `
 
 | File | Holds |
 |---|---|
-| `node-registry.generated.js` | For Node.js and Deno: `LoggerWriter`, `ServerRequest`, `plugins`, `configDefaults`, `secrets`, `contentRoots`, `templateHelpers`. |
+| `node-registry.generated.js` | For Node.js and Deno: `LoggerWriter`, `ServerRequest`, `plugins`, `configDefaults`, `secrets`, `contentRoots`, `templateHelpers`, `migrations`. |
 | `cloudflare-registry.generated.js` | The same exports for Cloudflare. It imports no Durable Object class. |
 | `cloudflare-durable-objects.generated.js` | One export per Durable Object class. Only Cloudflare can load it. |
 | `routes.generated.js` | `pluginRoutes`: every route the plugins contribute. For both targets. |
@@ -177,6 +184,7 @@ A target registry's exports:
 - `secrets`: `{ required, optional, requiredOutsideDevelopment }`, each a sorted list of names.
 - `contentRoots`: where plugin content lives, as paths from the project root.
 - `templateHelpers`: every declared template helper name, sorted, each once.
+- `migrations`: every declared migration, sorted by id, as `{ owner, id, module }`, where `owner` is `kixx`, a plugin's name, or `app`, and `module` is the migration module itself. The entry point passes the list to boot, and the `ApplicationContext` exposes it, frozen, as `context.migrations`.
 
 Rules:
 
@@ -346,6 +354,23 @@ The list exists because the content compiler's checks compile every template wit
 - **Not in a `whenInstalled` block.** A helper a `whenInstalled` lifecycle module registers goes in the plugin's top-level list.
 - **Known limit.** A helper used with no arguments (`{{visitCount}}`) reads as a data lookup, so the checks can't tell a mistyped name from a missing value.
 
+## Migrations
+
+A plugin lists its migrations under `migrations` in `plugin.json`, and the app lists its own in `app/app.json`:
+
+```json
+"migrations": [
+    { "id": "2026-12-17-create-visits-table", "module": "./migrations/2026-12-17-create-visits-table.js" }
+]
+```
+
+- **The id** is a date, then lowercase words joined by hyphens: `2026-12-17-create-visits-table`. Migrations are listed in id order, so the date orders them across plugins and the app.
+- **Ids are unique** across the whole project. The generator rejects an id declared twice, in one manifest or in two.
+- **The module** is a module path, relative to the manifest's directory (`app/` for the app).
+- **Not in a `whenInstalled` block.**
+
+Core runs no migration. It only carries the declared list from the manifests, through the generated registries, to `context.migrations`. The plugin that runs migrations defines what a migration module exports.
+
 ## Deploy Key
 
 The deploy key authorizes operations: publishing, and any endpoint a plugin adds for migrations, jobs, or recovery. It is `kxdk_` and 64 lowercase hex characters. The server holds only its SHA-256, as `DEPLOY_KEY_HASH`, and a client sends the key as `Authorization: Bearer <key>`. A valid key grants everything behind the check: there are no scopes.
@@ -378,6 +403,7 @@ A manifest declares each Cloudflare resource as a pointer to the config block th
 | Resource | Manifest entry | Config block |
 |---|---|---|
 | KV namespace | `{ "config": "VISITS.kvNamespace" }` | `{ bindingName, namespaceName, namespaceId }` |
+| D1 database | `{ "config": "VISITS.database" }` | `{ bindingName, databaseName, databaseId }` |
 | Durable Object | `{ "className", "module", "config": "VISITS.durableObject" }` | `{ bindingName }` |
 
 The manifest's Cloudflare defaults give each block its `bindingName`. The project's `cloudflare-config.jsonc` supplies what has no default: the resource's own name and id. A Durable Object's class name and module come from the manifest, and its storage is always SQLite.
@@ -386,7 +412,7 @@ Core's own resources follow the same model: `KEY_VALUE_STORE`, `CONTENT_STORE.kv
 
 **Durable Object classes.** The module's default export is the class. It is a thin shell: it imports `cloudflare:workers`, hands `ctx` and `env` to a plain class that holds the behavior, and delegates each method in one line (see "Thin Shells" in `test/README.md`). `cloudflare-durable-objects.generated.js` exports every declared class by its `className`, and the Cloudflare entry point re-exports that file. No other generated file imports a shell, so the Cloudflare registry loads in a unit test.
 
-Only KV namespaces and Durable Object classes can be declared today.
+Only KV namespaces, D1 databases, and Durable Object classes can be declared today. `kixx-dev cloudflare provision` and `deploy` don't create or bind a D1 database yet.
 
 ## Contributing Only When Another Plugin Is Installed
 
