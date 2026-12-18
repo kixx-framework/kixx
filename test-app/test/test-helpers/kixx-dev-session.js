@@ -42,7 +42,7 @@ export function createRunId() {
  * The names of everything a run makes on Cloudflare.
  *
  * @param {string} runId - From createRunId().
- * @returns {{ environment: string, worker: string, namespaceTitles: string[] }}
+ * @returns {{ environment: string, worker: string, namespaceTitles: string[], databaseName: string }}
  */
 export function nameRunResources(runId) {
     assert(isNonEmptyString(runId) && RUN_ID_PATTERN.test(runId), 'nameRunResources: runId must be 6 to 20 lowercase letters and digits');
@@ -54,7 +54,35 @@ export function nameRunResources(runId) {
         environment,
         worker,
         namespaceTitles: Object.freeze([ `${ worker }-content-store`, `${ worker }-key-value-store` ]),
+        databaseName: `${ worker }-document-store`,
     });
+}
+
+/**
+ * Returns a copy of a parsed `cloudflare-config.jsonc` whose environment
+ * names its document store database. `env create` writes only core's
+ * blocks, and provision refuses an installed plugin's D1 database with no
+ * block. The binding name comes from doc-store's manifest default.
+ *
+ * @param {Object} config - The parsed file.
+ * @param {string} environment - An environment the file already has.
+ * @param {string} databaseName - From nameRunResources().
+ * @returns {Object}
+ * @throws {AssertionError} When the file has no such environment.
+ */
+export function addDocumentStoreDatabase(config, environment, databaseName) {
+    const block = config?.environments?.[environment];
+
+    assert(block && typeof block === 'object', `addDocumentStoreDatabase: cloudflare-config.jsonc has no environment ${ environment }`);
+    assert(isNonEmptyString(databaseName), 'addDocumentStoreDatabase: databaseName must be a non-empty string');
+
+    return {
+        ...config,
+        environments: {
+            ...config.environments,
+            [environment]: { ...block, DOCUMENT_STORE: { databaseName } },
+        },
+    };
 }
 
 /** A value for a secret that nothing else holds, to look for in output. */
@@ -435,19 +463,20 @@ export function createKixxDevSession(options) {
 
 /**
  * Deletes, through the API, what a run made: its custom domain, its Worker,
- * and its two KV namespaces. Each is found by the run's own names, so a run
- * that failed half way is cleaned up too. It refuses a name that isn't a
- * throwaway run's.
+ * its two KV namespaces, and its D1 database. Each is found by the run's own
+ * names, so a run that failed half way is cleaned up too. It refuses a name
+ * that isn't a throwaway run's.
  *
  * @param {Object} options
  * @param {Object} options.api - From createCloudflareApi().
  * @param {string} options.worker - The run's Worker.
  * @param {string[]} options.namespaceTitles - The run's two namespaces.
+ * @param {string[]} options.databaseNames - The run's D1 databases.
  * @param {string|null} [options.hostname] - The run's custom domain, if it attached one.
  * @returns {Promise<string[]>} What could not be deleted, each with why. Empty when all is gone. Pass each through redact().
  * @throws {AssertionError} When a name is not a throwaway run's. Nothing is deleted then.
  */
-export async function deleteRunResources({ api, worker, namespaceTitles, hostname = null }) {
+export async function deleteRunResources({ api, worker, namespaceTitles, databaseNames, hostname = null }) {
     assert(
         isNonEmptyString(worker) && worker.startsWith(THROWAWAY_WORKER_PREFIX) && worker.length > THROWAWAY_WORKER_PREFIX.length,
         `deleteRunResources: the Worker's name must start with ${ THROWAWAY_WORKER_PREFIX }`,
@@ -455,6 +484,10 @@ export async function deleteRunResources({ api, worker, namespaceTitles, hostnam
     assert(
         Array.isArray(namespaceTitles) && namespaceTitles.length > 0 && namespaceTitles.every((title) => isNonEmptyString(title) && title.startsWith(`${ worker }-`)),
         'deleteRunResources: every namespace title must start with the Worker\'s name',
+    );
+    assert(
+        Array.isArray(databaseNames) && databaseNames.every((name) => isNonEmptyString(name) && name.startsWith(`${ worker }-`)),
+        'deleteRunResources: every database name must start with the Worker\'s name',
     );
     assert(hostname === null || isNonEmptyString(hostname), 'deleteRunResources: hostname must be a non-empty string or null');
 
@@ -487,6 +520,15 @@ export async function deleteRunResources({ api, worker, namespaceTitles, hostnam
             await api.deleteKvNamespace(namespace.id);
         }
     });
+
+    if (databaseNames.length > 0) {
+        await attempt(`the D1 databases ${ databaseNames.join(' and ') }`, async () => {
+            for (const database of await api.findD1DatabasesByName(databaseNames)) {
+                // eslint-disable-next-line no-await-in-loop
+                await api.deleteD1Database(database.id);
+            }
+        });
+    }
 
     return leftBehind;
 }

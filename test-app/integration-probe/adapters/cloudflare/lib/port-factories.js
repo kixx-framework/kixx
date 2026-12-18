@@ -2,9 +2,11 @@
 // adapters, for the probe. Each factory is built the way the adapter's own
 // unit test builds its own, over the Worker's real bindings.
 import ContentStore from '../../../../../kixx/adapters/cloudflare/content-store/lib/content-store.js';
+import DocumentStoreEngine from '../../../../../plugins/doc-store/adapters/cloudflare/lib/document-store-engine.js';
 import LoggerWriter from '../../../../../kixx/adapters/cloudflare/logger-writer/lib/logger-writer.js';
 import ServerRequest from '../../../../../kixx/adapters/cloudflare/server-request/lib/server-request.js';
 import Logger from '../../../../../kixx/logger/logger.js';
+import { PROBE_DOC_STORE_INDEXES, assertProbeIndexes } from '../../../lib/doc-store-indexes.js';
 
 
 // Workers KV allows one write per second to a key.
@@ -57,6 +59,48 @@ export function createPortFactories({ wait, createId }) {
             };
         },
 
+        // An engine over the app's own D1 database and its one documents
+        // table: every test uses a document type of its own, and leaves its
+        // rows behind. Each engine takes the index set the app declares (see
+        // lib/doc-store-indexes.js), so no test drops another's columns.
+        'doc-store-engine': (context) => async ({ indexDefinitions = [] } = {}) => {
+            const engine = new ProbeDocumentStoreEngine({ logger: createStoreLogger(context) });
+
+            if (indexDefinitions !== null) {
+                engine.setIndexDefinitions(indexDefinitions);
+            }
+
+            // The binding is read through the adapter on each call.
+            const database = () => context.getService('DocStoreDatabase').getDatabase(context);
+
+            return {
+                engine,
+                context,
+                logger: createStoreLogger(context),
+                async setCreatedAt(type, id, createdAt) {
+                    await database()
+                        .prepare('UPDATE documents SET created_at = ? WHERE type = ? AND id = ?')
+                        .bind(createdAt, type, id)
+                        .run();
+                },
+                async listIndexNames() {
+                    const { results } = await database().prepare('PRAGMA index_list(documents)').all();
+                    return results.map(({ name }) => name);
+                },
+                close() {
+                    engine.close();
+                },
+            };
+        },
+
+        // The app's own service over its D1 binding: each test makes a
+        // table of its own and drops it.
+        'doc-store-database': (context) => () => ({
+            database: context.getService('DocStoreDatabase'),
+            context,
+            close() {},
+        }),
+
         // Never the real console: it carries the Worker's own logs.
         'logger-writer': () => () => {
             const lines = [];
@@ -86,6 +130,15 @@ export function createPortFactories({ wait, createId }) {
             return new ServerRequest(new Request(`${ ORIGIN }${ path }`, init));
         },
     };
+}
+
+// Takes the probe's whole index set in place of what a test asks for,
+// once it holds what was asked for.
+class ProbeDocumentStoreEngine extends DocumentStoreEngine {
+    setIndexDefinitions(indexDefinitions) {
+        assertProbeIndexes(indexDefinitions);
+        super.setIndexDefinitions(PROBE_DOC_STORE_INDEXES.map((index) => ({ ...index })));
+    }
 }
 
 // A store builds a child of the logger it is given, and the app's logger

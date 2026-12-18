@@ -2,6 +2,7 @@ import { describe } from 'kixx-test';
 import { assert, assertEqual, assertFalsy, assertMatches } from 'kixx-assert';
 
 import {
+    addDocumentStoreDatabase,
     createKixxDevEnvironment,
     createKixxDevSession,
     createRunId,
@@ -104,6 +105,8 @@ function createFakeApi({ fail = [] } = {}) {
         deleteWorker: async (name) => call('deleteWorker', name, true),
         findKvNamespacesByTitle: async (titles) => call('findKvNamespacesByTitle', titles.join('+'), [ { id: 'ns-1' }, { id: 'ns-2' } ]),
         deleteKvNamespace: async (id) => call('deleteKvNamespace', id, true),
+        findD1DatabasesByName: async (names) => call('findD1DatabasesByName', names.join('+'), [ { id: 'db-1' } ]),
+        deleteD1Database: async (id) => call('deleteD1Database', id, true),
     };
 }
 
@@ -128,6 +131,7 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
                 `kixx-test-app-it-${ RUN_ID }-content-store,kixx-test-app-it-${ RUN_ID }-key-value-store`,
                 names.namespaceTitles.join(','),
             );
+            assertEqual(`kixx-test-app-it-${ RUN_ID }-document-store`, names.databaseName);
             assert(nameRunResources(createRunId()).environment.length <= 32);
         });
 
@@ -382,10 +386,16 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
     describe('deleteRunResources()', ({ it }) => {
         const names = nameRunResources(RUN_ID);
 
-        it('deletes the run\'s domain, Worker, and namespaces, found by the run\'s names', async () => {
+        it('deletes the run\'s domain, Worker, namespaces, and database, found by the run\'s names', async () => {
             const api = createFakeApi();
 
-            const leftBehind = await deleteRunResources({ api, worker: names.worker, namespaceTitles: names.namespaceTitles, hostname: 'it.example.com' });
+            const leftBehind = await deleteRunResources({
+                api,
+                worker: names.worker,
+                namespaceTitles: names.namespaceTitles,
+                databaseNames: [ names.databaseName ],
+                hostname: 'it.example.com',
+            });
 
             assertEqual(0, leftBehind.length);
             assertEqual(
@@ -396,6 +406,8 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
                     `findKvNamespacesByTitle ${ names.namespaceTitles.join('+') }`,
                     'deleteKvNamespace ns-1',
                     'deleteKvNamespace ns-2',
+                    `findD1DatabasesByName ${ names.databaseName }`,
+                    'deleteD1Database db-1',
                 ]),
                 JSON.stringify(api.calls),
             );
@@ -404,12 +416,13 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
         it('goes on after a failure, and resolves what it could not delete', async () => {
             const api = createFakeApi({ fail: [ 'deleteWorker' ] });
 
-            const leftBehind = await deleteRunResources({ api, worker: names.worker, namespaceTitles: names.namespaceTitles });
+            const leftBehind = await deleteRunResources({ api, worker: names.worker, namespaceTitles: names.namespaceTitles, databaseNames: [] });
 
             assertEqual(1, leftBehind.length);
             assertMatches(`the Worker ${ names.worker } (`, leftBehind[0]);
             assert(api.calls.includes('deleteKvNamespace ns-2'));
             assertFalsy(api.calls.some((call) => call.startsWith('listWorkerDomains')));
+            assertFalsy(api.calls.some((call) => call.startsWith('findD1DatabasesByName')), 'no database to look for');
         });
 
         it('refuses a Worker or a namespace that is not a throwaway run\'s, and deletes nothing', async () => {
@@ -419,10 +432,14 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
                 { worker: names.worker, namespaceTitles: [ 'kixx-test-app-content-store' ] },
                 { worker: names.worker, namespaceTitles: [] },
                 { worker: undefined, namespaceTitles: names.namespaceTitles },
+                { worker: names.worker, namespaceTitles: names.namespaceTitles, databaseNames: [ 'kixx-test-app-document-store' ] },
+                { worker: names.worker, namespaceTitles: names.namespaceTitles, databaseNames: undefined },
             ];
 
             for (const options of cases) {
                 const api = createFakeApi();
+
+                options.databaseNames = Object.hasOwn(options, 'databaseNames') ? options.databaseNames : [ names.databaseName ];
 
                 let error = null;
 
@@ -436,6 +453,36 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
                 assert(error, 'expected a refusal');
                 assertEqual(0, api.calls.length);
             }
+        });
+    });
+
+    describe('addDocumentStoreDatabase()', ({ it }) => {
+        it('returns a copy whose environment names the database, and leaves the rest', () => {
+            const config = {
+                name: 'kixx-test-app',
+                environments: { production: { WORKER: { name: 'kixx-test-app' } }, 'it-x': { WORKER: { name: 'w' } } },
+            };
+
+            const added = addDocumentStoreDatabase(config, 'it-x', 'w-document-store');
+
+            assertEqual(
+                JSON.stringify({ WORKER: { name: 'w' }, DOCUMENT_STORE: { databaseName: 'w-document-store' } }),
+                JSON.stringify(added.environments['it-x']),
+            );
+            assertEqual(JSON.stringify(config.environments.production), JSON.stringify(added.environments.production));
+            assertEqual(undefined, config.environments['it-x'].DOCUMENT_STORE, 'the original is unchanged');
+        });
+
+        it('refuses an environment the file lacks', () => {
+            let error = null;
+
+            try {
+                addDocumentStoreDatabase({ environments: {} }, 'it-x', 'w-document-store');
+            } catch (caught) {
+                error = caught;
+            }
+
+            assertMatches('no environment it-x', error?.message);
         });
     });
 });

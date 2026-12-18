@@ -150,6 +150,60 @@ describe('test-app/test/test-helpers/cloudflare-api.js', ({ it }) => {
         assertEqual(`${ BASE }/storage/kv/namespaces?page=2&per_page=1000`, requests[1].url);
     });
 
+    it('getD1Database() resolves the id and name, and null for a 404', async () => {
+        const { api, requests } = createApi([
+            { body: envelope({ uuid: 'db-1', name: 'my-worker-document-store', version: 'production', file_size: 12288 }) },
+            { status: 404, body: { success: false, errors: [ { code: 7404 } ] } },
+        ]);
+
+        const found = await api.getD1Database('db-1');
+
+        assertEqual('id,name', Object.keys(found).join(','));
+        assertEqual('db-1 my-worker-document-store', `${ found.id } ${ found.name }`);
+        assertEqual(null, await api.getD1Database('db-2'));
+        assertEqual(`${ BASE }/d1/database/db-1`, requests[0].url);
+        assertEqual('GET', requests[0].method);
+    });
+
+    it('findD1DatabasesByName() asks for each name, follows the pages, and keeps exact names only', async () => {
+        const fullPage = Array.from({ length: 1000 }, (_, index) => ({ uuid: `other-${ index }`, name: `mine-1-copy-${ index }` }));
+
+        fullPage[7] = { uuid: 'db-1', name: 'mine-1' };
+
+        const { api, requests } = createApi([
+            { body: envelope(fullPage, { result_info: { count: 1000, page: 1, per_page: 1000, total_count: 1001 } }) },
+            { body: envelope([ { uuid: 'other', name: 'mine-1-more' } ], { result_info: { count: 1, page: 2, per_page: 1000, total_count: 1001 } }) },
+            { body: envelope([ { uuid: 'db-2', name: 'mine-2' }, { uuid: 'db-3', name: 'MINE-2' } ], { result_info: { count: 2, page: 1, per_page: 1000, total_count: 2 } }) },
+        ]);
+
+        const found = await api.findD1DatabasesByName([ 'mine-1', 'mine-2' ]);
+
+        assertEqual('db-1:mine-1,db-2:mine-2', found.map(({ id, name }) => `${ id }:${ name }`).join(','));
+        assertEqual(3, requests.length);
+        assertEqual(`${ BASE }/d1/database?name=mine-1&page=1&per_page=1000`, requests[0].url);
+        assertEqual(`${ BASE }/d1/database?name=mine-1&page=2&per_page=1000`, requests[1].url);
+        assertEqual(`${ BASE }/d1/database?name=mine-2&page=1&per_page=1000`, requests[2].url);
+    });
+
+    it('findD1DatabasesByName() sends nothing for no names', async () => {
+        const { api, requests } = createApi([]);
+
+        assertEqual(0, (await api.findD1DatabasesByName([])).length);
+        assertEqual(0, requests.length);
+    });
+
+    it('deleteD1Database() sends DELETE to the database\'s path, and resolves false for a 404', async () => {
+        const { api, requests } = createApi([
+            { body: envelope(null) },
+            { status: 404, body: { success: false, errors: [ { code: 7404 } ] } },
+        ]);
+
+        assertEqual(true, await api.deleteD1Database('db-1'));
+        assertEqual(false, await api.deleteD1Database('db-1'));
+        assertEqual('DELETE', requests[0].method);
+        assertEqual(`${ BASE }/d1/database/db-1`, requests[0].url);
+    });
+
     it('listWorkerDomains() asks for the hostname and keeps only its domains', async () => {
         const { api, requests } = createApi([
             {

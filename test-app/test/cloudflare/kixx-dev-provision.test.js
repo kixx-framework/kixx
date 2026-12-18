@@ -2,7 +2,8 @@
  * Cloudflare only. The real `kixx-dev`, run as a child process the way a
  * developer runs it, provisions a throwaway environment of a copy of the
  * built test app on a real Cloudflare account; then this file checks through
- * the Cloudflare API that what it reported is what exists, runs it again to
+ * the Cloudflare API that what it reported is what exists (the document
+ * store's D1 database among it), runs it again to
  * see that nothing is made twice, has it set a secret on the existing
  * Worker, sets and rotates a secret with `kixx-dev secrets`, meets two
  * refusals, and deletes everything the run made.
@@ -36,7 +37,7 @@ import path from 'node:path';
 import process from 'node:process';
 import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import { assert, assertEqual, assertMatches, isNonEmptyString } from 'kixx-assert';
 import { parseJsonc } from '../../../kixx/config/parse-jsonc.js';
 import { getRuntimeCommand } from '../../lib/server-process.js';
 import { describeOnTarget } from '../test-helpers/target.js';
@@ -44,6 +45,7 @@ import { runCommand } from '../test-helpers/run-command.js';
 import { createCloudflareApi } from '../test-helpers/cloudflare-api.js';
 import { copyBuild, createServerEnvironment, removeDirectory, report } from '../test-helpers/local-server.js';
 import {
+    addDocumentStoreDatabase,
     createKixxDevEnvironment,
     createKixxDevSession,
     createRunId,
@@ -69,7 +71,12 @@ const ZONE_VARIABLE = 'INTEGRATION_TESTS_CLOUDFLARE_ZONE';
 // Every resource the run makes is named with its id.
 const RUN_ID = createRunId();
 
-const { environment: ENVIRONMENT, worker: WORKER, namespaceTitles: NAMESPACE_TITLES } = nameRunResources(RUN_ID);
+const {
+    environment: ENVIRONMENT,
+    worker: WORKER,
+    namespaceTitles: NAMESPACE_TITLES,
+    databaseName: DATABASE_NAME,
+} = nameRunResources(RUN_ID);
 
 const REQUIRED_SECRET = 'INTEGRATION_TEST_REQUIRED_SECRET';
 const LATER_SECRET = 'INTEGRATION_TEST_LATER_SECRET';
@@ -198,6 +205,10 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         assertEqual(NAMESPACE_TITLES.join(','), [ block?.CONTENT_STORE?.kvNamespace?.namespaceName, block?.KEY_VALUE_STORE?.namespaceName ].join(','));
 
         await writeSecretsFile(`${ REQUIRED_SECRET }=${ sentinels.required }\n`);
+
+        // The copy installs doc-store, and env create writes no block for
+        // it, as `kixx-dev add` will.
+        await writeCloudflareConfig(addDocumentStoreDatabase(await readCloudflareConfig(), ENVIRONMENT, DATABASE_NAME));
     });
 
     step('provision creates the Worker, its namespaces and secrets, and workers.dev, and records what it made', async () => {
@@ -222,6 +233,11 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         assertEqual(
             NAMESPACE_TITLES.map((title) => `${ title } created`).join(', '),
             sortedBy(data.kvNamespaces, 'namespaceName').map(({ namespaceName, action }) => `${ namespaceName } ${ action }`).join(', '),
+        );
+
+        assertEqual(
+            `DOCUMENT_STORE ${ DATABASE_NAME } created`,
+            (data.d1Databases ?? []).map(({ config, databaseName, action }) => `${ config } ${ databaseName } ${ action }`).join(', '),
         );
 
         assertEqual(DURABLE_OBJECT_CLASSES, sortedBy(data.durableObjects, 'className').map(({ className }) => className).join(','));
@@ -249,6 +265,8 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         );
         assertEqual(namespaceIdOf(data, 'KEY_VALUE_STORE'), block.KEY_VALUE_STORE.namespaceId);
         assertEqual(namespaceIdOf(data, 'CONTENT_STORE.kvNamespace'), block.CONTENT_STORE.kvNamespace.namespaceId);
+        assert(isNonEmptyString(data.d1Databases[0].databaseId), 'provision reported no database id');
+        assertEqual(data.d1Databases[0].databaseId, block.DOCUMENT_STORE.databaseId);
 
         const origin = (await readJson('.kixx/config.json'))?.app?.environments?.[ENVIRONMENT]?.origin;
 
@@ -273,6 +291,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
         facts.workersDevUrl = data.workersDev.url;
         facts.namespaces = data.kvNamespaces.map(({ namespaceName, namespaceId }) => ({ namespaceName, namespaceId }));
+        facts.databaseId = data.d1Databases[0].databaseId;
     });
 
     step('Cloudflare holds what provision reported', async () => {
@@ -291,6 +310,10 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
             assertEqual(namespaceName, namespace?.title, `the title of the namespace provision recorded for ${ namespaceName }`);
         }
+
+        const database = await api.getD1Database(facts.databaseId);
+
+        assertEqual(DATABASE_NAME, database?.name, 'the name of the D1 database provision recorded');
 
         assertEqual(true, await api.isOnWorkersDev(WORKER), 'the Worker is on workers.dev');
 
@@ -314,6 +337,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
         assertEqual('verified', data.worker.action);
         assertEqual('verified,verified', data.kvNamespaces.map(({ action }) => action).join(','));
+        assertEqual(`${ facts.databaseId } verified`, data.d1Databases.map(({ databaseId, action }) => `${ databaseId } ${ action }`).join(','));
         assertEqual('verified', data.secrets.deployKeyHash);
         assertEqual(null, data.secrets.deployKeySource);
         assertEqual(0, data.secrets.set.length, 'secrets set');
@@ -437,11 +461,11 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
     });
 
     // Deletes, through the API, what the run made: the custom domain, the
-    // Worker, and the run's two KV namespaces. Each is found by the run's own
+    // Worker, the run's two KV namespaces, and its D1 database. Each is found by the run's own
     // names, so a run that failed half way is cleaned up too. What can't be
     // deleted is printed by name, and the block fails.
     async function cleanUp() {
-        const leftBehind = (await deleteRunResources({ api, worker: WORKER, namespaceTitles: NAMESPACE_TITLES, hostname })).map(redact);
+        const leftBehind = (await deleteRunResources({ api, worker: WORKER, namespaceTitles: NAMESPACE_TITLES, databaseNames: [ DATABASE_NAME ], hostname })).map(redact);
 
         for (const line of leftBehind) {
             report(`[${ TITLE }] the clean-up left behind ${ line }`);
@@ -479,6 +503,11 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
     async function readCloudflareConfig() {
         return parseJsonc(await readText('cloudflare-config.jsonc'));
+    }
+
+    // Plain JSON: the copy's comments don't matter, and JSON is JSONC.
+    function writeCloudflareConfig(config) {
+        return fsp.writeFile(path.join(projectDirectory, 'cloudflare-config.jsonc'), `${ JSON.stringify(config, null, 4) }\n`);
     }
 
     async function readProjectFiles() {

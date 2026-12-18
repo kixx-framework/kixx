@@ -1,10 +1,14 @@
 import { describe } from 'kixx-test';
-import { assert, assertEqual } from 'kixx-assert';
+import { assert, assertEqual, assertMatches } from 'kixx-assert';
 
 import { createFakeDurableObjectNamespace } from '../../fakes/durable-object.js';
 import { createFakeKVNamespace } from '../../fakes/workers-kv.js';
+import { createFakeD1Database } from '../../fakes/d1-database.js';
 import ContentAddressableIndexStoreCore from '../../../kixx/adapters/cloudflare/content-store/lib/content-addressable-index-store-core.js';
 import KeyValueStore from '../../../kixx/adapters/cloudflare/key-value-store/lib/key-value-store.js';
+import DocStoreDatabase from '../../../plugins/doc-store/adapters/cloudflare/lib/doc-store-database.js';
+import { initialize } from '../../../test-app/integration-probe/adapters/cloudflare/plugin.js';
+import { PROBE_DOC_STORE_INDEXES } from '../../../test-app/integration-probe/lib/doc-store-indexes.js';
 import Logger from '../../../kixx/logger/logger.js';
 import { PROBE_SUITES } from '../../../test-app/probe/probe-suites.js';
 import { createPortFactories } from '../../../test-app/integration-probe/adapters/cloudflare/lib/port-factories.js';
@@ -19,7 +23,7 @@ const CONTENT_STORE_CONFIG = {
 };
 
 
-// A request context over fakes of the three bindings, with a clock the
+// A request context over fakes of the four bindings, with a clock the
 // injected wait moves: Workers KV, and the fake, take one write per second
 // to a key.
 function makeTarget() {
@@ -37,12 +41,27 @@ function makeTarget() {
 
     const keyValueStore = new KeyValueStore();
 
+    // One D1 database for every test, as the app's real one is. `prepares`
+    // counts what was sent to it.
+    const d1 = createFakeD1Database();
+    const d1Calls = { prepares: 0 };
+    const documentStoreBinding = {
+        prepare(sql) {
+            d1Calls.prepares += 1;
+            return d1.prepare(sql);
+        },
+        batch: (statements) => d1.batch(statements),
+    };
+
+    const services = { KeyValueStore: keyValueStore, DocStoreDatabase: new DocStoreDatabase() };
+
     const context = {
         // As boot leaves the app's logger: it takes no new child, so a
         // factory can't hand it to a store it builds during a request.
         logger: new Logger({ name: 'Test', level: 'NONE' }).finalize(),
-        config: { env: { CONTENT_STORE: CONTENT_STORE_CONFIG } },
+        config: { env: { CONTENT_STORE: CONTENT_STORE_CONFIG, DOCUMENT_STORE: { bindingName: 'DOCUMENT_STORE' } } },
         env: {
+            DOCUMENT_STORE: documentStoreBinding,
             KEY_VALUE_STORE: keyValueNamespace,
             CA_STORE_KV_STORE: contentNamespace,
             CA_STORE_DURABLE_OBJECT: {
@@ -53,8 +72,8 @@ function makeTarget() {
             },
         },
         getService(name) {
-            assertEqual('KeyValueStore', name);
-            return keyValueStore;
+            assert(Object.hasOwn(services, name), `unexpected service ${ name }`);
+            return services[name];
         },
     };
 
@@ -66,7 +85,7 @@ function makeTarget() {
         createId: () => `id-${ ids += 1 }`,
     });
 
-    return { context, portFactories, waits, keyValueNamespace, contentNamespace, durableObjectNames };
+    return { context, portFactories, waits, keyValueNamespace, contentNamespace, durableObjectNames, d1, d1Calls };
 }
 
 
@@ -77,7 +96,7 @@ describe('integration-probe: Cloudflare port factories', ({ describe, it }) => {
 
     it('has a factory builder for each port suite, and no other', () => {
         assertEqual(
-            'content-store,key-value-store,logger-writer,server-request',
+            'content-store,doc-store-database,doc-store-engine,key-value-store,logger-writer,server-request',
             Object.keys(target.portFactories).sort().join(','),
         );
     });
@@ -93,9 +112,42 @@ describe('integration-probe: Cloudflare port factories', ({ describe, it }) => {
         assertEqual(0, fresh.contentNamespace.calls.length);
         assertEqual(0, fresh.durableObjectNames.length);
         assertEqual(0, fresh.waits.length);
+        assertEqual(0, fresh.d1Calls.prepares);
     });
 
-    for (const name of [ 'key-value-store', 'content-store', 'logger-writer', 'server-request' ]) {
+    it('refuses an engine an index the probe\'s set lacks, and names it', async () => {
+        const fresh = makeTarget();
+        const makeEngine = fresh.portFactories['doc-store-engine'](fresh.context);
+
+        let error = null;
+
+        try {
+            await makeEngine({ indexDefinitions: [ { name: 'not_in_the_set', jsonPath: '$.x' } ] });
+        } catch (caught) {
+            error = caught;
+        }
+
+        assertEqual('AssertionError', error?.name);
+        assertMatches('"not_in_the_set"', error.message);
+        assertMatches('PROBE_DOC_STORE_INDEXES', error.message);
+    });
+
+    it('declares the probe\'s index set on the app\'s document store', () => {
+        const declared = [];
+        const context = {
+            getService(name) {
+                assertEqual('DocumentStore', name);
+                return { defineIndexes: (indexes) => declared.push(indexes) };
+            },
+        };
+
+        initialize(context);
+
+        assertEqual(1, declared.length);
+        assertEqual(JSON.stringify(PROBE_DOC_STORE_INDEXES), JSON.stringify(declared[0]));
+    });
+
+    for (const name of [ 'key-value-store', 'content-store', 'doc-store-engine', 'doc-store-database', 'logger-writer', 'server-request' ]) {
         describe(name, ({ describe }) => {
             PROBE_SUITES[name](describe, target.portFactories[name](target.context));
         });
@@ -117,6 +169,19 @@ describe('integration-probe: Cloudflare port factories', ({ describe, it }) => {
             for (const name of names) {
                 assert(/#probe-id-\d+$/.test(name), `unexpected Durable Object name ${ name }`);
             }
+        });
+
+        it('leaves the shared documents table with the column of every index in the probe\'s set', async () => {
+            const { results } = await target.d1.prepare('PRAGMA table_xinfo(documents)').all();
+            const keyColumns = results.map(({ name }) => name).filter((name) => name.startsWith('key_')).sort();
+
+            assertEqual('key_conformance_email,key_conformance_rank', keyColumns.join(','));
+        });
+
+        it('leaves no table of the database suite behind', async () => {
+            const { results } = await target.d1.prepare('SELECT name FROM sqlite_master WHERE type = \'table\' AND name LIKE \'conformance_%\'').all();
+
+            assertEqual(0, results.length);
         });
     });
 });

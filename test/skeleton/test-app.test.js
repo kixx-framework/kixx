@@ -146,15 +146,18 @@ describe('test app', ({ before, after, describe, it }) => {
         assertMatches(/^# kixx-test-app\n/, project.readFile('README.md'));
     });
 
-    it('locks core and the integration-probe plugin with its version (A-LOCK)', () => {
+    it('locks core and the doc-store and integration-probe plugins with their versions (A-LOCK)', () => {
         const lockfile = JSON.parse(project.readFile('kixx.lock.json'));
         const probeManifest = JSON.parse(project.readFile('plugins/integration-probe/plugin.json'));
+        const docStoreManifest = JSON.parse(project.readFile('plugins/doc-store/plugin.json'));
         const names = Object.keys(lockfile.files);
 
         assertEqual(probeManifest.version, lockfile.plugins['integration-probe'].version);
-        assertEqual('integration-probe', Object.keys(lockfile.plugins).join(','));
+        assertEqual(docStoreManifest.version, lockfile.plugins['doc-store'].version);
+        assertEqual('doc-store,integration-probe', Object.keys(lockfile.plugins).sort().join(','));
         assert(names.includes('kixx/plugin.json'), 'core is locked');
         assert(names.includes('plugins/integration-probe/plugin.json'), 'the plugin is locked');
+        assert(names.includes('plugins/doc-store/plugin.json'), 'doc-store is locked');
         assertFalsy(names.some((name) => !name.startsWith('kixx/') && !name.startsWith('plugins/')), 'only vendored files');
     });
 
@@ -190,6 +193,8 @@ describe('test app', ({ before, after, describe, it }) => {
 
         assertEqual('kixx-test-app', config.name);
         assertEqual('kixx-test-app', config.environments.production.WORKER.name);
+        assertEqual('kixx-test-app-document-store', config.environments.production.DOCUMENT_STORE.databaseName);
+        assertEqual('DOCUMENT_STORE', config.environments.production.DOCUMENT_STORE.bindingName);
     });
 
     // The ids are the operator's test account's, and not secret.
@@ -214,6 +219,8 @@ describe('test app', ({ before, after, describe, it }) => {
             'test-app/probe/probe-suites.js',
             'test/kixx/key-value-store/key-value-store-conformance.js',
             'test/kixx/content-addressable-store/content-store-conformance.js',
+            'test/plugins/doc-store/lib/document-store/document-store-engine-conformance.js',
+            'test/plugins/doc-store/lib/database/doc-store-database-conformance.js',
         ]) {
             assert(project.written.includes(name), `${ name } was not written`);
         }
@@ -247,6 +254,33 @@ describe('test app', ({ before, after, describe, it }) => {
             project.cloudflareRegistry.configDefaults.INTEGRATION_PROBE.durableObject.bindingName,
         );
         assertEqual(undefined, project.nodeRegistry.configDefaults.INTEGRATION_PROBE);
+    });
+
+    it('installs doc-store as a plugin, byte for byte', () => {
+        const docStoreDirectory = fileURLToPath(new URL('../../plugins/doc-store/', import.meta.url));
+
+        for (const name of listFiles(docStoreDirectory)) {
+            assert(
+                fs.readFileSync(path.join(docStoreDirectory, ...name.split('/'))).equals(
+                    fs.readFileSync(path.join(project.directory, 'plugins', 'doc-store', ...name.split('/'))),
+                ),
+                `plugins/doc-store/${ name } differs from the plugin`,
+            );
+        }
+
+        assert(project.nodeRegistry.plugins.has('doc-store:./adapters/node/plugin.js'));
+        assert(project.cloudflareRegistry.plugins.has('doc-store:./adapters/cloudflare/plugin.js'));
+        assertMatches('./plugins/doc-store/routes.js', project.readFile('routes.generated.js'));
+    });
+
+    it('lists the probe\'s two migrations in both registries, by id', () => {
+        for (const registry of [ project.nodeRegistry, project.cloudflareRegistry ]) {
+            assertEqual(
+                'integration-probe 2026-12-18-create-probe-rows,integration-probe 2026-12-18-fill-probe-rows',
+                registry.migrations.map(({ owner, id }) => `${ owner } ${ id }`).join(','),
+            );
+            assert(registry.migrations.every(({ module }) => typeof module.migrate === 'function'), 'a migration module has no migrate()');
+        }
     });
 
     it('wires the plugin through the generated registries', () => {
