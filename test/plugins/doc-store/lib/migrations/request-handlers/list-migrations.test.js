@@ -1,7 +1,9 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
 
-import { listMigrations } from '../../../../../app/presentation/request-handlers/admin-api/list-migrations.js';
+import { listMigrations } from '../../../../../../plugins/doc-store/lib/migrations/request-handlers/list-migrations.js';
+import MigrationRegistry from '../../../../../../plugins/doc-store/lib/migrations/migration-registry.js';
+import { JSON_API_CONTENT_TYPE } from '../../../../../../kixx/http-router/http-router.js';
 
 
 function makeRecord(attributes) {
@@ -17,6 +19,13 @@ function makeContext(record) {
         getCollection(name) {
             assertEqual('Migration', name);
             return {
+                registry: new MigrationRegistry([
+                    {
+                        owner: 'visits',
+                        id: '2026-12-17-seed-visits',
+                        module: { description: 'Seeds visits.', migrate: async () => ({ done: true, cursor: null, stats: {} }) },
+                    },
+                ]),
                 async getByMigrationId() {
                     return record;
                 },
@@ -32,7 +41,7 @@ function makeResponse() {
 
 describe('Admin API listMigrations handler', ({ it }) => {
 
-    it('keeps the JSON attributes unchanged when the projection grows', async () => {
+    it('answers JSON:API Migration resources with the owner and no cursor', async () => {
         const record = makeRecord({
             status: 'applied',
             cursor: 'secret-cursor',
@@ -48,11 +57,15 @@ describe('Admin API listMigrations handler', ({ it }) => {
         const result = await listMigrations(makeContext(record), {}, makeResponse());
 
         assertEqual(200, result.status);
+        assertEqual(JSON_API_CONTENT_TYPE, result.options.contentType);
 
         const [ resource ] = result.body.data;
         assertEqual('Migration', resource.type);
+        assertEqual('2026-12-17-seed-visits', resource.id);
+        assertEqual('visits', resource.attributes.owner);
         assertEqual(
             [
+                'owner',
                 'description',
                 'status',
                 'stats',

@@ -1,10 +1,10 @@
-import Record from './base-document-store-record.js';
-import { ValidationError } from '../../kixx/errors/mod.js';
+import Record from '../collections/base-document-store-record.js';
+import { ValidationError } from '../../../../kixx/errors/mod.js';
 import {
     isNonEmptyString,
     isPlainObject,
-} from '../../kixx/assertions/mod.js';
-import { isIsoDateTime } from '../lib/iso-date-time.js';
+} from '../../../../kixx/assertions/mod.js';
+import { isIsoDateTime } from '../iso-date-time.js';
 
 
 const VALID_STATUSES = new Set([ 'running', 'applied', 'failed' ]);
@@ -47,7 +47,7 @@ export default class MigrationRecord extends Record {
             },
             startedBy: {
                 type: 'string',
-                description: 'Stable admin id that started the current run',
+                description: 'Stable id of the actor that started the current run, such as the deploy key actor',
             },
             startedAt: {
                 type: 'string',

@@ -1,8 +1,17 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
 
-import { listMigrations } from '../../../../app/transaction-scripts/migrations/list-migrations.js';
-import { listMigrations as listRegisteredMigrations } from '../../../../app/migrations/mod.js';
+import { listMigrations } from '../../../../../plugins/doc-store/lib/migrations/list-migrations.js';
+import MigrationRegistry from '../../../../../plugins/doc-store/lib/migrations/migration-registry.js';
+
+
+const migrate = async () => ({ done: true, cursor: null, stats: {} });
+
+// Declared out of id order: the registry lists by id.
+const registry = new MigrationRegistry([
+    { owner: 'visits', id: '2026-12-17-seed-visits', module: { description: 'Seeds visits.', migrate } },
+    { owner: 'app', id: '2026-12-16-seed-pages', module: { description: 'Seeds pages.', migrate } },
+]);
 
 
 function makeRecord(attributes) {
@@ -15,6 +24,7 @@ function makeRecord(attributes) {
 
 function makeContext(getByMigrationId) {
     const collection = {
+        registry,
         async getByMigrationId(_context, id) {
             return await getByMigrationId(id);
         },
@@ -40,13 +50,13 @@ async function catchAsyncError(fn) {
 
 describe('listMigrations transaction script', ({ it }) => {
 
-    it('returns registered migrations in registry order', async () => {
+    it('returns declared migrations in id order, with their owners', async () => {
         const context = makeContext(async () => null);
 
         const migrations = await listMigrations(context);
 
-        const expectedIds = listRegisteredMigrations().map(({ id }) => id);
-        assertEqual(expectedIds.join(','), migrations.map(({ id }) => id).join(','));
+        assertEqual('2026-12-16-seed-pages,2026-12-17-seed-visits', migrations.map(({ id }) => id).join(','));
+        assertEqual('app,visits', migrations.map(({ owner }) => owner).join(','));
         assertEqual('pending', migrations[0].status);
         assertEqual(null, migrations[0].lastBatchAt);
     });

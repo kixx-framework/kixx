@@ -1,13 +1,24 @@
 import DocumentStore from './lib/document-store/document-store.js';
+import MigrationCollection from './lib/migrations/migration-collection.js';
+import MigrationRegistry from './lib/migrations/migration-registry.js';
 
 
 /**
- * Registers the DocumentStore facade. Opens nothing: the engine connects on
- * the store's first operation.
+ * Registers the DocumentStore facade, and the Migration ledger collection
+ * with the migrations the app and plugins declare. Opens nothing: the engine
+ * connects on the store's first operation, and no migration runs until an
+ * operator runs it.
  * @param {import('../../kixx/context/application-context.js').default} context
  */
 export function register(context) {
-    context.registerService('DocumentStore', new DocumentStore({ logger: context.logger }));
+    const documentStore = new DocumentStore({ logger: context.logger });
+
+    context.registerService('DocumentStore', documentStore);
+
+    context.registerCollection('Migration', new MigrationCollection({
+        db: documentStore,
+        registry: new MigrationRegistry(context.migrations),
+    }));
 }
 
 /**

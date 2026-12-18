@@ -2,7 +2,7 @@ import {
     assert,
     assertNonEmptyString,
     isPlainObject,
-} from '../../../../kixx/assertions/mod.js';
+} from '../../../../../kixx/assertions/mod.js';
 
 
 const VALID_STATUSES = new Set([ 'running', 'failed', 'applied' ]);

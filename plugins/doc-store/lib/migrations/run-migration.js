@@ -1,15 +1,14 @@
-import { getMigration } from '../../migrations/mod.js';
 import {
     assert,
     assertNonEmptyString,
     isNonEmptyString,
     isPlainObject,
-} from '../../../kixx/assertions/mod.js';
+} from '../../../../kixx/assertions/mod.js';
 import {
     AssertionError,
     ConflictError,
     NotFoundError,
-} from '../../../kixx/errors/mod.js';
+} from '../../../../kixx/errors/mod.js';
 import { accumulateStats } from './lib/accumulate-stats.js';
 import {
     computeCommittedState,
@@ -21,16 +20,16 @@ import { validateBatchResult } from './lib/validate-batch-result.js';
 
 /**
  * Advances exactly one real or dry migration batch.
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context.
+ * @param {import('../../../../kixx/context/request-context.js').default} context - Active request context.
  * @param {Object} params - Validated migration execution inputs.
- * @param {string} params.id - Registered migration id.
+ * @param {string} params.id - Declared migration id.
  * @param {boolean} params.dryRun - Whether ledger and application writes are forbidden.
  * @param {boolean} params.force - Whether eligible terminal ledger state should restart.
  * @param {string|null} params.cursor - Caller-owned dry-run cursor; ignored for real runs.
- * @param {string} params.startedBy - Stable admin id requesting the run.
+ * @param {string} params.startedBy - Stable id of the actor requesting the run, such as the deploy key actor's id.
  * @param {string} params.now - ISO date-time for this request's transitions.
  * @returns {Promise<{done: boolean, cursor: string|null, stats: Object, status: string, dryRun: boolean}>} Batch outcome.
- * @throws {NotFoundError} When id is not registered.
+ * @throws {NotFoundError} When no migration has this id.
  * @throws {ConflictError} When ledger state or concurrency prevents this batch.
  * @throws {AssertionError} When migration or persistence contracts are broken.
  */
@@ -46,16 +45,16 @@ export async function runMigration(context, params) {
 
     assertRunInputs({ id, dryRun, force, cursor, startedBy, now });
 
-    const migration = getMigration(id);
+    const migrationLedger = context.getCollection('Migration');
+
+    const migration = migrationLedger.registry.get(id);
     if (!migration) {
-        throw new NotFoundError(`Migration "${ id }" is not registered`);
+        throw new NotFoundError(`Migration "${ id }" is not declared`);
     }
 
     if (dryRun) {
         return await runDryBatch(context, migration, cursor ?? null);
     }
-
-    const migrationLedger = context.getCollection('Migration');
     const preparedRecord = await prepareRealRun(
         context,
         migrationLedger,

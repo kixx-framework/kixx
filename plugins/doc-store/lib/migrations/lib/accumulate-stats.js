@@ -1,7 +1,7 @@
 import {
     assert,
     isPlainObject,
-} from '../../../../kixx/assertions/mod.js';
+} from '../../../../../kixx/assertions/mod.js';
 
 
 /**

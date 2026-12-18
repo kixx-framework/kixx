@@ -1,17 +1,16 @@
-import { listMigrations as listRegisteredMigrations } from '../../migrations/mod.js';
 import { presentMigration } from './lib/present-migration.js';
-import { AssertionError } from '../../../kixx/errors/mod.js';
+import { AssertionError } from '../../../../kixx/errors/mod.js';
 
 
 /**
- * Lists registry-authoritative migration status in deployment order.
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context.
+ * Lists every declared migration, in id order, with its durable lifecycle status.
+ * @param {import('../../../../kixx/context/request-context.js').default} context - Active request context.
  * @returns {Promise<Object[]>} Migration descriptions merged with durable lifecycle status.
  * @throws {AssertionError} When an unexpected ledger read fails.
  */
 export async function listMigrations(context) {
     const migrationLedger = context.getCollection('Migration');
-    const registeredMigrations = listRegisteredMigrations();
+    const registeredMigrations = migrationLedger.registry.list();
 
     let ledgerRecords;
     try {

@@ -1,14 +1,15 @@
 /**
  * Merges a registry entry with its ledger record into the status projection
  * shared by the migration read scripts. The ledger cursor is never exposed.
- * @param {{id: string, description: string}} entry - Registered migration.
- * @param {import('../../../collections/migration-record.js').default|null} record - Ledger record, or null before the first real run.
+ * @param {{owner: string, id: string, description: string}} entry - Registered migration.
+ * @param {import('../migration-record.js').default|null} record - Ledger record, or null before the first real run.
  * @returns {Object} Migration status projection.
  */
 export function presentMigration(entry, record) {
     if (!record) {
         return {
             id: entry.id,
+            owner: entry.owner,
             description: entry.description,
             status: 'pending',
             stats: null,
@@ -23,6 +24,7 @@ export function presentMigration(entry, record) {
 
     return {
         id: entry.id,
+        owner: entry.owner,
         description: entry.description,
         status: record.get('status'),
         stats: record.get('stats'),

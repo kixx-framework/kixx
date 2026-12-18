@@ -19,10 +19,14 @@ const EXPECTED_EXPORTS = [
     'DocumentUniqueIndexViolationError',
     'InvalidCursorError',
     'RetryLimitExceededError',
+    'RunMigrationForm',
     'TableNotReadyError',
     'VersionConflictError',
+    'getMigration',
     'isIsoDateTime',
+    'listMigrations',
     'parseIsoDateTime',
+    'runMigration',
     'sortKeyPrefixRange',
 ];
 

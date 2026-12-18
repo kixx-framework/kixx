@@ -1,10 +1,10 @@
-import Collection from './base-document-store-collection.js';
+import Collection from '../collections/base-document-store-collection.js';
 import MigrationRecord from './migration-record.js';
 import {
     assert,
     assertNonEmptyString,
     isPlainObject,
-} from '../../kixx/assertions/mod.js';
+} from '../../../../kixx/assertions/mod.js';
 
 
 /**
@@ -12,6 +12,10 @@ import {
  *
  * Lifecycle writes deliberately expose only create and version-guarded update
  * helpers so concurrent drivers cannot overwrite or auto-merge ledger advances.
+ *
+ * It also holds the registry of declared migrations, the other half of the
+ * migrations data: the transaction scripts reach both through
+ * `context.getCollection('Migration')`.
  * @extends Collection
  */
 export default class MigrationCollection extends Collection {
@@ -19,6 +23,29 @@ export default class MigrationCollection extends Collection {
     static TYPE = 'Migration';
 
     static Record = MigrationRecord;
+
+    #registry;
+
+    /**
+     * @param {Object} config
+     * @param {import('../document-store/document-store.js').default} config.db - The DocumentStore
+     * @param {import('./migration-registry.js').default} config.registry - The declared migrations
+     * @throws {AssertionError} When `db` or `registry` is missing
+     */
+    constructor(config) {
+        super(config);
+        const { registry } = config;
+        assert(registry, 'MigrationCollection requires a "registry" of declared migrations');
+        this.#registry = registry;
+    }
+
+    /**
+     * The declared migrations.
+     * @type {import('./migration-registry.js').default}
+     */
+    get registry() {
+        return this.#registry;
+    }
 
     /**
      * Loads ledger state using the migration registry id.

@@ -1,20 +1,21 @@
-import RunMigrationForm from '../../forms/migrations/run-migration-form.js';
+import RunMigrationForm from '../run-migration-form.js';
+import { JSON_API_CONTENT_TYPE } from '../../../../../kixx/http-router/http-router.js';
 import {
-    JSON_API_CONTENT_TYPE,
     assertJsonApiContentType,
     jsonApiResource,
     parseJsonApiResource,
-} from '../../lib/json-api.js';
-import { runMigration as runMigrationBatch } from '../../../transaction-scripts/migrations/run-migration.js';
-import { BadRequestError } from '../../../../kixx/errors/mod.js';
+} from '../../../../../kixx/publishing-api/json-api.js';
+import { deployKeyActor } from '../../../../../kixx/deploy-key/mod.js';
+import { runMigration as runMigrationBatch } from '../run-migration.js';
+import { BadRequestError } from '../../../../../kixx/errors/mod.js';
 
 
 /**
- * Runs one authenticated migration batch and returns its JSON:API projection.
- * @param {import('../../../../kixx/context/request-context.js').default} context - Active request context.
- * @param {import('../../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Incoming request.
- * @param {import('../../../../kixx/http-router/server-response.js').default} response - Current response state.
- * @returns {Promise<import('../../../../kixx/http-router/server-response.js').default>} Migration-run JSON response.
+ * Runs one migration batch for a deploy key holder and returns its JSON:API projection.
+ * @param {import('../../../../../kixx/context/request-context.js').default} context - Active request context.
+ * @param {import('../../../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Incoming request.
+ * @param {import('../../../../../kixx/http-router/server-response.js').default} response - Current response state.
+ * @returns {Promise<import('../../../../../kixx/http-router/server-response.js').default>} Migration-run JSON response.
  * @throws {BadRequestError} When the client supplied an invalid dry-run cursor.
  */
 export async function runMigration(context, request, response) {
@@ -32,7 +33,7 @@ export async function runMigration(context, request, response) {
         result = await runMigrationBatch(context, {
             id,
             ...params,
-            startedBy: context.user.id,
+            startedBy: deployKeyActor(context).id,
             now: new Date().toISOString(),
         });
     } catch (cause) {

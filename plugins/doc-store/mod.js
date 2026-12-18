@@ -4,7 +4,9 @@
  * `../doc-store/mod.js`; never from a file inside the plugin, which may move.
  *
  * The services themselves (`DocumentStore`, `DocStoreDatabase`) come from
- * `context.getService()`.
+ * `context.getService()`. The migration transaction scripts are here for an
+ * admin interface that runs migrations; they read the `Migration` collection
+ * this plugin registers.
  */
 
 export { default as BaseDocumentStoreCollection } from './lib/collections/base-document-store-collection.js';
@@ -22,3 +24,8 @@ export { default as InvalidCursorError } from './lib/document-store/invalid-curs
 export { default as VersionConflictError } from './lib/document-store/version-conflict-error.js';
 
 export { isIsoDateTime, parseIsoDateTime } from './lib/iso-date-time.js';
+
+export { getMigration } from './lib/migrations/get-migration.js';
+export { listMigrations } from './lib/migrations/list-migrations.js';
+export { runMigration } from './lib/migrations/run-migration.js';
+export { default as RunMigrationForm } from './lib/migrations/run-migration-form.js';

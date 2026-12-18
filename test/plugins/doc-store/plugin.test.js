@@ -102,7 +102,9 @@ describe('doc-store plugin', ({ describe }) => {
 
             assertEqual('doc-store', validated.name);
             assertEqual(0, validated.secrets.length, 'declares no secret');
-            assertEqual(0, validated.routes.length);
+            assertEqual(1, validated.routes.length);
+            assertEqual('/admin-api/v1/migrations', validated.routes[0].mount);
+            assertEqual('admin-api-migrations', validated.routes[0].name);
             assertEqual(0, validated.migrations.length);
         });
 
@@ -143,6 +145,7 @@ describe('doc-store plugin', ({ describe }) => {
             });
             const databaseFile = path.join(directory, 'data/document-store.sqlite');
 
+            const migrate = async () => ({ done: true, cursor: null, stats: {} });
             const { appContext } = bootApplication({
                 env: { DEPLOY_KEY_HASH: 'a'.repeat(64) },
                 config,
@@ -150,9 +153,14 @@ describe('doc-store plugin', ({ describe }) => {
                 plugins: await loadPlugins(installation, 'node'),
                 app: {},
                 secrets: readSecrets(installation),
+                migrations: [ { owner: 'app', id: '2026-12-17-seed', module: { description: 'Seeds.', migrate } } ],
             });
 
             assertEqual(false, fs.existsSync(databaseFile), 'register and initialize open no database');
+
+            // The Migration ledger holds the declared migrations; none has run.
+            const ledger = appContext.getCollection('Migration');
+            assertEqual('app:2026-12-17-seed', ledger.registry.list().map(({ owner, id }) => `${ owner }:${ id }`).join(','));
 
             const store = appContext.getService('DocumentStore');
             const context = appContext.createRequestContext({});

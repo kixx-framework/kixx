@@ -1,10 +1,19 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
 
-import { getMigration } from '../../../../app/transaction-scripts/migrations/get-migration.js';
+import { getMigration } from '../../../../../plugins/doc-store/lib/migrations/get-migration.js';
+import MigrationRegistry from '../../../../../plugins/doc-store/lib/migrations/migration-registry.js';
 
 
 const NOOP_ID = '2026-07-17-example-noop';
+
+const registry = new MigrationRegistry([
+    {
+        owner: 'app',
+        id: NOOP_ID,
+        module: { description: 'Does nothing.', migrate: async () => ({ done: true, cursor: null, stats: {} }) },
+    },
+]);
 
 
 function makeRecord(attributes) {
@@ -19,6 +28,7 @@ function makeContext(getByMigrationId) {
     const reads = [];
 
     const collection = {
+        registry,
         async getByMigrationId(_context, id) {
             reads.push(id);
             return await getByMigrationId(id);
@@ -52,7 +62,8 @@ describe('getMigration transaction script', ({ it }) => {
         const migration = await getMigration(context, NOOP_ID);
 
         assertEqual(NOOP_ID, migration.id);
-        assert(migration.description.length > 0);
+        assertEqual('app', migration.owner);
+        assertEqual('Does nothing.', migration.description);
         assertEqual('pending', migration.status);
         assertEqual(null, migration.stats);
         assertEqual(null, migration.batchCount);
@@ -92,12 +103,12 @@ describe('getMigration transaction script', ({ it }) => {
         assert(!Object.hasOwn(migration, 'cursor'));
     });
 
-    it('returns null for an unregistered id without reading the ledger', async () => {
+    it('returns null for an undeclared id without reading the ledger', async () => {
         const context = makeContext(async () => {
             throw new Error('ledger must not be read');
         });
 
-        const migration = await getMigration(context, '2026-01-01-not-registered');
+        const migration = await getMigration(context, '2026-01-01-not-declared');
 
         assertEqual(null, migration);
         assertEqual(0, context.reads.length);
