@@ -47,7 +47,7 @@ kixx/
 ├── themes/                      # Starter themes, whose content is copied into new projects
 │   └── 2027/                    # The 2027 Theme: pages/, templates/, static-assets/, public/
 ├── test/                        # Unit tests mirroring kixx/ and plugins/
-│   ├── fakes/                   # Shared fakes of platform services (KV, Durable Objects)
+│   ├── fakes/                   # Shared fakes of platform services (KV, Durable Objects, D1)
 │   ├── fixtures/                # A small project that boots from generated registries
 │   ├── plugins/                 # Unit tests mirroring plugins/; the studio engine's need git with git-http-backend
 │   ├── skeleton/                # Assembles the skeleton, core, and theme into a project, and the test app, and boots them

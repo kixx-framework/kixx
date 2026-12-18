@@ -155,6 +155,7 @@ This is what lets a unit test hand the module a fake:
 - A module that needs Workers KV takes the KV binding. An adapter reads it from the `context` it is passed (`context.env`). Its test passes `createFakeKVNamespace()` from `test/fakes/workers-kv.js`.
 - A module that needs the current time takes a clock: a function that returns milliseconds, with `() => Date.now()` as its default. Its test passes a clock it controls.
 - A module that writes output takes its sink. The logger writers do: `new LoggerWriter({ console })` on Cloudflare, and `new LoggerWriter({ stdout, stderr })` on Node.js. With no argument they write to the global console or the process streams, looked up on each write. Their tests pass a sink that records each line.
+- A module that needs D1 takes the D1 binding from `context.env`. Its test passes `createFakeD1Database()` from `test/fakes/d1-database.js`.
 - A class that runs inside a Durable Object takes the object's `ctx`. Its test passes `createFakeDurableObjectState()` (see "Thin Shells").
 
 A test that needs time to pass moves a clock. It never waits:
@@ -231,8 +232,9 @@ A fake stands in for a platform service in unit tests. Fakes live in `test/fakes
 | `test/fakes/workers-kv.js` | `createFakeKVNamespace({ initial, now })` | A Workers KV namespace binding. It keeps a log of calls in `calls`. |
 | `test/fakes/durable-object-storage.js` | `createFakeDurableObjectStorage({ path })` | SQLite-backed Durable Object storage (`ctx.storage`), built on `node:sqlite`. |
 | `test/fakes/durable-object.js` | `createFakeDurableObjectState({ storage })` and `createFakeDurableObjectNamespace(createObject)` | A Durable Object's `ctx`, and a namespace binding whose stubs behave like RPC. |
+| `test/fakes/d1-database.js` | `createFakeD1Database()` | A D1 database binding, built on an in-memory `node:sqlite` database. `startInvocation()` resets its count toward D1's 1,000 queries per Worker invocation. |
 
-Read a fake's header before you use it. It says what the fake models and what it doesn't. Fakes for D1 and R2 arrive with their first users.
+Read a fake's header before you use it. It says what the fake models and what it doesn't. A fake for R2 arrives with its first user.
 
 A fake doesn't script failures. To test how a client handles a retryable error, an overloaded object, or a call that never settles, write a small stub in the test file.
 
