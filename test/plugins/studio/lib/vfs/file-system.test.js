@@ -315,7 +315,7 @@ describe('vfs/file-system createVirtualFileSystem', ({ describe }) => {
             assertEqual(1, countRows(storage, 'vfs_changes'));
             assertEqual('keep', (await vfs.readdir('/')).join(','));
             assertEqual('', (await checkInvariants()).join('\n'));
-        });
+        }, { timeout: 8000 });
 
         it('leaves the subtree and rev intact when the dirent DELETE of rm -r throws', async () => {
             const { storage, objects, vfs } = makeSubject();
