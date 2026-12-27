@@ -148,6 +148,9 @@ export function createFakeDurableObjectStorage(options) {
     const database = new DatabaseSync(path);
     let depth = 0;
 
+    // The parameter count of each query already checked, by query text.
+    const parameterCounts = new Map();
+
     const sql = {
         exec(query, ...bindings) {
             assertIsText(query);
@@ -210,8 +213,18 @@ export function createFakeDurableObjectStorage(options) {
     // SQLite for the count with no side effect: it refuses a value beyond the
     // last parameter. An EXPLAIN query can't be wrapped again, so it isn't
     // counted.
+    //
+    // The count depends only on the query's text, so it is kept: compiling
+    // every query two more times dominated the run time of large tests.
     function assertParameterCount(query, withoutComments, values) {
         if (EXPLAIN_PATTERN.test(withoutComments)) {
+            return;
+        }
+
+        if (parameterCounts.has(query)) {
+            if (parameterCounts.get(query) !== values.length) {
+                throw new Error(WRONG_BINDING_COUNT_MESSAGE);
+            }
             return;
         }
 
@@ -230,6 +243,8 @@ export function createFakeDurableObjectStorage(options) {
         if (!accepts(values) || accepts([ ...values, null ])) {
             throw new Error(WRONG_BINDING_COUNT_MESSAGE);
         }
+
+        parameterCounts.set(query, values.length);
     }
 
     return {
