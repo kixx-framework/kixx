@@ -207,6 +207,21 @@ export default function durableObjectStorageConformance(describe, makeStorageSub
             assertEqual(0, countRows(storage));
         });
 
+        it('rejects a wrong count for a query that already ran', () => {
+            const storage = makeStorage();
+            const insert = 'INSERT INTO t (k, v) VALUES (?, ?)';
+
+            storage.sql.exec(insert, 'a', 'v');
+
+            const tooFew = catchError(() => storage.sql.exec(insert, 'few'));
+            const tooMany = catchError(() => storage.sql.exec(insert, 'many', 'v', 'extra'));
+            storage.sql.exec(insert, 'b', 'v');
+
+            assertEqual('Wrong number of parameter bindings for SQL query.', tooFew?.message);
+            assertEqual('Wrong number of parameter bindings for SQL query.', tooMany?.message);
+            assertEqual(2, countRows(storage));
+        });
+
         it('counts parameters as SQLite does: numbered ones, and none in a literal or comment', () => {
             const storage = makeStorage();
 
