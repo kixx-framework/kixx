@@ -1,10 +1,11 @@
 # Lints the repository, runs the unit suite on Node.js and Deno, lints the
 # devkit and runs its unit suite on Node.js and Deno, scaffolds a project with
-# kixx-dev new on Node.js and Deno to run its own tests and lint, and runs the
-# integration suite against a test app started on the runner, on Node.js and
-# on Deno, checks what the JSR package would ship, and scaffolds a project
-# from the packed npm packages with no registry, on Node.js and Deno, for
-# every push to any branch and every pull request.
+# kixx-dev new on Node.js and Deno to run its own tests and lint, then adds
+# and removes a plugin in it, and runs the integration suite against a test
+# app started on the runner, on Node.js and on Deno, checks what the JSR
+# package would ship, and scaffolds a project from the packed npm packages
+# with no registry, on Node.js and Deno, then adds a plugin from the pack,
+# for every push to any branch and every pull request.
 #
 # The unit suite runs with --all, so it includes the *.slow.test.js files a
 # local run with no arguments leaves out.
@@ -187,6 +188,13 @@ jobs:
   # deno install tree works for Node.js too. The project's package.json,
   # runners, and lint config are used here and nowhere else. CI scaffolds
   # with new; tools/build-project.js stays for local builds under tmp/.
+  #
+  # Then kixx-dev add installs the doc-store plugin in that project, which
+  # must still pass its tests and lint, check, render, and list the plugin's
+  # routes (PLUG-3, QA-4), and kixx-dev remove takes it out again, leaving
+  # the working tree as the commit has it but for the database name add
+  # wrote into cloudflare-config.jsonc (PLUG-4). The Deno leg runs both under
+  # the installed permissions, on a project with no Cloudflare config.
   skeleton:
     name: Skeleton project on ${{ matrix.runtime }}
     runs-on: ubuntu-latest
@@ -196,10 +204,16 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # kixx_dev runs the CLI for add and remove. after_remove is what
+          # git status --porcelain prints once the plugin is removed.
           - runtime: Node.js
             scaffold: node devkit/kixx-dev.js new "$RUNNER_TEMP/core-only" --yes
+            kixx_dev: node devkit/kixx-dev.js
+            after_remove: ' M cloudflare-config.jsonc'
           - runtime: Deno
             scaffold: deno run -RWNE --allow-sys=homedir --allow-run devkit/kixx-dev.js new "$RUNNER_TEMP/core-only" --yes --targets node
+            kixx_dev: deno run -RWNE --allow-sys=homedir --allow-run devkit/kixx-dev.js
+            after_remove: ''
 
     steps:
       - name: Check out the commit
@@ -252,6 +266,52 @@ jobs:
         run: |
           node devkit/kixx-dev.js check "$RUNNER_TEMP/core-only"
           node devkit/kixx-dev.js render / "$RUNNER_TEMP/core-only" > /dev/null
+
+      - name: Add the doc-store plugin with kixx-dev add on ${{ matrix.runtime }}
+        run: ${{ matrix.kixx_dev }} add doc-store "$RUNNER_TEMP/core-only"
+
+      - name: Run the project's tests with the plugin on Node.js
+        working-directory: ${{ runner.temp }}/core-only
+        run: node run-tests.js
+
+      - name: Run the project's tests with the plugin on Deno
+        working-directory: ${{ runner.temp }}/core-only
+        run: deno run -A run-tests.js
+
+      - name: Lint the project with the plugin
+        working-directory: ${{ runner.temp }}/core-only
+        run: node run-linter.js
+
+      # The plugin's routes are in the route table only through the
+      # generated files add rewrote.
+      - name: Check, render, and list the routes of the project with the plugin
+        run: |
+          set -o pipefail
+          node devkit/kixx-dev.js check "$RUNNER_TEMP/core-only"
+          node devkit/kixx-dev.js render / "$RUNNER_TEMP/core-only" > /dev/null
+          node devkit/kixx-dev.js routes "$RUNNER_TEMP/core-only" | grep -F /admin-api/v1/migrations
+
+      # A second add finds the plugin installed and writes nothing.
+      - name: Add the plugin again and check nothing changed
+        run: |
+          before="$(git -C "$RUNNER_TEMP/core-only" status --porcelain)"
+          ${{ matrix.kixx_dev }} add doc-store "$RUNNER_TEMP/core-only"
+          git -C "$RUNNER_TEMP/core-only" status --porcelain
+          test "$(git -C "$RUNNER_TEMP/core-only" status --porcelain)" = "$before"
+
+      # remove edits no config file, so the name add wrote stays. The Deno
+      # leg's project has no cloudflare-config.jsonc.
+      - name: Remove the plugin with kixx-dev remove on ${{ matrix.runtime }}
+        env:
+          EXPECTED_STATUS: ${{ matrix.after_remove }}
+        run: |
+          ${{ matrix.kixx_dev }} remove doc-store "$RUNNER_TEMP/core-only"
+          git -C "$RUNNER_TEMP/core-only" status --porcelain
+          test "$(git -C "$RUNNER_TEMP/core-only" status --porcelain)" = "$EXPECTED_STATUS"
+
+      - name: Run the project's tests without the plugin on Node.js
+        working-directory: ${{ runner.temp }}/core-only
+        run: node run-tests.js
 
       # The project's drift test must notice an edited generated file.
       - name: Fail the project's tests on an edited generated file
@@ -347,6 +407,11 @@ jobs:
   # installed Deno permissions. Both run outside the checkout, so kixx-dev
   # reads the payload packed beside it, not this repository's source. The
   # project must hold this commit's core and pass its own tests and lint.
+  #
+  # Then the packed kixx-dev adds the doc-store plugin from that payload,
+  # whose files carry the payload suffix (PLUG-3, CLI-4). The project's
+  # plugin must equal this commit's, and the project must still pass its
+  # tests and check.
   packed-scaffold:
     name: Scaffold from the packed packages on ${{ matrix.runtime }}
     runs-on: ubuntu-latest
@@ -356,10 +421,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # kixx_dev runs the packed CLI for add.
           - runtime: Node.js
             scaffold: '"$RUNNER_TEMP/install/node_modules/.bin/create-kixx" "$RUNNER_TEMP/site" --yes'
+            kixx_dev: node "$RUNNER_TEMP/install/node_modules/kixx-dev/kixx-dev.js"
           - runtime: Deno
             scaffold: deno run -RWNE --allow-sys=homedir --allow-run "$RUNNER_TEMP/install/node_modules/kixx-dev/kixx-dev.js" new "$RUNNER_TEMP/site" --yes --targets node
+            kixx_dev: deno run -RWNE --allow-sys=homedir --allow-run "$RUNNER_TEMP/install/node_modules/kixx-dev/kixx-dev.js"
 
     steps:
       - name: Check out the commit
@@ -432,4 +500,18 @@ jobs:
         run: node run-linter.js
 
       - name: Check the project with the packed kixx-dev
+        run: node "$RUNNER_TEMP/install/node_modules/kixx-dev/kixx-dev.js" check "$RUNNER_TEMP/site"
+
+      - name: Add the doc-store plugin with the packed kixx-dev on ${{ matrix.runtime }}
+        run: ${{ matrix.kixx_dev }} add doc-store "$RUNNER_TEMP/site"
+
+      # The reader skips dotfiles, and the plugin holds none.
+      - name: Check the project's plugin came from the pack
+        run: diff -r plugins/doc-store "$RUNNER_TEMP/site/plugins/doc-store"
+
+      - name: Run the project's tests with the plugin on Node.js
+        working-directory: ${{ runner.temp }}/site
+        run: node run-tests.js
+
+      - name: Check the project with the plugin and the packed kixx-dev
         run: node "$RUNNER_TEMP/install/node_modules/kixx-dev/kixx-dev.js" check "$RUNNER_TEMP/site"

@@ -11,9 +11,10 @@ import { withTemporaryDirectory } from '../helpers/temporary-project.js';
 
 
 // `kixx-dev new` from source, in a child process, with real git and no
-// install (SCAF-1, SCAF-6, SCAF-7, SCAF-8). The suite runs once on Node.js
-// and once on Deno; on Deno the child gets exactly the installed
-// permissions. Real installs run only in CI.
+// install (SCAF-1, SCAF-6, SCAF-7, SCAF-8), then `add` and `remove` in the
+// project it made. The suite runs once on Node.js and once on Deno; on
+// Deno the child gets exactly the installed permissions. Real installs run
+// only in CI.
 const ENTRY_POINT = fileURLToPath(new URL('../../kixx-dev.js', import.meta.url));
 const DENO_RUN_ARGS = [ 'run', '-RWNE', '--allow-sys=homedir', '--allow-run', '--no-prompt' ];
 
@@ -127,8 +128,112 @@ describe('kixx-dev new, end to end with real git', ({ it }) => {
             assertEqual('', await git([ 'status', '--porcelain' ], projectDirectory, env));
         });
     }, TEST_TIMEOUT);
+
+    // `add` and `remove` from the entry point, as a developer runs them in
+    // a project they just created (PLUG-3, PLUG-4, QA-4). On Deno a
+    // permission the installed command lacks fails the run: nothing prompts.
+    it('adds a plugin to the new project and removes it again, leaving only the names add wrote', async () => {
+        await withTemporaryDirectory(async (directory) => {
+            const env = await isolatedGitEnvironment(directory);
+            const projectDirectory = path.join(directory, 'site');
+
+            const created = await runEntryPoint([ 'new', projectDirectory, '--yes', '--no-install', '--json' ], { env, cwd: directory });
+
+            assertEqual(0, created.code, created.stderr);
+
+            const added = await runEntryPoint([ 'add', 'doc-store', projectDirectory, '--json' ], { env, cwd: directory });
+
+            assertEqual(0, added.code, added.stderr);
+
+            const addition = JSON.parse(added.stdout);
+
+            assertEqual(true, addition.ok);
+            assertEqual('add', addition.command);
+            assertEqual('doc-store installed', addition.data.plugins.map(({ name, action }) => `${ name } ${ action }`).join(', '));
+
+            // git sees what the command reported, and nothing else: each
+            // file it changed, and the plugin's new directory.
+            const changed = addition.data.files.filter(({ action }) => action !== 'unchanged').map((file) => file.path);
+
+            assert(changed.includes('cloudflare-config.jsonc'), 'the Cloudflare config was changed');
+            assert(changed.includes('kixx.lock.json'), 'the lockfile was changed');
+            assert(changed.includes('routes.generated.js'), 'a generated file was changed');
+            assertEqual(
+                [ ...changed.sort().map((name) => ` M ${ name }`), '?? plugins/' ].join('\n'),
+                (await git([ 'status', '--porcelain' ], projectDirectory, env)).trimEnd(),
+            );
+
+            const removed = await runEntryPoint([ 'remove', 'doc-store', projectDirectory, '--json' ], { env, cwd: directory });
+
+            assertEqual(0, removed.code, removed.stderr);
+
+            const removal = JSON.parse(removed.stdout);
+
+            assertEqual(true, removal.ok);
+            assertEqual('remove', removal.command);
+            assertEqual(addition.data.plugins[0].fileCount, removal.data.removedFiles);
+
+            // Every file is what the commit holds, but for the names `add`
+            // wrote into the Cloudflare config.
+            assertEqual(' M cloudflare-config.jsonc\n', await git([ 'status', '--porcelain' ], projectDirectory, env));
+
+            // The plugin was never committed, and the first command of the
+            // commit step must not fail on that.
+            const [ unstage ] = readCommitStep(removal.data.nextSteps);
+
+            assertEqual('rm -r -q --cached --ignore-unmatch plugins/doc-store', unstage.join(' '));
+            await git(unstage, projectDirectory, env);
+            assertEqual(' M cloudflare-config.jsonc\n', await git([ 'status', '--porcelain' ], projectDirectory, env));
+
+            // The same again through commits, made with the step each
+            // command prints.
+            await git([ 'checkout', '--', 'cloudflare-config.jsonc' ], projectDirectory, env);
+
+            const addedAgain = await runEntryPoint([ 'add', 'doc-store', projectDirectory, '--json' ], { env, cwd: directory });
+
+            assertEqual(0, addedAgain.code, addedAgain.stderr);
+
+            for (const args of readCommitStep(JSON.parse(addedAgain.stdout).data.nextSteps)) {
+                // eslint-disable-next-line no-await-in-loop
+                await git(args, projectDirectory, env);
+            }
+
+            assertEqual('', await git([ 'status', '--porcelain' ], projectDirectory, env));
+            assertEqual('2', (await git([ 'rev-list', '--count', 'HEAD' ], projectDirectory, env)).trim());
+
+            const removedAgain = await runEntryPoint([ 'remove', 'doc-store', projectDirectory, '--json' ], { env, cwd: directory });
+
+            assertEqual(0, removedAgain.code, removedAgain.stderr);
+
+            for (const args of readCommitStep(JSON.parse(removedAgain.stdout).data.nextSteps)) {
+                // eslint-disable-next-line no-await-in-loop
+                await git(args, projectDirectory, env);
+            }
+
+            assertEqual('', await git([ 'status', '--porcelain' ], projectDirectory, env));
+            assertEqual('3', (await git([ 'rev-list', '--count', 'HEAD' ], projectDirectory, env)).trim());
+            assertEqual('Remove the doc-store plugin', (await git([ 'log', '-1', '--format=%s' ], projectDirectory, env)).trim());
+
+            // Across both commits, only the Cloudflare config differs.
+            assertEqual('cloudflare-config.jsonc', (await git([ 'diff', '--name-only', 'HEAD~2', 'HEAD' ], projectDirectory, env)).trim());
+        });
+    }, TEST_TIMEOUT);
 });
 
+
+// The git commands of the "Commit the changes" step a command printed, each
+// as the arguments after `git`.
+function readCommitStep(nextSteps) {
+    const step = nextSteps.find((text) => text.startsWith('Commit the changes:\n'));
+
+    assert(step, 'the command printed no commit step');
+
+    return step.split('\n').slice(1).map((line) => {
+        const [ , message ] = /^ {4}git commit -m "(.+)"$/.exec(line) ?? [];
+
+        return message ? [ 'commit', '-q', '-m', message ] : line.trim().split(' ').slice(1);
+    });
+}
 
 // A git identity of the test's own, and no system or user config, so the
 // result doesn't depend on the machine.
