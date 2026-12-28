@@ -30,6 +30,24 @@ Tests live in `test/`. The dev dependencies (kixx-test, kixx-assert, and kixx-li
 
 Files named `*.generated.js`, and `example.env.secrets`, are written from the plugin manifests and `app/app.json`. Don't edit them. After you change a manifest, run `kixx-dev generate` and commit what it writes.
 
+## Plugins
+
+A plugin adds a feature to your app, such as the document store. Install one, with every plugin it depends on:
+
+```
+kixx-dev add doc-store
+```
+
+It copies the plugin into `plugins/doc-store/`, rewrites the generated files, adds the names of the plugin's Cloudflare resources to `cloudflare-config.jsonc` when you have one, and records the plugin in `kixx.lock.json`. Then it lists what is left to do. Commit what it wrote.
+
+To take it out again:
+
+```
+kixx-dev remove doc-store
+```
+
+It deletes `plugins/doc-store/`, and rewrites the generated files and the lockfile. It leaves the plugin's config, its stored data, its Cloudflare resources, and its secrets, and lists them for you to clean up.
+
 ## Secrets
 
 Development secrets go in `.env.development.secrets`, which git ignores. `example.env.secrets` lists every secret the app reads. Never put a secret in a tracked file. `example.env` explains the non-secret settings.
@@ -90,4 +108,4 @@ Every command explains itself with `--help`.
 
 ## The lockfile
 
-`kixx.lock.json` records the Kixx version this project was written from, its plugins, and a hash of every file under `kixx/` and `plugins/`. You may edit those files: the lockfile is never checked. `kixx-dev upgrade` will use it to merge a new Kixx version with your changes.
+`kixx.lock.json` records the Kixx version this project was written from, the plugins `kixx-dev` installed, and a hash of every file of Kixx and of those plugins. You may edit those files. `kixx-dev remove` compares a plugin's files with the lockfile, and asks for `--force` before it deletes a plugin you changed. `kixx-dev upgrade` will use the lockfile to merge a new Kixx version with your changes. Commit it with the files it records.

@@ -86,7 +86,9 @@ Then it changes your project, in this order:
 
 After [`kixx-dev add`](add.md) and then `remove` of the same plugin, every
 file of your project is what it was before, except
-`cloudflare-config.jsonc`: it keeps the resource names `add` wrote.
+`cloudflare-config.jsonc`: it keeps the resource names `add` wrote. If you
+never committed the plugin, the removal leaves nothing of its own to
+commit, and `git status` shows that one file.
 
 ## What it leaves, and how to clean up
 

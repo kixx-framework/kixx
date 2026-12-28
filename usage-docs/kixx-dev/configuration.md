@@ -149,7 +149,10 @@ is not a secret and is not a setting: it is `accountId` in
 | --- | --- | --- |
 | `kixx/plugin.json` | every command that needs a project | Finds the project and gives its version. |
 | `.kixx/config.json`, `.kixx/secrets.json` | every command that needs a project | Your settings, merged over the same two files in `~/.kixx/`; see [above](#settings-the-two-kixx-layers). `env list`, `publish`, and the `release` commands read your environments from them. |
-| `kixx/plugin.json`, each `plugins/<name>/plugin.json`, `app/app.json` | `generate`, `check`, `dev`, `local start`, `publish` | The manifests. Read by your project's own Kixx: to generate, to find your plugins' content, and to tell content from code. |
+| `kixx/plugin.json`, each `plugins/<name>/plugin.json`, `app/app.json` | `generate`, `add`, `remove`, `check`, `dev`, `local start`, `publish` | The manifests. Read by your project's own Kixx: to generate, to find your plugins' content, to tell content from code, and to check an installation before a plugin is added or removed. |
+| `kixx.lock.json` | `add`, `remove` | What your project has installed, with a digest of every vendored file. `add` records each plugin it installs. `remove` compares a plugin's files with it, then takes the plugin out of it. See [add.md](add.md) and [remove.md](remove.md). |
+| `plugins/<name>/`, the generated files | `add`, `remove` | `add` writes a plugin's directory and `remove` deletes it. Both rewrite the generated files, as `generate` does. |
+| `cloudflare-config.jsonc`, `node-config.jsonc` | `add`, `remove` | `add` adds the names of a plugin's KV namespaces and D1 databases to each environment of `cloudflare-config.jsonc`. `remove` reads both files to list the config sections a plugin leaves, and edits neither. |
 | `pages/`, `templates/`, `static-assets/`, `public/`, and your plugins' content directories | `check`, `render`, `publish` | Your content, as it is on disk. `publish` refuses to run unless the files on disk are the commit's. |
 | `virtual-hosts.js` | `routes` | Imported, with the routes modules it names. |
 | `node-registry.generated.js`, `app/app.js`, `node-config.jsonc`, and your dotenv files | `render` | What your app boots from. `render` boots it without listening. |
