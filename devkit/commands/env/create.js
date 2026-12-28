@@ -12,7 +12,8 @@ export default class EnvCreateCommand {
         and is safe to run again
     `;
 
-    // The project's own parser reads its config files.
+    // The project's own parser reads its config files, and its manifests
+    // say which Cloudflare resources its plugins declare.
     static requiresTooling = true;
 
     static positionals = [

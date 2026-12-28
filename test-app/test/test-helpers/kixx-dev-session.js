@@ -58,33 +58,6 @@ export function nameRunResources(runId) {
     });
 }
 
-/**
- * Returns a copy of a parsed `cloudflare-config.jsonc` whose environment
- * names its document store database. `env create` writes only core's
- * blocks, and provision refuses an installed plugin's D1 database with no
- * block. The binding name comes from doc-store's manifest default.
- *
- * @param {Object} config - The parsed file.
- * @param {string} environment - An environment the file already has.
- * @param {string} databaseName - From nameRunResources().
- * @returns {Object}
- * @throws {AssertionError} When the file has no such environment.
- */
-export function addDocumentStoreDatabase(config, environment, databaseName) {
-    const block = config?.environments?.[environment];
-
-    assert(block && typeof block === 'object', `addDocumentStoreDatabase: cloudflare-config.jsonc has no environment ${ environment }`);
-    assert(isNonEmptyString(databaseName), 'addDocumentStoreDatabase: databaseName must be a non-empty string');
-
-    return {
-        ...config,
-        environments: {
-            ...config.environments,
-            [environment]: { ...block, DOCUMENT_STORE: { databaseName } },
-        },
-    };
-}
-
 /** A value for a secret that nothing else holds, to look for in output. */
 export function createSentinel() {
     return `sentinel-secret-value-${ crypto.randomUUID() }`;

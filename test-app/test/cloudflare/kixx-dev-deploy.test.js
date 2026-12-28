@@ -67,7 +67,6 @@ import {
 } from '../test-helpers/local-server.js';
 import { parseJsonc } from '../../../kixx/config/parse-jsonc.js';
 import {
-    addDocumentStoreDatabase,
     createKixxDevEnvironment,
     createKixxDevSession,
     createRunId,
@@ -251,12 +250,13 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         assertEqual(ENVIRONMENT, created.name);
         assertEqual('main', created.branch);
 
-        // The copy installs doc-store, and env create writes no block for
-        // it, as `kixx-dev add` will. Plain JSON is JSONC.
+        // PLUG-3: the copy installs doc-store, so env create names its
+        // database. The binding name is the manifest's default, and
+        // provision records the id.
         const configFile = path.join(projectDirectory, 'cloudflare-config.jsonc');
-        const config = addDocumentStoreDatabase(parseJsonc(await fsp.readFile(configFile, 'utf8')), ENVIRONMENT, DATABASE_NAME);
+        const block = parseJsonc(await fsp.readFile(configFile, 'utf8')).environments?.[ENVIRONMENT];
 
-        await fsp.writeFile(configFile, `${ JSON.stringify(config, null, 4) }\n`);
+        assertEqual(JSON.stringify({ databaseName: DATABASE_NAME }), JSON.stringify(block?.DOCUMENT_STORE));
 
         await commitAll('Set up the environment');
         await push();

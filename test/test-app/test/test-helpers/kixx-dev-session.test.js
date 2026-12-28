@@ -2,7 +2,6 @@ import { describe } from 'kixx-test';
 import { assert, assertEqual, assertFalsy, assertMatches } from 'kixx-assert';
 
 import {
-    addDocumentStoreDatabase,
     createKixxDevEnvironment,
     createKixxDevSession,
     createRunId,
@@ -453,36 +452,6 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
                 assert(error, 'expected a refusal');
                 assertEqual(0, api.calls.length);
             }
-        });
-    });
-
-    describe('addDocumentStoreDatabase()', ({ it }) => {
-        it('returns a copy whose environment names the database, and leaves the rest', () => {
-            const config = {
-                name: 'kixx-test-app',
-                environments: { production: { WORKER: { name: 'kixx-test-app' } }, 'it-x': { WORKER: { name: 'w' } } },
-            };
-
-            const added = addDocumentStoreDatabase(config, 'it-x', 'w-document-store');
-
-            assertEqual(
-                JSON.stringify({ WORKER: { name: 'w' }, DOCUMENT_STORE: { databaseName: 'w-document-store' } }),
-                JSON.stringify(added.environments['it-x']),
-            );
-            assertEqual(JSON.stringify(config.environments.production), JSON.stringify(added.environments.production));
-            assertEqual(undefined, config.environments['it-x'].DOCUMENT_STORE, 'the original is unchanged');
-        });
-
-        it('refuses an environment the file lacks', () => {
-            let error = null;
-
-            try {
-                addDocumentStoreDatabase({ environments: {} }, 'it-x', 'w-document-store');
-            } catch (caught) {
-                error = caught;
-            }
-
-            assertMatches('no environment it-x', error?.message);
         });
     });
 });

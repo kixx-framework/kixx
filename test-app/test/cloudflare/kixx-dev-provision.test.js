@@ -45,7 +45,6 @@ import { runCommand } from '../test-helpers/run-command.js';
 import { createCloudflareApi } from '../test-helpers/cloudflare-api.js';
 import { copyBuild, createServerEnvironment, removeDirectory, report } from '../test-helpers/local-server.js';
 import {
-    addDocumentStoreDatabase,
     createKixxDevEnvironment,
     createKixxDevSession,
     createRunId,
@@ -204,11 +203,12 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         assertEqual(WORKER, block?.WORKER?.name);
         assertEqual(NAMESPACE_TITLES.join(','), [ block?.CONTENT_STORE?.kvNamespace?.namespaceName, block?.KEY_VALUE_STORE?.namespaceName ].join(','));
 
-        await writeSecretsFile(`${ REQUIRED_SECRET }=${ sentinels.required }\n`);
+        // PLUG-3: the copy installs doc-store, so env create names its
+        // database. The binding name is the manifest's default, and
+        // provision records the id.
+        assertEqual(JSON.stringify({ databaseName: DATABASE_NAME }), JSON.stringify(block?.DOCUMENT_STORE));
 
-        // The copy installs doc-store, and env create writes no block for
-        // it, as `kixx-dev add` will.
-        await writeCloudflareConfig(addDocumentStoreDatabase(await readCloudflareConfig(), ENVIRONMENT, DATABASE_NAME));
+        await writeSecretsFile(`${ REQUIRED_SECRET }=${ sentinels.required }\n`);
     });
 
     step('provision creates the Worker, its namespaces and secrets, and workers.dev, and records what it made', async () => {
@@ -503,11 +503,6 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
     async function readCloudflareConfig() {
         return parseJsonc(await readText('cloudflare-config.jsonc'));
-    }
-
-    // Plain JSON: the copy's comments don't matter, and JSON is JSONC.
-    function writeCloudflareConfig(config) {
-        return fsp.writeFile(path.join(projectDirectory, 'cloudflare-config.jsonc'), `${ JSON.stringify(config, null, 4) }\n`);
     }
 
     async function readProjectFiles() {

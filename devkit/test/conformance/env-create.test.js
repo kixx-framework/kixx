@@ -5,6 +5,7 @@ import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../lib/vendor/kixx-assert/mod.js';
 import commands, { groups } from '../../commands/index.js';
 import { CLOUDFLARE_ENVIRONMENT_BLOCK } from '../../lib/environments/create-environment.js';
+import { readCloudflareEnvironment } from '../../lib/cloudflare/cloudflare-environment.js';
 import loadProjectTooling from '../../lib/project/load-project-tooling.js';
 import runCli from '../../lib/run-cli.js';
 import captureOutput from '../helpers/capture-output.js';
@@ -214,4 +215,139 @@ describe('env create against a built project', ({ before, after, it }) => {
         assertEqual(1, readConfig(config, 'constructor').env.A);
         assertEqual(2, readConfig(config, 'production').env.A);
     });
+});
+
+
+// A plugin that declares a KV namespace at a nested config path and a D1
+// database, and gives each its binding name, as the plugin guide says to.
+const NOTES_MANIFEST = {
+    name: 'notes',
+    version: '1.0.0',
+    core: '7.0.0',
+    description: 'A fixture plugin with Cloudflare resources.',
+    config: {
+        keys: [ 'NOTES' ],
+        defaults: {
+            cloudflare: {
+                NOTES: {
+                    kvNamespace: { bindingName: 'NOTES_KV' },
+                    database: { bindingName: 'NOTES_DB' },
+                },
+            },
+        },
+    },
+    cloudflare: {
+        kvNamespaces: [ { config: 'NOTES.kvNamespace' } ],
+        d1Databases: [ { config: 'NOTES.database' } ],
+    },
+};
+
+// PLUG-3: the project's own validator, config reader, and parser say what
+// `env create` wrote for an installed plugin, and provisioning's reader
+// accepts it.
+describe('env create against a built project with a plugin installed', ({ before, after, it }) => {
+    let projectDirectory;
+    let original;
+    let created;
+    let edited;
+
+    before(async () => {
+        projectDirectory = await buildProject();
+
+        await fsp.mkdir(path.join(projectDirectory, 'plugins', 'notes'), { recursive: true });
+        await fsp.writeFile(
+            path.join(projectDirectory, 'plugins', 'notes', 'plugin.json'),
+            `${ JSON.stringify(NOTES_MANIFEST, null, 4) }\n`,
+        );
+
+        // The secrets manifest provisioning's reader needs.
+        const generated = await runKixxDev([ 'generate', projectDirectory, '--json' ]);
+
+        assertEqual(0, generated.code, generated.stderr);
+
+        original = await fsp.readFile(path.join(projectDirectory, 'cloudflare-config.jsonc'), 'utf8');
+        created = await runKixxDev([ 'env', 'create', 'preview', projectDirectory, '--json' ]);
+        edited = await fsp.readFile(path.join(projectDirectory, 'cloudflare-config.jsonc'), 'utf8');
+    }, TIMEOUT);
+
+    after(async () => {
+        await removeProject(projectDirectory);
+    });
+
+    it('adds core\'s block and the name of each resource the plugin declares (PLUG-3)', () => {
+        assertEqual(0, created.code, created.stderr);
+
+        const { name, environments } = parseJsonc(edited);
+        const worker = `${ name }-preview`;
+
+        assertEqual(JSON.stringify({
+            ...JSON.parse(CLOUDFLARE_ENVIRONMENT_BLOCK.replaceAll('<worker>', worker)),
+            NOTES: {
+                kvNamespace: { namespaceName: `${ worker }-notes-kv-namespace` },
+                database: { databaseName: `${ worker }-notes-database` },
+            },
+        }), JSON.stringify(environments.preview));
+    });
+
+    it('keeps every byte the file had, and leaves the environment it had alone', () => {
+        assert(isInsertion(original, edited), 'cloudflare-config.jsonc keeps every byte it had');
+        assertEqual(
+            JSON.stringify(parseJsonc(original).environments.production),
+            JSON.stringify(parseJsonc(edited).environments.production),
+        );
+    });
+
+    it('lets the app\'s config reader merge the plugin\'s binding names under the names written', async () => {
+        const tooling = await loadProjectTooling(projectDirectory);
+        const installation = await tooling.tooling.readInstallation({
+            fileSystem: tooling.createProjectFileSystem(projectDirectory),
+        });
+
+        const { env } = readConfig(parseJsonc(edited), 'preview', {
+            defaults: installation.targets.cloudflare.configDefaults,
+        });
+
+        assertEqual(
+            JSON.stringify({
+                kvNamespace: { bindingName: 'NOTES_KV', namespaceName: 'kixx-app-preview-notes-kv-namespace' },
+                database: { bindingName: 'NOTES_DB', databaseName: 'kixx-app-preview-notes-database' },
+            }),
+            JSON.stringify(env.NOTES),
+        );
+    }, TIMEOUT);
+
+    it('leaves an environment that provisioning\'s reader accepts, with each name recorded and no id', async () => {
+        const model = await readCloudflareEnvironment({
+            projectDirectory,
+            environment: 'preview',
+            tooling: await loadProjectTooling(projectDirectory),
+            // What `env create` recorded in the project's .kixx/config.json.
+            config: JSON.parse(await fsp.readFile(path.join(projectDirectory, '.kixx', 'config.json'), 'utf8')),
+            secrets: {},
+            env: { CLOUDFLARE_API_TOKEN: 'token', CLOUDFLARE_ACCOUNT_ID: '0123456789abcdef0123456789abcdef' },
+        });
+
+        assertEqual(JSON.stringify({
+            owner: 'notes',
+            config: 'NOTES.kvNamespace',
+            bindingName: 'NOTES_KV',
+            namespaceName: 'kixx-app-preview-notes-kv-namespace',
+            namespaceId: null,
+        }), JSON.stringify(model.kvNamespaces.find(({ owner }) => owner === 'notes')));
+
+        assertEqual(JSON.stringify([ {
+            owner: 'notes',
+            config: 'NOTES.database',
+            bindingName: 'NOTES_DB',
+            databaseName: 'kixx-app-preview-notes-database',
+            databaseId: null,
+        } ]), JSON.stringify(model.d1Databases));
+    }, TIMEOUT);
+
+    it('writes nothing when run again', async () => {
+        const again = await runKixxDev([ 'env', 'create', 'preview', projectDirectory, '--json' ]);
+
+        assertEqual(0, again.code, again.stderr);
+        assertEqual(edited, await fsp.readFile(path.join(projectDirectory, 'cloudflare-config.jsonc'), 'utf8'));
+    }, TIMEOUT);
 });
