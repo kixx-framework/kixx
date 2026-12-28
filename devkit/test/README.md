@@ -294,9 +294,10 @@ files, so a helper module is never collected as a suite.
   `readInstallation()`, `renderProjectFiles()`, and `writeProjectFiles()`
   that reach the project only through the file access they are handed, as
   core's do. It validates and resolves only the manifest keys these tests
-  write, throws errors with the names and the shape of core's, and renders
-  three small files. `test/conformance/add-remove.test.js` runs the same
-  code with core's.
+  write (the installation's `targets` hold each target's merged config
+  defaults), throws errors with the names and the shape of core's, and
+  renders three small files. `test/conformance/add-remove.test.js` runs the
+  same code with core's.
 - `fake-publishing-site.js`: a stateful fake of one site's Publishing API
   behind the client's method names. It runs whatever build its
   `readRunningBuildId()` answers, and enforces the server's rules for a build

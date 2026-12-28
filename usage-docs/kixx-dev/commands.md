@@ -18,6 +18,7 @@ and both words of a two-word name go together, before the command's options:
 | --- | --- |
 | `new` | Creates a project, commits it, and installs its dev dependencies. See [new.md](new.md). |
 | `add` | Installs a plugin, and every plugin it depends on, into your project. See [add.md](add.md). |
+| `remove` | Removes a plugin's code from your project, and lists what it leaves: config sections, stored data, Cloudflare resources, and secrets. See [remove.md](remove.md). |
 | `generate` | Rewrites your project's generated files from its manifests. See [below](#generate). |
 | `dev` | Runs your app locally and restarts it after code changes. See [dev.md](dev.md). |
 | `local create` | Creates a throwaway local instance. See [local.md](local.md). |
@@ -48,7 +49,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 
 | Command | What it will do |
 | --- | --- |
-| `remove` | Remove a plugin |
 | `upgrade` | Upgrade vendored code |
 | `agents sync` | Regenerate harness files |
 | `local seed` | Create the root admin of a local instance |
@@ -95,12 +95,12 @@ wrote /home/you/my-site/example.env.secrets
 
 ## Where a command runs
 
-`generate`, `dev`, `check`, `routes`, `render`, `publish`, `deploy`, and the
-`local`, `env`, `cloudflare`, `secrets`, `deploy-key`, and `release`
-commands need a Kixx project. (`new`
-doesn't: it runs anywhere, and its `<dir>` is where the project goes.) Run
-them anywhere inside your project, or pass a directory in the project as
-the last argument:
+`add`, `remove`, `generate`, `dev`, `check`, `routes`, `render`, `publish`,
+`deploy`, and the `local`, `env`, `cloudflare`, `secrets`, `deploy-key`,
+`release`, and `admin` commands need a Kixx project. (`new` doesn't: it runs
+anywhere, and its `<dir>` is where the project goes.) Run them anywhere
+inside your project, or pass a directory in the project as the last
+argument:
 
 ```sh
 kixx-dev dev ../my-site
@@ -293,6 +293,8 @@ Each number means the same thing for every command.
 | `27` | `MigrationFailed` | A batch of the migration failed on the server. After a real batch, the ledger records it as failed. |
 | `28` | `KixxVersionMismatch` | This kixx-dev and the project's Kixx are different versions, so it can't install a plugin in the project. |
 | `29` | `PluginNotInstallable` | The project's own Kixx refused the plugin: the installation with it added is not valid. |
+| `30` | `PluginInUse` | Another installed plugin depends on the plugin, so it can't be removed. |
+| `31` | `PluginFilesEdited` | The plugin's files differ from kixx.lock.json, so removing it needs --force. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an

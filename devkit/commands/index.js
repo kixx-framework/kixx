@@ -17,6 +17,7 @@ import NewCommand from './new.js';
 import PublishCommand from './publish.js';
 import ReleaseAssignCommand from './release/assign.js';
 import ReleaseListCommand from './release/list.js';
+import RemoveCommand from './remove.js';
 import RenderCommand from './render.js';
 import RoutesCommand from './routes.js';
 import SecretsRotateCommand from './secrets/rotate.js';
@@ -51,7 +52,7 @@ export const groups = Object.freeze({
 export default Object.freeze({
     'new': NewCommand,
     'add': AddCommand,
-    'remove': createPlaceholderCommand('Remove a plugin'),
+    'remove': RemoveCommand,
     'upgrade': createPlaceholderCommand('Upgrade vendored code'),
     'generate': GenerateCommand,
     'agents sync': createPlaceholderCommand('Regenerate harness files'),

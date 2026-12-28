@@ -86,6 +86,8 @@ The same module reads, checks, and edits a lockfile:
 
 **Edit a lockfile; don't recompute it.** For an unedited project, `setLockfilePlugin()` after a plugin's files are on disk gives exactly what `createLockfile()` would. For an edited one it doesn't, and that is the point: `createLockfile()` would record today's bytes of an edited core file as pristine, and the edit could no longer be found. Only the project writer, which has just written every vendored file, computes a lockfile from disk.
 
+`kixx-dev add` records a plugin with `setLockfilePlugin()`. `kixx-dev remove` checks a plugin's directory with `verifyLockfile()` before it deletes it, and drops the plugin with `removeLockfilePlugin()`. Both are in `lib/plugins/`; see "Check, Then Act" in `docs/architecture.md`.
+
 The `new` Flow
 --------------
 

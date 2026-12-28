@@ -123,6 +123,7 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 
 - `kixx-dev new` - Create a project, commit it, and install its dev dependencies.
 - `kixx-dev add` - Install a plugin, and every plugin it depends on, into your project.
+- `kixx-dev remove` - Take a plugin's code out of your project, and list what it leaves behind.
 - `kixx-dev generate` - Rewrite your project's generated files after you change a manifest.
 - `kixx-dev dev` - Run your app locally. It restarts when you change the code.
 - `kixx-dev local` - Run throwaway local instances with writable data.
@@ -141,7 +142,7 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 - `kixx-dev release assign` - Emergency rollback: point the running site back at a Release it served before.
 - `kixx-dev admin migrations` - List an environment's migrations, and run them one batch at a time, with the deploy key.
 
-The rest of the command tree (`remove`, `media upload`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
+The rest of the command tree (`upgrade`, `media upload`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
 
 `devkit/templates/project/` is the project skeleton: every hand-written file of a new project with no plugins. It ships inside the devkit's payload, and holds no core and no generated file.
 

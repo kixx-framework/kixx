@@ -18,7 +18,7 @@ const DEVKIT_DIRECTORY = fileURLToPath(new URL('../../', import.meta.url));
 // line here in the same change, so the tree never moves by accident.
 const TREE = [
     [ 'new', true ],
-    [ 'add', true ], [ 'remove', false ],
+    [ 'add', true ], [ 'remove', true ],
     [ 'upgrade', false ],
     [ 'agents sync', false ],
     [ 'dev', true ],
@@ -93,9 +93,9 @@ async function readCommandSources() {
 
 describe('the command tree', ({ it }) => {
 
-    it('is the CLI-5 table and generate: 23 working commands and 9 placeholders', () => {
-        assertEqual(23, WORKING.length);
-        assertEqual(9, PLACEHOLDERS.length);
+    it('is the CLI-5 table and generate: 24 working commands and 8 placeholders', () => {
+        assertEqual(24, WORKING.length);
+        assertEqual(8, PLACEHOLDERS.length);
 
         assertEqual(
             TREE.map(([ name ]) => name).toSorted().join('\n'),
@@ -246,6 +246,7 @@ describe('the command tree', ({ it }) => {
         await withTemporaryDirectory(async (directory) => {
             const commandLines = [
                 [ 'add', 'doc-store' ],
+                [ 'remove', 'doc-store' ],
                 [ 'dev' ],
                 [ 'local', 'create', 'alpha' ],
                 [ 'local', 'start', 'alpha' ],

@@ -34,7 +34,7 @@ import {
 } from '../../lib/cloudflare/errors.js';
 
 import BundleError from '../../lib/bundler/bundle-error.js';
-import { KixxVersionMismatchError, PluginNotInstallableError } from '../../lib/plugins/errors.js';
+import { KixxVersionMismatchError, PluginFilesEditedError, PluginInUseError, PluginNotInstallableError } from '../../lib/plugins/errors.js';
 
 
 const COMMANDS_README = new URL('../../commands/README.md', import.meta.url);
@@ -81,7 +81,7 @@ describe('exit-codes', ({ describe }) => {
                 + '15 WorkingTreeDirty,16 CommitNotPushed,17 LiveCommitNotContained,18 CodeFingerprintMismatch,'
                 + '19 BuildCodeUnknown,20 BuildCodeMismatch,21 BuildNotFound,22 WorkerVersionNotDeployed,'
                 + '23 BundleFailed,24 DeployIncomplete,25 MigrationNotFound,26 MigrationConflict,27 MigrationFailed,'
-                + '28 KixxVersionMismatch,29 PluginNotInstallable',
+                + '28 KixxVersionMismatch,29 PluginNotInstallable,30 PluginInUse,31 PluginFilesEdited',
                 EXIT_CODES.map(({ code, name }) => `${ code } ${ name }`).join(','),
             );
         });
@@ -130,7 +130,7 @@ describe('exit-codes', ({ describe }) => {
                 + 'WorkingTreeDirty=15,CommitNotPushed=16,LiveCommitNotContained=17,CodeFingerprintMismatch=18,'
                 + 'BuildCodeUnknown=19,BuildCodeMismatch=20,BuildNotFound=21,WorkerVersionNotDeployed=22,'
                 + 'BundleFailed=23,DeployIncomplete=24,MigrationNotFound=25,MigrationConflict=26,MigrationFailed=27,'
-                + 'KixxVersionMismatch=28,PluginNotInstallable=29',
+                + 'KixxVersionMismatch=28,PluginNotInstallable=29,PluginInUse=30,PluginFilesEdited=31',
                 Object.entries(EXIT_CODE_BY_ERROR_CODE).map(([ name, code ]) => `${ name }=${ code }`).join(','),
             );
         });
@@ -395,6 +395,34 @@ describe('exit-codes', ({ describe }) => {
             assertEqual(29, report.exitCode);
             assert(error.data === data, 'its data');
             assert(error.cause === cause, 'its cause');
+        });
+    });
+
+    // PLUG-4: the two refusals of a removal that a script may handle.
+    describe('the refusals of removing a plugin', ({ it }) => {
+        it('exits 30 for a PluginInUse error, which carries data', () => {
+            const data = { plugin: 'doc-store', dependents: [ 'notes' ] };
+            const error = new PluginInUseError('Remove notes first.', data);
+            const report = describeError(error);
+
+            assert(error instanceof UsageError, 'a UsageError');
+            assertEqual('PluginInUseError', error.name);
+            assertEqual('PluginInUse', report.code);
+            assertEqual(30, report.exitCode);
+            assertEqual('Remove notes first.', report.message);
+            assert(error.data === data, 'its data');
+        });
+
+        it('exits 31 for a PluginFilesEdited error, which carries data', () => {
+            const data = { plugin: 'doc-store', changed: [ 'plugins/doc-store/plugin.js' ], missing: [], added: [] };
+            const error = new PluginFilesEditedError('Run it again with --force.', data);
+            const report = describeError(error);
+
+            assert(error instanceof UsageError, 'a UsageError');
+            assertEqual('PluginFilesEditedError', error.name);
+            assertEqual('PluginFilesEdited', report.code);
+            assertEqual(31, report.exitCode);
+            assert(error.data === data, 'its data');
         });
     });
 

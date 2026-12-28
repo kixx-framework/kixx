@@ -52,6 +52,9 @@ Every command has `--help` and `--json`. See the
 - [`kixx-dev add`](kixx-dev/add.md) — install a plugin and the plugins it
   depends on: what it writes, what is left to do, running it again, and
   what it refuses.
+- [`kixx-dev remove`](kixx-dev/remove.md) — remove a plugin's code: what it
+  deletes, what it leaves and how to clean that up, the two refusals,
+  `--force`, and a plugin of your own.
 - [`kixx-dev dev`](kixx-dev/dev.md) — run the app locally. It restarts when
   code changes, and shows content changes without a restart.
 - [`kixx-dev local`](kixx-dev/local.md) — throwaway local instances with

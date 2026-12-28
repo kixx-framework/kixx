@@ -49,6 +49,8 @@ export const EXIT_CODES = Object.freeze([
     { code: 27, name: 'MigrationFailed', meaning: 'A batch of the migration failed on the server. After a real batch, the ledger records it as failed.' },
     { code: 28, name: 'KixxVersionMismatch', meaning: 'This kixx-dev and the project\'s Kixx are different versions, so it can\'t install a plugin in the project.' },
     { code: 29, name: 'PluginNotInstallable', meaning: 'The project\'s own Kixx refused the plugin: the installation with it added is not valid.' },
+    { code: 30, name: 'PluginInUse', meaning: 'Another installed plugin depends on the plugin, so it can\'t be removed.' },
+    { code: 31, name: 'PluginFilesEdited', meaning: 'The plugin\'s files differ from kixx.lock.json, so removing it needs --force.' },
 ].map((row) => Object.freeze(row)));
 
 const SUCCESS = 'Success';

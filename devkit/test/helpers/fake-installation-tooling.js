@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import { isObjectNotNull } from '../../lib/vendor/kixx-assert/mod.js';
 import { parseJsonc } from './fake-parsers.js';
 
 /**
@@ -214,12 +215,45 @@ function resolveInstallation(core, plugins) {
 
     return {
         entries,
+        targets: {
+            node: { configDefaults: mergeConfigDefaults(entries, 'node') },
+            cloudflare: { configDefaults: mergeConfigDefaults(entries, 'cloudflare') },
+        },
         kvNamespaces: collect((manifest) => manifest.cloudflare?.kvNamespaces),
         d1Databases: collect((manifest) => manifest.cloudflare?.d1Databases),
         durableObjects: collect((manifest) => manifest.cloudflare?.durableObjects),
         secrets: collect((manifest) => manifest.secrets),
         migrations: collect((manifest) => manifest.migrations).sort((a, b) => (a.id < b.id ? -1 : 1)),
     };
+}
+
+// Every manifest's config defaults for a target, with `all` under the
+// target's own, as core's resolver merges them.
+function mergeConfigDefaults(entries, target) {
+    const configDefaults = {};
+
+    for (const { manifest } of entries) {
+        mergeInto(configDefaults, manifest.config?.defaults?.all ?? {});
+        mergeInto(configDefaults, manifest.config?.defaults?.[target] ?? {});
+    }
+
+    return configDefaults;
+}
+
+function mergeInto(target, source) {
+    for (const [ key, value ] of Object.entries(source)) {
+        if (isPlainRecord(value)) {
+            target[key] = mergeInto(isPlainRecord(target[key]) ? target[key] : {}, value);
+        } else {
+            target[key] = value;
+        }
+    }
+
+    return target;
+}
+
+function isPlainRecord(value) {
+    return isObjectNotNull(value) && !Array.isArray(value);
 }
 
 function renderFiles(installation) {

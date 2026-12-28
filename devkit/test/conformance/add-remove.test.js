@@ -11,6 +11,7 @@ import { createLockfile, serializeLockfile } from '../../lib/lockfile/lockfile.j
 import { createDirectoryPayload } from '../../lib/payload/directory-payload.js';
 import { locatePayload } from '../../lib/payload/locate-payload.js';
 import { addPlugin } from '../../lib/plugins/add-plugin.js';
+import { removePlugin } from '../../lib/plugins/remove-plugin.js';
 import loadProjectTooling from '../../lib/project/load-project-tooling.js';
 import runCli from '../../lib/run-cli.js';
 import { writeProject } from '../../lib/scaffold/write-project.js';
@@ -75,6 +76,31 @@ const FUTURE_MANIFEST = {
     description: 'A fixture plugin with a manifest key this Kixx doesn\'t know.',
     futureKey: true,
 };
+
+// What only a removal reports: a Durable Object class, and a config
+// section with a default for every target under one for Node.js.
+const COUNTER_MANIFEST = {
+    name: 'counter',
+    version: '1.1.0',
+    core: '7.0.0',
+    description: 'A fixture plugin with a Durable Object class.',
+    config: {
+        keys: [ 'COUNTER' ],
+        defaults: {
+            all: { COUNTER: { limit: 10 } },
+            node: { COUNTER: { path: 'data/counter.sqlite' } },
+            cloudflare: { COUNTER: { durableObject: { bindingName: 'COUNTER_DO' } } },
+        },
+    },
+    cloudflare: {
+        durableObjects: [ { className: 'CounterObject', module: './lib/counter-object.js', config: 'COUNTER.durableObject' } ],
+    },
+};
+
+const COUNTER_PLUGIN_FILES = Object.freeze({
+    'counter/plugin.json': `${ JSON.stringify(COUNTER_MANIFEST, null, 4) }\n`,
+    'counter/lib/counter-object.js': 'export class CounterObject {}\n',
+});
 
 const FIXTURE_PLUGIN_FILES = Object.freeze({
     'store/plugin.json': `${ JSON.stringify(STORE_MANIFEST, null, 4) }\n`,
@@ -164,6 +190,15 @@ async function add(projectDirectory, plugin, payload) {
     });
 }
 
+async function remove(projectDirectory, plugin, options) {
+    return await removePlugin({
+        projectDirectory,
+        plugin,
+        tooling: await loadProjectTooling(projectDirectory),
+        ...options,
+    });
+}
+
 async function catchAsyncError(fn) {
     try {
         await fn();
@@ -187,8 +222,9 @@ async function listDriftedFiles(projectDirectory) {
 }
 
 
-// The devkit's installer against real projects, whose own validator and
-// generator decide what an installation is (PLUG-3, PLUG-5).
+// The devkit's installer and remover against real projects, whose own
+// validator and generator decide what an installation is (PLUG-3, PLUG-4,
+// PLUG-5).
 describe('add and remove against a real project', ({ before, after, describe }) => {
     let temporaryDirectory;
 
@@ -588,5 +624,378 @@ describe('add and remove against a real project', ({ before, after, describe }) 
             assert(recordedDigest !== recomputed.files[EDITED_FILE], 'the file\'s digest is another now');
             assertEqual(JSON.stringify({ 'doc-store': { version: payload.version } }), JSON.stringify(lockfile.plugins));
         });
+    });
+
+    // PLUG-4: `remove` reverses `add`, and refuses while a plugin depends
+    // on the plugin.
+    describe('removePlugin() with a payload of fixture plugins', ({ before, it }) => {
+        let payload;
+        let projectDirectory;
+        let scaffolded;
+        let installed;
+
+        before(async () => {
+            const pluginsDirectory = path.join(temporaryDirectory, 'removable-plugins');
+
+            await writeFiles(pluginsDirectory, { ...FIXTURE_PLUGIN_FILES, ...COUNTER_PLUGIN_FILES });
+
+            payload = await createDirectoryPayload({
+                roots: {
+                    kixx: path.join(REPOSITORY_DIRECTORY, 'kixx'),
+                    plugins: pluginsDirectory,
+                    themes: path.join(REPOSITORY_DIRECTORY, 'themes'),
+                    skeleton: path.join(REPOSITORY_DIRECTORY, 'devkit', 'templates', 'project'),
+                },
+            });
+
+            await fsp.mkdir(path.join(temporaryDirectory, 'removal'));
+            projectDirectory = await makeProject(path.join(temporaryDirectory, 'removal'), 'my-site', { payload });
+
+            const created = await runKixxDev([ 'env', 'create', 'staging', projectDirectory, '--json' ]);
+
+            assertEqual(0, created.code, created.stderr);
+
+            scaffolded = readTree(projectDirectory);
+
+            await add(projectDirectory, 'notes', payload);
+            await add(projectDirectory, 'counter', payload);
+
+            // What provisioning records for production: each resource's id.
+            const configPath = path.join(projectDirectory, 'cloudflare-config.jsonc');
+            const configText = await fsp.readFile(configPath, 'utf8');
+
+            await fsp.writeFile(configPath, configText
+                .replace('"namespaceName": "my-site-notes-kv-namespace"', '"namespaceName": "my-site-notes-kv-namespace",\n                    "namespaceId": "kv-id-production"')
+                .replace('"databaseName": "my-site-store"', '"databaseName": "my-site-store",\n                "databaseId": "d1-id-production"'));
+
+            installed = readTree(projectDirectory);
+        }, TIMEOUT);
+
+        it('refuses a plugin another installed plugin depends on, with force too, and changes nothing (PLUG-4)', async () => {
+            const refuse = async (force) => await catchAsyncError(() => remove(projectDirectory, 'store', { force }));
+
+            for (const force of [ false, true ]) {
+                // eslint-disable-next-line no-await-in-loop
+                const error = await refuse(force);
+                const report = describeError(error);
+
+                assertEqual('PluginInUseError', error.name);
+                assertEqual('PluginInUse', report.code);
+                assertEqual(30, report.exitCode);
+                assertEqual(JSON.stringify({ plugin: 'store', dependents: [ 'notes' ] }), JSON.stringify(error.data));
+                assertEqual('', compareTrees(installed, readTree(projectDirectory)).join(','));
+            }
+        }, TIMEOUT);
+
+        it('refuses a plugin with an edited file, and changes nothing', async () => {
+            const filepath = path.join(projectDirectory, 'plugins', 'counter', 'lib', 'counter-object.js');
+            const original = await fsp.readFile(filepath);
+
+            await fsp.appendFile(filepath, '// Edited in the project.\n');
+
+            try {
+                const before = readTree(projectDirectory);
+                const error = await catchAsyncError(() => remove(projectDirectory, 'counter'));
+                const report = describeError(error);
+
+                assertEqual('PluginFilesEdited', report.code);
+                assertEqual(31, report.exitCode);
+                assertEqual(JSON.stringify({
+                    plugin: 'counter',
+                    changed: [ 'plugins/counter/lib/counter-object.js' ],
+                    missing: [],
+                    added: [],
+                }), JSON.stringify(error.data));
+                assertEqual('', compareTrees(before, readTree(projectDirectory)).join(','));
+            } finally {
+                await fsp.writeFile(filepath, original);
+            }
+        }, TIMEOUT);
+
+        it('removes a plugin with a Durable Object class, and warns that Cloudflare won\'t drop the class', async () => {
+            const result = await remove(projectDirectory, 'counter');
+
+            assertEqual('counter', result.plugin);
+            assertEqual('1.1.0', result.version);
+            assertEqual(false, result.forced);
+            assertEqual(2, result.removedFiles);
+            assertFalsy(fs.existsSync(path.join(projectDirectory, 'plugins', 'counter')));
+
+            assertEqual([
+                'node-registry.generated.js updated',
+                'cloudflare-registry.generated.js updated',
+                'cloudflare-durable-objects.generated.js updated',
+                'routes.generated.js unchanged',
+                'example.env.secrets unchanged',
+                'kixx.lock.json updated',
+            ].join('\n'), result.files.map((file) => `${ file.path } ${ file.action }`).join('\n'));
+
+            // The project's own merge: the default for every target, under
+            // the one for Node.js.
+            assertEqual(JSON.stringify({
+                config: [],
+                cloudflare: {
+                    kvNamespaces: [],
+                    d1Databases: [],
+                    durableObjects: [ { className: 'CounterObject', config: 'COUNTER.durableObject' } ],
+                },
+                secrets: [],
+                nodeDefaults: [ { key: 'COUNTER', value: { limit: 10, path: 'data/counter.sqlite' } } ],
+            }), JSON.stringify(result.remains));
+
+            const warnings = result.warnings.join('\n');
+
+            assertMatches('The plugin declared the Durable Object class CounterObject.', warnings);
+            assertMatches('Cloudflare\'s error 100402', warnings);
+            assertFalsy(fs.readFileSync(path.join(projectDirectory, 'cloudflare-durable-objects.generated.js'), 'utf8').includes('CounterObject'));
+        }, TIMEOUT);
+
+        it('removes a plugin with a namespace and secrets, and lists what each environment records of them', async () => {
+            const result = await remove(projectDirectory, 'notes');
+
+            assertEqual('1.3.0', result.version);
+            assertEqual(3, result.removedFiles);
+
+            assertEqual(JSON.stringify({
+                config: [
+                    { file: 'cloudflare-config.jsonc', environment: 'production', key: 'NOTES' },
+                    { file: 'cloudflare-config.jsonc', environment: 'staging', key: 'NOTES' },
+                ],
+                cloudflare: {
+                    kvNamespaces: [
+                        { config: 'NOTES.kvNamespace', environment: 'production', namespaceName: 'my-site-notes-kv-namespace', namespaceId: 'kv-id-production' },
+                        { config: 'NOTES.kvNamespace', environment: 'staging', namespaceName: 'my-site-staging-notes-kv-namespace', namespaceId: null },
+                    ],
+                    d1Databases: [],
+                    durableObjects: [],
+                },
+                secrets: [ 'NOTES_API_KEY', 'NOTES_WEBHOOK_KEY' ],
+                nodeDefaults: [],
+            }), JSON.stringify(result.remains));
+
+            assertMatches('The plugin\'s secrets stay where you set them', result.warnings.join('\n'));
+            assertMatches(
+                '    git rm -r -q --cached --ignore-unmatch plugins/notes\n'
+                + '    git add node-registry.generated.js cloudflare-registry.generated.js example.env.secrets kixx.lock.json\n'
+                + '    git commit -m "Remove the notes plugin"',
+                result.nextSteps.join('\n\n'),
+            );
+        }, TIMEOUT);
+
+        // PLUG-5: nothing but the generated files takes a plugin out.
+        it('leaves generated files the project\'s own generator would write again unchanged (PLUG-5)', async () => {
+            assertEqual('', (await listDriftedFiles(projectDirectory)).join(','));
+            assertFalsy(fs.readFileSync(path.join(projectDirectory, 'example.env.secrets'), 'utf8').includes('NOTES_API_KEY'));
+        }, TIMEOUT);
+
+        it('then removes the plugin it depended on, with its database, and the plugins directory', async () => {
+            const result = await remove(projectDirectory, 'store');
+
+            assertEqual(JSON.stringify([
+                { config: 'STORE', environment: 'production', databaseName: 'my-site-store', databaseId: 'd1-id-production' },
+                { config: 'STORE', environment: 'staging', databaseName: 'my-site-staging-store', databaseId: null },
+            ]), JSON.stringify(result.remains.cloudflare.d1Databases));
+
+            assertFalsy(fs.existsSync(path.join(projectDirectory, 'plugins')));
+        }, TIMEOUT);
+
+        it('leaves the project as it was before the plugins were added, but for the Cloudflare config (PLUG-4)', async () => {
+            const removed = readTree(projectDirectory);
+
+            assertEqual('cloudflare-config.jsonc', compareTrees(scaffolded, removed).join(','));
+            assertEqual('', compareTrees(installed, removed).filter((name) => name === 'cloudflare-config.jsonc').join(','));
+
+            assertEqual(
+                serializeLockfile(await createLockfile({ directory: projectDirectory })),
+                removed.get('kixx.lock.json').toString(),
+            );
+            assertEqual('', (await listDriftedFiles(projectDirectory)).join(','));
+        }, TIMEOUT);
+
+        it('passes kixx-dev check with the plugins removed', async () => {
+            const { code, stderr } = await runKixxDev([ 'check', projectDirectory ]);
+
+            assertEqual(0, code, stderr);
+        }, TIMEOUT);
+
+        it('refuses a plugin the project doesn\'t have', async () => {
+            const error = await catchAsyncError(() => remove(projectDirectory, 'store'));
+
+            assertEqual('UsageError', describeError(error).code);
+            assertEqual('The project has no plugin named "store". It has no plugins.', error.message);
+        }, TIMEOUT);
+    });
+
+    // PLUG-4: after `add` and `remove`, every file is what it was, but for
+    // the resource names `add` wrote into the Cloudflare config.
+    describe('removePlugin() with the source payload', ({ before, it }) => {
+        const EDITED_FILE = 'kixx/tooling/mod.js';
+
+        let payload;
+
+        before(async () => {
+            payload = await locatePayload();
+        }, TIMEOUT);
+
+        it('undoes add doc-store in a project that targets Cloudflare, but for the database names (PLUG-4)', async () => {
+            const projectDirectory = await makeProject(temporaryDirectory, 'round-trip', { payload });
+            const original = readTree(projectDirectory);
+
+            await add(projectDirectory, 'doc-store', payload);
+
+            const added = readTree(projectDirectory);
+            const result = await remove(projectDirectory, 'doc-store');
+            const removed = readTree(projectDirectory);
+
+            assertEqual((await payload.listFiles('plugins/doc-store/')).length, result.removedFiles);
+            assertEqual(payload.version, result.version);
+
+            assertEqual('cloudflare-config.jsonc', compareTrees(original, removed).join(','));
+            assert(added.get('cloudflare-config.jsonc').equals(removed.get('cloudflare-config.jsonc')), 'the config add wrote is kept');
+            assertFalsy(fs.existsSync(path.join(projectDirectory, 'plugins')));
+
+            assertEqual(
+                JSON.stringify([ { config: 'DOCUMENT_STORE', environment: 'production', databaseName: 'round-trip-document-store', databaseId: null } ]),
+                JSON.stringify(result.remains.cloudflare.d1Databases),
+            );
+            assertEqual(
+                JSON.stringify([ { file: 'cloudflare-config.jsonc', environment: 'production', key: 'DOCUMENT_STORE' } ]),
+                JSON.stringify(result.remains.config),
+            );
+            assertEqual(
+                JSON.stringify([ { key: 'DOCUMENT_STORE', value: { path: 'data/document-store.sqlite' } } ]),
+                JSON.stringify(result.remains.nodeDefaults),
+            );
+
+            assertEqual(
+                serializeLockfile(await createLockfile({ directory: projectDirectory })),
+                removed.get('kixx.lock.json').toString(),
+            );
+
+            // PLUG-5: the generated files alone took the plugin out.
+            assertEqual('', (await listDriftedFiles(projectDirectory)).join(','));
+
+            const routes = await runKixxDev([ 'routes', projectDirectory ]);
+
+            assertEqual(0, routes.code, routes.stderr);
+            assertFalsy(routes.stdout.includes('/admin-api/v1/migrations'), 'the plugin\'s routes are listed');
+        }, TIMEOUT);
+
+        it('undoes add doc-store in a project made for Node.js only, byte for byte', async () => {
+            const projectDirectory = await makeProject(temporaryDirectory, 'node-round-trip', { payload, cloudflare: false });
+
+            // The developer edits a core file after the lockfile is written.
+            await fsp.appendFile(path.join(projectDirectory, EDITED_FILE), '\n// Edited in the project.\n');
+
+            const original = readTree(projectDirectory);
+            const recordedDigest = JSON.parse(original.get('kixx.lock.json').toString()).files[EDITED_FILE];
+
+            await add(projectDirectory, 'doc-store', payload);
+
+            const result = await remove(projectDirectory, 'doc-store');
+            const removed = readTree(projectDirectory);
+
+            assertEqual('', compareTrees(original, removed).join(','));
+            assertFalsy(fs.existsSync(path.join(projectDirectory, 'plugins')));
+            assertFalsy(fs.existsSync(path.join(projectDirectory, 'cloudflare-config.jsonc')));
+
+            // The lockfile is edited one plugin at a time, never rebuilt, so
+            // the developer's edit still shows as a digest that differs.
+            const lockfile = JSON.parse(removed.get('kixx.lock.json').toString());
+            const recomputed = await createLockfile({ directory: projectDirectory });
+
+            assertEqual(recordedDigest, lockfile.files[EDITED_FILE]);
+            assert(recordedDigest !== recomputed.files[EDITED_FILE], 'the file\'s digest is another now');
+            assertEqual('{}', JSON.stringify(lockfile.plugins));
+
+            assertEqual(
+                JSON.stringify({ kvNamespaces: [], d1Databases: [], durableObjects: [] }),
+                JSON.stringify(result.remains.cloudflare),
+            );
+            assertEqual(
+                [ ...GENERATED_FILE_NAMES, 'kixx.lock.json' ].join(','),
+                result.files.map((file) => file.path).join(','),
+            );
+
+            const printed = [ ...result.nextSteps, ...result.warnings ].join('\n');
+
+            assertFalsy(/Cloudflare resources|Worker/.test(printed), 'it speaks of Cloudflare');
+            assertEqual('', (await listDriftedFiles(projectDirectory)).join(','));
+        }, TIMEOUT);
+    });
+
+    // CLI-5: the command, as a developer runs it, with the real loader.
+    describe('kixx-dev remove', ({ before, it }) => {
+        let projectDirectory;
+        let original;
+        let edited;
+        let removed;
+
+        before(async () => {
+            projectDirectory = await makeProject(temporaryDirectory, 'cli-removal', { payload: await locatePayload() });
+            original = readTree(projectDirectory);
+
+            const added = await runKixxDev([ 'add', 'doc-store', projectDirectory, '--json' ]);
+
+            assertEqual(0, added.code, added.stderr);
+
+            await fsp.appendFile(path.join(projectDirectory, 'plugins', 'doc-store', 'plugin.js'), '\n// Edited in the project.\n');
+
+            edited = await runKixxDev([ 'remove', 'doc-store', projectDirectory, '--json' ]);
+            removed = await runKixxDev([ 'remove', 'doc-store', '--force', projectDirectory, '--json' ]);
+        }, TIMEOUT);
+
+        it('exits 31 for an edited plugin, with the file as data on the envelope', () => {
+            const envelope = JSON.parse(edited.stdout);
+
+            assertEqual(31, edited.code);
+            assertEqual(false, envelope.ok);
+            assertEqual('remove', envelope.command);
+            assertEqual('PluginFilesEdited', envelope.error.code);
+            assertEqual(
+                JSON.stringify({ plugin: 'doc-store', changed: [ 'plugins/doc-store/plugin.js' ], missing: [], added: [] }),
+                JSON.stringify(envelope.data),
+            );
+            assertEqual('', edited.stderr);
+        });
+
+        it('removes it with --force, and reports it in the envelope and as text on stderr (PLUG-4)', () => {
+            assertEqual(0, removed.code, removed.stderr);
+
+            const envelope = JSON.parse(removed.stdout);
+
+            assertEqual(true, envelope.ok);
+            assertEqual('remove', envelope.command);
+            assertEqual('doc-store', envelope.data.plugin);
+            assertEqual(true, envelope.data.forced);
+            assertEqual(
+                'plugin,version,forced,removedFiles,files,remains,nextSteps,warnings',
+                Object.keys(envelope.data).join(','),
+            );
+
+            assertMatches(/^Removed the doc-store plugin \(version /, removed.stderr);
+            assertMatches('\n  removed    plugins/doc-store  (', removed.stderr);
+            assertMatches('\nLeft in cloudflare-config.jsonc, where nothing reads it now:\n  environments.production.DOCUMENT_STORE\n', removed.stderr);
+            assertMatches('\n    git commit -m "Remove the doc-store plugin"\n', removed.stderr);
+        });
+
+        it('leaves the project as it was before the add, but for the Cloudflare config', () => {
+            assertEqual('cloudflare-config.jsonc', compareTrees(original, readTree(projectDirectory)).join(','));
+            assertFalsy(fs.existsSync(path.join(projectDirectory, 'plugins')));
+        });
+
+        it('exits 2 when it is run again: the project no longer has the plugin', async () => {
+            const { code, stderr } = await runKixxDev([ 'remove', 'doc-store', projectDirectory ]);
+
+            assertEqual(2, code);
+            assertMatches('The project has no plugin named "doc-store". It has no plugins.', stderr);
+        }, TIMEOUT);
+
+        it('no longer lists the plugin\'s routes with kixx-dev routes', async () => {
+            const { code, stdout, stderr } = await runKixxDev([ 'routes', projectDirectory ]);
+
+            assertEqual(0, code, stderr);
+            assertFalsy(stdout.includes('/admin-api/v1/migrations'), 'the plugin\'s routes are listed');
+        }, TIMEOUT);
     });
 });
