@@ -1,7 +1,7 @@
 import { describe } from 'kixx-test';
 import { assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
 import { createDirectoryPayload } from '../../../lib/payload/directory-payload.js';
-import { resolvePluginClosure } from '../../../lib/plugins/plugin-closure.js';
+import { checkPayloadPlugins, resolvePluginClosure } from '../../../lib/plugins/plugin-closure.js';
 import createMemoryFileSystem from '../../helpers/memory-file-system.js';
 
 
@@ -159,5 +159,25 @@ describe('plugins/plugin-closure resolvePluginClosure()', ({ it }) => {
 
         assertEqual('Error', error?.name);
         assertMatches('plugins/broken/plugin.json is not valid JSON', error.message);
+    });
+
+    // The first check of an install, made before the project is read.
+    it('checkPayloadPlugins() resolves the plugins the payload carries when it carries each name', async () => {
+        const available = await checkPayloadPlugins({ payload: await makePayload(PLUGINS), names: [ 'studio', 'doc-store' ] });
+
+        assertEqual('admin,doc-store,job-queue,object-store,studio', available.join(','));
+    });
+
+    it('checkPayloadPlugins() refuses a name the payload lacks as resolvePluginClosure() does, and reads no manifest', async () => {
+        const payload = await makePayload({ ...PLUGINS, broken: '{ "name": ' });
+        const error = await catchAsyncError(() => checkPayloadPlugins({ payload, names: [ 'doc-store', 'blog' ] }));
+        const closureError = await catchAsyncError(() => resolvePluginClosure({ payload, names: [ 'doc-store', 'blog' ] }));
+
+        assertEqual('UsageError', error?.name);
+        assertEqual('This kixx-dev has no plugin named "blog". It carries: admin, broken, doc-store, job-queue, object-store, studio.', error.message);
+        assertEqual(error.message, closureError.message);
+
+        // A manifest that is not JSON is no obstacle: none is read.
+        assertEqual(6, (await checkPayloadPlugins({ payload, names: [ 'broken' ] })).length);
     });
 });

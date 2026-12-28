@@ -10,8 +10,8 @@
  * @module project-version
  */
 
-import fsp from 'node:fs/promises';
 import path from 'node:path';
+import defaultFileSystem from '../file-system.js';
 import UsageError from '../usage-error.js';
 import { isNonEmptyString, isPlainObject } from '../vendor/kixx-assert/mod.js';
 import { CORE_MANIFEST_SEGMENTS } from './find-project.js';
@@ -36,16 +36,19 @@ export class UnsupportedProjectVersionError extends UsageError {
 /**
  * Reads the version from a project's core manifest.
  * @param {string} projectDirectory - Absolute path of the project
+ * @param {Object} [options]
+ * @param {import('../file-system.js').FileSystem} [options.fileSystem]
  * @returns {Promise<string>} The version, such as `7.0.0-alpha.0`
  * @throws {UnsupportedProjectVersionError} When the manifest can't be read, is not JSON, or has no valid version
  */
-export async function readProjectVersion(projectDirectory) {
+export async function readProjectVersion(projectDirectory, options) {
+    const { fileSystem = defaultFileSystem } = options ?? {};
     const filepath = path.join(projectDirectory, ...CORE_MANIFEST_SEGMENTS);
 
     let manifest;
 
     try {
-        manifest = JSON.parse(await fsp.readFile(filepath, 'utf8'));
+        manifest = JSON.parse(await fileSystem.readFile(filepath));
     } catch (cause) {
         const reason = cause instanceof SyntaxError ? 'it is not valid JSON' : cause.message;
 

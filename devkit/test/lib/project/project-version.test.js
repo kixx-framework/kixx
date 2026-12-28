@@ -10,6 +10,7 @@ import {
     checkProjectVersion,
     readProjectVersion,
 } from '../../../lib/project/project-version.js';
+import createMemoryFileSystem from '../../helpers/memory-file-system.js';
 import { withTemporaryDirectory, writeProjectMarker } from '../../helpers/temporary-project.js';
 
 
@@ -119,6 +120,17 @@ describe('project-version', ({ describe }) => {
 
                 assertEqual('7.0.0-alpha.0', await readProjectVersion(directory));
             });
+        });
+
+        it('reads through the file system it is given', async () => {
+            const fileSystem = createMemoryFileSystem({ '/work/my-site/kixx/plugin.json': '{ "name": "kixx", "version": "7.1.2" }' });
+
+            assertEqual('7.1.2', await readProjectVersion('/work/my-site', { fileSystem }));
+
+            const error = await catchRejection(readProjectVersion('/work/elsewhere', { fileSystem }));
+
+            assert(error instanceof UnsupportedProjectVersionError, 'an UnsupportedProjectVersionError');
+            assertMatches('/work/elsewhere/kixx/plugin.json', error.message);
         });
 
         it('rejects a manifest that is not JSON, naming the file', async () => {

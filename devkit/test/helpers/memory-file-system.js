@@ -8,7 +8,7 @@
  * @param {Object<string, string|Uint8Array>} [files] - Absolute filepath to file contents
  * @param {Object} [options]
  * @param {Object<string, string>} [options.realpaths] - What `realpath()` resolves a path to, standing in for a symbolic link. Any other existing path resolves to itself.
- * @returns {{ files: Map<string, string|Uint8Array>, modes: Map<string, number>, readFile: Function, readBinaryFile: Function, readDirectory: Function, stat: Function, realpath: Function, writeFile: Function, writeBinaryFile: Function, isFile: Function, makeDirectory: Function, remove: Function }}
+ * @returns {{ files: Map<string, string|Uint8Array>, modes: Map<string, number>, readFile: Function, readBinaryFile: Function, readDirectory: Function, stat: Function, lstat: Function, realpath: Function, writeFile: Function, writeBinaryFile: Function, isFile: Function, makeDirectory: Function, remove: Function }}
  */
 export default function createMemoryFileSystem(files, options) {
     const contents = new Map(Object.entries(files ?? {}));
@@ -38,6 +38,16 @@ export default function createMemoryFileSystem(files, options) {
             throw createNotFoundError(filepath);
         }
         return contents.get(filepath);
+    };
+
+    const stat = async (filepath) => {
+        if (contents.has(filepath)) {
+            return createEntry(filepath, false);
+        }
+        if (isDirectory(filepath)) {
+            return createEntry(filepath, true);
+        }
+        throw createNotFoundError(filepath);
     };
 
     return {
@@ -80,15 +90,9 @@ export default function createMemoryFileSystem(files, options) {
 
             return [ ...entries ].map(([ name, directoryEntry ]) => createEntry(name, directoryEntry));
         },
-        async stat(filepath) {
-            if (contents.has(filepath)) {
-                return createEntry(filepath, false);
-            }
-            if (isDirectory(filepath)) {
-                return createEntry(filepath, true);
-            }
-            throw createNotFoundError(filepath);
-        },
+        stat,
+        // It holds no links, so there is nothing not to follow.
+        lstat: stat,
         async realpath(filepath) {
             if (Object.hasOwn(realpaths, filepath)) {
                 return realpaths[filepath];

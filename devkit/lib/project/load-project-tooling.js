@@ -86,6 +86,7 @@ export const REQUIRED_TOOLING_EXPORTS = Object.freeze([
     'parseGitLsTree',
     'computeCodeFingerprint',
     'isValidGitObjectId',
+    'renderProjectFiles',
 ]);
 
 

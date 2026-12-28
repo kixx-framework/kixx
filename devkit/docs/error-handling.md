@@ -39,6 +39,8 @@ A subclass that needs its own exit code declares `static code` equal to a name i
 | `MigrationNotFoundError` | `lib/admin/migrations.js` | `MigrationNotFound` | 25 |
 | `MigrationConflictError` | `lib/admin/migrations.js` | `MigrationConflict` | 26 |
 | `MigrationFailedError` | `lib/admin/migrations.js` | `MigrationFailed` | 27 |
+| `KixxVersionMismatchError` | `lib/plugins/errors.js` | `KixxVersionMismatch` | 28 |
+| `PluginNotInstallableError` | `lib/plugins/errors.js` | `PluginNotInstallable` | 29 |
 
 Rows 15 to 21 are what a publish refuses. The two modules that hold them are the exception to "beside the code that throws it": several modules throw each one. Their classes take `(message, { cause, data })` and expose a plain-object `data`.
 
@@ -50,9 +52,13 @@ Those two modules also hold five plain subclasses, which exit `2` with their cla
 
 `UnsupportedProjectVersionError` covers every case where this `kixx-dev` can't work with the project's copy of Kixx: an unsupported version, a `kixx/plugin.json` that can't be read, and a tooling module or export that is missing.
 
+`lib/plugins/errors.js` holds the two refusals of a plugin install that a script may handle. Each takes `(message, data, options)` and exposes a plain-object `data`. `KixxVersionMismatchError` (exit 28): the payload's version is not the version in the project's `kixx/plugin.json`. Its `data` is `{ plugin, kixxDevVersion, projectVersion }`, and its message gives the command that runs the project's version of `kixx-dev`. `PluginNotInstallableError` (exit 29): the project's own tooling refused the installation with the plugin added. Its `data` is `{ plugin, plugins, kixxVersion, problems }`: `plugins` names each plugin the run would have installed, dependencies first, and each problem is `{ message, source }`. Its `cause` is the project's error. Both are thrown before anything is written. Every other refusal of an install is a plain `UsageError`.
+
 ### Errors from the project's own Kixx code
 
 An error named `ValidationError` or `OperationalError` also exits `2` with its message alone. These are thrown by the Kixx code a project vendors, which a `requiresTooling` command runs (see `docs/architecture.md`), and describe a problem the developer can fix: an invalid manifest under `kixx-dev generate`, for example. A manifest `ValidationError` lists every problem in its message, so the message alone is enough in text mode. The runner matches them by `name`: the class comes from the project's copy of Kixx, so `instanceof` against a devkit class is always false. A `ValidationError`'s `errors` array is reported under `--json` as `error.problems`.
+
+Code that turns a project error into a refusal of its own uses the same match and the same reading: `isProjectError()` and `readValidationProblems()` in `lib/exit-codes.js`. `addPlugin()` does, for an error the project's tooling throws for an installation that is only planned. Don't match the names or read `errors` anywhere else.
 
 An `OperationalError` whose `code` is `ContentProblems` has its own row in the mapping. The project's Kixx throws it when a page or a base template it was asked to render has content problems. It exits `2` as `ContentProblems`. Under `--json`, `error.problems` holds the compiler's problems as it made them (`code`, `message`, `filepath`, and more), and `error.pathname` the page. In text mode the runner prints the message, then the problems grouped by file with `formatProblems()` from `lib/content/format-problems.js`. It is matched by `name` and `code`, never with `instanceof`. Don't catch it in a command.
 

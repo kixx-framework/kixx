@@ -4,7 +4,7 @@ Paths are relative to `devkit/`.
 
 docs/architecture.md
 
-How `kixx-dev.js` and `cli.js`, the runner (`lib/run-cli.js`) and its modules, `commands/`, and `lib/` divide the work; how framework logic is loaded from the project's own `kixx/` (discovery, the version gate, the tooling loader); a map of the `lib/` subsystems (admin, publishing, bundler, cloudflare, content, inspect, environments, jsonc, git, devserver, local, project, scaffold, plugins, lockfile, payload); the settings inputs, the tracked environment map in `.kixx/config.json`, and where the deploy key is read from; the check-before-write rule, with the order of the publish pipeline and of the rollback behind `release assign`; and how the devkit stays compatible with the Kixx Library: the parsers, the content contract, and the code fingerprint it takes from the project as arguments, and the conformance tests that prove them against core.
+How `kixx-dev.js` and `cli.js`, the runner (`lib/run-cli.js`) and its modules, `commands/`, and `lib/` divide the work; how framework logic is loaded from the project's own `kixx/` (discovery, the version gate, the tooling loader); a map of the `lib/` subsystems (admin, publishing, bundler, cloudflare, content, inspect, environments, jsonc, git, devserver, local, project, scaffold, plugins, lockfile, payload); the settings inputs, the tracked environment map in `.kixx/config.json`, and where the deploy key is read from; the check-before-write rule, with the order of the publish pipeline, of the rollback behind `release assign`, and of a plugin install; and how the devkit stays compatible with the Kixx Library: the parsers, the content contract, and the code fingerprint it takes from the project as arguments, and the conformance tests that prove them against core.
 
 ### Commands
 
@@ -28,7 +28,7 @@ JSDoc conventions: supported tags, documenting the public contract, no JSDoc on 
 
 docs/error-handling.md
 
-Operator errors (`UsageError`, printed without a stack, exit 2) versus defects (printed in full, exit 1); subclasses with their own exit code (`ProjectNotFoundError`, `UnsupportedProjectVersionError`, `CommandNotAvailableError`, and the seven refusals of a publish); the five exit 2 failures of a publish or a rollback that have an `error.code` of their own, and the rule for adding another; errors from the project's own Kixx code; assertions and turning them into config errors at the boundary; the Admin, Publishing, Cloudflare, and bundle error classes; the Publishing API's one transport error and `translateApiError()`, which turns a server's answer into a refusal; Cloudflare auth guidance; retry rules for reads and writes; reporting partial success; and wrapping with `cause`.
+Operator errors (`UsageError`, printed without a stack, exit 2) versus defects (printed in full, exit 1); subclasses with their own exit code (`ProjectNotFoundError`, `UnsupportedProjectVersionError`, `CommandNotAvailableError`, the seven refusals of a publish, and the two of a plugin install); the five exit 2 failures of a publish or a rollback that have an `error.code` of their own, and the rule for adding another; errors from the project's own Kixx code; assertions and turning them into config errors at the boundary; the Admin, Publishing, Cloudflare, and bundle error classes; the Publishing API's one transport error and `translateApiError()`, which turns a server's answer into a refusal; Cloudflare auth guidance; retry rules for reads and writes; reporting partial success; and wrapping with `cause`.
 
 ### Packaging and Runtimes
 

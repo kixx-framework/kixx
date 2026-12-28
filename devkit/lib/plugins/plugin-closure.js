@@ -21,6 +21,31 @@ import { isNonEmptyString } from '../vendor/kixx-assert/mod.js';
  */
 
 /**
+ * Refuses a plugin the payload doesn't carry. A name reaches a path only
+ * after it passed this check.
+ * @param {Object} args
+ * @param {import('../payload/directory-payload.js').Payload} args.payload
+ * @param {string[]} args.names - The plugins asked for
+ * @returns {Promise<string[]>} The names of the plugins the payload carries, sorted
+ * @throws {UsageError} When the payload lacks one of them. The message lists what it carries.
+ */
+export async function checkPayloadPlugins(args) {
+    const { payload, names } = args;
+    const available = await payload.listPlugins();
+
+    for (const name of names) {
+        if (!available.includes(name)) {
+            throw new UsageError(
+                `This kixx-dev has no plugin named "${ name }". `
+                + (available.length > 0 ? `It carries: ${ available.join(', ') }.` : 'It carries no plugins.'),
+            );
+        }
+    }
+
+    return available;
+}
+
+/**
  * Resolves the plugins to consider for an install.
  * @param {Object} args
  * @param {import('../payload/directory-payload.js').Payload} args.payload
@@ -33,17 +58,7 @@ import { isNonEmptyString } from '../vendor/kixx-assert/mod.js';
 export async function resolvePluginClosure(args) {
     const { payload, names, isInstalled = () => false } = args;
 
-    // A name reaches a path only after it matched this list.
-    const available = await payload.listPlugins();
-
-    for (const name of names) {
-        if (!available.includes(name)) {
-            throw new UsageError(
-                `This kixx-dev has no plugin named "${ name }". `
-                + (available.length > 0 ? `It carries: ${ available.join(', ') }.` : 'It carries no plugins.'),
-            );
-        }
-    }
+    const available = await checkPayloadPlugins({ payload, names });
 
     const found = new Map();
     const pending = [ ...names ].sort();

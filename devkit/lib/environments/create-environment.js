@@ -15,6 +15,7 @@ import path from 'node:path';
 
 import defaultFileSystem from '../file-system.js';
 import { insertJsoncMember } from '../jsonc/edit-jsonc.js';
+import { FINGERPRINT_NOTE, formatStep } from '../next-steps.js';
 import { listPluginResources, planResourceConfig } from '../plugins/resource-config.js';
 import UsageError from '../usage-error.js';
 import { assertFunction, assertNonEmptyString, isNonEmptyString, isObjectNotNull } from '../vendor/kixx-assert/mod.js';
@@ -73,13 +74,6 @@ export const CLOUDFLARE_ENVIRONMENT_BLOCK = `{
         }
     }
 }`;
-
-// Every file this command writes is tracked, and the code fingerprint
-// covers each one.
-const FINGERPRINT_NOTE = 'Committing these changes gives the project a new code fingerprint. An environment that is '
-    + 'already running then refuses content-only publishes from the new commit until its code is deployed again. '
-    + 'On Cloudflare, "kixx-dev deploy -e <environment>" does that. On a Node.js or Deno host, that means '
-    + 'pre-staging the content under a new build id and restarting the server with it.';
 
 
 /**
@@ -163,6 +157,8 @@ export async function createEnvironment(args) {
         warnings: [
             ...(cloudflare?.warnings ?? []),
             ...(dotenv.warning ? [ dotenv.warning ] : []),
+            // Every file this command writes is tracked, and the code
+            // fingerprint covers each one.
             ...(changed.length > 0 ? [ FINGERPRINT_NOTE ] : []),
         ],
     };
@@ -550,10 +546,6 @@ function listNextSteps({ name, branch, origin, changed, cloudflare }) {
     }
 
     return steps;
-}
-
-function formatStep(instruction, commands) {
-    return `${ instruction }:\n${ indentLines(commands.join('\n')) }`;
 }
 
 function indentLines(text) {

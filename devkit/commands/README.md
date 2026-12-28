@@ -364,6 +364,8 @@ Each number means one thing for every command. The table lives in `lib/exit-code
 | 25 | `MigrationNotFound` | The environment's app declares no migration with that id. |
 | 26 | `MigrationConflict` | The migration's ledger refused the batch: it is already applied, its stored cursor is invalid, or another run advanced it first. |
 | 27 | `MigrationFailed` | A batch of the migration failed on the server. After a real batch, the ledger records it as failed. |
+| 28 | `KixxVersionMismatch` | This kixx-dev and the project's Kixx are different versions, so it can't install a plugin in the project. |
+| 29 | `PluginNotInstallable` | The project's own Kixx refused the plugin: the installation with it added is not valid. |
 
 Codes 10 and up are for named refusals, which later commands add as rows of this table. Every code stays below 126, where shells' own codes start.
 
