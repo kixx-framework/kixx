@@ -14,9 +14,10 @@
  *     INTEGRATION_TESTS_CLOUDFLARE_ACCOUNT_ID   the account
  *
  * Every resource it makes is named with the run id, and it touches no
- * other: the Worker `kixx-test-app-it-<run id>` and its two KV namespaces,
- * `kixx-test-app-it-<run id>-key-value-store` and `-content-store`. A run
- * that is killed leaves them: delete them in the dashboard.
+ * other: the Worker `kixx-test-app-it-<run id>`, its two KV namespaces,
+ * `kixx-test-app-it-<run id>-key-value-store` and `-content-store`, and its
+ * D1 database, `kixx-test-app-it-<run id>-document-store`. A run that is
+ * killed leaves them: delete them in the dashboard.
  *
  * The project is a copy of the built test app, made a git repository whose
  * only remote is a bare repository in a temporary directory.
@@ -64,7 +65,9 @@ import {
     removeDirectory,
     report,
 } from '../test-helpers/local-server.js';
+import { parseJsonc } from '../../../kixx/config/parse-jsonc.js';
 import {
+    addDocumentStoreDatabase,
     createKixxDevEnvironment,
     createKixxDevSession,
     createRunId,
@@ -136,7 +139,12 @@ const EDIT_WAIT_STEPS = 3;
 // Every resource the run makes is named with its id.
 const RUN_ID = createRunId();
 
-const { environment: ENVIRONMENT, worker: WORKER, namespaceTitles: NAMESPACE_TITLES } = nameRunResources(RUN_ID);
+const {
+    environment: ENVIRONMENT,
+    worker: WORKER,
+    namespaceTitles: NAMESPACE_TITLES,
+    databaseName: DATABASE_NAME,
+} = nameRunResources(RUN_ID);
 
 const REQUIRED_SECRET = 'INTEGRATION_TEST_DEPLOY_SECRET';
 
@@ -243,6 +251,13 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         assertEqual(ENVIRONMENT, created.name);
         assertEqual('main', created.branch);
 
+        // The copy installs doc-store, and env create writes no block for
+        // it, as `kixx-dev add` will. Plain JSON is JSONC.
+        const configFile = path.join(projectDirectory, 'cloudflare-config.jsonc');
+        const config = addDocumentStoreDatabase(parseJsonc(await fsp.readFile(configFile, 'utf8')), ENVIRONMENT, DATABASE_NAME);
+
+        await fsp.writeFile(configFile, `${ JSON.stringify(config, null, 4) }\n`);
+
         await commitAll('Set up the environment');
         await push();
     });
@@ -264,6 +279,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         assertEqual(`${ WORKER } created`, `${ data.worker?.name } ${ data.worker?.action }`);
         assertEqual(DURABLE_OBJECT_CLASSES, classNamesOf(data.durableObjects));
         assert(data.durableObjects.every(({ status }) => status === 'pending'), 'a Durable Object class is not pending');
+        assertEqual(`${ DATABASE_NAME } created`, (data.d1Databases ?? []).map(({ databaseName, action }) => `${ databaseName } ${ action }`).join(', '));
         assertEqual('set', data.secrets?.deployKeyHash);
         assertEqual('generated', data.secrets?.deployKeySource);
         assertMatches(new RegExp(`^https://${ WORKER }\\.[a-z0-9-]+\\.workers\\.dev$`), data.workersDev?.url);
@@ -277,7 +293,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
     });
 
     step('the developer commits and pushes what provisioning recorded, and the Worker has the placeholder\'s version', async () => {
-        // The namespace ids and the site origin are in tracked files.
+        // The namespace and database ids and the site origin are in tracked files.
         await commitAll('Record what provisioning made');
         await push();
 
@@ -740,12 +756,12 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         });
     }
 
-    // Deletes, through the API, what the run made: the Worker and the run's
-    // two KV namespaces, each found by the run's own names, so a run that
-    // failed half way is cleaned up too. What can't be deleted is printed by
+    // Deletes, through the API, what the run made: the Worker, the run's two
+    // KV namespaces, and its D1 database, each found by the run's own names,
+    // so a run that failed half way is cleaned up too. What can't be deleted is printed by
     // name, and the block fails.
     async function cleanUp() {
-        const leftBehind = (await deleteRunResources({ api, worker: WORKER, namespaceTitles: NAMESPACE_TITLES })).map(redact);
+        const leftBehind = (await deleteRunResources({ api, worker: WORKER, namespaceTitles: NAMESPACE_TITLES, databaseNames: [ DATABASE_NAME ] })).map(redact);
 
         for (const line of leftBehind) {
             say(`the clean-up left behind ${ line }: delete it in the Cloudflare dashboard`);

@@ -1,6 +1,8 @@
 // A small client of the Cloudflare REST API, for the tests that run kixx-dev
 // against Cloudflare and for clear-cloudflare.js: it reads what a test
 // checks, deletes what a test made, and empties the test app's KV namespaces.
+// It deletes a D1 database only by the id a caller found by name, and the
+// callers look only for names a run made.
 // It is not a test file: the runner collects only `*.test.js`.
 //
 // It is apart from kixx-dev's own client on purpose: the test checks that
@@ -26,6 +28,9 @@
 //     POST   /accounts/{account_id}/storage/kv/namespaces/{namespace_id}/bulk/delete
 //     GET    /accounts/{account_id}/workers/domains?hostname=<hostname>
 //     DELETE /accounts/{account_id}/workers/domains/{domain_id}
+//     GET    /accounts/{account_id}/d1/database?name=<name>&page=<n>&per_page=1000
+//     GET    /accounts/{account_id}/d1/database/{database_id}
+//     DELETE /accounts/{account_id}/d1/database/{database_id}
 
 import { assert, isNonEmptyString } from 'kixx-assert';
 
@@ -46,6 +51,11 @@ const MAX_KEY_PAGES = 10000;
 
 // "Deletes up to 10,000 key-value pairs", in one JSON array of key names.
 const KV_BULK_DELETE_LIMIT = 10000;
+
+// Listing D1 databases: `per_page` is 10 to 10,000, and `result_info`
+// carries `total_count`. The `name` parameter is "a database name to search
+// for", not documented as an exact match, so the names are compared here.
+const D1_PAGE_SIZE = 1000;
 
 const ACCOUNT_ID_PATTERN = /^[0-9a-f]{32}$/;
 
@@ -192,6 +202,50 @@ export function createCloudflareApi(options) {
         },
 
         /**
+         * @param {string} databaseId
+         * @returns {Promise<{ id: string, name: string }|null>} Null when the account has no such database
+         */
+        async getD1Database(databaseId) {
+            const envelope = await request('GET', `/d1/database/${ encodeSegment(databaseId) }`, { allowNotFound: true });
+
+            return envelope ? { id: envelope.result?.uuid, name: envelope.result?.name } : null;
+        },
+
+        /**
+         * Lists the account's D1 databases with each name given, and keeps
+         * those whose name is exactly one of them. Nothing else is returned.
+         * @param {string[]} names
+         * @returns {Promise<Array<{ id: string, name: string }>>}
+         */
+        async findD1DatabasesByName(names) {
+            assert(Array.isArray(names) && names.every(isNonEmptyString), 'findD1DatabasesByName: names must be an array of non-empty strings');
+
+            const found = [];
+
+            for (const name of names) {
+                for (let page = 1; page <= MAX_PAGES; page += 1) {
+                    // eslint-disable-next-line no-await-in-loop
+                    const envelope = await request('GET', '/d1/database', { query: { name, page, per_page: D1_PAGE_SIZE } });
+                    const databases = Array.isArray(envelope.result) ? envelope.result : [];
+
+                    for (const database of databases) {
+                        if (database?.name === name && !found.some(({ id }) => id === database.uuid)) {
+                            found.push({ id: database.uuid, name });
+                        }
+                    }
+
+                    const total = envelope.result_info?.total_count;
+
+                    if (databases.length < D1_PAGE_SIZE || (Number.isInteger(total) && page * D1_PAGE_SIZE >= total)) {
+                        break;
+                    }
+                }
+            }
+
+            return found;
+        },
+
+        /**
          * @param {string} hostname
          * @returns {Promise<Array<{ id: string, hostname: string, service: string, zoneId: string }>>} The custom domains on the hostname
          */
@@ -286,6 +340,15 @@ export function createCloudflareApi(options) {
             }
 
             return deleted;
+        },
+
+        /**
+         * Deletes a D1 database and all its data.
+         * @param {string} databaseId
+         * @returns {Promise<boolean>} False when there was no such database
+         */
+        async deleteD1Database(databaseId) {
+            return (await request('DELETE', `/d1/database/${ encodeSegment(databaseId) }`, { allowNotFound: true })) !== null;
         },
 
         /**

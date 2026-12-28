@@ -35,8 +35,15 @@ describe('the source payload', ({ before, it }) => {
         assertEqual(JSON.stringify(coreFiles), JSON.stringify(files.filter((name) => name.startsWith('kixx/'))));
     });
 
-    it('holds no plugins, because none ships yet', () => {
-        assertEqual(0, files.filter((name) => name.startsWith('plugins/')).length);
+    it('holds every file of doc-store, the one plugin with a manifest', async () => {
+        const entries = await fsp.readdir(path.join(REPOSITORY_DIRECTORY, 'plugins', 'doc-store'), { recursive: true, withFileTypes: true });
+        const pluginFiles = entries
+            .filter((entry) => entry.isFile())
+            .map((entry) => path.relative(REPOSITORY_DIRECTORY, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'))
+            .sort();
+
+        assert(pluginFiles.includes('plugins/doc-store/plugin.json'), 'plugins/doc-store/plugin.json');
+        assertEqual(JSON.stringify(pluginFiles), JSON.stringify(files.filter((name) => name.startsWith('plugins/'))));
     });
 
     it('holds the 2027 Theme', async () => {

@@ -19,7 +19,7 @@ import { assertNonEmptyString, isNonEmptyString, isObjectNotNull, isString } fro
  * @param {Object<string, string>} [args.envars] - Values from `.env.<env>`, bound as `plain_text`
  * @param {string[]} [args.secretNames] - The names of the secrets on the Worker, each carried by an `inherit` binding
  * @returns {Array<Object>} Cloudflare binding definitions, sorted by name
- * @throws {UsageError} When a KV namespace has no recorded id, or a name from `.env.<env>` or a secret
+ * @throws {UsageError} When a KV namespace or a D1 database has no recorded id, or a name from `.env.<env>` or a secret
  *     on the Worker can't be bound
  */
 export function buildWorkerBindings(args) {
@@ -49,6 +49,22 @@ export function buildWorkerBindings(args) {
         }
 
         add({ type: 'kv_namespace', name: bindingName, namespace_id: namespaceId }, `${ config }.bindingName`);
+    }
+
+    // A model of a project whose core declares no D1 database has none.
+    for (const { bindingName, databaseId, config } of model.d1Databases ?? []) {
+        if (!isNonEmptyString(databaseId)) {
+            throw new UsageError(
+                `environments.${ environmentName }.${ config }.databaseId in ${ model.configFilepath } records no `
+                + `D1 database id. Run "${ provision }" to find or create the database and record its id.`,
+            );
+        }
+
+        // The upload API's schema names the id `database_id`, and marks the
+        // older `id` deprecated (developers.cloudflare.com, read 2026-12-18;
+        // the multipart metadata guide still shows `id`). Unverified against
+        // a real upload until the operator's run.
+        add({ type: 'd1', name: bindingName, database_id: databaseId }, `${ config }.bindingName`);
     }
 
     for (const { bindingName, className, config } of model.durableObjects) {

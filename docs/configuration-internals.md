@@ -198,7 +198,7 @@ Paths are below `environments.<envName>` unless marked root.
 | `HYPERVIEW.useTemplateCache`, `usePageCache`, `allowJsonResponse`, `pageCacheReadTtlSeconds`, `pageCacheExpirationSeconds` | yes | |
 | `SECRET_ENCRYPTION.PBKDF2_ITERATIONS` | yes | |
 | `RATE_LIMIT.<KEY>.maxFailures`, `windowSeconds`, `cooldownSeconds` | yes | `<KEY>` is each of `ADMIN_LOGIN`, `ADMIN_SIGNUP`, `ADMIN_INVITE`; the key names are framework-owned. |
-| `DOCUMENT_STORE.path`, `KEY_VALUE_STORE.path` | yes | |
+| `DOCUMENT_STORE.path`, `KEY_VALUE_STORE.path` | yes | Both now have defaults in their manifests (core's, and the doc-store plugin's `data/document-store.sqlite`), so a project's config needn't name them. |
 | `JOB_QUEUE.enabled`, `path`, `pollIntervalSeconds`, `concurrency`, `drainTimeoutSeconds`, `retention.completedMaxAgeDays`, `retention.failedMaxAgeDays` | yes | |
 | `OBJECT_STORE.path` | yes | |
 | `OBJECT_STORE.buckets` | yes | Keyed by bucket name; each value rendered whole (`{}` or options such as `{ "directory": ... }`). |
@@ -224,8 +224,8 @@ Paths are below `environments.<envName>` unless marked root.
 | `WORKER_VERSION.placement` | optional | Rendered whole. |
 | `LOGGER.level` | yes | |
 | `HYPERVIEW.*`, `SECRET_ENCRYPTION.*`, `RATE_LIMIT.*` | yes | Same as Node.js. |
-| `DOCUMENT_STORE.databaseName` | yes | `type` `"d1"` and `bindingName` `"DOCUMENT_STORE"` are framework-owned. |
-| `DOCUMENT_STORE.databaseId` | optional | When absent, renders a hint to fill in the ID. |
+| `DOCUMENT_STORE.databaseName` | yes | `type` `"d1"` and `bindingName` `"DOCUMENT_STORE"` are framework-owned. The doc-store plugin's manifest defaults `bindingName` to `"DOCUMENT_STORE"` and declares the block as its D1 database. |
+| `DOCUMENT_STORE.databaseId` | optional | When absent, renders a hint to fill in the ID. The block is the doc-store plugin's, `{ bindingName, databaseName, databaseId }`. |
 | `KEY_VALUE_STORE.namespaceName` | yes | `type` `"kv_namespace"` and `bindingName` `"KEY_VALUE_STORE"` are framework-owned. |
 | `KEY_VALUE_STORE.namespaceId` | optional | As `databaseId`. |
 | `OBJECT_STORE.buckets.<bucketKey>.bucketName`, `.bindingName` | yes | `type` `"r2_bucket"` is framework-owned. Buckets are app choices, so binding names come from the context. |

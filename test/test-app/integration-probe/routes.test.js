@@ -26,7 +26,7 @@ async function makeContext() {
 
     const portFactories = {};
 
-    for (const name of [ 'content-store', 'key-value-store', 'logger-writer', 'server-request' ]) {
+    for (const name of [ 'content-store', 'doc-store-database', 'doc-store-engine', 'key-value-store', 'logger-writer', 'server-request' ]) {
         portFactories[name] = (requestContext) => {
             built.push(name);
 
@@ -154,9 +154,18 @@ describe('integration-probe: routes', ({ describe, it }) => {
             assertEqual(0, namespace.calls.length);
         });
 
-        it('lists all six suites', async () => {
+        it('lists all eight suites', async () => {
             const { context } = await makeContext();
-            const names = [ 'content-compiler', 'content-store', 'format-date', 'key-value-store', 'logger-writer', 'server-request' ];
+            const names = [
+                'content-compiler',
+                'content-store',
+                'doc-store-database',
+                'doc-store-engine',
+                'format-date',
+                'key-value-store',
+                'logger-writer',
+                'server-request',
+            ];
 
             for (const name of names) {
                 const result = await send(handler, context, makeRequest({ url: `${ PROBE_URL }?suite=${ name }` }));

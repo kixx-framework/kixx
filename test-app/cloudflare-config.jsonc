@@ -5,7 +5,8 @@
     //
     // The ids below are real. They belong to the operator's Cloudflare test
     // account and are not secret. They change only when the operator
-    // re-creates the namespaces.
+    // re-creates the namespaces or the database. The document store's
+    // database has no id until `kixx-dev cloudflare provision` records one.
     "accountId": "caddcea86b70af9ab3fab492f5eb8467",
     "environments": {
         "production": {
@@ -20,6 +21,10 @@
                     "namespaceName": "kixx-test-app-content-store",
                     "namespaceId": "461b7346f41a4a63b6363b433134fbb9"
                 }
+            },
+            "DOCUMENT_STORE": {
+                "bindingName": "DOCUMENT_STORE",
+                "databaseName": "kixx-test-app-document-store"
             }
         }
     }

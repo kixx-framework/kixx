@@ -22,6 +22,7 @@ const DEFAULT_MANIFEST = '# @required-outside-development\nDEPLOY_KEY_HASH=\n';
 
 const WRITE_METHODS = Object.freeze([
     'createKVNamespace',
+    'createD1Database',
     'patchScriptSecrets',
     'uploadScript',
     'enableScriptSubdomain',
@@ -67,10 +68,20 @@ const PLUGIN_BLOCK = [
     '            }',
 ].join('\n');
 
+const DOC_STORE_BLOCK = [
+    '            // The doc-store plugin.',
+    '            "DOCUMENT_STORE": {',
+    '                "databaseName": "my-site-document-store",',
+    '                "databaseId": "replace-with-database-id"',
+    '            }',
+].join('\n');
+
+// Core's installation, with doc-store's D1 database when `docStore`.
 function makeInstallation(options) {
-    const { plugin = false, pluginDefaults = {} } = options ?? {};
+    const { plugin = false, pluginDefaults = {}, docStore = false } = options ?? {};
 
     return {
+        ...(docStore ? { d1Databases: [ { owner: 'doc-store', config: 'DOCUMENT_STORE' } ] } : {}),
         kvNamespaces: [
             { owner: 'kixx', config: 'KEY_VALUE_STORE' },
             { owner: 'kixx', config: 'CONTENT_STORE.kvNamespace' },
@@ -88,6 +99,7 @@ function makeInstallation(options) {
                         kvNamespace: { bindingName: 'CA_STORE_KV_STORE' },
                         durableObject: { bindingName: 'CA_STORE_DURABLE_OBJECT' },
                     },
+                    ...(docStore ? { DOCUMENT_STORE: { bindingName: 'DOCUMENT_STORE' } } : {}),
                     ...(plugin ? {
                         SEARCH: {
                             index: { bindingName: 'SEARCH_INDEX', ...pluginDefaults },
@@ -435,6 +447,124 @@ describe('cloudflare/provision/provisionEnvironment()', ({ it }) => {
         assertEqual('adopted,created', result.kvNamespaces.map(({ action }) => action).join(','));
         assertEqual(2, project.account.state.kvNamespaces.length);
         assertEqual(result.kvNamespaces[0].namespaceId, parseJsonc(project.readText()).environments.production.KEY_VALUE_STORE.namespaceId);
+    });
+
+    it('makes no D1 request and reports no database for an installation without d1Databases', async () => {
+        const project = makeProject();
+        const result = await project.run();
+
+        assertEqual(0, result.d1Databases.length);
+        assertEqual(0, project.account.calls.filter(({ method }) => /D1/.test(method)).length);
+    });
+
+    it('creates a declared D1 database and records its id, keeping the comments; a re-run verifies it', async () => {
+        const project = makeProject({
+            text: makeConfigText({ pluginBlock: DOC_STORE_BLOCK }),
+            installation: makeInstallation({ docStore: true }),
+        });
+
+        const result = await project.run();
+        const [ database ] = result.d1Databases;
+
+        assertEqual(JSON.stringify({
+            owner: 'doc-store',
+            config: 'DOCUMENT_STORE',
+            bindingName: 'DOCUMENT_STORE',
+            databaseName: 'my-site-document-store',
+            databaseId: database.databaseId,
+            action: 'created',
+        }), JSON.stringify(database));
+        assertEqual('my-site-document-store', project.account.callsTo('createD1Database').map(({ args }) => args[0]).join(','));
+        assertMatches(`"databaseId": "${ database.databaseId }"`, project.readText());
+        assertMatches('// The doc-store plugin.', project.readText());
+
+        const textAfterFirstRun = project.readText();
+        const callCount = project.account.calls.length;
+        const second = await project.run();
+
+        assertEqual('verified', second.d1Databases[0].action);
+        assertEqual(0, writeCalls({ calls: project.account.calls.slice(callCount) }).length);
+        assertEqual(textAfterFirstRun, project.readText());
+    });
+
+    it('adopts a D1 database that already has the recorded name', async () => {
+        const account = createFakeCloudflareAccount({ d1Databases: [ { uuid: 'existing-uuid', name: 'my-site-document-store' } ] });
+        const project = makeProject({
+            account,
+            text: makeConfigText({ pluginBlock: DOC_STORE_BLOCK }),
+            installation: makeInstallation({ docStore: true }),
+        });
+
+        const result = await project.run();
+
+        assertEqual('adopted', result.d1Databases[0].action);
+        assertEqual('existing-uuid', result.d1Databases[0].databaseId);
+        assertEqual(0, account.callsTo('createD1Database').length);
+        assertMatches('"databaseId": "existing-uuid"', project.readText());
+    });
+
+    it('refuses each bad D1 block or recorded id before any request that writes', async () => {
+        const otherEnvironment = makeConfigText({ pluginBlock: DOC_STORE_BLOCK }).replace(
+            '        }\n    }\n}',
+            '        },\n        "staging": {\n            "WORKER": { "name": "my-site-staging" },\n'
+            + '            "DOCUMENT_STORE": { "databaseName": "other-db", "databaseId": "taken-uuid" }\n        }\n    }\n}',
+        );
+
+        const cases = [
+            [ makeConfigText(), [], 'DOCUMENT_STORE.databaseName' ],
+            [ makeConfigText({ pluginBlock: DOC_STORE_BLOCK.replace('my-site-document-store', 'replace-with-database-name') }), [], 'must name the D1 database' ],
+            [ makeConfigText({ pluginBlock: DOC_STORE_BLOCK.replace('my-site-document-store', 'bad name') }), [], 'A D1 database name is letters' ],
+            [ makeConfigText({ pluginBlock: DOC_STORE_BLOCK.replace('replace-with-database-id', 'gone-uuid') }), [], 'not a D1 database in this Cloudflare account' ],
+            [
+                makeConfigText({ pluginBlock: DOC_STORE_BLOCK.replace('replace-with-database-id', 'uuid-1') }),
+                [ { uuid: 'uuid-1', name: 'someone-elses-db' } ],
+                'the id of the D1 database "someone-elses-db"',
+            ],
+            [
+                otherEnvironment.replace('"databaseName": "other-db"', '"databaseName": "other-db-2"'),
+                [ { uuid: 'taken-uuid', name: 'my-site-document-store' } ],
+                'environments.staging.DOCUMENT_STORE.databaseId records',
+            ],
+        ];
+
+        for (const [ text, d1Databases, phrase ] of cases) {
+            const account = createFakeCloudflareAccount({ d1Databases });
+            const project = makeProject({ account, text, installation: makeInstallation({ docStore: true }) });
+            // eslint-disable-next-line no-await-in-loop
+            const error = await catchAsyncError(project.run);
+
+            assertEqual('UsageError', error?.name, phrase);
+            assertMatches(phrase, error.message);
+            assertEqual(0, writeCalls(account).length);
+            assertEqual(text, project.readText());
+        }
+    });
+
+    it('leaves the file unchanged when the database create fails, and a re-run adopts it', async () => {
+        const project = makeProject({
+            text: makeConfigText({ pluginBlock: DOC_STORE_BLOCK }),
+            installation: makeInstallation({ docStore: true }),
+        });
+        const text = project.readText();
+        const createD1Database = project.account.createD1Database;
+
+        // Created on Cloudflare, but the answer was lost.
+        project.account.createD1Database = async (name) => {
+            await createD1Database(name);
+            throw new Error('network went away');
+        };
+
+        const error = await catchAsyncError(project.run);
+
+        assertEqual('network went away', error?.message);
+        assertEqual(text, project.readText());
+        assertEqual(1, project.account.state.d1Databases.length);
+
+        project.account.createD1Database = createD1Database;
+        const result = await project.run();
+
+        assertEqual('adopted', result.d1Databases[0].action);
+        assertEqual(project.account.state.d1Databases[0].uuid, parseJsonc(project.readText()).environments.production.DOCUMENT_STORE.databaseId);
     });
 
     it('turns a refused token into a usage error that names its source and never the token', async () => {
@@ -1061,7 +1191,7 @@ describe('cloudflare/provision/provisionEnvironment() workers.dev and the site o
         assert(!JSON.stringify(result).includes(DEPLOY_KEY), 'the result holds the key');
         assert(!JSON.stringify(result).includes(hash), 'the result holds the hash');
         assertEqual(
-            'environment,accountId,worker,kvNamespaces,durableObjects,secrets,workersDev,customDomain,origin,files,nextSteps,warnings',
+            'environment,accountId,worker,kvNamespaces,d1Databases,durableObjects,secrets,workersDev,customDomain,origin,files,nextSteps,warnings',
             Object.keys(result).join(','),
         );
     });

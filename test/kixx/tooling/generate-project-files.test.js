@@ -237,7 +237,7 @@ describe('generate project files', ({ describe }) => {
         it('throws an invalid manifest\'s own ValidationError, which names its file', async () => {
             const cases = [
                 [ 'kixx/plugin.json', Object.assign({}, CORE_MANIFEST, { version: 'seven' }), 'Invalid plugin manifest kixx/plugin.json: ' ],
-                [ 'plugins/visits/plugin.json', Object.assign({}, VISITS_MANIFEST, { migrations: [] }), 'Invalid plugin manifest plugins/visits/plugin.json: ' ],
+                [ 'plugins/visits/plugin.json', Object.assign({}, VISITS_MANIFEST, { jobs: [] }), 'Invalid plugin manifest plugins/visits/plugin.json: ' ],
                 [ 'app/app.json', { config: {} }, 'Invalid app manifest app/app.json: ' ],
             ];
 

@@ -19,7 +19,14 @@ import { BUILT_IN_FACTORIES, PROBE_SUITES } from '../../test-app/probe/probe-sui
 // 10-second ceiling.
 const MAX_HOLD_MS = 5000;
 
-const PORT_SUITES = [ 'content-store', 'key-value-store', 'logger-writer', 'server-request' ];
+const PORT_SUITES = [
+    'content-store',
+    'doc-store-database',
+    'doc-store-engine',
+    'key-value-store',
+    'logger-writer',
+    'server-request',
+];
 
 // The service is looked up on each request: it isn't registered when this
 // module loads.

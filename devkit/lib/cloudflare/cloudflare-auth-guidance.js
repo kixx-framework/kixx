@@ -16,6 +16,8 @@ const TOKEN_DASHBOARD_URL = 'https://dash.cloudflare.com/profile/api-tokens';
 export const CLOUDFLARE_TOKEN_PERMISSIONS = Object.freeze([
     'Account / Workers / Admin (creates the Worker; Editor, or "Workers Scripts Edit", is enough once it exists)',
     'Account / Workers KV Storage / Edit',
+    // "D1 Edit" in the dashboard is the API's "D1 Write" (developers.cloudflare.com, read 2026-12-18).
+    'Account / D1 / Edit, when an installed plugin declares a D1 database',
     'Zone / Workers Routes / Edit, for each zone a custom domain uses',
     'Zone / Zone / Read, for each zone a custom domain uses',
     'Zone / DNS / Read, for each zone a custom domain uses',

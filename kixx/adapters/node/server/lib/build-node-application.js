@@ -157,6 +157,8 @@ export async function buildNodeApplication(options) {
             app,
             secrets: registry.secrets,
             templateHelpers: registry.templateHelpers,
+            // A registry generated before migrations existed has no export.
+            migrations: registry.migrations ?? [],
             onBootError(appContext) {
                 failedContext = appContext;
             },

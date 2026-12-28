@@ -4,10 +4,10 @@ A small Kixx project the unit suite reads and boots: core, two tiny plugins, an 
 
 | Path | What it shows |
 |---|---|
-| `app/app.js`, `app/app.json` | The app's lifecycle module, its one required secret, and a template helper it declares and registers. |
-| `plugins/visits/` | Adapters per target, config defaults, an optional secret, mounted routes, a content root, a declared template helper, `start()` and `stop()`, and routes contributed only when `panel` is installed. Its block for `reports`, which is not installed, must leave no trace. |
+| `app/app.js`, `app/app.json` | The app's lifecycle module, its one required secret, a template helper it declares and registers, and a migration (`app/migrations/`) whose id sorts before the visits plugin's. |
+| `plugins/visits/` | Adapters per target, config defaults, an optional secret, mounted routes, a content root, a declared template helper, a migration (`migrations/`), `start()` and `stop()`, and routes contributed only when `panel` is installed. Its block for `reports`, which is not installed, must leave no trace. |
 | `plugins/visits/pages/` | The plugin's two pages. `/visits` uses the helper the plugin declares, and a global partial the project supplies; the plugin's own route answers that URL first, so it is compiled and never rendered. `/visits/about` has no route, so the catch-all renders it. |
-| `plugins/panel/` | A dependency, a required secret, and middleware on a mount. |
+| `plugins/panel/` | A dependency, a required secret, a D1 database declared at `PANEL.database` (its binding name a Cloudflare default, its name and id in `cloudflare-config.jsonc`), and middleware on a mount. |
 | `plugins/draft/` | A directory without a `plugin.json`. It is not a plugin. |
 | `pages/`, `templates/`, `static-assets/`, `public/` | The project's content: two pages, one base template, one global partial, one stylesheet, and one public file. The home page's template uses the helper the app declares; the project's own route answers `/` first, so it is compiled and never rendered. `/about` has no route, so the catch-all renders it. The base template links the stylesheet with `assetUrl`. |
 | `virtual-hosts.js` | The project's own routes (the home route and the fingerprinted asset route), then `pluginRoutes`, then the catch-all, which serves content the way a real project does: a static asset by its pathname, else a page. |

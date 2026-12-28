@@ -16,7 +16,7 @@ JSDoc conventions for server-side JavaScript: supported tags, documenting the pu
 
 plugins/README.md
 
-What a plugin is and how it is wired in: the `plugin.json` manifest reference (also the schema of core's `kixx/plugin.json` and the app's `app/app.json`), lifecycle modules and their order (`register`, `initialize`, `start`, `stop`), the five generated files and how to regenerate them, routes and mounts, config defaults per target, declared secrets and the boot check, plugin content and its collisions with project content, declared template helpers, the deploy key check for operations endpoints, Cloudflare resources and Durable Object classes, contributing only when another plugin is installed, and thin entry points. Also the ports-and-adapters rules: the three roles, where Node.js and Cloudflare differences live, writing a contract, and checklists for adding a port or a platform.
+What a plugin is and how it is wired in: the `plugin.json` manifest reference (also the schema of core's `kixx/plugin.json` and the app's `app/app.json`), lifecycle modules and their order (`register`, `initialize`, `start`, `stop`), the five generated files and how to regenerate them, routes and mounts, config defaults per target, declared secrets and the boot check, plugin content and its collisions with project content, declared template helpers, declared migrations and how they reach the app context, the deploy key check for operations endpoints, Cloudflare resources (KV namespaces, D1 databases) and Durable Object classes, contributing only when another plugin is installed, and thin entry points. Also the ports-and-adapters rules: the three roles, where Node.js and Cloudflare differences live, writing a contract, and checklists for adding a port or a platform.
 
 ### Server Error Handling
 
@@ -46,7 +46,7 @@ The unit suite and the integration suite, and which one a test belongs in. Depen
 
 test-app/README.md
 
-Running the integration suite against a real target: `run-local.js`, which builds and starts the test app on this machine and runs the suite against it, the runner's target options, its environment variables and the deploy key, timeouts and path selection, and who runs it. Covers the probe, which runs shared conformance suites inside a running server: its protocol, mounting it, and using `createProbeClient` and `describeProbeSuite` in an integration test.
+Running the integration suite against a real target: the test app (the skeleton, core, the doc-store plugin, and the test-only `integration-probe` plugin with its two migrations), `run-local.js`, which builds and starts the test app on this machine and runs the suite against it, the runner's target options, its environment variables and the deploy key, timeouts and path selection, and who runs it. Covers the probe, which runs shared conformance suites inside a running server: its protocol, mounting it, and using `createProbeClient` and `describeProbeSuite` in an integration test.
 
 ### Cross-Site Request Forgery Protection
 
@@ -77,6 +77,36 @@ Which project paths are content, agent files, tests, docs, or code (D40), with t
 kixx/publish-gates/README.md
 
 The server's publish rules (CONT-4, CONT-5, CONT-6): the `prestage` and `publish` intents, the field table, `findBuildAssignmentProblems()` and `findReleaseProvenanceProblems()`, `assignReleaseThroughGates()` and its error codes (`BuildNotFound`, `BuildCodeUnknown`, `CodeFingerprintMismatch`), what `force` does and doesn't do, the development rule (`isDevelopmentEnvironment()`), and how Studio calls the gates in-process.
+
+### Doc Store Plugin
+
+plugins/doc-store/README.md
+
+The document store plugin: its three services (`DocumentStore`, the platform `DocumentStoreEngine`, and `DocStoreDatabase` for SQL on the same database), the `Migration` ledger and the migrations endpoints at `/admin-api/v1/migrations`, importing its classes only from `mod.js`, the `DOCUMENT_STORE` config per target and its D1 database, no secret and no database opened before the first operation, declaring secondary indexes with `defineIndexes()`, unsigned paging cursors and the 400 for a malformed one, backups through platform tools, its layout (`mod.js`, `lib/collections/`, `lib/database/`), and its two conformance suites.
+
+### Collections
+
+plugins/doc-store/docs/collections.md
+
+The data source layer over doc-store: importing the bases from `mod.js`, backing stores, defining document store Collections and custom helpers, writes, reads, cursors, deletes, IDs and sort keys, secondary indexes, Records, table collections over SQL tables of your own (`BaseTableCollection`, `TableNotReadyError`), and the `DocStoreDatabase` SQL interface and its portable rules.
+
+### Data Migrations
+
+plugins/doc-store/docs/migrations.md
+
+Migrations the app and plugins declare in their manifests and an operator runs one batch at a time through the Admin API with the deploy key: declaring one, the module contract, table-creating migrations through `DocStoreDatabase#batch()`, expand/contract deployment ordering, and an authoring checklist. Endpoints are documented in `usage-docs/kixx-app/admin-api.md`.
+
+### Admin API
+
+usage-docs/kixx-app/admin-api.md
+
+For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) take the deploy key; the jobs and invite endpoints describe code that isn't a plugin yet.
+
+### Key/Value Store
+
+kixx/key-value-store/README.md
+
+Core's `KeyValueStore` service and its Collection and Record bases: records as JSON at `<TYPE>_<id>`, eventual consistency, `get`, `put` with expiration, and `delete`.
 
 ### Studio Plugin and Workspace Engine
 
@@ -118,12 +148,6 @@ HTML, CSS, and browser JavaScript conventions: where frontend source lives (`pag
 
 Guides for code that is still in `reference-app/`: v6 starter-app material, not maintained or runnable. Read them when extracting that code.
 
-### Collections
-
-reference-app/app/collections/README.md
-
-The data source layer: backing stores, defining Collections and custom helpers, document store writes, reads, deletes, IDs and sort keys, secondary indexes, Records, key/value store Collections, and custom gateways.
-
 ### Transaction Scripts
 
 reference-app/app/transaction-scripts/README.md
@@ -141,12 +165,6 @@ HTTP and Hyperview integration: route patterns, handler and middleware execution
 reference-app/app/jobs/README.md
 
 The durable job queue (port contract in `kixx/jobs/job-queue-interface.js`): registering jobs, handlers, enqueueing now, later, or on a UTC cron schedule, errors and retries, operating the queue (including the admin panel at `/admin/jobs`: inspect, retry, and Run now), and testing.
-
-### Data Migrations
-
-reference-app/app/migrations/README.md
-
-Statically registered migrations an operator runs in batches from the admin panel (`/admin/migrations`) or through the Admin API: registration, the module contract, expand/contract deployment ordering, and an authoring checklist. Endpoints are documented in `usage-docs/kixx-app/admin-api.md`.
 
 ### Administrative Data API Resources
 

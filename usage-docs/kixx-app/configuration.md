@@ -46,7 +46,8 @@ arithmetic.
 Top-level settings like `name` are rare. Everything else lives under
 `environments`, keyed by environment name: every store, cache, logger, and
 rate-limit setting that environment's deploys share — for example
-`LOGGER.level`, `HYPERVIEW.useTemplateCache`, and `DOCUMENT_STORE`.
+`LOGGER.level`, `HYPERVIEW.useTemplateCache`, and a plugin's block such as
+the doc-store plugin's `DOCUMENT_STORE`.
 
 The two files are independent: an environment name in one has no obligation
 to exist in, or match the shape of, the same name in the other.
@@ -247,18 +248,20 @@ On Cloudflare the manifest is also a build input; see
 
 ### `DATA_DIRECTORY` and store paths
 
-Store paths in `node-config.jsonc` (`DOCUMENT_STORE.path`,
-`KEY_VALUE_STORE.path`, `OBJECT_STORE.path`, `CONTENT_STORE.rootDirectory`,
-`JOB_QUEUE.path`) are relative, written with `/` separators. They resolve
-against the app directory, so `../data/nodejs_app/document_store.sqlite`
-lands in a `data/` directory beside the app.
+Store paths in `node-config.jsonc` (`KEY_VALUE_STORE.path`,
+`CONTENT_STORE.rootDirectory`, and a plugin's, such as `DOCUMENT_STORE.path`)
+are relative, written with `/` separators. They resolve against the app
+directory, so `../data/document-store.sqlite` lands in a `data/` directory
+beside the app.
 
-Core's two stores have default paths, so a config file needn't name them:
+Core's two stores, and the doc-store plugin's database, have default paths,
+so a config file needn't name them:
 
 | Setting | Default |
 | --- | --- |
 | `KEY_VALUE_STORE.path` | `data/key-value-store.sqlite` |
 | `CONTENT_STORE.rootDirectory` | `data/content-store` |
+| `DOCUMENT_STORE.path` (doc-store plugin) | `data/document-store.sqlite` |
 
 With no `DATA_DIRECTORY` they live in `data/` inside the app directory;
 keep `data/` out of git. Each store creates its directory on first use. Set
@@ -388,6 +391,31 @@ On Cloudflare:
     },
 },
 ```
+
+## Document store settings
+
+`DOCUMENT_STORE` belongs to the doc-store plugin, so it matters only in a
+project that has `plugins/doc-store/`. The plugin needs no secret.
+
+On Node.js (and Deno), `path` is the SQLite database file, with the default
+`data/document-store.sqlite`, resolved like other
+[store paths](#data_directory-and-store-paths). The file is opened on the
+first document store operation, not at startup.
+
+On Cloudflare the block names the environment's D1 database:
+
+```jsonc
+"DOCUMENT_STORE": {
+    "databaseName": "my-app-documents",
+    "databaseId": "<the database's id>",
+},
+```
+
+`bindingName` defaults to `"DOCUMENT_STORE"`. `kixx-dev cloudflare provision`
+finds or creates the database by `databaseName` and records its id, and
+`kixx-dev deploy` binds it to the Worker; see
+[the provision guide](../kixx-dev/cloudflare.md#d1-databases). See
+`plugins/doc-store/README.md` in your project for the store itself.
 
 ## Admin rate limits
 

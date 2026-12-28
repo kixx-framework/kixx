@@ -9,10 +9,14 @@ import ContentStore from '../../../../../kixx/adapters/node/content-store/lib/co
 import LoggerWriter from '../../../../../kixx/adapters/node/logger-writer/lib/logger-writer.js';
 import ServerRequest from '../../../../../kixx/adapters/node/server-request/lib/server-request.js';
 import Logger from '../../../../../kixx/logger/logger.js';
+import DocumentStoreEngine from '../../../../../plugins/doc-store/adapters/node/lib/document-store-engine.js';
 
 
 // Under the data directory, one directory per content store test.
 const CONTENT_STORE_DIRECTORY = 'integration-probe/content-store';
+
+// Under the data directory, one SQLite file per document store engine test.
+const DOC_STORE_DIRECTORY = 'integration-probe/doc-store';
 
 
 /**
@@ -46,6 +50,45 @@ export function createPortFactories({ resolveFilepath, createId }) {
                 createStoreWithoutLogger: () => new ContentStore({ rootDirectory, format: FORMAT }),
             };
         },
+
+        // A new database file for each test. An engine adds and drops
+        // index columns on its documents table to match the indexes it is
+        // given, so tests with other index sets can't share the app's file.
+        'doc-store-engine': (context) => async ({ indexDefinitions = [] } = {}) => {
+            const engine = new DocumentStoreEngine({
+                logger: createStoreLogger(context),
+                path: resolveFilepath(`${ DOC_STORE_DIRECTORY }/${ createId() }.sqlite`),
+            });
+
+            if (indexDefinitions !== null) {
+                engine.setIndexDefinitions(indexDefinitions);
+            }
+
+            return {
+                engine,
+                context,
+                logger: createStoreLogger(context),
+                async setCreatedAt(type, id, createdAt) {
+                    engine.getConnection()
+                        .prepare('UPDATE documents SET created_at = ? WHERE type = ? AND id = ?')
+                        .run(createdAt, type, id);
+                },
+                async listIndexNames() {
+                    return engine.getConnection().prepare('PRAGMA index_list(documents)').all().map(({ name }) => name);
+                },
+                close() {
+                    engine.close();
+                },
+            };
+        },
+
+        // The app's own service, on the app's own database file: each test
+        // makes a table of its own and drops it.
+        'doc-store-database': (context) => () => ({
+            database: context.getService('DocStoreDatabase'),
+            context,
+            close() {},
+        }),
 
         // Never a process stream: those carry the server's own logs.
         'logger-writer': () => () => {

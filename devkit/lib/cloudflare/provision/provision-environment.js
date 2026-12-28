@@ -15,7 +15,8 @@
  *
  * Each resource is a step whose functions the pipeline calls directly; there
  * is no registry of steps. A failure after the first write leaves nothing a
- * re-run can't finish: a created namespace is adopted by its name next time.
+ * re-run can't finish: a created namespace or database is adopted by its
+ * name next time.
  * A failure after phase D saved a key says so: the next run finds the key
  * saved, and no longer tells anyone to copy it.
  * @module cloudflare/provision/provision-environment
@@ -31,6 +32,7 @@ import { CLOUDFLARE_CONFIG_FILE_NAME } from '../../cloudflare-config-loader.js';
 import { PROJECT_SECRETS_PATH, PROJECT_SETTINGS_PATH } from '../../environments/project-settings.js';
 import { editCloudflareConfig } from './cloudflare-config-edit.js';
 import { createKVNamespaces, decideKVNamespaces, listKVNamespaceIdChanges } from './kv-namespaces.js';
+import { createD1Databases, decideD1Databases, listD1DatabaseIdChanges } from './d1-databases.js';
 import { reportDurableObjects } from './durable-objects.js';
 import { planWorker, readWorker, saveDeployKey, writeWorker } from './worker.js';
 import {
@@ -46,7 +48,7 @@ import { attachCustomDomain, planCustomDomain, readCustomDomain } from './custom
 
 
 // Stands in for every id while the edit is planned: the real ones are not
-// known until the namespaces exist.
+// known until the namespaces and databases exist.
 const STAND_IN_ID = '0'.repeat(32);
 
 // The project files that are code: the code fingerprint covers them.
@@ -145,6 +147,9 @@ async function provision(args) {
     const worker = await readWorker({ client, workerName });
     const workersDevEnabled = await readWorkersDev({ client, workerName, workerExists: worker.latestVersionId !== null });
     const existingNamespaces = await client.listKVNamespaces();
+    // Read only when the project declares a database: a project with none
+    // needs no D1 permission on its token.
+    const existingDatabases = model.d1Databases.length > 0 ? await client.listD1Databases() : [];
     const durableObjectNamespaces = await client.listDurableObjectNamespaces();
 
     const customDomainFacts = recordedOrigin.kind === 'custom'
@@ -172,6 +177,14 @@ async function provision(args) {
         configFilepath,
     });
 
+    const d1Decisions = decideD1Databases({
+        d1Databases: model.d1Databases,
+        existing: existingDatabases,
+        recordedElsewhere: model.d1DatabaseIdsElsewhere,
+        environment: name,
+        configFilepath,
+    });
+
     const durableObjects = reportDurableObjects({
         durableObjects: model.durableObjects,
         namespaces: durableObjectNamespaces,
@@ -185,6 +198,7 @@ async function provision(args) {
         parseJsonc,
         changes: [
             ...listKVNamespaceIdChanges({ decisions: kvDecisions, environment: name, standInId: STAND_IN_ID }),
+            ...listD1DatabaseIdChanges({ decisions: d1Decisions, environment: name, standInId: STAND_IN_ID }),
             ...accountIdChanges,
         ],
     });
@@ -210,6 +224,7 @@ async function provision(args) {
 
     // E. Cloudflare writes.
     const kvNamespaces = await createKVNamespaces({ client, decisions: kvDecisions });
+    const d1Databases = await createD1Databases({ client, decisions: d1Decisions });
     const workerResult = await writeWorker({ client, plan: workerPlan });
     await enableWorkersDev({ client, workerName, plan: workersDevPlan });
     const customDomain = await attachCustomDomain({ client, workerName, plan: customDomainPlan });
@@ -221,6 +236,7 @@ async function provision(args) {
         parseJsonc,
         changes: [
             ...listKVNamespaceIdChanges({ decisions: kvNamespaces, environment: name }),
+            ...listD1DatabaseIdChanges({ decisions: d1Databases, environment: name }),
             ...accountIdChanges,
         ],
     });
@@ -250,6 +266,7 @@ async function provision(args) {
         accountId: credentials.accountId,
         worker: workerResult.worker,
         kvNamespaces,
+        d1Databases,
         durableObjects,
         secrets: secretsResult,
         workersDev: { url: workersDevPlan.url, action: workersDevPlan.action },

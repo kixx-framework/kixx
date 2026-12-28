@@ -11,6 +11,7 @@ export default class AdminApiError extends Error {
      * @param {string} options.method - HTTP method
      * @param {string} options.url - Request URL
      * @param {number} options.attempts - Number of attempts made
+     * @param {?number} [options.retryAfterSeconds] - The server's `Retry-After`, in seconds, or null
      * @param {Error} [options.cause] - Underlying network failure
      */
     constructor(message, options) {
@@ -20,6 +21,7 @@ export default class AdminApiError extends Error {
             method,
             url,
             attempts,
+            retryAfterSeconds = null,
             cause,
         } = options ?? {};
 
@@ -54,6 +56,15 @@ export default class AdminApiError extends Error {
                 enumerable: true,
                 value: attempts,
             },
+            // The server's own error code, from the first error that has one.
+            apiCode: {
+                enumerable: true,
+                value: errors.find((error) => error?.code)?.code ?? null,
+            },
+            retryAfterSeconds: {
+                enumerable: true,
+                value: retryAfterSeconds,
+            },
         });
     }
 }
@@ -64,11 +75,8 @@ export class MigrationAlreadyAppliedError extends AdminApiError {}
 /** Indicates the stored ledger cursor is invalid; restart with `force`. */
 export class MigrationCursorConflictError extends AdminApiError {}
 
-/** Indicates another operator advanced the migration first; reload and retry without `force`. */
+/** Indicates another run advanced the migration first; list and retry without `force`. */
 export class MigrationConcurrencyError extends AdminApiError {}
-
-/** Indicates the submitted admin email or password was rejected. */
-export class InvalidCredentialsError extends AdminApiError {}
 
 /** Indicates the invite token is unknown, expired, revoked, or already used. */
 export class InvalidInviteError extends AdminApiError {}
@@ -83,7 +91,6 @@ const ERROR_CLASSES = {
     MigrationAlreadyAppliedError,
     MigrationCursorConflictError,
     MigrationConcurrencyError,
-    InvalidCredentials: InvalidCredentialsError,
     InvalidInvite: InvalidInviteError,
     NewUserConflictError,
     InviteSpentInEmailRace: InviteSpentInEmailRaceError,

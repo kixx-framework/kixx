@@ -94,7 +94,7 @@ describe('cloudflare/cloudflare-auth-guidance', ({ it }) => {
             assertMatches(permission, fromFiles);
         }
 
-        for (const name of [ 'Workers / Admin', 'Workers KV Storage / Edit', 'Workers Routes / Edit', 'Zone / Read', 'DNS / Read' ]) {
+        for (const name of [ 'Workers / Admin', 'Workers KV Storage / Edit', 'D1 / Edit', 'Workers Routes / Edit', 'Zone / Read', 'DNS / Read' ]) {
             assertMatches(name, fromFiles);
         }
     });

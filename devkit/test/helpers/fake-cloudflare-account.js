@@ -14,6 +14,9 @@
  * - A secret write makes one version and deploys it at 100%. Pass
  *   `secretWritesDeploy: false` to model a write that only makes a version.
  * - A KV namespace title already in use is a 400.
+ * - A D1 database name already in use is a 400 with error code 7502. Both
+ *   the status and the code are guesses (the docs name neither), unverified
+ *   until the operator's run.
  * - Attaching a custom domain adds an AAAA record at the hostname.
  * - A script upload makes one version and deploys it at 100%. Its bindings
  *   replace the script's: a secret that no `secret_text` or `inherit` binding
@@ -52,6 +55,7 @@ const SECRET_PLACEHOLDER = '[secret]';
  * @param {string} [options.accountId]
  * @param {?string} [options.accountSubdomain] - The account's workers.dev subdomain; null for none
  * @param {Array<{ id: string, title: string }>} [options.kvNamespaces]
+ * @param {Array<{ uuid: string, name: string }>} [options.d1Databases]
  * @param {Object<string, Object>} [options.scripts] - Name to `{ versions, deployments, secrets, workersDev }`:
  *     versions newest first, deployments newest first as `{ id, versions: [ { version_id, percentage } ] }`,
  *     secret names, and whether workers.dev is on. A version is its id, or a record
@@ -74,6 +78,7 @@ export default function createFakeCloudflareAccount(options) {
         accountId = DEFAULT_ACCOUNT_ID,
         accountSubdomain = 'acme',
         kvNamespaces = [],
+        d1Databases = [],
         scripts = {},
         zones = [],
         dnsRecords = [],
@@ -94,6 +99,7 @@ export default function createFakeCloudflareAccount(options) {
         accountSubdomain,
         secretWritesDeploy,
         kvNamespaces: kvNamespaces.map((namespace) => ({ ...namespace })),
+        d1Databases: d1Databases.map((database) => ({ ...database })),
         scripts: new Map(Object.entries(scripts).map(([ name, script ]) => [ name, makeScript(script) ])),
         zones: zones.map((zone) => ({ account: { id: accountId }, status: 'active', ...zone })),
         dnsRecords: dnsRecords.map((record) => ({ ...record })),
@@ -156,6 +162,27 @@ export default function createFakeCloudflareAccount(options) {
             state.kvNamespaces.push(namespace);
 
             return { ...namespace };
+        },
+
+        async listD1Databases() {
+            return state.d1Databases.map(({ uuid, name }) => ({ id: uuid, name }));
+        },
+
+        async createD1Database(name) {
+            if (state.d1Databases.some((database) => database.name === name)) {
+                // Unverified: the real status and code are not documented.
+                throw new CloudflareApiError('API error "A database with that name already exists."', {
+                    status: 400,
+                    errors: [ { code: 7502, message: 'A database with that name already exists.' } ],
+                    method: 'POST',
+                    url: accountUrl('d1/database'),
+                });
+            }
+
+            const database = { uuid: nextId('d1'), name };
+            state.d1Databases.push(database);
+
+            return { id: database.uuid, name };
         },
 
         async getAccountSubdomain() {

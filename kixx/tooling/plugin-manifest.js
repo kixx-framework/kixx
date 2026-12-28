@@ -20,6 +20,10 @@ const SECRET_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const CLASS_NAME_PATTERN = /^[A-Z][A-Za-z0-9_]*$/;
 const ROUTE_NAME_PATTERN = /^[a-z][a-z0-9-]*$/;
 
+// A migration id is its date, then kebab-case words: 2026-12-17-add-index.
+// Ids sort by date, which is the order migrations are listed and run in.
+const MIGRATION_ID_PATTERN = /^\d{4}-\d{2}-\d{2}-[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 // What the template engine can parse as a helper name.
 const TEMPLATE_HELPER_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -64,10 +68,11 @@ const MANIFEST_KEYS = [
     'routes',
     'content',
     'templateHelpers',
+    'migrations',
     'whenInstalled',
 ];
 
-const APP_MANIFEST_KEYS = [ 'secrets', 'templateHelpers' ];
+const APP_MANIFEST_KEYS = [ 'secrets', 'templateHelpers', 'migrations' ];
 
 const PLUGIN_ONLY_KEYS = [ 'core', 'dependencies', 'whenInstalled' ];
 const CORE_ONLY_ADAPTER_KEYS = [ 'loggerWriter', 'serverRequest' ];
@@ -89,6 +94,12 @@ const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
  * @property {string} module - Module path of the routes module
  * @property {string} [mount] - Pathname pattern the module's routes are nested under
  * @property {string} [name] - Name of the mounted route; present exactly when mount is
+ */
+
+/**
+ * @typedef {Object} ManifestMigration
+ * @property {string} id - Date, then kebab-case words, such as `2026-12-17-add-index`
+ * @property {string} module - Module path of the migration module
  */
 
 /**
@@ -127,10 +138,11 @@ const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
  * @property {{ node: ManifestAdapter, cloudflare: ManifestAdapter }} adapters
  * @property {{ keys: string[], defaults: { all: Object, node: Object, cloudflare: Object } }} config
  * @property {ManifestSecret[]} secrets
- * @property {{ kvNamespaces: Array<{ config: string }>, durableObjects: Array<{ className: string, module: string, config: string }> }} cloudflare
+ * @property {{ kvNamespaces: Array<{ config: string }>, d1Databases: Array<{ config: string }>, durableObjects: Array<{ className: string, module: string, config: string }> }} cloudflare
  * @property {ManifestRoute[]} routes
  * @property {ManifestContent} content
  * @property {string[]} templateHelpers - Names of the template helpers the plugin's code registers
+ * @property {ManifestMigration[]} migrations - Migrations the plugin declares, in manifest order
  * @property {Object<string, ManifestWhenInstalledBlock>} whenInstalled - Contributions made only when the named plugin is installed
  */
 
@@ -138,6 +150,7 @@ const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
  * @typedef {Object} AppManifest
  * @property {ManifestSecret[]} secrets
  * @property {string[]} templateHelpers - Names of the template helpers the app's code registers
+ * @property {ManifestMigration[]} migrations - Migrations the app declares, in manifest order; module paths are relative to `app/`
  */
 
 
@@ -193,11 +206,13 @@ export function validateAppManifest(manifest, options) {
     const problems = [];
     let secrets = [];
     let templateHelpers = [];
+    let migrations = [];
 
     if (isPlainObject(manifest)) {
         reportUnknownKeys(problems, manifest, '', APP_MANIFEST_KEYS);
         secrets = readSecrets(problems, manifest.secrets);
         templateHelpers = readTemplateHelpers(problems, manifest.templateHelpers);
+        migrations = readMigrations(problems, manifest.migrations);
     } else {
         report(problems, '', 'must be a JSON object');
     }
@@ -206,7 +221,7 @@ export function validateAppManifest(manifest, options) {
         throw createManifestError('app', file, problems, validateAppManifest);
     }
 
-    return deepFreeze({ secrets, templateHelpers });
+    return deepFreeze({ secrets, templateHelpers, migrations });
 }
 
 function readPluginManifest(problems, manifest, options) {
@@ -249,6 +264,7 @@ function readPluginManifest(problems, manifest, options) {
         routes: readRoutes(problems, manifest.routes, 'routes'),
         content: readContent(problems, manifest.content, 'content'),
         templateHelpers: readTemplateHelpers(problems, manifest.templateHelpers),
+        migrations: readMigrations(problems, manifest.migrations),
         whenInstalled: isCore ? {} : readWhenInstalled(problems, manifest.whenInstalled, ownName),
     });
 
@@ -433,11 +449,18 @@ function readSecrets(problems, value) {
 }
 
 function readCloudflare(problems, value, configKeys) {
-    const source = readOptionalObject(problems, value, 'cloudflare', [ 'kvNamespaces', 'durableObjects' ]);
+    const source = readOptionalObject(problems, value, 'cloudflare', [ 'kvNamespaces', 'd1Databases', 'durableObjects' ]);
     const configPaths = new Set();
     const classNames = new Set();
 
     const kvNamespaces = readObjectList(problems, source.kvNamespaces, 'cloudflare.kvNamespaces', [ 'config' ])
+        .map((entry) => {
+            const { item, path } = entry;
+
+            return { config: readConfigPath(problems, item.config, `${ path }.config`, configKeys, configPaths) };
+        });
+
+    const d1Databases = readObjectList(problems, source.d1Databases, 'cloudflare.d1Databases', [ 'config' ])
         .map((entry) => {
             const { item, path } = entry;
 
@@ -466,7 +489,7 @@ function readCloudflare(problems, value, configKeys) {
             };
         });
 
-    return { kvNamespaces, durableObjects };
+    return { kvNamespaces, d1Databases, durableObjects };
 }
 
 function readConfigPath(problems, value, path, configKeys, usedConfigPaths) {
@@ -531,6 +554,28 @@ function readContent(problems, value, path) {
 
 function readTemplateHelpers(problems, value) {
     return readStringList(problems, value, 'templateHelpers', TEMPLATE_HELPER_NAME_PATTERN);
+}
+
+function readMigrations(problems, value) {
+    const ids = new Set();
+
+    return readObjectList(problems, value, 'migrations', [ 'id', 'module' ]).map((entry) => {
+        const { item, path } = entry;
+        const id = readString(problems, item.id, `${ path }.id`, MIGRATION_ID_PATTERN);
+
+        if (id !== null) {
+            if (ids.has(id)) {
+                report(problems, `${ path }.id`, `${ describe(id) } is declared more than once`);
+            }
+
+            ids.add(id);
+        }
+
+        return {
+            id,
+            module: readString(problems, item.module, `${ path }.module`, MODULE_PATH_PATTERN),
+        };
+    });
 }
 
 function readWhenInstalled(problems, value, ownName) {

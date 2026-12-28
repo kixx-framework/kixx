@@ -40,14 +40,15 @@ kixx/
 │   ├── plugin.json              # Core's manifest, in the plugin manifest schema
 │   ├── tooling/                 # Manifest validation, the registry generator, and the entry a CLI loads
 │   ├── vendor/                  # Third-party code, vendored unmodified: acorn, marked, path-to-regexp, templating
-│   └── document-store/, jobs/, object-store/, permissions/
+│   └── jobs/, object-store/, permissions/
 │                                # Leaving core in later sections (see test/kixx/import-hygiene.test.js)
 ├── plugins/                     # First-party plugins, and README.md, the plugin guide
+│   ├── doc-store/               # The document store on SQLite and D1, its Collection bases, and migrations
 │   └── studio/                  # The workspace engine (git, vfs, workspace); no plugin.json yet, so not shipped
 ├── themes/                      # Starter themes, whose content is copied into new projects
 │   └── 2027/                    # The 2027 Theme: pages/, templates/, static-assets/, public/
 ├── test/                        # Unit tests mirroring kixx/ and plugins/
-│   ├── fakes/                   # Shared fakes of platform services (KV, Durable Objects)
+│   ├── fakes/                   # Shared fakes of platform services (KV, Durable Objects, D1)
 │   ├── fixtures/                # A small project that boots from generated registries
 │   ├── plugins/                 # Unit tests mirroring plugins/; the studio engine's need git with git-http-backend
 │   ├── skeleton/                # Assembles the skeleton, core, and theme into a project, and the test app, and boots them
@@ -60,7 +61,7 @@ kixx/
 │   ├── clear-cloudflare.js      # Empties that target (the operator's)
 │   ├── lib/                     # The logic of those three scripts and the server process helper
 │   ├── probe/                   # Runs shared test suites inside a running server
-│   ├── integration-probe/       # The test app's one plugin, which mounts the probe
+│   ├── integration-probe/       # The test app's test-only plugin: mounts the probe, declares two migrations
 │   ├── build/                   # The built test app (git-ignored)
 │   ├── deployed/                # The git repository the Cloudflare target is deployed from (git-ignored)
 │   └── test/                    # Integration tests
@@ -101,7 +102,7 @@ kixx/
 
 `reference-app/` is what remains of the v6 starter app. It is not maintained or runnable; it shrinks as code moves out of it, and is deleted at the end of the extraction. `test-v6/` holds the v6 tests (the v6 integration suites included) until each is brought back beside the code it covers.
 
-**Continuous Integration.** GitHub Actions runs `.github/workflows/ci.yml` on every push and pull request. It runs `node run-linter.js` on Node.js 24, and the unit suite with `node run-tests.js --all` on Node.js 24 and `deno run -A run-tests.js --all` on Deno 2.8 (`--all` includes the `*.slow.test.js` files a local run with no arguments leaves out). Its `skeleton` job scaffolds a project with `kixx-dev new`, once on Node.js (with `npm install`, both targets) and once on Deno (with `deno install` under the installed permissions, the Node.js target only). Each leg checks the working tree is clean after the install, runs the project's tests on Node.js and Deno and its lint, runs `kixx-dev check` and `kixx-dev render /` against it, and checks that its drift test fails on an edited generated file. `tools/build-project.js` builds the same project for local work under `tmp/`. Its `integration-local` job runs the integration suite in `test-app/` against a test app started on the runner with production settings (`test-app/run-local.js`), once on Node.js and once on Deno. There the suite also runs the real `kixx-dev` against a server and a git repository of its own: `env create`, `publish`, `release list`, and `release assign`. The deployed integration targets aren't in CI: the operator runs those. Its `devkit-lint`, `devkit-test-node`, and `devkit-test-deno` jobs lint the devkit (`node devkit/run-linter.js devkit`) and run its unit suite on Node.js 24 and Deno 2.8 (`node devkit/run-tests.js`, `deno run -A devkit/run-tests.js`); they install only the root's dev dependencies. Its `package` job stages the payload and checks what the JSR package would ship (`tools/check-package-contents.js` on a saved `deno publish --dry-run`). Its `packed-scaffold` job packs `kixx-dev` and `create-kixx`, installs both tarballs with no registry, scaffolds a project through `create-kixx` on Node.js and through the installed `kixx-dev` on Deno, checks the project's `kixx/` equals the repository's, and runs the project's tests, lint, and `kixx-dev check`. The release workflow calls `ci.yml` as its gate, so a new job here is part of every release.
+**Continuous Integration.** GitHub Actions runs `.github/workflows/ci.yml` on every push and pull request. It runs `node run-linter.js` on Node.js 24, and the unit suite with `node run-tests.js --all` on Node.js 24 and `deno run -A run-tests.js --all` on Deno 2.8 (`--all` includes the `*.slow.test.js` files a local run with no arguments leaves out). Its `skeleton` job scaffolds a project with `kixx-dev new`, once on Node.js (with `npm install`, both targets) and once on Deno (with `deno install` under the installed permissions, the Node.js target only). Each leg checks the working tree is clean after the install, runs the project's tests on Node.js and Deno and its lint, runs `kixx-dev check` and `kixx-dev render /` against it, and checks that its drift test fails on an edited generated file. `tools/build-project.js` builds the same project for local work under `tmp/`. Its `integration-local` job runs the integration suite in `test-app/` against a test app started on the runner with production settings (`test-app/run-local.js`), once on Node.js and once on Deno. There the suite also runs the real `kixx-dev` against servers of its own: `env create`, `publish`, `release list`, and `release assign` with a git repository, and `admin migrations`. The deployed integration targets aren't in CI: the operator runs those. Its `devkit-lint`, `devkit-test-node`, and `devkit-test-deno` jobs lint the devkit (`node devkit/run-linter.js devkit`) and run its unit suite on Node.js 24 and Deno 2.8 (`node devkit/run-tests.js`, `deno run -A devkit/run-tests.js`); they install only the root's dev dependencies. Its `package` job stages the payload and checks what the JSR package would ship (`tools/check-package-contents.js` on a saved `deno publish --dry-run`). Its `packed-scaffold` job packs `kixx-dev` and `create-kixx`, installs both tarballs with no registry, scaffolds a project through `create-kixx` on Node.js and through the installed `kixx-dev` on Deno, checks the project's `kixx/` equals the repository's, and runs the project's tests, lint, and `kixx-dev check`. The release workflow calls `ci.yml` as its gate, so a new job here is part of every release.
 
 Kixx Core
 ---------
@@ -111,7 +112,7 @@ Kixx core lives in `kixx/`. When we say "Kixx", we mean core (not `devkit/`). It
 - Modules - HTTP routing, server-rendered HTML pages and templates, data storage (key/value and published content), the content compiler and its pre-publish checks, the Publishing API and its deploy key, logging, and configuration.
 - `adapters/` - Connectors that run the same app on Node.js (`node/`, which Deno also uses) or Cloudflare (`cloudflare/`). Your app code doesn't change between platforms.
 
-A plugin is a directory in `plugins/` with a manifest, `plugin.json`. Core has one too (`kixx/plugin.json`). From the installed manifests a generator writes registries, which wire core and the plugins into each platform's entry point, so adding a plugin never edits an entry point. The registries are committed. See [plugins/README.md](plugins/README.md). No plugin ships yet, and none is needed: a project with no plugins boots, serves its pages, and takes a publish. `test/skeleton/` proves it on every run.
+A plugin is a directory in `plugins/` with a manifest, `plugin.json`. Core has one too (`kixx/plugin.json`). From the installed manifests a generator writes registries, which wire core and the plugins into each platform's entry point, so adding a plugin never edits an entry point. The registries are committed. See [plugins/README.md](plugins/README.md). The first plugin that ships is doc-store (`plugins/doc-store/`), the document store; a new project installs none, and needs none: a project with no plugins boots, serves its pages, and takes a publish. `test/skeleton/` proves it on every run.
 
 Kixx Devkit
 -----------
@@ -129,7 +130,7 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 - `kixx-dev render` - Print the HTML your working tree renders for one page.
 - `kixx-dev env create` - Set up an environment in your project's files: its git branch, site origin, config sections, and `.env` file.
 - `kixx-dev env list` - List your environments, each with its git branch and its site origin.
-- `kixx-dev cloudflare provision` - Create or verify everything an environment needs on Cloudflare: its Worker, KV namespaces, secrets, workers.dev, and custom domain.
+- `kixx-dev cloudflare provision` - Create or verify everything an environment needs on Cloudflare: its Worker, KV namespaces, D1 databases, secrets, workers.dev, and custom domain.
 - `kixx-dev secrets set`, `kixx-dev secrets rotate` - Add, replace, or rotate one of your app's secrets on an environment's Worker.
 - `kixx-dev deploy-key generate` - Make a new deploy key and its hash.
 - `kixx-dev deploy-key rotate` - Replace an environment's deploy key on Cloudflare.
@@ -137,6 +138,7 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 - `kixx-dev deploy` - Deploy a commit to an environment on Cloudflare: its code and its content together.
 - `kixx-dev release list` - Show what has been published to an environment and what its site is serving.
 - `kixx-dev release assign` - Emergency rollback: point the running site back at a Release it served before.
+- `kixx-dev admin migrations` - List an environment's migrations, and run them one batch at a time, with the deploy key.
 
 The rest of the command tree (`add`, `media upload`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
 

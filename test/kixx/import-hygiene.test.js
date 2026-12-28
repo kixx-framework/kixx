@@ -118,7 +118,6 @@ const APPROVED_CORE_ADDITIONS = {
 
 // Modules still in core that a later section removes.
 const LEAVING_CORE = {
-    'document-store': 'S25',
     'jobs': 'S28',
     'object-store': 'S27',
     'permissions': 'S29',
@@ -585,10 +584,14 @@ describe('import hygiene', ({ it }) => {
         const nodeAdapterDirectory = path.join(INTEGRATION_PROBE_DIRECTORY, 'adapters/node/');
 
         // The plugin is bundled into the test app's Worker and copied into
-        // its Node.js project, so it can hold no package. What core's own
-        // adapters import is core's to check.
+        // its Node.js project, so it can hold no package. What the adapters
+        // of core and of a first-party plugin import is theirs to check.
         for (const { file, specifiers, chain } of readImportGraph(listJavaScriptFiles(INTEGRATION_PROBE_DIRECTORY))) {
             if (isInsideCore(file) && toCorePath(file).startsWith('adapters/')) {
+                continue;
+            }
+
+            if (/^plugins\/[^/]+\/adapters\//.test(toRepositoryPath(file))) {
                 continue;
             }
 

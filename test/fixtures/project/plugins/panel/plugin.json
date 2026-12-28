@@ -2,15 +2,19 @@
     "name": "panel",
     "version": "7.0.0-alpha.0",
     "core": "7.0.0",
-    "description": "A panel other plugins add to. Shows a dependency, a required secret, and middleware on a mount.",
+    "description": "A panel other plugins add to. Shows a dependency, a required secret, a D1 database, and middleware on a mount.",
     "dependencies": [ "visits" ],
     "services": [ "Panel" ],
     "lifecycle": [ "./plugin.js" ],
     "config": {
         "keys": [ "PANEL" ],
         "defaults": {
-            "all": { "PANEL": { "title": "Fixture panel" } }
+            "all": { "PANEL": { "title": "Fixture panel" } },
+            "cloudflare": { "PANEL": { "database": { "bindingName": "PANEL_DATABASE" } } }
         }
+    },
+    "cloudflare": {
+        "d1Databases": [ { "config": "PANEL.database" } ]
     },
     "secrets": [
         {

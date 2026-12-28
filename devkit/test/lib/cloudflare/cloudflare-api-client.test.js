@@ -456,6 +456,65 @@ describe('cloudflare/cloudflare-api-client', ({ it }) => {
         assertEqual('id,title', Object.keys(namespaces[0]).join(','));
     });
 
+    it('follows D1 pages by total_count, and maps each uuid to id', async () => {
+        const fetchMock = makeRecordingFetch((url) => {
+            const page = Number(url.searchParams.get('page'));
+            const count = page < 2 ? 1000 : 1;
+            const result = Array.from({ length: count }, (_, index) => ({
+                uuid: `uuid-${ page }-${ index }`,
+                name: `db-${ page }-${ index }`,
+                created_at: '2026-12-18T00:00:00Z',
+            }));
+            return jsonResponse(200, {
+                success: true,
+                errors: [],
+                result,
+                result_info: { count, page, per_page: 1000, total_count: 1001 },
+            });
+        });
+
+        const databases = await makeClient(fetchMock).listD1Databases();
+
+        assertEqual(1001, databases.length);
+        assertEqual(2, fetchMock.calls.length);
+        assertEqual(`${ ACCOUNT_BASE }/d1/database?page=1&per_page=1000`, fetchMock.calls[0].url.href);
+        assertEqual('{"id":"uuid-1-0","name":"db-1-0"}', JSON.stringify(databases[0]));
+    });
+
+    it('stops listing D1 databases at a short page when there is no total_count', async () => {
+        const fetchMock = makeRecordingFetch(() => jsonResponse(200, {
+            success: true,
+            errors: [],
+            result: [ { uuid: 'u1', name: 'db' } ],
+            result_info: {},
+        }));
+
+        const databases = await makeClient(fetchMock).listD1Databases();
+
+        assertEqual(1, databases.length);
+        assertEqual(1, fetchMock.calls.length);
+    });
+
+    it('creates a D1 database by name, once, and checks the name first', async () => {
+        const fetchMock = makeRecordingFetch(() => envelope(true, { uuid: 'd1-uuid', name: 'my-site-document-store', version: 'production' }));
+        const client = makeClient(fetchMock);
+
+        const created = await client.createD1Database('my-site-document-store');
+
+        assertEqual('{"id":"d1-uuid","name":"my-site-document-store"}', JSON.stringify(created));
+        assertEqual('POST', fetchMock.calls[0].init.method);
+        assertEqual(`${ ACCOUNT_BASE }/d1/database`, fetchMock.calls[0].url.href);
+        assertEqual('{"name":"my-site-document-store"}', fetchMock.calls[0].init.body);
+
+        assertMatches('requires a name', (await catchAsyncError(() => client.createD1Database())).message);
+        assertMatches('letters, digits', (await catchAsyncError(() => client.createD1Database('-bad'))).message);
+        assertEqual(1, fetchMock.calls.length);
+
+        const serverError = makeRecordingFetch(() => jsonResponse(500, { success: false, errors: [ { code: 1, message: 'boom' } ] }));
+        await catchAsyncError(() => makeClient(serverError).createD1Database('db'));
+        assertEqual(1, serverError.calls.length, 'a write is never retried');
+    });
+
     it('follows Durable Object and DNS pages by total_pages', async () => {
         const pagedFetch = () => makeRecordingFetch((url) => {
             const page = Number(url.searchParams.get('page'));

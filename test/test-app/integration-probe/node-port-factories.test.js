@@ -7,15 +7,18 @@ import { assert, assertEqual, assertFalsy } from 'kixx-assert';
 
 import KeyValueStore from '../../../kixx/adapters/node/key-value-store/lib/key-value-store.js';
 import Logger from '../../../kixx/logger/logger.js';
+import DocumentStoreEngine from '../../../plugins/doc-store/adapters/node/lib/document-store-engine.js';
+import DocStoreDatabase from '../../../plugins/doc-store/adapters/node/lib/doc-store-database.js';
 import { PROBE_SUITES } from '../../../test-app/probe/probe-suites.js';
 import { createPortFactories } from '../../../test-app/integration-probe/adapters/node/lib/port-factories.js';
 
 
-// The four port suites, run through the factories the test app's probe
+// The six port suites, run through the factories the test app's probe
 // hands them on Node.js and Deno, over real SQLite in a temporary directory.
 describe('integration-probe: Node.js port factories', ({ before, after, describe, it }) => {
     let dataDirectory;
     let keyValueStore;
+    let appEngine;
     let context;
     let ids = 0;
 
@@ -40,6 +43,11 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
 
         keyValueStore = new KeyValueStore({ logger, path: path.join(dataDirectory, 'key-value-store.sqlite') });
 
+        // As doc-store's Node.js adapter builds the app's two services.
+        appEngine = new DocumentStoreEngine({ logger, path: path.join(dataDirectory, 'document-store.sqlite') });
+
+        const services = { KeyValueStore: keyValueStore, DocStoreDatabase: new DocStoreDatabase({ engine: appEngine }) };
+
         // As boot leaves the app's logger: it takes no new child, so a
         // factory can't hand it to a store it builds during a request.
         logger.finalize();
@@ -47,20 +55,21 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
         context = {
             logger,
             getService(name) {
-                assertEqual('KeyValueStore', name);
-                return keyValueStore;
+                assert(Object.hasOwn(services, name), `unexpected service ${ name }`);
+                return services[name];
             },
         };
     });
 
     after(async () => {
         keyValueStore.close();
+        appEngine.close();
         await fsp.rm(dataDirectory, { recursive: true, force: true });
     });
 
     it('has a factory builder for each port suite, and no other', () => {
         assertEqual(
-            'content-store,key-value-store,logger-writer,server-request',
+            'content-store,doc-store-database,doc-store-engine,key-value-store,logger-writer,server-request',
             Object.keys(portFactories).sort().join(','),
         );
     });
@@ -74,7 +83,7 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
         assertEqual('', fs.readdirSync(dataDirectory).join(','));
     });
 
-    for (const name of [ 'key-value-store', 'content-store', 'logger-writer', 'server-request' ]) {
+    for (const name of [ 'key-value-store', 'content-store', 'doc-store-engine', 'doc-store-database', 'logger-writer', 'server-request' ]) {
         describe(name, ({ describe }) => {
             PROBE_SUITES[name](describe, portFactories[name](lateContext));
         });
@@ -89,6 +98,21 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
 
             assert(names.length > 1, 'expected one directory per content store test');
             assertFalsy(names.some((name) => !name.startsWith('id-')));
+        });
+
+        it('has built each document store engine over a database file of its own', () => {
+            const names = fs.readdirSync(path.join(dataDirectory, 'integration-probe', 'doc-store'));
+
+            assert(names.length > 1, 'expected one database file per engine test');
+            assertFalsy(names.some((name) => !/^id-\d+\.sqlite/.test(name)));
+        });
+
+        it('leaves no table of the database suite in the app\'s database', () => {
+            const tables = appEngine.getConnection()
+                .prepare('SELECT name FROM sqlite_master WHERE type = \'table\' AND name LIKE \'conformance%\'')
+                .all();
+
+            assertEqual(0, tables.length);
         });
     });
 });

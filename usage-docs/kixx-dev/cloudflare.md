@@ -11,6 +11,7 @@ environment needs on Cloudflare, through the Cloudflare API:
 
 - the environment's Worker,
 - the KV namespaces core and your plugins declare,
+- the D1 databases your plugins declare, such as doc-store's,
 - the deploy key hash and every required secret,
 - workers.dev, and
 - the custom domain your site origin names.
@@ -28,7 +29,7 @@ first deploy, the Worker answers every request with a placeholder (see
 - **An environment set up in your files** with
   [`kixx-dev env create`](env.md#kixx-dev-env-create). `production` is set up
   in every new project. The environment's block in `cloudflare-config.jsonc`
-  names its Worker and its KV namespaces.
+  names its Worker, its KV namespaces, and its D1 databases.
 - **A Cloudflare account with a workers.dev subdomain.** It is a public name
   for your whole account, so you choose it in the Cloudflare dashboard
   (Workers & Pages) before the first run.
@@ -62,6 +63,8 @@ Create a token at <https://dash.cloudflare.com/profile/api-tokens> with:
 - Account / Workers / Admin. It creates the Worker. Once the Worker exists,
   Editor (or "Workers Scripts Edit" in older templates) is enough.
 - Account / Workers KV Storage / Edit.
+- Account / D1 / Edit, when an installed plugin declares a D1 database
+  (the doc-store plugin does). The API calls it "D1 Write".
 - For each zone a custom domain uses:
   - Zone / Workers Routes / Edit
   - Zone / Zone / Read
@@ -74,21 +77,22 @@ this list.
 ## What it does, in order
 
 1. **Checks your files.** The environment's block in
-   `cloudflare-config.jsonc`, the Worker's name, every KV block, every
+   `cloudflare-config.jsonc`, the Worker's name, every KV and D1 block, every
    binding name, the credentials, the secret names in
    `example.env.secrets`, and the site origin. See
    [What it refuses](#what-it-refuses).
 2. **Reads your account.** The workers.dev subdomain, the Worker and its
-   secret names, the KV namespaces, the Durable Object namespaces, and for a
+   secret names, the KV namespaces, the D1 databases (only when a plugin
+   declares one), the Durable Object namespaces, and for a
    custom domain its zone, the Worker attached to it, and its DNS records.
 3. **Decides, and refuses what would fail.** Last, it reads the values of
    the required secrets the Worker lacks (see
    [Secrets](#secrets)). Nothing has been changed yet.
 4. **Saves a new deploy key**, only when it has to make one (see
    [The deploy key](#the-deploy-key)).
-5. **Makes the changes on Cloudflare:** the KV namespaces, the Worker or its
+5. **Makes the changes on Cloudflare:** the KV namespaces, the D1 databases, the Worker or its
    secrets, workers.dev, then the custom domain.
-6. **Writes your files:** the namespace ids (and `accountId`) into
+6. **Writes your files:** the namespace and database ids (and `accountId`) into
    `cloudflare-config.jsonc`, and a workers.dev site origin into
    `.kixx/config.json`. Comments and every other character of
    `cloudflare-config.jsonc` stay as they are.
@@ -202,6 +206,39 @@ It refuses:
 - two blocks with the same name or id, or a name, id, or Worker name that
   another environment's block also records. Each environment has its own.
 
+## D1 databases
+
+A plugin that keeps its data in SQL declares a D1 database, and its block in
+each environment names it: `databaseName` is the database's name in your
+account, and `databaseId` its id. For the doc-store plugin the block is
+`DOCUMENT_STORE`:
+
+```jsonc
+"DOCUMENT_STORE": {
+    "databaseName": "my-site-document-store",
+    "databaseId": "replace-with-database-id"
+}
+```
+
+`bindingName` comes from the plugin's default (`DOCUMENT_STORE`), so the
+block needs it only to change it. Provisioning finds the database with that
+name, or creates it, and writes its id in place of the placeholder.
+[`kixx-dev deploy`](deploy.md) binds it to the Worker under `bindingName`.
+
+It refuses:
+
+- no block, or a block with no `databaseName`. Add one, unique in your
+  account. A name is letters, digits, `_`, and `-`, starting with a letter or
+  a digit;
+- a recorded id the account doesn't have, or whose database has another
+  name. Replace it with the right id, or put back the `replace-with-`
+  placeholder to have it found or created by name;
+- two blocks with the same name or id, or a name or id that another
+  environment's block also records. Each environment has its own database.
+
+A project whose plugins declare no D1 database makes no D1 request, so its
+token needs no D1 permission.
+
 ## Durable Objects
 
 Durable Object classes are created by Cloudflare when your code is first
@@ -212,7 +249,7 @@ verified (the Worker has it) or "created when the code is first deployed".
 
 It never deletes or renames anything, never replaces a Worker's code, never
 changes a secret that is set, and never touches another environment's
-Worker or namespaces.
+Worker, namespaces, or databases.
 
 ## After it runs
 
@@ -243,19 +280,19 @@ Every refusal happens before anything changes, and says what to fix:
   lowercase letters, digits, and hyphens;
 - a binding name that is reserved (`BUILD_ID`, `ENVIRONMENT`, `BRANCH`), malformed, or
   used twice;
-- the KV, workers.dev, custom domain, and secret cases above;
+- the KV, D1, workers.dev, custom domain, and secret cases above;
 - a `cloudflare-config.jsonc` it can't edit safely; it shows the members to
   add by hand.
 
 ## `--json`
 
 `--json` never prompts. Its `data` holds what was done to each item:
-`worker`, `kvNamespaces`, `durableObjects`, `secrets`, `workersDev`,
+`worker`, `kvNamespaces`, `d1Databases`, `durableObjects`, `secrets`, `workersDev`,
 `customDomain`, and `origin`, then `files`, `nextSteps`, and `warnings`. It
 never holds the token, a deploy key, a hash, or a secret value.
 
 ```json
-{"ok":true,"command":"cloudflare provision","data":{"environment":"production","accountId":"0123456789abcdef0123456789abcdef","worker":{"name":"my-site","action":"verified"},"kvNamespaces":[{"owner":"kixx","config":"KEY_VALUE_STORE","bindingName":"KEY_VALUE_STORE","namespaceName":"my-site-key-value-store","namespaceId":"9f1c...","action":"verified"}],"durableObjects":[{"owner":"kixx","className":"ContentAddressableIndexStore","config":"CONTENT_STORE.durableObject","bindingName":"CA_STORE_DURABLE_OBJECT","status":"pending"}],"secrets":{"deployKeyHash":"verified","deployKeySource":null,"set":[],"unchangedFromFile":[],"optionalNotSet":[],"extra":[],"versionId":null,"deployed":null,"readBackFailed":false},"workersDev":{"url":"https://my-site.acme.workers.dev","action":"verified"},"customDomain":null,"origin":{"value":"https://my-site.acme.workers.dev","action":"unchanged"},"files":[],"nextSteps":[],"warnings":[]}}
+{"ok":true,"command":"cloudflare provision","data":{"environment":"production","accountId":"0123456789abcdef0123456789abcdef","worker":{"name":"my-site","action":"verified"},"kvNamespaces":[{"owner":"kixx","config":"KEY_VALUE_STORE","bindingName":"KEY_VALUE_STORE","namespaceName":"my-site-key-value-store","namespaceId":"9f1c...","action":"verified"}],"d1Databases":[{"owner":"doc-store","config":"DOCUMENT_STORE","bindingName":"DOCUMENT_STORE","databaseName":"my-site-document-store","databaseId":"4b2e...","action":"created"}],"durableObjects":[{"owner":"kixx","className":"ContentAddressableIndexStore","config":"CONTENT_STORE.durableObject","bindingName":"CA_STORE_DURABLE_OBJECT","status":"pending"}],"secrets":{"deployKeyHash":"verified","deployKeySource":null,"set":[],"unchangedFromFile":[],"optionalNotSet":[],"extra":[],"versionId":null,"deployed":null,"readBackFailed":false},"workersDev":{"url":"https://my-site.acme.workers.dev","action":"verified"},"customDomain":null,"origin":{"value":"https://my-site.acme.workers.dev","action":"unchanged"},"files":[],"nextSteps":[],"warnings":[]}}
 ```
 
 The schema is in the devkit's [commands README](../../devkit/commands/README.md).

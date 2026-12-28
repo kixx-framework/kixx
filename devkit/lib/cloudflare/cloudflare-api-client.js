@@ -31,6 +31,7 @@ const READ_RETRY_DELAYS_MS = Object.freeze([ 250, 1000 ]);
 const MAX_PAGES = 100;
 
 const KV_PAGE_SIZE = 1000;
+const D1_PAGE_SIZE = 1000;
 const DURABLE_OBJECT_PAGE_SIZE = 1000;
 const DNS_PAGE_SIZE = 100;
 const ZONE_PAGE_SIZE = 50;
@@ -209,6 +210,54 @@ export default class CloudflareAPIClient {
         });
 
         return { id: result?.id, title: result?.title };
+    }
+
+    /**
+     * Lists every D1 database of the account, following every page.
+     * @see https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/list
+     * @returns {Promise<Array<{ id: string, name: string }>>} `id` is the database's `uuid`
+     * @throws {CloudflareApiError} When Cloudflare rejects the request
+     */
+    async listD1Databases() {
+        // D1's result_info has count and total_count, and no total_pages.
+        const databases = await this.#listPages('d1/database', {
+            perPage: D1_PAGE_SIZE,
+            isLastPage: (items, resultInfo, page) => {
+                const totalCount = resultInfo?.total_count;
+
+                if (Number.isInteger(totalCount)) {
+                    return page * D1_PAGE_SIZE >= totalCount;
+                }
+
+                return items.length < D1_PAGE_SIZE;
+            },
+        });
+
+        return databases.map(({ uuid, name }) => ({ id: uuid, name }));
+    }
+
+    /**
+     * Creates a D1 database. Never retried: a re-run of provisioning adopts a
+     * database a failed run created.
+     * @see https://developers.cloudflare.com/api/resources/d1/subresources/database/methods/create
+     * @param {string} name - Database name, matching `^[a-zA-Z0-9][a-zA-Z0-9_-]*$`
+     * @returns {Promise<{ id: string, name: string }>} `id` is the database's `uuid`
+     * @throws {CloudflareApiError} When Cloudflare rejects the request, such as for a name already in use
+     */
+    async createD1Database(name) {
+        assertNonEmptyString(name, 'CloudflareAPIClient#createD1Database() requires a name');
+        assert(
+            /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/.test(name),
+            'CloudflareAPIClient#createD1Database() name must be letters, digits, "_", and "-", starting with a letter or a digit',
+        );
+
+        const result = await this.#fetchResult(this.#accountUrl('d1/database'), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name }),
+        });
+
+        return { id: result?.uuid, name: result?.name };
     }
 
     /**

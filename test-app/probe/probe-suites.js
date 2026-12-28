@@ -12,6 +12,8 @@
  */
 import contentStoreConformance from '../../test/kixx/content-addressable-store/content-store-conformance.js';
 import contentCompilerGoldens from '../../test/kixx/content-compiler/content-compiler-goldens.js';
+import docStoreDatabaseConformance from '../../test/plugins/doc-store/lib/database/doc-store-database-conformance.js';
+import documentStoreEngineConformance from '../../test/plugins/doc-store/lib/document-store/document-store-engine-conformance.js';
 import serverRequestConformance from '../../test/kixx/http-router/server-request-conformance.js';
 import formatDateGoldens from '../../test/kixx/hyperview/helpers/format-date-goldens.js';
 import keyValueStoreConformance from '../../test/kixx/key-value-store/key-value-store-conformance.js';
@@ -28,6 +30,8 @@ import formatDate from '../../kixx/hyperview/helpers/format-date.js';
 export const PROBE_SUITES = Object.freeze({
     'content-compiler': contentCompilerGoldens,
     'content-store': contentStoreConformance,
+    'doc-store-database': docStoreDatabaseConformance,
+    'doc-store-engine': documentStoreEngineConformance,
     'format-date': formatDateGoldens,
     'key-value-store': keyValueStoreConformance,
     'logger-writer': loggerWriterConformance,
@@ -39,7 +43,7 @@ export const PROBE_SUITES = Object.freeze({
  * runtime and the code deployed there. Each takes the request's context and
  * returns the factory its suite calls.
  *
- * The four port suites have no entry. A port's factory builds that target's
+ * The six port suites have no entry. A port's factory builds that target's
  * own adapter over that target's own bindings, so the app that mounts the
  * probe supplies it, beside these, as `createProbeHandler()`'s `factories`.
  * A suite with no factory on a target can be listed there but not run.

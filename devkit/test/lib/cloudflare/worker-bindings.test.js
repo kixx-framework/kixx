@@ -97,6 +97,60 @@ describe('cloudflare/worker-bindings', ({ it }) => {
         assertMatches('kixx-dev cloudflare provision -e production', error.message);
     });
 
+    it('binds a plugin\'s D1 database by its recorded id', () => {
+        const model = makeCloudflareModel({
+            d1Databases: [ {
+                owner: 'doc-store',
+                config: 'DOCUMENT_STORE',
+                bindingName: 'DOCUMENT_STORE',
+                databaseName: 'my-site-document-store',
+                databaseId: 'd1-uuid',
+            } ],
+        });
+
+        const binding = build({ model }).find(({ name }) => name === 'DOCUMENT_STORE');
+
+        assertEqual('{"type":"d1","name":"DOCUMENT_STORE","database_id":"d1-uuid"}', JSON.stringify(binding));
+    });
+
+    it('binds no D1 database for a model with none, or with no d1Databases field', () => {
+        const model = makeCloudflareModel();
+        const { d1Databases, ...withoutField } = model;
+
+        assertEqual(0, d1Databases.length);
+        assertEqual('', bindingNamesOfType(build({ model }), 'd1').join(','));
+        assertEqual('', bindingNamesOfType(build({ model: withoutField }), 'd1').join(','));
+    });
+
+    it('refuses a D1 database with no recorded id, naming its path and provision', () => {
+        const model = makeCloudflareModel({
+            d1Databases: [ {
+                owner: 'doc-store',
+                config: 'DOCUMENT_STORE',
+                bindingName: 'DOCUMENT_STORE',
+                databaseName: 'my-site-document-store',
+                databaseId: null,
+            } ],
+        });
+
+        const error = catchError(() => build({ model }));
+
+        assertEqual('UsageError', error?.name);
+        assertMatches('environments.production.DOCUMENT_STORE.databaseId', error.message);
+        assertMatches('records no D1 database id', error.message);
+        assertMatches('kixx-dev cloudflare provision -e production', error.message);
+    });
+
+    it('refuses a name in .env.<env> that a D1 database binds', () => {
+        const model = makeCloudflareModel({
+            d1Databases: [ { owner: 'doc-store', config: 'DOCUMENT_STORE', bindingName: 'DOCUMENT_STORE', databaseName: 'db', databaseId: 'id' } ],
+        });
+
+        const error = catchError(() => build({ model, envars: { DOCUMENT_STORE: 'x' } }));
+
+        assertMatches('also the binding name of DOCUMENT_STORE.bindingName', error.message);
+    });
+
     it('refuses a name in .env.<env> that the deploy binds itself', () => {
         for (const name of [ 'BUILD_ID', 'ENVIRONMENT', 'BRANCH' ]) {
             const error = catchError(() => build({ envars: { [name]: 'x' } }));
