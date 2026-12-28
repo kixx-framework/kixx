@@ -1,7 +1,13 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
 import { createDirectoryPayload } from '../../../lib/payload/directory-payload.js';
-import { COMMIT_MESSAGE, createProject, quoteShellArgument } from '../../../lib/scaffold/create-project.js';
+import {
+    COMMIT_MESSAGE,
+    PRESETS,
+    PRESET_PLUGINS,
+    createProject,
+    quoteShellArgument,
+} from '../../../lib/scaffold/create-project.js';
 import captureOutput from '../../helpers/capture-output.js';
 import createFakeRunProcess from '../../helpers/fake-run-process.js';
 import createMemoryFileSystem from '../../helpers/memory-file-system.js';
@@ -290,6 +296,7 @@ describe('createProject: prompts (SCAF-2)', ({ it }) => {
 
         const result = await createProject(args);
 
+        // SCAF-3: one preset is selectable, so nothing asks for it.
         assertEqual('Targets [both]: both|cloudflare|node\nGitHub repository URL (optional)', asked.join('\n'));
         assertEqual('node', result.targets);
         assertEqual(true, result.git.pushed);
@@ -363,6 +370,18 @@ describe('createProject: refusals before anything is written', ({ it }) => {
     it('refuses a later preset as not available in this version (SCAF-3)', async () => {
         await assertRefused({ args: { preset: 'website-studio' } }, { message: 'not available in this version' });
         await assertRefused({ args: { preset: 'application' } }, { message: 'not available in this version' });
+    });
+
+    it('defines each preset as its list of plugins, and offers only core (SCAF-3, SCAF-4)', () => {
+        assertEqual(JSON.stringify({
+            core: [],
+            'website-studio': [ 'doc-store', 'object-store', 'admin', 'studio' ],
+            application: [ 'doc-store', 'object-store', 'job-queue', 'admin' ],
+        }), JSON.stringify(PRESET_PLUGINS));
+
+        assertEqual('core', PRESETS.join(','));
+        assert(Object.isFrozen(PRESET_PLUGINS), 'the map is frozen');
+        assert(Object.values(PRESET_PLUGINS).every((plugins) => Object.isFrozen(plugins)), 'each list is frozen');
     });
 
     it('refuses an unknown theme, naming the themes', async () => {

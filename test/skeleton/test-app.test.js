@@ -23,6 +23,8 @@ import {
 const SKELETON_DIRECTORY = fileURLToPath(new URL('../../devkit/templates/project/', import.meta.url));
 const THEME_DIRECTORY = fileURLToPath(new URL('../../themes/2027/', import.meta.url));
 const ABOUT_PAGE_DIRECTORY = fileURLToPath(new URL('../../test-app/pages/about/', import.meta.url));
+const DOC_STORE_DIRECTORY = fileURLToPath(new URL('../../plugins/doc-store/', import.meta.url));
+const CLOUDFLARE_CONFIG_FILE = fileURLToPath(new URL('../../test-app/cloudflare-config.jsonc', import.meta.url));
 
 const PROBE_PATHNAME = '/integration-probe/probe';
 const ENVIRONMENT_PATHNAME = '/integration-probe/environment';
@@ -108,10 +110,10 @@ function assertProbe({ tests, results, withoutKey, environment, home }, target) 
 const TIMEOUT = { timeout: 5000 };
 
 
-// The integration suite's test app: the skeleton, core, the theme, an
-// /about page, and the integration-probe plugin, assembled once for this file and booted the
-// way the core-only project is. The integration suite runs it on real
-// hosts.
+// The integration suite's test app: the skeleton, core, the theme, the
+// doc-store plugin, an /about page, and the integration-probe plugin,
+// assembled once for this file and booted the way the core-only project
+// is. The integration suite runs it on real hosts.
 describe('test app', ({ before, after, describe, it }) => {
     let project;
 
@@ -256,12 +258,20 @@ describe('test app', ({ before, after, describe, it }) => {
         assertEqual(undefined, project.nodeRegistry.configDefaults.INTEGRATION_PROBE);
     });
 
-    it('installs doc-store as a plugin, byte for byte', () => {
-        const docStoreDirectory = fileURLToPath(new URL('../../plugins/doc-store/', import.meta.url));
+    // PLUG-3: the project writer installs it from the payload, as
+    // `kixx-dev add doc-store` does. The probe's imports of its files copy
+    // nothing over it.
+    it('installs doc-store as a plugin, with no extra or missing file, byte for byte (PLUG-3)', () => {
+        const names = listFiles(DOC_STORE_DIRECTORY);
 
-        for (const name of listFiles(docStoreDirectory)) {
+        assertEqual(
+            names.join('\n'),
+            listFiles(path.join(project.directory, 'plugins', 'doc-store')).join('\n'),
+        );
+
+        for (const name of names) {
             assert(
-                fs.readFileSync(path.join(docStoreDirectory, ...name.split('/'))).equals(
+                fs.readFileSync(path.join(DOC_STORE_DIRECTORY, ...name.split('/'))).equals(
                     fs.readFileSync(path.join(project.directory, 'plugins', 'doc-store', ...name.split('/'))),
                 ),
                 `plugins/doc-store/${ name } differs from the plugin`,
@@ -271,6 +281,12 @@ describe('test app', ({ before, after, describe, it }) => {
         assert(project.nodeRegistry.plugins.has('doc-store:./adapters/node/plugin.js'));
         assert(project.cloudflareRegistry.plugins.has('doc-store:./adapters/cloudflare/plugin.js'));
         assertMatches('./plugins/doc-store/routes.js', project.readFile('routes.generated.js'));
+    });
+
+    // The test app's config names the document store's database already,
+    // so installing the plugin adds nothing to it.
+    it('holds its own cloudflare-config.jsonc byte for byte', () => {
+        assertEqual(fs.readFileSync(CLOUDFLARE_CONFIG_FILE, 'utf8'), project.readFile('cloudflare-config.jsonc'));
     });
 
     it('lists the probe\'s two migrations in both registries, by id', () => {

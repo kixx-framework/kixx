@@ -31,8 +31,20 @@ import { checkTargetDirectory, writeProject } from './write-project.js';
 /** The presets this version writes. */
 export const PRESETS = Object.freeze([ 'core' ]);
 
+/**
+ * The plugins each preset installs. A preset is `new` plus these plugins,
+ * installed by the project writer as `kixx-dev add` installs them. A
+ * preset joins `PRESETS` when this kixx-dev carries every plugin of its
+ * list.
+ */
+export const PRESET_PLUGINS = Object.freeze({
+    core: Object.freeze([]),
+    'website-studio': Object.freeze([ 'doc-store', 'object-store', 'admin', 'studio' ]),
+    application: Object.freeze([ 'doc-store', 'object-store', 'job-queue', 'admin' ]),
+});
+
 // Presets a later version adds (SCAF-3), refused with their own wording.
-const LATER_PRESETS = Object.freeze([ 'website-studio', 'application' ]);
+const LATER_PRESETS = Object.freeze(Object.keys(PRESET_PLUGINS).filter((preset) => !PRESETS.includes(preset)));
 
 export const DEFAULT_PRESET = 'core';
 export const DEFAULT_THEME = '2027';
@@ -213,6 +225,7 @@ export async function createProject(args) {
             name,
             targets: { cloudflare: targets !== 'node' },
             theme,
+            plugins: PRESET_PLUGINS[preset],
             loadProjectTooling,
             fileSystem,
         });

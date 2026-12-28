@@ -17,6 +17,13 @@ const REPOSITORY_DIRECTORY = fileURLToPath(new URL('../../', import.meta.url));
 const CORE_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'kixx');
 const SKELETON_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'devkit', 'templates', 'project');
 const THEME_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'themes', '2027');
+const DOC_STORE_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'plugins', 'doc-store');
+
+// Two files of the doc-store plugin that the closure entry below imports.
+const IMPORTED_DOC_STORE_FILES = [
+    'plugins/doc-store/lib/document-store/document-store.js',
+    'plugins/doc-store/lib/document-store/invalid-cursor-error.js',
+];
 
 // THM-2: what a project takes from a theme, at the same paths. The theme's
 // README stays behind.
@@ -299,6 +306,72 @@ describe('assembleProject', ({ before, after, describe }) => {
         it('copies core once, at kixx/', () => {
             assertFalsy(written.some((name) => name.startsWith('kixx/kixx/')));
             assertEqual(listFiles(CORE_DIRECTORY).length, written.filter((name) => name.startsWith('kixx/')).length);
+        });
+
+        // No plugin is installed, so these are files like any other the
+        // closure reaches. Without a manifest they are not a plugin.
+        it('copies the files of a plugin the closure reaches, and installs no plugin', () => {
+            assertEqual(
+                IMPORTED_DOC_STORE_FILES.join('\n'),
+                written.filter((name) => name.startsWith('plugins/')).join('\n'),
+            );
+            assertEqual('{}', JSON.stringify(JSON.parse(readBytes(targetDirectory, 'kixx.lock.json')).plugins));
+        });
+    });
+
+    // PLUG-3: the project writer installs the plugin from the payload, as
+    // `kixx-dev add` does.
+    describe('with a plugin, and a closure entry that imports the plugin\'s files', ({ before, it }) => {
+        let targetDirectory;
+        let written;
+
+        before(async () => {
+            targetDirectory = path.join(temporaryDirectory, 'with-doc-store');
+
+            written = await assembleProject({
+                targetDirectory,
+                plugins: [ 'doc-store' ],
+                closureEntries: [ CLOSURE_ENTRY ],
+            });
+        }, TIMEOUT);
+
+        it('installs the plugin with the repository\'s files, no more and no fewer, byte for byte (PLUG-3)', () => {
+            const names = listFiles(DOC_STORE_DIRECTORY);
+
+            assert(IMPORTED_DOC_STORE_FILES.every((name) => names.includes(name.slice('plugins/doc-store/'.length))));
+            assertEqual(
+                names.map((name) => `plugins/doc-store/${ name }`).join('\n'),
+                written.filter((name) => name.startsWith('plugins/')).join('\n'),
+            );
+
+            for (const name of names) {
+                assert(
+                    isSameFile(DOC_STORE_DIRECTORY, name, targetDirectory, `plugins/doc-store/${ name }`),
+                    `plugins/doc-store/${ name } differs from the plugin`,
+                );
+            }
+        });
+
+        it('locks the plugin, and generates files that register it', () => {
+            const lockfile = JSON.parse(readBytes(targetDirectory, 'kixx.lock.json'));
+            const manifest = JSON.parse(readBytes(DOC_STORE_DIRECTORY, 'plugin.json'));
+
+            assertEqual(JSON.stringify({ 'doc-store': { version: manifest.version } }), JSON.stringify(lockfile.plugins));
+            assert(Object.hasOwn(lockfile.files, 'plugins/doc-store/plugin.json'));
+            assertMatches('./plugins/doc-store/routes.js', readBytes(targetDirectory, 'routes.generated.js').toString('utf8'));
+        });
+
+        it('names the plugin\'s database after the project in cloudflare-config.jsonc', () => {
+            assertMatches(
+                '"databaseName": "with-doc-store-document-store"',
+                readBytes(targetDirectory, 'cloudflare-config.jsonc').toString('utf8'),
+            );
+        });
+
+        it('still copies what the closure entry imports outside the plugin', () => {
+            const suite = 'test/plugins/doc-store/lib/document-store/document-store-engine-conformance.js';
+
+            assert(isSameFile(REPOSITORY_DIRECTORY, suite, targetDirectory, suite));
         });
     });
 

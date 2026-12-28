@@ -1,14 +1,14 @@
 // Builds a complete Kixx project in a directory with the same writer
 // `kixx-dev new` uses (devkit/lib/scaffold/write-project.js): the project
-// skeleton with its names substituted, core as kixx/, the 2027 Theme's
-// content, an empty .env.development.secrets, .kixx/config.json, optional
-// overlays and the files they import, the generated files, and
-// kixx.lock.json.
+// skeleton with its names substituted, core as kixx/, optional plugins, the
+// 2027 Theme's content, an empty .env.development.secrets,
+// .kixx/config.json, optional overlays and the files they import, the
+// generated files, and kixx.lock.json.
 // assembleTestApp() builds the integration suite's test app the same way.
 //
-// The skeleton, core, and theme are always this repository's, read through
-// the devkit's source payload: they are not options. Tools may import the
-// devkit (A-ONE-WRITER); core may not.
+// The skeleton, core, plugins, and theme are always this repository's, read
+// through the devkit's source payload: they are not options. Tools may
+// import the devkit (A-ONE-WRITER); core may not.
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
@@ -40,13 +40,14 @@ const MARKER_TEXT = 'Built by tools/lib/assemble-project.js. The next build repl
  * @param {Object} options
  * @param {string} options.targetDirectory - Absolute path. It must not exist, be empty, or hold the marker file of an earlier build.
  * @param {string} [options.name] - The project name. Defaults to one derived from the directory's basename, as `kixx-dev new` derives it.
+ * @param {string[]} [options.plugins] - Plugins of this repository to install with their dependencies, as `kixx-dev add` installs them. Default: none.
  * @param {Array<{from: string, to: string}>} [options.overlays] - Files or directories to copy over the skeleton and theme, in order, before the files are generated. `from` is an absolute path. `to` is a POSIX path relative to the target. A later file replaces an earlier one.
  * @param {string[]} [options.closureEntries] - Absolute paths of files in this repository to copy with everything they import.
  * @returns {Promise<string[]>} Every file written, as sorted POSIX paths relative to the target
  * @throws {OperationalError} When the target can't be replaced, the name is invalid, or an import can't be resolved
  */
 export async function assembleProject(options) {
-    const { targetDirectory, name, overlays = [], closureEntries = [] } = options ?? {};
+    const { targetDirectory, name, plugins = [], overlays = [], closureEntries = [] } = options ?? {};
 
     if (typeof targetDirectory !== 'string' || !path.isAbsolute(targetDirectory)) {
         throw new OperationalError('Can\'t build the project: the target directory must be an absolute path.');
@@ -68,6 +69,7 @@ export async function assembleProject(options) {
         name: projectName,
         targets: { cloudflare: true },
         theme: '2027',
+        plugins,
         loadProjectTooling,
         overlays: () => copyOverlays({ targetDirectory, overlays, closureEntries }),
     });
@@ -79,6 +81,10 @@ export async function assembleProject(options) {
 // Copies the overlays, then what they and the closure entries import from
 // the rest of the repository, at their repository paths.
 async function copyOverlays({ targetDirectory, overlays, closureEntries }) {
+    // The plugins the writer installed from the payload, before any overlay
+    // adds one of its own.
+    const installedPluginDirectories = listPluginDirectories(targetDirectory);
+
     const overlaySourceFiles = [];
 
     for (const { from, to } of overlays) {
@@ -94,13 +100,36 @@ async function copyOverlays({ targetDirectory, overlays, closureEntries }) {
     ];
 
     for (const filepath of readImportClosure({ entryFiles })) {
-        if (!overlaySourceFiles.includes(filepath)) {
-            const destination = path.join(targetDirectory, path.relative(REPOSITORY_DIRECTORY, filepath));
-
-            await fsp.mkdir(path.dirname(destination), { recursive: true });
-            await fsp.copyFile(filepath, destination);
+        if (overlaySourceFiles.includes(filepath)) {
+            continue;
         }
+
+        const destination = path.join(targetDirectory, path.relative(REPOSITORY_DIRECTORY, filepath));
+
+        // An installed plugin's files come from the payload alone. An import
+        // that reaches one of them in the repository finds it installed.
+        if (installedPluginDirectories.some((directory) => isInsideDirectory(directory, destination))) {
+            continue;
+        }
+
+        await fsp.mkdir(path.dirname(destination), { recursive: true });
+        await fsp.copyFile(filepath, destination);
     }
+}
+
+// The directories directly under the target's plugins/ that hold a
+// plugin.json, as absolute paths.
+function listPluginDirectories(targetDirectory) {
+    const pluginsDirectory = path.join(targetDirectory, 'plugins');
+
+    if (!fs.existsSync(pluginsDirectory)) {
+        return [];
+    }
+
+    return fs.readdirSync(pluginsDirectory, { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => path.join(pluginsDirectory, entry.name))
+        .filter((directory) => fs.existsSync(path.join(directory, 'plugin.json')));
 }
 
 // The devkit's name rule throws its own UsageError; a tool reports an
@@ -121,15 +150,15 @@ function deriveName(targetDirectory) {
 // doc-store plugin, one test-only plugin that mounts the probe, and a second
 // page.
 const TEST_APP_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'test-app');
-const DOC_STORE_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'plugins', 'doc-store');
 const TEST_APP_PLUGIN_NAME = 'integration-probe';
 
 /**
  * Builds the integration suite's test app, named kixx-test-app, in
- * targetDirectory: a project with the doc-store and integration-probe
- * plugins installed,
- * the probe and the suites it runs, the test app's own Cloudflare config,
- * and its /about page. Everything else is what `kixx-dev new` writes.
+ * targetDirectory: a project with the doc-store plugin installed by the
+ * project writer, as `kixx-dev add doc-store` installs it, the test-only
+ * integration-probe plugin, the probe and the suites it runs, the test
+ * app's own Cloudflare config, and its /about page. Everything else is
+ * what `kixx-dev new` writes.
  *
  * @param {string} targetDirectory - As for assembleProject()
  * @returns {Promise<string[]>} Every file written, as sorted POSIX paths relative to the target
@@ -139,10 +168,10 @@ export function assembleTestApp(targetDirectory) {
     return assembleProject({
         targetDirectory,
         name: 'kixx-test-app',
+        // From the payload, so the probe's imports of it are its installed
+        // files.
+        plugins: [ 'doc-store' ],
         overlays: [
-            // Installed as `kixx-dev add doc-store` will install it. First,
-            // so the probe's imports of it are its installed files.
-            { from: DOC_STORE_DIRECTORY, to: 'plugins/doc-store' },
             {
                 from: path.join(TEST_APP_DIRECTORY, TEST_APP_PLUGIN_NAME),
                 to: `plugins/${ TEST_APP_PLUGIN_NAME }`,

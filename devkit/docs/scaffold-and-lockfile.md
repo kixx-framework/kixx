@@ -8,18 +8,27 @@ The Writer
 
 `checkTargetDirectory(directory)` resolves when the directory doesn't exist or is empty. It throws `DirectoryNotEmptyError` (a `UsageError` with code `DirectoryNotEmpty`) when the directory holds anything, and a `UsageError` when the path is a file. `new` calls it before anything else. The tools have their own check instead: they replace a directory holding their `.kixx-assembled` marker.
 
-`writeProject({ payload, targetDirectory, name, targets, theme, overlays, loadProjectTooling, fileSystem })` writes into an existing directory and never deletes. It reads from a payload (see "The Payload" in `packaging-and-runtimes.md`), and in order:
+`writeProject({ payload, targetDirectory, name, targets, theme, plugins, overlays, loadProjectTooling, fileSystem })` writes into an existing directory and never deletes. It reads from a payload (see "The Payload" in `packaging-and-runtimes.md`), and in order:
 
 1. Copies the skeleton. `gitignore` is written as `.gitignore`. When `targets.cloudflare` is false, `cloudflare-server.js` and `cloudflare-config.jsonc` are left out; every project gets the Node.js entry point and config, which `kixx-dev dev` runs (OP1). The project name is substituted (below).
-2. Copies core to `kixx/`. The `core` preset installs no plugins.
-3. Copies the theme's `pages/`, `templates/`, `static-assets/`, and `public/` to the project root. The rest of a theme, such as its README, stays behind (THM-2).
-4. Writes an empty `.env.development.secrets`, which the skeleton's `.gitignore` ignores (SCAF-8).
-5. Writes `.kixx/config.json`, which maps `production` to `main` (GIT-2), with the serializer `lib/environments/project-settings.js` uses, so `kixx-dev env create` later changes only the member it adds. The writer makes this file itself because the payload reader skips every name that starts with a dot. The skeleton's `.gitignore` ignores everything else in `.kixx/` (`.kixx/*`, then `!.kixx/config.json`), with the same lines `env create` adds to an older project.
-6. Runs `overlays(targetDirectory)`, if given. The test-app builder adds its plugin, its Cloudflare config, its `/about` page, and the probe's imports there.
-7. Generates the registries, the routes, and `example.env.secrets` with the new project's own tooling: `loadProjectTooling(targetDirectory)`, then `tooling.writeProjectFiles()`, as `kixx-dev generate` does.
-8. Writes `kixx.lock.json`, last, so it hashes what is on disk, overlays included.
+2. Copies core to `kixx/`.
+3. Copies each plugin in `plugins`, and every plugin those depend on, to `plugins/<name>/`, byte for byte, a dependency before its dependents (below). The default is none, which is the `core` preset.
+4. Copies the theme's `pages/`, `templates/`, `static-assets/`, and `public/` to the project root. The rest of a theme, such as its README, stays behind (THM-2).
+5. Writes an empty `.env.development.secrets`, which the skeleton's `.gitignore` ignores (SCAF-8).
+6. Writes `.kixx/config.json`, which maps `production` to `main` (GIT-2), with the serializer `lib/environments/project-settings.js` uses, so `kixx-dev env create` later changes only the member it adds. The writer makes this file itself because the payload reader skips every name that starts with a dot. The skeleton's `.gitignore` ignores everything else in `.kixx/` (`.kixx/*`, then `!.kixx/config.json`), with the same lines `env create` adds to an older project.
+7. Runs `overlays(targetDirectory)`, if given. The test-app builder adds its own plugin, its Cloudflare config, its `/about` page, and the probe's imports there.
+8. With plugins and `targets.cloudflare`, names the KV namespaces and D1 databases those plugins declare, in every environment of `cloudflare-config.jsonc` (`listPluginResources()` and `planResourceConfig()` in `lib/plugins/resource-config.js`, over the project's own `readInstallation()`). It runs after the overlays, so a config file an overlay replaced gets the names too, and a name the file already has is kept. With no plugins it reads no installation and changes nothing.
+9. Generates the registries, the routes, and `example.env.secrets` with the new project's own tooling: `loadProjectTooling(targetDirectory)`, then `tooling.writeProjectFiles()`, as `kixx-dev generate` does. The generator finds the plugins on disk.
+10. Writes `kixx.lock.json`, last, so it hashes what is on disk, plugins and overlays included.
 
-It resolves `{ files }`, the sorted POSIX paths it wrote itself; an overlay's files aren't listed.
+It resolves `{ files, warnings }`. `files` is the sorted POSIX paths it wrote itself, plugins included; an overlay's files aren't listed. `warnings` holds one line for each resource name step 8 wrote as a placeholder because an environment records no Worker name; a project from the skeleton has none.
+
+**Plugins** come from the payload through two modules in `lib/plugins/`, which `kixx-dev add` shares:
+
+- `resolvePluginClosure({ payload, names, isInstalled })` (`plugin-closure.js`) resolves the plugins to install: each name and everything it depends on, each once. It reads `version` and `dependencies` from `plugins/<name>/plugin.json` as JSON and validates nothing else; `dependencies` that aren't a list of names count as none. The order is the one the project's resolver gives an installation: repeatedly the plugin, first by name, whose dependencies are all placed. A name the payload lacks is a `UsageError` listing `payload.listPlugins()`. A dependency the payload lacks is a `UsageError` naming both plugins, unless `isInstalled(name)` says the project has it; the writer's project has none. A cycle ends: its plugins are returned, and the project's resolver reports it. A name reaches a payload path only after it matched `listPlugins()`.
+- `readPluginFiles({ payload, name })` (`plugin-files.js`) resolves every file of the plugin as `{ path, bytes, digest }`, with `path` from the project root and `digest` as the lockfile records it, so a caller can read everything before it writes anything. `writePluginFiles({ directory, files, fileSystem })` writes each one unchanged.
+
+The writer refuses an unknown plugin before it writes the first file.
 
 **The project name** comes from the directory (`lib/scaffold/project-name.js`, `deriveProjectName()`): the basename, lowercased, with each run of characters outside `[a-z0-9]` turned into one `-`, and `-` trimmed from both ends. It must match `^[a-z][a-z0-9-]{0,62}$`, which fits a Cloudflare Worker name on a workers.dev subdomain (63 characters at most, not starting or ending with a dash), or it is refused with a `UsageError`. `my-site` and `My Site!` both give `my-site`; `2027` is refused. There is no `--name` flag.
 
@@ -83,6 +92,8 @@ The `new` Flow
 `lib/scaffold/create-project.js` (`createProject()`) is all of `kixx-dev new`; `commands/new.js` only wires the flags to it. In order:
 
 1. Resolve `<dir>`, derive the name, and check `--preset`, `--targets`, and `--repository`. Nothing is read from disk yet.
+
+   A preset is its list of plugins: `PRESET_PLUGINS` maps `core` to none, `website-studio` to `doc-store`, `object-store`, `admin`, and `studio`, and `application` to `doc-store`, `object-store`, `job-queue`, and `admin`. `createProject()` passes the list to `writeProject()` as `plugins`, so a preset is `new` plus those plugins and nothing else. `PRESETS` holds the presets `--preset` accepts, which is `core` alone until the payload carries every plugin of another list; the other two are refused as not available in this version, and nothing prompts for a preset while one is selectable.
 2. `checkTargetDirectory()` (exit 11), then `checkGitReady()` from the nearest existing ancestor of `<dir>` (exit 12).
 3. Locate the payload and check `--theme` against `payload.listThemes()`.
 4. Prompt for the targets and the repository, only when there is no `--yes`, no `--json` (the runner passes `json` to the command), and `input.isTTY` is true. Otherwise print one line naming the defaults taken.
