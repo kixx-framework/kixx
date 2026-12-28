@@ -75,7 +75,7 @@ So one `kixx-dev` works with every project version the gate allows, and what it 
 | `lib/local/` | `local` | Local instance files: names, paths, generated dotenv pair, `instance.json`, credentials, listing, removal, and seeding an instance over HTTP |
 | `lib/project/` | the runner | Project discovery, the version gate, and the tooling loader (above) |
 | `lib/scaffold/` | `new`; `tools/` | The flow of `new` (`create-project.js`) and its refusals (`errors.js`), the project writer and name rule (`write-project.js`, `project-name.js`), and git and the package installer (`git.js`, `install-dependencies.js`); see `docs/scaffold-and-lockfile.md` |
-| `lib/lockfile/` | the project writer | `kixx.lock.json`: computing and serializing it |
+| `lib/lockfile/` | the project writer | `kixx.lock.json`: computing and serializing it, reading it, comparing a directory's files with it, and editing one plugin's entries |
 | `lib/payload/` | `new`, through `lib/scaffold/`; `lib/lockfile/` | The payload kixx-dev carries: core, plugins, themes, and the skeleton, read from the monorepo, an npm install, or JSR (`locate-payload.js`); see "The Payload" in `docs/packaging-and-runtimes.md` |
 | `lib/vendor/` | — | Unmodified third-party code; not linted |
 

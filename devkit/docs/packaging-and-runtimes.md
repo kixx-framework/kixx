@@ -55,7 +55,7 @@ The Payload
 - `themes/<name>/...`: each directory under `themes/`.
 - `skeleton/...`: the files of `templates/project/`.
 
-A reader has `version` (core's, from `kixx/plugin.json`), `listFiles(prefix)` (sorted logical paths), `readFile(path)` (exact bytes as a `Uint8Array`), and `listThemes()`. `locatePayload()` in `lib/payload/locate-payload.js` finds it from the devkit's own `import.meta.url`, trying in order:
+A reader has `version` (core's, from `kixx/plugin.json`), `listFiles(prefix)` (sorted logical paths that start with `prefix`, so pass `plugins/doc-store/` with its trailing slash), `readFile(path)` (exact bytes as a `Uint8Array`), `listThemes()`, and `listPlugins()` (the sorted names of the plugins it carries: each `<name>` with a `plugins/<name>/plugin.json`). `locatePayload()` in `lib/payload/locate-payload.js` finds it from the devkit's own `import.meta.url`, trying in order:
 
 1. **Source.** The devkit's parent directory holds `kixx/plugin.json`, `devkit/templates/project/`, and a `devkit/` whose real path is this devkit's: the monorepo. The roots are the monorepo's `kixx/`, `plugins/`, `themes/`, and `devkit/templates/project/`. The real-path check keeps an npm install (`node_modules/kixx-dev/`) from being taken for the monorepo. Source wins over a stale staged `payload/` in a checkout.
 2. **Packed on disk.** `payload/index.json` exists beside `lib/`: an npm install. The reader walks `payload/kixx/`, `payload/plugins/`, `payload/themes/`, and `payload/skeleton/`, takes the `.payload` suffix off each file's name, and refuses a file without it. It doesn't read the index. CI's `packed-scaffold` job takes this branch on every push: it installs the packed tarballs outside the checkout and scaffolds from them.

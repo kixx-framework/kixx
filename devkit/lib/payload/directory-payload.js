@@ -13,6 +13,7 @@ import defaultFileSystem from '../file-system.js';
  * @property {(prefix?: string) => Promise<string[]>} listFiles - Sorted logical paths that start with `prefix` (default: every path).
  * @property {(logicalPath: string) => Promise<Uint8Array>} readFile - The exact bytes of one listed file.
  * @property {() => Promise<string[]>} listThemes - Sorted theme names.
+ * @property {() => Promise<string[]>} listPlugins - Sorted plugin names: each `<name>` with a `plugins/<name>/plugin.json`.
  */
 
 /**
@@ -50,7 +51,13 @@ export async function createDirectoryPayload({ roots, fileSuffix = '', fileSyste
             return;
         }
 
-        for (const [ name, filepath ] of await walkFiles(fileSystem, directory)) {
+        for (const [ name, filepath, isFile ] of await walkFiles(fileSystem, directory)) {
+            // A link or device would be copied as something other than the
+            // bytes it names, so the payload refuses it.
+            if (!isFile) {
+                throw new Error(`The kixx-dev payload can't hold ${ filepath }: it is not a file or a directory`);
+            }
+
             if (!name.endsWith(fileSuffix)) {
                 throw new Error(`The kixx-dev payload can't hold ${ filepath }: its name doesn't end with "${ fileSuffix }"`);
             }
@@ -97,6 +104,9 @@ export async function createDirectoryPayload({ roots, fileSuffix = '', fileSyste
         async listThemes() {
             return listThemeNames(logicalPaths);
         },
+        async listPlugins() {
+            return listPluginNames(logicalPaths);
+        },
     });
 }
 
@@ -141,9 +151,36 @@ export function listThemeNames(logicalPaths) {
     return [ ...names ].sort();
 }
 
-// Every file under a directory, at any depth, as [ POSIX path relative to
-// it, absolute path ] pairs. Dotfiles and dot-directories are skipped.
-async function walkFiles(fileSystem, directory) {
+/**
+ * The sorted names of the plugins among logical paths: each `<name>` with a
+ * `plugins/<name>/plugin.json`.
+ * @param {string[]} logicalPaths
+ * @returns {string[]}
+ */
+export function listPluginNames(logicalPaths) {
+    const names = [];
+
+    for (const logicalPath of logicalPaths) {
+        const segments = logicalPath.split('/');
+
+        if (segments.length === 3 && segments[0] === 'plugins' && segments[2] === 'plugin.json') {
+            names.push(segments[1]);
+        }
+    }
+
+    return names.sort();
+}
+
+/**
+ * Lists everything under a directory, at any depth, that is not a
+ * directory. Names starting with `.` are skipped, directories included. A
+ * directory that doesn't exist holds nothing. The payload and the project
+ * lockfile both walk with it, so they agree on what a tree holds.
+ * @param {import('../file-system.js').FileSystem} fileSystem
+ * @param {string} directory - Absolute path.
+ * @returns {Promise<Array<[ string, string, boolean ]>>} For each entry: its POSIX path from `directory`, its absolute path, and whether it is a file. A symbolic link or a device is not.
+ */
+export async function walkFiles(fileSystem, directory) {
     const entries = await readEntries(fileSystem, directory);
     const result = [];
 
@@ -155,15 +192,11 @@ async function walkFiles(fileSystem, directory) {
         const filepath = path.join(directory, entry.name);
 
         if (entry.isDirectory()) {
-            for (const [ name, childPath ] of await walkFiles(fileSystem, filepath)) {
-                result.push([ `${ entry.name }/${ name }`, childPath ]);
+            for (const [ name, childPath, isFile ] of await walkFiles(fileSystem, filepath)) {
+                result.push([ `${ entry.name }/${ name }`, childPath, isFile ]);
             }
-        } else if (entry.isFile()) {
-            result.push([ entry.name, filepath ]);
         } else {
-            // A link or device would be copied as something other than the
-            // bytes it names, so the payload refuses it.
-            throw new Error(`The kixx-dev payload can't hold ${ filepath }: it is not a file or a directory`);
+            result.push([ entry.name, filepath, entry.isFile() ]);
         }
     }
 

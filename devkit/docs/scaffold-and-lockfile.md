@@ -67,9 +67,15 @@ The Lockfile
 - Object keys are sorted at every level, with 4-space indentation and a trailing newline, so two writes of the same tree are byte-identical.
 - The digests use `sha256HexBytes()` from `lib/canonical-hash.js`, as the payload index does.
 - It holds hashes only: `upgrade` downloads the recorded version's payload as its merge base (D39).
-- Nothing checks it, and no project test reads it. Editing a vendored file is allowed (D54); `upgrade` merges the edit.
+- No project test reads it, and nothing stops an edit to a vendored file (D54). The lockfile is how a command finds the edit: a file whose bytes no longer match its digest was changed after it was written.
 
-Nothing reads a lockfile yet. `kixx-dev add` (S26) and `kixx-dev upgrade` (S50) add a reader and a verifier with their first callers.
+The same module reads, checks, and edits a lockfile:
+
+- `readLockfile({ directory, fileSystem })` resolves the parsed lockfile. It throws a `UsageError` that names the file when it is missing, can't be read, is not valid JSON, or is not the version 1 shape (restore it from git), and when its `lockfileVersion` is another number (a newer `kixx-dev` wrote it; use that one).
+- `verifyLockfile({ lockfile, directory, fileSystem, roots })` compares the files under the directories in `roots` (POSIX paths from the project root, such as `plugins/doc-store`) with the lockfile, and resolves `{ changed, missing, added }`, each a sorted list of paths. `changed` is recorded and on disk with other bytes, `missing` is recorded and not on disk, and `added` is on disk and not recorded. A root that doesn't exist gives every file recorded under it as missing. It hashes raw bytes and skips names starting with `.`, as `createLockfile()` does, with the same walker (`walkFiles()` in `lib/payload/directory-payload.js`), so a dotfile is never changed, missing, or added. A symbolic link counts as changed where a file was recorded and as added anywhere else. Files outside the roots aren't looked at; there is no whole-project mode.
+- `setLockfilePlugin(lockfile, { name, version, files })` returns a lockfile with that plugin's version and with `files` (path to digest) in place of whatever was recorded under `plugins/<name>/`. `removeLockfilePlugin(lockfile, name)` returns one without the plugin and without its files. Neither changes its argument or any other entry, and both match on `plugins/<name>/`, so `doc` never matches `doc-store`.
+
+**Edit a lockfile; don't recompute it.** For an unedited project, `setLockfilePlugin()` after a plugin's files are on disk gives exactly what `createLockfile()` would. For an edited one it doesn't, and that is the point: `createLockfile()` would record today's bytes of an edited core file as pristine, and the edit could no longer be found. Only the project writer, which has just written every vendored file, computes a lockfile from disk.
 
 The `new` Flow
 --------------

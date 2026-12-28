@@ -46,6 +46,11 @@ describe('the source payload', ({ before, it }) => {
         assertEqual(JSON.stringify(pluginFiles), JSON.stringify(files.filter((name) => name.startsWith('plugins/'))));
     });
 
+    // CLI-4: the plugins `add` can install are the ones the payload lists.
+    it('lists doc-store as its one plugin', async () => {
+        assertEqual(JSON.stringify([ 'doc-store' ]), JSON.stringify(await payload.listPlugins()));
+    });
+
     it('holds the 2027 Theme', async () => {
         assertEqual(JSON.stringify([ '2027' ]), JSON.stringify(await payload.listThemes()));
         assert(files.includes('themes/2027/pages/page.json'), 'the theme home page');

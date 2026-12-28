@@ -1,5 +1,5 @@
 import { sha256HexBytes } from '../canonical-hash.js';
-import { listThemeNames } from './directory-payload.js';
+import { listPluginNames, listThemeNames } from './directory-payload.js';
 import { PAYLOAD_INDEX_PATH, packagePathFor, parsePayloadIndex } from './payload-index.js';
 
 /**
@@ -67,6 +67,9 @@ export async function createUrlPayload({ baseUrl, fetch: fetchImpl = fetch }) {
         },
         async listThemes() {
             return listThemeNames(logicalPaths);
+        },
+        async listPlugins() {
+            return listPluginNames(logicalPaths);
         },
     });
 }
