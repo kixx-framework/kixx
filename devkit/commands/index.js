@@ -1,3 +1,4 @@
+import AddCommand from './add.js';
 import AdminMigrationsCommand from './admin/migrations.js';
 import CheckCommand from './check.js';
 import CloudflareProvisionCommand from './cloudflare/provision.js';
@@ -49,7 +50,7 @@ export const groups = Object.freeze({
 // here in the placeholder's place. test/commands/tree.test.js pins every name.
 export default Object.freeze({
     'new': NewCommand,
-    'add': createPlaceholderCommand('Install a plugin'),
+    'add': AddCommand,
     'remove': createPlaceholderCommand('Remove a plugin'),
     'upgrade': createPlaceholderCommand('Upgrade vendored code'),
     'generate': GenerateCommand,

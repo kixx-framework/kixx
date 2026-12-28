@@ -484,6 +484,62 @@ describe('add and remove against a real project', ({ before, after, describe }) 
         }, TIMEOUT);
     });
 
+    // CLI-5: the command, as a developer runs it, with the real loader.
+    describe('kixx-dev add', ({ before, it }) => {
+        let projectDirectory;
+        let first;
+        let installed;
+
+        before(async () => {
+            projectDirectory = await makeProject(temporaryDirectory, 'cli-site', { payload: await locatePayload() });
+            first = await runKixxDev([ 'add', 'doc-store', projectDirectory, '--json' ]);
+            installed = readTree(projectDirectory);
+        }, TIMEOUT);
+
+        it('installs the plugin, and reports it in the envelope and as text on stderr (PLUG-3)', () => {
+            assertEqual(0, first.code, first.stderr);
+
+            const envelope = JSON.parse(first.stdout);
+
+            assertEqual(true, envelope.ok);
+            assertEqual('add', envelope.command);
+            assertEqual('doc-store', envelope.data.plugin);
+            assertEqual('doc-store installed', envelope.data.plugins.map(({ name, action }) => `${ name } ${ action }`).join(','));
+            assertEqual(
+                'plugin,kixxVersion,plugins,files,config,cloudflare,secrets,migrations,nextSteps,warnings',
+                Object.keys(envelope.data).join(','),
+            );
+
+            assertMatches(/^Installed the doc-store plugin for Kixx /, first.stderr);
+            assertMatches('\n  installed  plugins/doc-store  (version ', first.stderr);
+            assertMatches('\n    kixx-dev cloudflare provision -e production\n', first.stderr);
+            assert(installed.has('plugins/doc-store/plugin.json'), 'the plugin is there');
+        });
+
+        it('changes nothing when it is run again, and exits 0', async () => {
+            const again = await runKixxDev([ 'add', 'doc-store', projectDirectory ]);
+
+            assertEqual(0, again.code, again.stderr);
+            assertMatches(/^The "doc-store" plugin is already installed\. Nothing changed\.\n/, again.stdout);
+            assertEqual('', compareTrees(installed, readTree(projectDirectory)).join(','));
+        }, TIMEOUT);
+
+        it('exits 2 for a plugin this kixx-dev doesn\'t carry', async () => {
+            const { code, stderr } = await runKixxDev([ 'add', 'nope', projectDirectory ]);
+
+            assertEqual(2, code);
+            assertMatches('This kixx-dev has no plugin named "nope". It carries: ', stderr);
+            assertEqual('', compareTrees(installed, readTree(projectDirectory)).join(','));
+        }, TIMEOUT);
+
+        it('lists the plugin\'s routes with kixx-dev routes', async () => {
+            const { code, stdout, stderr } = await runKixxDev([ 'routes', projectDirectory ]);
+
+            assertEqual(0, code, stderr);
+            assertMatches('/admin-api/v1/migrations', stdout);
+        }, TIMEOUT);
+    });
+
     describe('addPlugin() in a project that does not target Cloudflare', ({ before, it }) => {
         const EDITED_FILE = 'kixx/tooling/mod.js';
 

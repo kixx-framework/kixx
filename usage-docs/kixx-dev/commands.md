@@ -17,6 +17,7 @@ and both words of a two-word name go together, before the command's options:
 | Command | What it does |
 | --- | --- |
 | `new` | Creates a project, commits it, and installs its dev dependencies. See [new.md](new.md). |
+| `add` | Installs a plugin, and every plugin it depends on, into your project. See [add.md](add.md). |
 | `generate` | Rewrites your project's generated files from its manifests. See [below](#generate). |
 | `dev` | Runs your app locally and restarts it after code changes. See [dev.md](dev.md). |
 | `local create` | Creates a throwaway local instance. See [local.md](local.md). |
@@ -47,7 +48,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 
 | Command | What it will do |
 | --- | --- |
-| `add` | Install a plugin |
 | `remove` | Remove a plugin |
 | `upgrade` | Upgrade vendored code |
 | `agents sync` | Regenerate harness files |

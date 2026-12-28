@@ -49,6 +49,9 @@ Every command has `--help` and `--json`. See the
 - [`kixx-dev new`](kixx-dev/new.md) — create a project: the skeleton, core,
   the 2027 Theme, and the lockfile, committed on `main`, with its dev
   dependencies installed. It needs `git` 2.28 or later.
+- [`kixx-dev add`](kixx-dev/add.md) — install a plugin and the plugins it
+  depends on: what it writes, what is left to do, running it again, and
+  what it refuses.
 - [`kixx-dev dev`](kixx-dev/dev.md) — run the app locally. It restarts when
   code changes, and shows content changes without a restart.
 - [`kixx-dev local`](kixx-dev/local.md) — throwaway local instances with

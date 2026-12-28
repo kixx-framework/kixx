@@ -48,7 +48,7 @@ It depends on `kixx-dev` at exactly its own version: the one recorded exception 
 The Payload
 -----------
 
-`kixx-dev` carries the source of core, first-party plugins, starter themes, and the project skeleton for its own version (CLI-4). `new` copies from it, and `add` and `upgrade` will. All of it is read through one reader, `lib/payload/`, addressed by logical POSIX paths under four roots:
+`kixx-dev` carries the source of core, first-party plugins, starter themes, and the project skeleton for its own version (CLI-4). `new` and `add` copy from it, and `upgrade` will. All of it is read through one reader, `lib/payload/`, addressed by logical POSIX paths under four roots:
 
 - `kixx/...`: core.
 - `plugins/<name>/...`: each directory directly under the repository's `plugins/` that holds a `plugin.json`.
@@ -115,7 +115,7 @@ The JSR install grants `-RWNE --allow-sys=homedir --allow-run`. The README expla
 The CLI runs project code in three ways, and no other:
 
 - `kixx-dev dev` and `kixx-dev local start` run the app's `node-server.js` in a child process.
-- A command that declares `requiresTooling` (today `kixx-dev generate`, `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, `kixx-dev dev`, `kixx-dev local create`, `kixx-dev local start`, `kixx-dev env create`, `kixx-dev deploy-key generate`, `kixx-dev deploy-key rotate`, `kixx-dev cloudflare provision`, `kixx-dev secrets`, `kixx-dev publish`, `kixx-dev deploy`, `kixx-dev release list`, and `kixx-dev release assign`) imports the project's own Kixx tooling into the CLI's process: `kixx/tooling/mod.js` and two adapter modules under `kixx/adapters/node/`.
+- A command that declares `requiresTooling` (today `kixx-dev add`, `kixx-dev generate`, `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, `kixx-dev dev`, `kixx-dev local create`, `kixx-dev local start`, `kixx-dev env create`, `kixx-dev deploy-key generate`, `kixx-dev deploy-key rotate`, `kixx-dev cloudflare provision`, `kixx-dev secrets`, `kixx-dev publish`, `kixx-dev deploy`, `kixx-dev release list`, and `kixx-dev release assign`) imports the project's own Kixx tooling into the CLI's process: `kixx/tooling/mod.js` and two adapter modules under `kixx/adapters/node/`.
 - A command that calls the loader's `loadVirtualHosts()` or `loadApplication()` imports the project's app modules into the CLI's process, under the CLI's own permissions: `virtual-hosts.js` and the routes modules it imports, or `node-registry.generated.js`, `app/app.js`, and core's `build-node-application.js`. These are for `routes` and `render`. Nothing is imported until the command calls one, and no entry point is ever imported. On Deno that code gets the CLI's permissions, not the `-A` the `dev` child gets, so app or plugin code that needs more fails under `routes` or `render`. That is by design: don't widen the install permissions to make a project's code load.
 
 Everything else in a project is read as data: `kixx/plugin.json` for discovery and the version gate, the `.kixx/` settings, and files such as `cloudflare-config.jsonc`. Keep it that way.

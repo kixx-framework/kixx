@@ -204,10 +204,13 @@ installed plugins and writes those names too:
   no D1 database, add nothing.
 
 **An environment that already exists is left as it is.** `env create` writes
-a plugin's names only into a block it adds. So an environment you created
-before you installed the plugin has no name for its resources, and
-`cloudflare provision` tells you which member to add and suggests the same
-name.
+a plugin's names only into a block it adds. The environments you had when
+you installed the plugin got their names then:
+[`kixx-dev add`](add.md#cloudflare-resource-names) writes them into every
+environment the file has. When an environment still lacks one, run
+`kixx-dev add <plugin>` again: it leaves the installed plugin alone and
+fills in the missing name. `cloudflare provision` also tells you which
+member to add, and suggests the same name.
 
 ### Run it again whenever you like
 

@@ -143,6 +143,11 @@ Commands
   2027 Theme, the generated files, and `kixx.lock.json`, committed on `main`,
   with its dev dependencies installed (`npm install` on Node.js,
   `deno install` on Deno). It pushes to `--repository` when given one.
+- `kixx-dev add <plugin>` — install a plugin, and every plugin it depends
+  on, from this `kixx-dev` into the project: its files in `plugins/`, the
+  generated files, its Cloudflare resource names in every environment of
+  `cloudflare-config.jsonc`, and `kixx.lock.json`. It checks everything
+  before its first write, and is safe to run again.
 - `kixx-dev generate` — rewrite the generated registries, routes, and
   `example.env.secrets` after you change a manifest (`kixx/plugin.json`, a
   plugin's `plugin.json`, or `app/app.json`). Commit what it writes.
@@ -200,7 +205,7 @@ Commands
 version, under their own heading. Each has `--help`, and running one exits
 `4`:
 
-- `add`, `remove`, `upgrade`
+- `remove`, `upgrade`
 - `agents sync`
 - `local seed`, `local publish`
 - `media upload`
@@ -213,6 +218,7 @@ alias.
 Documentation:
 
 - [new.md][new-doc]: creating a project.
+- [add.md][add-doc]: installing a plugin.
 - [commands.md][commands-doc]: every command and whether it is available,
   `generate`, `--help`, `--json` and its output, and the exit codes.
 - [configuration.md][configuration-doc]: how a project is found, supported
@@ -238,6 +244,7 @@ Documentation:
 
 <!-- Absolute links so they resolve on npmjs.com and jsr.io. -->
 [new-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/new.md
+[add-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/add.md
 [commands-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/commands.md
 [configuration-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/configuration.md
 [dev-doc]: https://github.com/kixx-framework/kixx/blob/main/usage-docs/kixx-dev/dev.md
