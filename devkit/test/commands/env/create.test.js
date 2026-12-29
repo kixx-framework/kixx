@@ -17,7 +17,12 @@ const DEVKIT_DIRECTORY = fileURLToPath(new URL('../../../', import.meta.url));
 const NODE_CONFIG = '{\n    "name": "my-site",\n    "environments": {\n        "production": {}\n    }\n}\n';
 const EXAMPLE_ENV = 'TRUST_PROXY=false\n';
 
-const TOOLING = Object.freeze({ tooling: { parseJsonc } });
+// A project with no plugins: its installation declares no resource of a
+// plugin's.
+const TOOLING = Object.freeze({
+    tooling: { parseJsonc, readInstallation: async () => ({ kvNamespaces: [], d1Databases: [] }) },
+    createProjectFileSystem: (directory) => ({ directory }),
+});
 
 // Runs the real command line in a temporary project that deploys to Node.js
 // only, with a loader that hands over the stand-in parser.

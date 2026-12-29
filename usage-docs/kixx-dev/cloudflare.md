@@ -211,25 +211,45 @@ It refuses:
 A plugin that keeps its data in SQL declares a D1 database, and its block in
 each environment names it: `databaseName` is the database's name in your
 account, and `databaseId` its id. For the doc-store plugin the block is
-`DOCUMENT_STORE`:
+`DOCUMENT_STORE`.
+
+[`kixx-dev add`](add.md#cloudflare-resource-names) writes the block, with
+the name only, into every environment your project has when you install the
+plugin. [`kixx-dev env create`](env.md#plugins) writes it when it adds an
+environment to a project that has the plugin installed:
+
+```jsonc
+"DOCUMENT_STORE": {
+    "databaseName": "my-site-document-store"
+}
+```
+
+The name is the environment's Worker name, then the config section in
+lowercase with hyphens. Provisioning finds the database with that name, or
+creates it, and adds its id to the block:
 
 ```jsonc
 "DOCUMENT_STORE": {
     "databaseName": "my-site-document-store",
-    "databaseId": "replace-with-database-id"
+    "databaseId": "4b2e..."
 }
 ```
 
 `bindingName` comes from the plugin's default (`DOCUMENT_STORE`), so the
-block needs it only to change it. Provisioning finds the database with that
-name, or creates it, and writes its id in place of the placeholder.
-[`kixx-dev deploy`](deploy.md) binds it to the Worker under `bindingName`.
+block needs it only to change it. [`kixx-dev deploy`](deploy.md) binds the
+database to the Worker under `bindingName`.
+
+A plugin's own KV namespace works the same way: `add` and `env create`
+write its `namespaceName`, and provisioning adds its `namespaceId`.
 
 It refuses:
 
-- no block, or a block with no `databaseName`. Add one, unique in your
-  account. A name is letters, digits, `_`, and `-`, starting with a letter or
-  a digit;
+- no block, or a block with no `databaseName`. Run
+  [`kixx-dev add <plugin>`](add.md#run-it-again-whenever-you-like) again:
+  it fills in the name in every environment that lacks one. Or add the name
+  yourself, unique in your account; the message suggests the one `add`
+  writes. A name is letters, digits, `_`, and `-`, starting with a letter
+  or a digit;
 - a recorded id the account doesn't have, or whose database has another
   name. Replace it with the right id, or put back the `replace-with-`
   placeholder to have it found or created by name;

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertFalsy, assertMatches } from '../../lib/vendor/kixx-assert/mod.js';
 import commands, { groups } from '../../commands/index.js';
@@ -11,6 +12,7 @@ import loadProjectTooling from '../../lib/project/load-project-tooling.js';
 import runCli from '../../lib/run-cli.js';
 import { writeProject } from '../../lib/scaffold/write-project.js';
 import captureOutput from '../helpers/capture-output.js';
+import { parseJsonc } from '../../../kixx/config/parse-jsonc.js';
 
 
 // Copying the payload and importing core takes longer than the 1000ms
@@ -26,6 +28,8 @@ const GENERATED_FILE_NAMES = [
 ];
 
 const SETTINGS_FILE = '.kixx/config.json';
+
+const REPOSITORY_DIRECTORY = fileURLToPath(new URL('../../../', import.meta.url));
 
 // Runs the real registry, in process, with the real loader.
 async function runKixxDev(argv) {
@@ -198,6 +202,88 @@ describe('writeProject with the source payload', ({ before, after, describe }) =
             const { code, stderr } = await runKixxDev([ 'check', projectDirectory ]);
 
             assertEqual(0, code, stderr);
+        }, TIMEOUT);
+    });
+
+    // PLUG-3, SCAF-4: a preset is `new` plus its plugins. The writer installs
+    // a plugin from the payload as `kixx-dev add` does.
+    describe('with the doc-store plugin', ({ before, it }) => {
+        let projectDirectory;
+        let files;
+
+        before(async () => {
+            projectDirectory = path.join(temporaryDirectory, 'my-docs');
+            await fsp.mkdir(projectDirectory);
+
+            ({ files } = await writeProject({
+                payload,
+                targetDirectory: projectDirectory,
+                name: 'my-docs',
+                targets: { cloudflare: true },
+                theme: '2027',
+                plugins: [ 'doc-store' ],
+            }));
+        }, TIMEOUT);
+
+        it('writes every file it lists, and nothing else', () => {
+            assertEqual(listFiles(projectDirectory).join('\n'), files.join('\n'));
+        });
+
+        it('writes plugins/doc-store/ equal to the repository\'s, file for file (PLUG-3)', () => {
+            const source = path.join(REPOSITORY_DIRECTORY, 'plugins', 'doc-store');
+            const installed = path.join(projectDirectory, 'plugins', 'doc-store');
+
+            assertEqual(listFiles(source).join('\n'), listFiles(installed).join('\n'));
+            assertEqual('doc-store', fs.readdirSync(path.join(projectDirectory, 'plugins')).join(','));
+
+            for (const name of listFiles(source)) {
+                assert(
+                    fs.readFileSync(path.join(source, name)).equals(fs.readFileSync(path.join(installed, name))),
+                    `plugins/doc-store/${ name } differs from the repository's`,
+                );
+            }
+        });
+
+        // PLUG-5: the entry points import the generated files, which name it.
+        it('generates files that register the plugin', async () => {
+            const read = (name) => fsp.readFile(path.join(projectDirectory, name), 'utf8');
+
+            assertMatches('./plugins/doc-store/adapters/node/plugin.js', await read('node-registry.generated.js'));
+            assertMatches('./plugins/doc-store/adapters/cloudflare/plugin.js', await read('cloudflare-registry.generated.js'));
+            assertMatches('./plugins/doc-store/routes.js', await read('routes.generated.js'));
+        });
+
+        it('names the document store\'s database after the project, and writes nothing else of its block', async () => {
+            const config = parseJsonc(await fsp.readFile(path.join(projectDirectory, 'cloudflare-config.jsonc'), 'utf8'));
+
+            assertEqual('production', Object.keys(config.environments).join(','));
+            assertEqual(
+                JSON.stringify({ databaseName: 'my-docs-document-store' }),
+                JSON.stringify(config.environments.production.DOCUMENT_STORE),
+            );
+        });
+
+        it('writes a lockfile that records the plugin and equals one recomputed over the project', async () => {
+            const text = await fsp.readFile(path.join(projectDirectory, 'kixx.lock.json'), 'utf8');
+            const lockfile = JSON.parse(text);
+
+            assertEqual(serializeLockfile(await createLockfile({ directory: projectDirectory })), text);
+            assertEqual(JSON.stringify({ 'doc-store': { version: payload.version } }), JSON.stringify(lockfile.plugins));
+            assertEqual(
+                (await payload.listFiles('plugins/doc-store/')).join(','),
+                Object.keys(lockfile.files).filter((name) => name.startsWith('plugins/')).join(','),
+            );
+        });
+
+        it('passes kixx-dev check, and lists the plugin\'s routes', async () => {
+            const check = await runKixxDev([ 'check', projectDirectory ]);
+
+            assertEqual(0, check.code, check.stderr);
+
+            const routes = await runKixxDev([ 'routes', projectDirectory ]);
+
+            assertEqual(0, routes.code, routes.stderr);
+            assertMatches('/admin-api/v1/migrations', routes.stdout);
         }, TIMEOUT);
     });
 

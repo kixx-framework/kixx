@@ -112,10 +112,42 @@ function formatSettings(data) {
     return `${ JSON.stringify(data, null, 4) }\n`;
 }
 
+// What core alone declares, as the project's readInstallation() resolves it.
+const CORE_INSTALLATION = Object.freeze({
+    kvNamespaces: [
+        { owner: 'kixx', config: 'KEY_VALUE_STORE' },
+        { owner: 'kixx', config: 'CONTENT_STORE.kvNamespace' },
+    ],
+    d1Databases: [],
+});
+
+// The project's tooling bag. `reads` holds the directory of each
+// installation read.
+function makeTooling(installation = CORE_INSTALLATION) {
+    const reads = [];
+
+    return {
+        reads,
+        tooling: {
+            parseJsonc,
+            async readInstallation({ fileSystem }) {
+                reads.push(fileSystem.directory);
+
+                if (installation instanceof Error) {
+                    throw installation;
+                }
+
+                return installation;
+            },
+        },
+        createProjectFileSystem: (directory) => ({ directory }),
+    };
+}
+
 async function create(project, args) {
     return await createEnvironment({
         projectDirectory: PROJECT,
-        tooling: { tooling: { parseJsonc } },
+        tooling: makeTooling(),
         fileSystem: project.fileSystem,
         ...args,
     });
@@ -588,6 +620,40 @@ describe('environments/create-environment createEnvironment()', ({ describe }) =
             assertEqual(nodeConfig, readText(project, 'node-config.jsonc'));
         });
 
+        it('reads the installation once for a new environment of a Cloudflare project, and writes the file once', async () => {
+            const project = makeProject();
+            const tooling = makeTooling();
+
+            await create(project, { name: 'staging', tooling });
+
+            assertEqual(PROJECT, tooling.reads.join(','));
+            assertEqual(1, project.written.filter((filepath) => filepath === FILEPATHS.cloudflareConfig).length);
+        });
+
+        it('reads no installation for an environment the file already has, and leaves it as it is', async () => {
+            // A plugin is installed, and production names no database.
+            const project = makeCurrentProject();
+            const tooling = makeTooling({
+                ...CORE_INSTALLATION,
+                d1Databases: [ { owner: 'doc-store', config: 'DOCUMENT_STORE' } ],
+            });
+
+            const result = await create(project, { name: 'production', tooling });
+
+            assertEqual(0, tooling.reads.length);
+            assertEqual(CLOUDFLARE_CONFIG, readText(project, 'cloudflare-config.jsonc'));
+            assertEqual('cloudflare-config.jsonc unchanged', listActions(result).split('\n')[2]);
+        });
+
+        it('reads no installation in a project with no cloudflare-config.jsonc', async () => {
+            const project = makeProject({ 'cloudflare-config.jsonc': null });
+            const tooling = makeTooling();
+
+            await create(project, { name: 'staging', tooling });
+
+            assertEqual(0, tooling.reads.length);
+        });
+
         it('keeps the placeholder block as one piece of JSON with the Worker\'s name in three places', () => {
             const block = JSON.parse(CLOUDFLARE_ENVIRONMENT_BLOCK);
 
@@ -596,6 +662,102 @@ describe('environments/create-environment createEnvironment()', ({ describe }) =
             assertEqual('<worker>-content-store', block.CONTENT_STORE.kvNamespace.namespaceName);
             assertEqual('replace-with-key-value-namespace-id', block.KEY_VALUE_STORE.namespaceId);
             assertEqual('replace-with-content-namespace-id', block.CONTENT_STORE.kvNamespace.namespaceId);
+        });
+    });
+
+    // PLUG-3: an environment made after a plugin was installed gets the
+    // plugin's config, so it can be provisioned with no hand edit.
+    describe('a project with plugins that declare Cloudflare resources', ({ it }) => {
+        const INSTALLATION = Object.freeze({
+            kvNamespaces: [ ...CORE_INSTALLATION.kvNamespaces, { owner: 'notes', config: 'NOTES.kvNamespace' } ],
+            d1Databases: [ { owner: 'doc-store', config: 'DOCUMENT_STORE' } ],
+        });
+
+        it('writes core\'s block and each plugin resource\'s name, in one write (PLUG-3)', async () => {
+            const project = makeProject();
+            const result = await create(project, { name: 'staging', tooling: makeTooling(INSTALLATION) });
+
+            const block = [
+                '        },',
+                '        "staging": {',
+                '            "WORKER": { "name": "my-site-staging" },',
+                '            "KEY_VALUE_STORE": {',
+                '                "namespaceName": "my-site-staging-key-value-store",',
+                '                "namespaceId": "replace-with-key-value-namespace-id"',
+                '            },',
+                '            "CONTENT_STORE": {',
+                '                "kvNamespace": {',
+                '                    "namespaceName": "my-site-staging-content-store",',
+                '                    "namespaceId": "replace-with-content-namespace-id"',
+                '                }',
+                '            },',
+                '            "NOTES": {',
+                '                "kvNamespace": {',
+                '                    "namespaceName": "my-site-staging-notes-kv-namespace"',
+                '                }',
+                '            },',
+                '            "DOCUMENT_STORE": {',
+                '                "databaseName": "my-site-staging-document-store"',
+                '            }',
+                '        }',
+                '    }',
+                '}',
+                '',
+            ].join('\n');
+
+            assertEqual(CLOUDFLARE_CONFIG.replace('        }\n    }\n}\n', block), readText(project, 'cloudflare-config.jsonc'));
+            assertEqual(1, project.written.filter((filepath) => filepath === FILEPATHS.cloudflareConfig).length);
+            assertEqual('cloudflare-config.jsonc updated', listActions(result).split('\n')[2]);
+            assertEqual('name,branch,origin,files,nextSteps,warnings', Object.keys(result).join(','));
+            assertEqual(1, result.warnings.length);
+        });
+
+        it('names the production resources after the app, when production has no block', async () => {
+            const project = makeProject({
+                'cloudflare-config.jsonc': '{\n    "name": "my-site",\n    "environments": {\n    }\n}\n',
+            });
+
+            await create(project, { name: 'production', tooling: makeTooling(INSTALLATION) });
+
+            const { production } = parseJsonc(readText(project, 'cloudflare-config.jsonc')).environments;
+
+            assertEqual('my-site-document-store', production.DOCUMENT_STORE.databaseName);
+            assertEqual('databaseName', Object.keys(production.DOCUMENT_STORE).join(','));
+            assertEqual('my-site-notes-kv-namespace', production.NOTES.kvNamespace.namespaceName);
+        });
+
+        it('leaves the other environments as they are', async () => {
+            const project = makeProject();
+
+            await create(project, { name: 'staging', tooling: makeTooling(INSTALLATION) });
+
+            const { production } = parseJsonc(readText(project, 'cloudflare-config.jsonc')).environments;
+
+            assertEqual(JSON.stringify(parseJsonc(CLOUDFLARE_CONFIG).environments.production), JSON.stringify(production));
+        });
+
+        it('reads a project whose core resolves no D1 databases', async () => {
+            const project = makeProject();
+            const { kvNamespaces } = INSTALLATION;
+
+            await create(project, { name: 'staging', tooling: makeTooling({ kvNamespaces }) });
+
+            const { staging } = parseJsonc(readText(project, 'cloudflare-config.jsonc')).environments;
+
+            assertEqual('my-site-staging-notes-kv-namespace', staging.NOTES.kvNamespace.namespaceName);
+            assertEqual(undefined, staging.DOCUMENT_STORE);
+        });
+
+        it('lets the project\'s error through when its manifests are not valid, and writes nothing', async () => {
+            const project = makeProject();
+            const invalid = new Error('plugins/notes/plugin.json is not valid');
+
+            invalid.name = 'ValidationError';
+
+            const error = await catchRefusal(project, { name: 'staging', tooling: makeTooling(invalid) });
+
+            assertEqual(invalid, error);
+            assertEqual(0, project.written.length);
         });
     });
 

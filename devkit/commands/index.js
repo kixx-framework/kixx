@@ -1,3 +1,4 @@
+import AddCommand from './add.js';
 import AdminMigrationsCommand from './admin/migrations.js';
 import CheckCommand from './check.js';
 import CloudflareProvisionCommand from './cloudflare/provision.js';
@@ -16,6 +17,7 @@ import NewCommand from './new.js';
 import PublishCommand from './publish.js';
 import ReleaseAssignCommand from './release/assign.js';
 import ReleaseListCommand from './release/list.js';
+import RemoveCommand from './remove.js';
 import RenderCommand from './render.js';
 import RoutesCommand from './routes.js';
 import SecretsRotateCommand from './secrets/rotate.js';
@@ -49,8 +51,8 @@ export const groups = Object.freeze({
 // here in the placeholder's place. test/commands/tree.test.js pins every name.
 export default Object.freeze({
     'new': NewCommand,
-    'add': createPlaceholderCommand('Install a plugin'),
-    'remove': createPlaceholderCommand('Remove a plugin'),
+    'add': AddCommand,
+    'remove': RemoveCommand,
     'upgrade': createPlaceholderCommand('Upgrade vendored code'),
     'generate': GenerateCommand,
     'agents sync': createPlaceholderCommand('Regenerate harness files'),

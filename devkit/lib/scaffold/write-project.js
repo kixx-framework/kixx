@@ -4,6 +4,9 @@ import { PROJECT_SETTINGS_PATH, serializeProjectSettings } from '../environments
 import { DEFAULT_ENVIRONMENT, DEFAULT_ENVIRONMENT_BRANCH } from '../environments/resolve-environment.js';
 import defaultFileSystem from '../file-system.js';
 import { LOCKFILE_NAME, createLockfile, serializeLockfile } from '../lockfile/lockfile.js';
+import { resolvePluginClosure } from '../plugins/plugin-closure.js';
+import { readPluginFiles } from '../plugins/plugin-files.js';
+import { listPluginResources, planResourceConfig } from '../plugins/resource-config.js';
 import defaultLoadProjectTooling from '../project/load-project-tooling.js';
 import UsageError from '../usage-error.js';
 import { PROJECT_NAME_PATTERN } from './project-name.js';
@@ -29,6 +32,10 @@ const CLOUDFLARE_ONLY_FILES = Object.freeze([ 'cloudflare-server.js', 'cloudflar
 // What a project takes from its theme, each at the same path at the
 // project root (THM-2). The rest of a theme, such as its README, stays.
 const THEME_CONTENT_DIRECTORIES = Object.freeze([ 'pages', 'templates', 'static-assets', 'public' ]);
+
+// Where a Cloudflare project names its resources. A plugin's KV namespaces
+// and D1 databases are named here for every environment.
+const CLOUDFLARE_CONFIG_FILE = 'cloudflare-config.jsonc';
 
 // Empty and git-ignored: development secrets go here, never in a tracked
 // file (SCAF-8).
@@ -108,12 +115,14 @@ export async function checkTargetDirectory(directory, options) {
  * must exist (empty, or holding only a builder's marker). It never deletes.
  *
  * In order: the skeleton for the chosen targets, with its names substituted
- * and `gitignore` written as `.gitignore`; core at `kixx/`; the theme's
- * content directories at the project root; an empty
+ * and `gitignore` written as `.gitignore`; core at `kixx/`; each plugin in
+ * `plugins` and the plugins it depends on, at `plugins/<name>/`; the
+ * theme's content directories at the project root; an empty
  * `.env.development.secrets`; `.kixx/config.json`, which maps `production`
- * to `main`; the `overlays` callback; the generated files, by the new
- * project's own tooling (A-GEN); and `kixx.lock.json`, last, so it hashes
- * what is on disk, overlays included.
+ * to `main`; the `overlays` callback; the names of those plugins'
+ * Cloudflare resources, in every environment of `cloudflare-config.jsonc`;
+ * the generated files, by the new project's own tooling (A-GEN); and
+ * `kixx.lock.json`, last, so it hashes what is on disk, overlays included.
  *
  * @param {Object} options
  * @param {import('../payload/directory-payload.js').Payload} options.payload
@@ -121,11 +130,12 @@ export async function checkTargetDirectory(directory, options) {
  * @param {string} options.name - The project name; see `project-name.js`.
  * @param {{ cloudflare: boolean }} options.targets - Node.js is always written (OP1).
  * @param {string} options.theme - A theme in the payload, such as `2027`.
+ * @param {string[]} [options.plugins] - Plugins of the payload to install, with their dependencies. Default: none.
  * @param {function(string): Promise<void>} [options.overlays] - Runs with the target directory after the payload copy and before generation.
  * @param {Function} [options.loadProjectTooling] - Defaults to `lib/project/load-project-tooling.js`.
  * @param {import('../file-system.js').FileSystem} [options.fileSystem]
- * @returns {Promise<{ files: string[] }>} Sorted POSIX paths of every file this function wrote (not the overlays' files).
- * @throws {UsageError} When the theme isn't in the payload.
+ * @returns {Promise<{ files: string[], warnings: string[] }>} `files`: sorted POSIX paths of every file this function wrote (not the overlays' files). `warnings`: one for each resource name written as a placeholder, because an environment records no Worker name; none without plugins.
+ * @throws {UsageError} When the theme or a plugin isn't in the payload, a plugin's dependency is nowhere, or `cloudflare-config.jsonc` can't take a plugin's resource names.
  * @throws {Error} When a substitution doesn't match exactly once: the skeleton changed.
  */
 export async function writeProject(options) {
@@ -135,6 +145,7 @@ export async function writeProject(options) {
         name,
         targets,
         theme,
+        plugins = [],
         overlays,
         loadProjectTooling = defaultLoadProjectTooling,
         fileSystem = defaultFileSystem,
@@ -149,6 +160,9 @@ export async function writeProject(options) {
     if (!themes.includes(theme)) {
         throw new UsageError(`There is no theme "${ theme }". Choose one of: ${ themes.join(', ') }.`);
     }
+
+    // Refuses a plugin the payload lacks before anything is written.
+    const installed = await resolvePluginClosure({ payload, names: plugins });
 
     const written = [];
 
@@ -178,12 +192,19 @@ export async function writeProject(options) {
         await write(skeletonPath === 'gitignore' ? '.gitignore' : skeletonPath, bytes);
     }
 
-    // 2. Core. The core preset installs no plugins.
+    // 2. Core.
     for (const logicalPath of await payload.listFiles('kixx/')) {
         await write(logicalPath, await payload.readFile(logicalPath));
     }
 
-    // 3. The theme's content.
+    // 3. The plugins, dependencies first. The core preset has none.
+    for (const plugin of installed) {
+        for (const file of await readPluginFiles({ payload, name: plugin.name })) {
+            await write(file.path, file.bytes);
+        }
+    }
+
+    // 4. The theme's content.
     const themePrefix = `themes/${ theme }/`;
 
     for (const logicalPath of await payload.listFiles(themePrefix)) {
@@ -194,30 +215,69 @@ export async function writeProject(options) {
         }
     }
 
-    // 4. An empty development secrets file.
+    // 5. An empty development secrets file.
     await write(DEVELOPMENT_SECRETS_FILE, new Uint8Array(0));
 
-    // 5. The project's settings. The payload reader skips every name that
+    // 6. The project's settings. The payload reader skips every name that
     // starts with a dot, so the file can't come from the skeleton.
     await write(PROJECT_SETTINGS_PATH, new TextEncoder().encode(serializeProjectSettings(PROJECT_SETTINGS)));
 
-    // 6. The caller's own files.
+    // 7. The caller's own files.
     if (overlays) {
         await overlays(targetDirectory);
     }
 
-    // 7. The generated files, by the project's own generator, as
-    // `kixx-dev generate` writes them.
     const { tooling, createProjectFileSystem } = await loadProjectTooling(targetDirectory);
+
+    // 8. The names of the plugins' Cloudflare resources. After the
+    // overlays, so a config file an overlay replaced gets them too. A
+    // project with no plugins reads no installation.
+    let warnings = [];
+
+    if (installed.length > 0 && targets?.cloudflare) {
+        warnings = await writeResourceNames({
+            targetDirectory,
+            owners: installed.map((plugin) => plugin.name),
+            tooling,
+            projectFileSystem: createProjectFileSystem(targetDirectory),
+            fileSystem,
+        });
+    }
+
+    // 9. The generated files, by the project's own generator, as
+    // `kixx-dev generate` writes them.
     const generated = await tooling.writeProjectFiles({ fileSystem: createProjectFileSystem(targetDirectory) });
 
     written.push(...generated);
 
-    // 8. The lockfile, over what is on disk now.
+    // 10. The lockfile, over what is on disk now.
     const lockfile = await createLockfile({ directory: targetDirectory, fileSystem });
     await write(LOCKFILE_NAME, new TextEncoder().encode(serializeLockfile(lockfile)));
 
-    return { files: [ ...new Set(written) ].sort() };
+    return { files: [ ...new Set(written) ].sort(), warnings };
+}
+
+// Adds the name of each KV namespace and D1 database the plugins declare to
+// every environment of the project's Cloudflare config, as `kixx-dev add`
+// does for a plugin installed later. A name the file already has is kept.
+// Resolves the plan's warnings.
+async function writeResourceNames({ targetDirectory, owners, tooling, projectFileSystem, fileSystem }) {
+    const filepath = path.join(targetDirectory, CLOUDFLARE_CONFIG_FILE);
+    const installation = await tooling.readInstallation({ fileSystem: projectFileSystem });
+    const text = await fileSystem.readFile(filepath);
+
+    const planned = planResourceConfig({
+        text,
+        filepath,
+        parseJsonc: tooling.parseJsonc,
+        resources: listPluginResources(installation, owners),
+    });
+
+    if (planned.text !== text) {
+        await fileSystem.writeFile(filepath, planned.text);
+    }
+
+    return planned.warnings;
 }
 
 function substitute(bytes, skeletonPath, replacements) {

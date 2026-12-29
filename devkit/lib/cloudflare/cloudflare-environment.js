@@ -18,11 +18,9 @@ import { readSecretsManifest } from '../read-secrets-manifest.js';
 import { resolveEnvironment } from '../environments/resolve-environment.js';
 import { resolveCloudflareCredentials } from './cloudflare-credentials.js';
 import { BINDING_NAME_RULE, RESERVED_NAMES, isBindingName } from './binding-names.js';
+import { PLACEHOLDER_PREFIX, suggestResourceName } from './resource-names.js';
 import { isNonEmptyString, isObjectNotNull, isString } from '../vendor/kixx-assert/mod.js';
 
-
-// A value the skeleton ships for the developer to replace.
-const PLACEHOLDER_PREFIX = 'replace-with-';
 
 // A workers.dev subdomain allows no more, and `env create` writes no more.
 const MAX_WORKER_NAME_LENGTH = 63;
@@ -310,13 +308,10 @@ function readD1Database({ owner, configPath, merged, problem }) {
     return { owner, config: configPath, bindingName, databaseName, databaseId };
 }
 
-// Only for the message: an example, never used as a name.
+// Only for the message: an example, never used as a name here. It is the
+// name `kixx-dev add` and `kixx-dev env create` write for the same block.
 function suggestName(merged, configPath) {
-    const worker = readPath(merged, WORKER_NAME_PATH);
-    const prefix = isNonEmptyString(worker) && !worker.startsWith(PLACEHOLDER_PREFIX) ? `${ worker }-` : '';
-    const suffix = configPath.replace(/([a-z0-9])([A-Z])/g, '$1-$2').replace(/[._]/g, '-').toLowerCase();
-
-    return `${ prefix }${ suffix }`;
+    return suggestResourceName({ workerName: readPath(merged, WORKER_NAME_PATH), configPath });
 }
 
 function readBindingName(block, configPath, problem) {

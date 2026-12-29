@@ -274,7 +274,7 @@ files, so a helper module is never collected as a suite.
 - `memory-file-system.js`: an in-memory file system of text and byte files,
   with directories implied by the files under them (or made empty with
   `makeDirectory`), `remove`, and optional `realpaths` standing in for
-  symbolic links.
+  symbolic links. It holds no links, so its `lstat` is its `stat`.
 - `temporary-project.js`: `withTemporaryDirectory(fn)` makes and removes a
   temporary directory, and `writeProjectMarker(directory, { version })` writes
   the `kixx/plugin.json` that makes a directory a project to the CLI. Use them
@@ -289,6 +289,15 @@ files, so a helper module is never collected as a suite.
 - `fake-parsers.js`: stand-ins for the `parseJsonc()` and
   `parseSecretsManifest()` a command takes from the project's tooling. They
   read only what these tests write. The conformance tests use core's.
+- `fake-installation-tooling.js`: a stand-in for the tooling bag of a
+  project in a memory file system: `createProjectFileSystem()`, and a
+  `readInstallation()`, `renderProjectFiles()`, and `writeProjectFiles()`
+  that reach the project only through the file access they are handed, as
+  core's do. It validates and resolves only the manifest keys these tests
+  write (the installation's `targets` hold each target's merged config
+  defaults), throws errors with the names and the shape of core's, and
+  renders three small files. `test/conformance/add-remove.test.js` runs the
+  same code with core's.
 - `fake-publishing-site.js`: a stateful fake of one site's Publishing API
   behind the client's method names. It runs whatever build its
   `readRunningBuildId()` answers, and enforces the server's rules for a build

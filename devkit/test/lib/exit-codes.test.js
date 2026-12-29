@@ -6,6 +6,8 @@ import {
     EXIT_CODE_BY_ERROR_CODE,
     describeError,
     getExitCodeForError,
+    isProjectError,
+    readValidationProblems,
 } from '../../lib/exit-codes.js';
 import UsageError from '../../lib/usage-error.js';
 import { CommandNotAvailableError } from '../../lib/placeholder-command.js';
@@ -32,6 +34,7 @@ import {
 } from '../../lib/cloudflare/errors.js';
 
 import BundleError from '../../lib/bundler/bundle-error.js';
+import { KixxVersionMismatchError, PluginFilesEditedError, PluginInUseError, PluginNotInstallableError } from '../../lib/plugins/errors.js';
 
 
 const COMMANDS_README = new URL('../../commands/README.md', import.meta.url);
@@ -77,7 +80,8 @@ describe('exit-codes', ({ describe }) => {
                 + '10 ContentCheckFailed,11 DirectoryNotEmpty,12 GitNotReady,13 InstallFailed,14 PushFailed,'
                 + '15 WorkingTreeDirty,16 CommitNotPushed,17 LiveCommitNotContained,18 CodeFingerprintMismatch,'
                 + '19 BuildCodeUnknown,20 BuildCodeMismatch,21 BuildNotFound,22 WorkerVersionNotDeployed,'
-                + '23 BundleFailed,24 DeployIncomplete,25 MigrationNotFound,26 MigrationConflict,27 MigrationFailed',
+                + '23 BundleFailed,24 DeployIncomplete,25 MigrationNotFound,26 MigrationConflict,27 MigrationFailed,'
+                + '28 KixxVersionMismatch,29 PluginNotInstallable,30 PluginInUse,31 PluginFilesEdited',
                 EXIT_CODES.map(({ code, name }) => `${ code } ${ name }`).join(','),
             );
         });
@@ -125,7 +129,8 @@ describe('exit-codes', ({ describe }) => {
                 + 'DirectoryNotEmpty=11,GitNotReady=12,InstallFailed=13,PushFailed=14,'
                 + 'WorkingTreeDirty=15,CommitNotPushed=16,LiveCommitNotContained=17,CodeFingerprintMismatch=18,'
                 + 'BuildCodeUnknown=19,BuildCodeMismatch=20,BuildNotFound=21,WorkerVersionNotDeployed=22,'
-                + 'BundleFailed=23,DeployIncomplete=24,MigrationNotFound=25,MigrationConflict=26,MigrationFailed=27',
+                + 'BundleFailed=23,DeployIncomplete=24,MigrationNotFound=25,MigrationConflict=26,MigrationFailed=27,'
+                + 'KixxVersionMismatch=28,PluginNotInstallable=29,PluginInUse=30,PluginFilesEdited=31',
                 Object.entries(EXIT_CODE_BY_ERROR_CODE).map(([ name, code ]) => `${ name }=${ code }`).join(','),
             );
         });
@@ -360,6 +365,102 @@ describe('exit-codes', ({ describe }) => {
             assertEqual('undefined', describeError(undefined).message);
             assertEqual('null', describeError(null).message);
             assertEqual(1, describeError(null).exitCode);
+        });
+    });
+
+    // PLUG-3: the two refusals of an install that a script may handle.
+    describe('the refusals of installing a plugin', ({ it }) => {
+        it('exits 28 for a KixxVersionMismatch error, which carries data', () => {
+            const data = { plugin: 'notes', kixxDevVersion: '7.1.0', projectVersion: '7.0.9' };
+            const error = new KixxVersionMismatchError('Run the other version.', data);
+            const report = describeError(error);
+
+            assert(error instanceof UsageError, 'a UsageError');
+            assertEqual('KixxVersionMismatchError', error.name);
+            assertEqual('KixxVersionMismatch', report.code);
+            assertEqual(28, report.exitCode);
+            assertEqual('Run the other version.', report.message);
+            assert(error.data === data, 'its data');
+        });
+
+        it('exits 29 for a PluginNotInstallable error, which carries data and its cause', () => {
+            const cause = makeNamedError('ValidationError', 'Invalid plugin manifest.');
+            const data = { plugin: 'notes', plugins: [ 'notes' ], kixxVersion: '7.1.0', problems: [] };
+            const error = new PluginNotInstallableError('Refused.', data, { cause });
+            const report = describeError(error);
+
+            assert(error instanceof UsageError, 'a UsageError');
+            assertEqual('PluginNotInstallableError', error.name);
+            assertEqual('PluginNotInstallable', report.code);
+            assertEqual(29, report.exitCode);
+            assert(error.data === data, 'its data');
+            assert(error.cause === cause, 'its cause');
+        });
+    });
+
+    // PLUG-4: the two refusals of a removal that a script may handle.
+    describe('the refusals of removing a plugin', ({ it }) => {
+        it('exits 30 for a PluginInUse error, which carries data', () => {
+            const data = { plugin: 'doc-store', dependents: [ 'notes' ] };
+            const error = new PluginInUseError('Remove notes first.', data);
+            const report = describeError(error);
+
+            assert(error instanceof UsageError, 'a UsageError');
+            assertEqual('PluginInUseError', error.name);
+            assertEqual('PluginInUse', report.code);
+            assertEqual(30, report.exitCode);
+            assertEqual('Remove notes first.', report.message);
+            assert(error.data === data, 'its data');
+        });
+
+        it('exits 31 for a PluginFilesEdited error, which carries data', () => {
+            const data = { plugin: 'doc-store', changed: [ 'plugins/doc-store/plugin.js' ], missing: [], added: [] };
+            const error = new PluginFilesEditedError('Run it again with --force.', data);
+            const report = describeError(error);
+
+            assert(error instanceof UsageError, 'a UsageError');
+            assertEqual('PluginFilesEditedError', error.name);
+            assertEqual('PluginFilesEdited', report.code);
+            assertEqual(31, report.exitCode);
+            assert(error.data === data, 'its data');
+        });
+    });
+
+    describe('isProjectError()', ({ it }) => {
+        it('is true for an error with the name of a project error the developer can fix', () => {
+            assertEqual(true, isProjectError(makeNamedError('ValidationError', 'Invalid.')));
+            assertEqual(true, isProjectError(makeNamedError('OperationalError', 'Missing file.')));
+        });
+
+        it('is false for any other error, and for what is not an error', () => {
+            assertEqual(false, isProjectError(new TypeError('Not a function.')));
+            assertEqual(false, isProjectError(new UsageError('Fix it.')));
+            assertEqual(false, isProjectError(makeNamedError('AssertionError', 'Broken.')));
+            assertEqual(false, isProjectError('ValidationError'));
+            assertEqual(false, isProjectError(null));
+            assertEqual(false, isProjectError(undefined));
+        });
+    });
+
+    describe('readValidationProblems()', ({ it }) => {
+        it('reads each problem\'s message and source, as describeError() reports them', () => {
+            const error = makeNamedError('ValidationError', 'Invalid manifest.');
+            error.errors = [
+                { message: 'name is required', source: 'name', extra: true },
+                { message: 'a and b conflict', source: '' },
+                { message: 'no source' },
+                null,
+            ];
+
+            const problems = readValidationProblems(error);
+
+            assertEqual(JSON.stringify([
+                { message: 'name is required', source: 'name' },
+                { message: 'a and b conflict', source: '' },
+                { message: 'no source', source: null },
+                { message: '', source: null },
+            ]), JSON.stringify(problems));
+            assertEqual(JSON.stringify(describeError(error).problems), JSON.stringify(problems));
         });
     });
 

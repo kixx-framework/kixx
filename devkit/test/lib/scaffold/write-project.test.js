@@ -8,6 +8,7 @@ import { writeProjectSettings } from '../../../lib/environments/project-settings
 import { createLockfile, serializeLockfile } from '../../../lib/lockfile/lockfile.js';
 import { createDirectoryPayload } from '../../../lib/payload/directory-payload.js';
 import { checkTargetDirectory, writeProject } from '../../../lib/scaffold/write-project.js';
+import { parseJsonc } from '../../helpers/fake-parsers.js';
 import createMemoryFileSystem from '../../helpers/memory-file-system.js';
 
 
@@ -84,6 +85,7 @@ async function write(overrides) {
     const fileSystem = createMemoryFileSystem({ ...PAYLOAD_FILES, ...overrides?.files });
     const events = [];
 
+    // No plugins: what the core preset writes.
     const result = await writeProject({
         payload: await makePayload(fileSystem),
         targetDirectory: TARGET,
@@ -270,6 +272,241 @@ describe('writeProject', ({ describe, it }) => {
         assertFalsy(Object.hasOwn(lockfile.files, 'plugins/README.md'));
         // The writer lists only what it wrote itself.
         assertFalsy(files.includes('plugins/blog/plugin.json'));
+    });
+
+    // PLUG-3, SCAF-4: a preset is `new` plus its plugins, installed here as
+    // `kixx-dev add` installs them.
+    describe('with plugins', ({ describe, it }) => {
+        const ICON = Uint8Array.from([ 137, 80, 78, 71, 0, 255 ]);
+
+        // Two plugins, one depending on the other, and a config file with
+        // two environments.
+        const PLUGIN_FILES = {
+            '/payload/plugins/doc-store/plugin.json': '{ "name": "doc-store", "version": "7.1.0" }',
+            '/payload/plugins/doc-store/lib/store.js': 'export const store = true;\n',
+            '/payload/plugins/notes/plugin.json': '{ "name": "notes", "version": "7.1.0", "dependencies": [ "doc-store" ] }',
+            '/payload/plugins/notes/static-assets/icon.png': ICON,
+            '/payload/plugins/unused/plugin.json': '{ "name": "unused", "version": "7.1.0" }',
+            '/skeleton/cloudflare-config.jsonc': [
+                '{',
+                '    "name": "kixx-app",',
+                '    // Only what has no default.',
+                '    "environments": {',
+                '        "production": {',
+                '            "WORKER": { "name": "replace-with-worker-name" },',
+                '            "KV": { "namespaceName": "replace-with-key-value-namespace-name" },',
+                '            "CONTENT": { "namespaceName": "replace-with-content-namespace-name" }',
+                '        },',
+                '        "staging": {',
+                '            "WORKER": { "name": "kixx-staging" }',
+                '        }',
+                '    }',
+                '}',
+                '',
+            ].join('\n'),
+        };
+
+        // What the project's readInstallation() resolves once the plugins,
+        // and an overlay's own plugin, are on disk.
+        const INSTALLATION = Object.freeze({
+            kvNamespaces: [
+                { owner: 'kixx', config: 'KV' },
+                { owner: 'notes', config: 'NOTES.kvNamespace' },
+                { owner: 'blog', config: 'BLOG.kvNamespace' },
+            ],
+            d1Databases: [ { owner: 'doc-store', config: 'DOCUMENT_STORE' } ],
+        });
+
+        function makePluginLoader(fileSystem, events) {
+            const loadGenerator = makeLoader(fileSystem, events);
+
+            return async (projectDirectory) => {
+                const loaded = await loadGenerator(projectDirectory);
+
+                return {
+                    ...loaded,
+                    tooling: {
+                        ...loaded.tooling,
+                        parseJsonc,
+                        async readInstallation({ fileSystem: projectFileSystem }) {
+                            events.push(`read installation ${ projectFileSystem.directory }`);
+                            return INSTALLATION;
+                        },
+                    },
+                };
+            };
+        }
+
+        function makePluginFileSystem() {
+            return createMemoryFileSystem({ ...PAYLOAD_FILES, ...PLUGIN_FILES });
+        }
+
+        async function writeWithPlugins(options, fileSystem = makePluginFileSystem()) {
+            const events = [];
+
+            const result = await writeProject({
+                payload: await makePayload(fileSystem),
+                targetDirectory: TARGET,
+                name: 'my-site',
+                targets: { cloudflare: true },
+                theme: '2027',
+                plugins: [ 'notes' ],
+                loadProjectTooling: makePluginLoader(fileSystem, events),
+                fileSystem,
+                ...options,
+            });
+
+            return { fileSystem, events, files: result.files, warnings: result.warnings };
+        }
+
+        describe('a project that targets Cloudflare', ({ before, it }) => {
+            let fileSystem;
+            let events;
+            let files;
+            let warnings;
+
+            before(async () => {
+                ({ fileSystem, events, files, warnings } = await writeWithPlugins());
+            });
+
+            it('resolves no warning when every environment records a Worker name', () => {
+                assertEqual(0, warnings.length);
+            });
+
+            it('copies each plugin and the plugins it depends on, byte for byte (PLUG-3)', () => {
+                assertEqual(
+                    'plugins/doc-store/lib/store.js,plugins/doc-store/plugin.json,'
+                    + 'plugins/notes/plugin.json,plugins/notes/static-assets/icon.png',
+                    files.filter((name) => name.startsWith('plugins/')).join(','),
+                );
+                assertEqual(ICON.join(','), fileSystem.files.get(`${ TARGET }/plugins/notes/static-assets/icon.png`).join(','));
+                assertEqual('export const store = true;\n', text(fileSystem, 'plugins/doc-store/lib/store.js'));
+            });
+
+            it('copies no plugin that wasn\'t asked for or depended on', () => {
+                assertFalsy(projectFiles(fileSystem).some((name) => name.startsWith('plugins/unused/')));
+            });
+
+            it('resolves every file it wrote, and nothing else is there', () => {
+                assertEqual(projectFiles(fileSystem).join('\n'), files.join('\n'));
+            });
+
+            it('names each resource the plugins declare, in every environment, and no other plugin\'s (PLUG-3)', () => {
+                const { environments } = parseJsonc(text(fileSystem, 'cloudflare-config.jsonc'));
+
+                assertEqual(
+                    JSON.stringify({
+                        WORKER: { name: 'my-site' },
+                        KV: { namespaceName: 'my-site-key-value-store' },
+                        CONTENT: { namespaceName: 'my-site-content-store' },
+                        NOTES: { kvNamespace: { namespaceName: 'my-site-notes-kv-namespace' } },
+                        DOCUMENT_STORE: { databaseName: 'my-site-document-store' },
+                    }),
+                    JSON.stringify(environments.production),
+                );
+                assertEqual(
+                    JSON.stringify({
+                        WORKER: { name: 'kixx-staging' },
+                        NOTES: { kvNamespace: { namespaceName: 'kixx-staging-notes-kv-namespace' } },
+                        DOCUMENT_STORE: { databaseName: 'kixx-staging-document-store' },
+                    }),
+                    JSON.stringify(environments.staging),
+                );
+                assertMatches('    // Only what has no default.\n', text(fileSystem, 'cloudflare-config.jsonc'));
+            });
+
+            it('reads the installation after the copy and before it generates', () => {
+                assertEqual(`load ${ TARGET },read installation ${ TARGET },generate ${ TARGET }`, events.join(','));
+            });
+
+            it('locks the plugins, in a lockfile equal to one recomputed over the project', async () => {
+                const lockfile = JSON.parse(text(fileSystem, 'kixx.lock.json'));
+
+                assertEqual('doc-store,notes', Object.keys(lockfile.plugins).join(','));
+                assertEqual(sha256HexBytes(ICON), lockfile.files['plugins/notes/static-assets/icon.png']);
+                assertEqual(
+                    serializeLockfile(await createLockfile({ directory: TARGET, fileSystem })),
+                    text(fileSystem, 'kixx.lock.json'),
+                );
+            });
+        });
+
+        it('installs the plugins of a Node.js-only project, and writes no Cloudflare config', async () => {
+            const { fileSystem, events, files } = await writeWithPlugins({ targets: { cloudflare: false } });
+
+            assert(files.includes('plugins/notes/plugin.json'));
+            assert(files.includes('plugins/doc-store/plugin.json'));
+            assertFalsy(files.includes('cloudflare-config.jsonc'));
+            assertFalsy(fileSystem.files.has(`${ TARGET }/cloudflare-config.jsonc`));
+            assertEqual(`load ${ TARGET },generate ${ TARGET }`, events.join(','));
+        });
+
+        it('names the resources in a config file an overlay wrote, and keeps a name it has', async () => {
+            const config = [
+                '{',
+                '    "name": "my-site",',
+                '    "environments": {',
+                '        "production": {',
+                '            "WORKER": { "name": "the-worker" },',
+                '            "DOCUMENT_STORE": { "bindingName": "DOCS", "databaseName": "the-team-database" }',
+                '        }',
+                '    }',
+                '}',
+                '',
+            ].join('\n');
+
+            const fileSystem = makePluginFileSystem();
+
+            await writeWithPlugins({
+                async overlays(directory) {
+                    await fileSystem.writeFile(`${ directory }/cloudflare-config.jsonc`, config);
+                },
+            }, fileSystem);
+
+            const { production } = parseJsonc(text(fileSystem, 'cloudflare-config.jsonc')).environments;
+
+            assertEqual(
+                JSON.stringify({ bindingName: 'DOCS', databaseName: 'the-team-database' }),
+                JSON.stringify(production.DOCUMENT_STORE),
+            );
+            assertEqual('the-worker-notes-kv-namespace', production.NOTES.kvNamespace.namespaceName);
+        });
+
+        it('writes a placeholder, and resolves a warning, for an environment with no Worker name', async () => {
+            const fileSystem = makePluginFileSystem();
+
+            const { warnings } = await writeWithPlugins({
+                async overlays(directory) {
+                    await fileSystem.writeFile(
+                        `${ directory }/cloudflare-config.jsonc`,
+                        '{\n    "environments": {\n        "production": {}\n    }\n}\n',
+                    );
+                },
+            }, fileSystem);
+
+            const { production } = parseJsonc(text(fileSystem, 'cloudflare-config.jsonc')).environments;
+
+            assertEqual('replace-with-document-store-name', production.DOCUMENT_STORE.databaseName);
+            assertEqual(2, warnings.length);
+            assertMatches('production', warnings.join('\n'));
+        });
+
+        it('refuses a plugin the payload lacks, naming the ones it carries, and writes nothing', async () => {
+            const fileSystem = makePluginFileSystem();
+            const error = await catchAsyncError(() => writeWithPlugins({ plugins: [ 'job-queue' ] }, fileSystem));
+
+            assertEqual('UsageError', error?.name);
+            assertMatches('no plugin named "job-queue"', error.message);
+            assertMatches('It carries: doc-store, notes, unused.', error.message);
+            assertEqual(0, projectFiles(fileSystem).length);
+        });
+    });
+
+    it('reads no installation for a project with no plugins', async () => {
+        // The loader's tooling has no readInstallation(): a call would throw.
+        const { events } = await write();
+
+        assertEqual(`load ${ TARGET },generate ${ TARGET }`, events.join(','));
     });
 
     it('refuses a skeleton whose substitution token doesn\'t occur exactly once', async () => {

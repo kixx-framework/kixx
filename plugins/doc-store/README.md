@@ -11,6 +11,17 @@ It registers three services:
 
 Import the plugin's classes from `mod.js`, never from a file inside it: the Collection and Record bases for documents and for tables of your own, the error classes, the ISO date-time helpers, and the migration transaction scripts. `docs/collections.md` is the guide to Collections, Records, indexes, table collections, and the SQL interface.
 
+Installing
+----------
+
+```
+kixx-dev add doc-store
+```
+
+It copies the plugin into your project's `plugins/doc-store/`, rewrites the generated files, and records the plugin in `kixx.lock.json`. In a project with a `cloudflare-config.jsonc` it also writes the database's name into each environment, as `DOCUMENT_STORE.databaseName`; `kixx-dev cloudflare provision` then creates the database and records its id. On Node.js and Deno nothing else is needed: the default puts the database file in the app's data directory. See `usage-docs/kixx-dev/add.md`.
+
+`kixx-dev remove doc-store` takes the plugin's code out again, once no installed plugin depends on it. The database and its data stay. See `usage-docs/kixx-dev/remove.md`.
+
 Migrations
 ----------
 

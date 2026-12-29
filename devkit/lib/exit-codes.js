@@ -47,6 +47,10 @@ export const EXIT_CODES = Object.freeze([
     { code: 25, name: 'MigrationNotFound', meaning: 'The environment\'s app declares no migration with that id.' },
     { code: 26, name: 'MigrationConflict', meaning: 'The migration\'s ledger refused the batch: it is already applied, its stored cursor is invalid, or another run advanced it first.' },
     { code: 27, name: 'MigrationFailed', meaning: 'A batch of the migration failed on the server. After a real batch, the ledger records it as failed.' },
+    { code: 28, name: 'KixxVersionMismatch', meaning: 'This kixx-dev and the project\'s Kixx are different versions, so it can\'t install a plugin in the project.' },
+    { code: 29, name: 'PluginNotInstallable', meaning: 'The project\'s own Kixx refused the plugin: the installation with it added is not valid.' },
+    { code: 30, name: 'PluginInUse', meaning: 'Another installed plugin depends on the plugin, so it can\'t be removed.' },
+    { code: 31, name: 'PluginFilesEdited', meaning: 'The plugin\'s files differ from kixx.lock.json, so removing it needs --force.' },
 ].map((row) => Object.freeze(row)));
 
 const SUCCESS = 'Success';
@@ -123,20 +127,42 @@ export function describeError(error) {
         };
     }
 
-    if (PROJECT_ERROR_NAMES.includes(name)) {
+    if (isProjectError(error)) {
         const report = { code: name, exitCode: EXIT_CODE_BY_ERROR_CODE[USAGE_ERROR], message };
 
         if (name === 'ValidationError' && Array.isArray(error.errors)) {
-            report.problems = error.errors.map((problem) => ({
-                message: String(problem?.message ?? ''),
-                source: problem?.source ?? null,
-            }));
+            report.problems = readValidationProblems(error);
         }
 
         return report;
     }
 
     return { code: UNEXPECTED_ERROR, exitCode: EXIT_CODE_BY_ERROR_CODE[UNEXPECTED_ERROR], message };
+}
+
+/**
+ * Whether a thrown value is an error of a project's own Kixx code that
+ * describes a problem the developer can fix. It is matched by name: the
+ * class is the project's.
+ * @param {*} error - Whatever was thrown
+ * @returns {boolean}
+ */
+export function isProjectError(error) {
+    return isObjectNotNull(error) && PROJECT_ERROR_NAMES.includes(error.name);
+}
+
+/**
+ * Reads the problems a project's `ValidationError` lists, as the `--json`
+ * envelope reports them. The error is read by its shape: its class is the
+ * project's.
+ * @param {*} error - An error whose `errors` is an array
+ * @returns {Array<{ message: string, source: * }>} One entry per problem; `source` is `null` when the problem names none
+ */
+export function readValidationProblems(error) {
+    return error.errors.map((problem) => ({
+        message: String(problem?.message ?? ''),
+        source: problem?.source ?? null,
+    }));
 }
 
 /**

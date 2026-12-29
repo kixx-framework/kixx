@@ -78,6 +78,14 @@ describe('createDirectoryPayload', ({ describe, it }) => {
             assertList([ '2027', 'plain' ], await payload.listThemes());
         });
 
+        it('lists the plugin names: only directories holding plugin.json', async () => {
+            assertList([ 'blog' ], await payload.listPlugins());
+        });
+
+        it('is frozen', () => {
+            assert(Object.isFrozen(payload), 'the payload is frozen');
+        });
+
         it('reads a file\'s exact bytes', async () => {
             const bytes = await payload.readFile('themes/2027/public/favicon.ico');
 
@@ -148,6 +156,19 @@ describe('createDirectoryPayload', ({ describe, it }) => {
             assertEqual('0,1,254,255', (await payload.readFile('themes/2027/public/favicon.ico')).join(','));
         });
 
+        it('lists a plugin whose manifest carries the suffix', async () => {
+            const payload = await createDirectoryPayload({
+                roots: STAGED_ROOTS,
+                fileSuffix: '.payload',
+                fileSystem: createMemoryFileSystem({
+                    ...STAGED_FILES,
+                    '/pkg/payload/plugins/unstaged/plugin.json': '{}',
+                }),
+            });
+
+            assertList([ 'blog' ], await payload.listPlugins());
+        });
+
         it('throws for a file without the suffix, naming it', async () => {
             const error = await catchAsyncError(() => createDirectoryPayload({
                 roots: STAGED_ROOTS,
@@ -172,6 +193,20 @@ describe('createDirectoryPayload', ({ describe, it }) => {
 
         assertList([ 'kixx/plugin.json', 'skeleton/package.json' ], await payload.listFiles());
         assertList([], await payload.listThemes());
+        assertList([], await payload.listPlugins());
+    });
+
+    it('lists several plugins sorted by name, and not a file named plugin.json deeper in one', async () => {
+        const payload = await createDirectoryPayload({
+            roots: ROOTS,
+            fileSystem: makeFileSystem({
+                '/repo/plugins/zeta/plugin.json': '{ "name": "zeta", "version": "7.1.0" }',
+                '/repo/plugins/admin/plugin.json': '{ "name": "admin", "version": "7.1.0" }',
+                '/repo/plugins/blog/fixtures/plugin.json': '{}',
+            }),
+        });
+
+        assertList([ 'admin', 'blog', 'zeta' ], await payload.listPlugins());
     });
 
     it('throws when kixx/plugin.json is missing, naming where it looked', async () => {

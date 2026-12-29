@@ -75,6 +75,30 @@ describe('createUrlPayload', ({ it }) => {
         assertEqual(JSON.stringify([ `${ BASE_URL }payload/index.json` ]), JSON.stringify(fakeFetch.requests));
     });
 
+    // CLI-4: the payload says which plugins it carries.
+    it('lists the plugin names from the index: each directory with a plugin.json', async () => {
+        const files = {
+            ...PAYLOAD_FILES,
+            'plugins/zeta/plugin.json': encode('{}'),
+            'plugins/blog/plugin.json': encode('{}'),
+            'plugins/blog/lib/mod.js': encode('export {};\n'),
+            'plugins/blog/fixtures/plugin.json': encode('{}'),
+            'plugins/not-a-plugin/lib/mod.js': encode('export {};\n'),
+        };
+        const fakeFetch = makeFetch({ 'payload/index.json': encode(makeIndexText(files)) });
+        const payload = await createUrlPayload({ baseUrl: BASE_URL, fetch: fakeFetch });
+
+        assertEqual(JSON.stringify([ 'blog', 'zeta' ]), JSON.stringify(await payload.listPlugins()));
+        assertEqual(JSON.stringify([ `${ BASE_URL }payload/index.json` ]), JSON.stringify(fakeFetch.requests));
+        assert(Object.isFrozen(payload), 'the payload is frozen');
+    });
+
+    it('lists no plugin when the index holds none', async () => {
+        const payload = await createUrlPayload({ baseUrl: BASE_URL, fetch: makeFetch() });
+
+        assertEqual('[]', JSON.stringify(await payload.listPlugins()));
+    });
+
     it('fetches a file at its package path and checks its SHA-256', async () => {
         const fakeFetch = makeFetch();
         const payload = await createUrlPayload({ baseUrl: BASE_URL, fetch: fakeFetch });

@@ -419,6 +419,29 @@ Core's own resources follow the same model: `KEY_VALUE_STORE`, `CONTENT_STORE.kv
 
 Only KV namespaces, D1 databases, and Durable Object classes can be declared today. `kixx-dev cloudflare provision` creates or finds each KV namespace and D1 database by the name its block records and writes the id back, and `kixx-dev deploy` binds each one to the Worker under its `bindingName`.
 
+## Installing and Removing a Plugin
+
+`kixx-dev add <plugin>` installs a first-party plugin into a project, and `kixx-dev remove <plugin>` takes a plugin out. The plugins come from the `kixx-dev` that runs: it carries each one at its own version, and installs them only into a project whose Kixx is that version. The usage pages are `usage-docs/kixx-dev/add.md` and `usage-docs/kixx-dev/remove.md`. A plugin you write yourself needs neither: make its directory and manifest, then run `kixx-dev generate`.
+
+**`add` writes four things**, after it has checked all of them:
+
+1. Each plugin's files, byte for byte, to `plugins/<name>/`. Nothing is copied into the project's own `pages/`, `templates/`, or `static-assets/`.
+2. The generated files.
+3. In each environment of `cloudflare-config.jsonc`, the name of each KV namespace and D1 database the plugins declare (`namespaceName` or `databaseName`). Project config receives nothing else: no binding name, no id, and no other value. A project with no `cloudflare-config.jsonc` gets no config change.
+4. Each plugin's version, and a digest of each of its files, in `kixx.lock.json`.
+
+Before the first write, the project's own Kixx validates the installation with the new manifests added, so a plugin the project's validator rejects is never copied.
+
+**`remove` deletes the plugin's code and nothing else:** `plugins/<name>/`, then the plugin's part of the generated files and of `kixx.lock.json`. It refuses while another installed plugin names the plugin in `dependencies`, and, unless `--force` is given, while the files in `plugins/<name>/` are not the files the lockfile records. It leaves the plugin's config sections, its stored data, its Cloudflare resources, and its secrets as they are, and lists them.
+
+For a plugin author, that sets these rules:
+
+- **Dependencies are installed first.** `add` installs each plugin in `dependencies` that the project lacks, before the plugin that names it. A dependency `kixx-dev` doesn't carry must be in the project already.
+- **The config path decides a resource's name.** `add` and `kixx-dev env create` name a KV namespace or a D1 database `<the environment's Worker name>-<suffix>`, where the suffix is the block's config path in lowercase with a hyphen at each word boundary. For a Worker named `my-site`, `DOCUMENT_STORE` gives `my-site-document-store`, and `VISITS.kvNamespace` gives `my-site-visits-kv-namespace`. Choose the path with the name in mind. The developer may change the name before provisioning.
+- **Give every `bindingName` a default** in the manifest's Cloudflare defaults. `add` writes only a resource's name, and provisioning only its id.
+- **Give every other config value a default.** `add` writes no value that is not a resource name, so a value with no default stays unset until the developer adds it by hand.
+- **A Durable Object class can't be removed from a deployed Worker yet.** Cloudflare refuses an upload that drops a class it has storage for, so an environment that was deployed with the plugin can't be deployed again without it. `remove` warns when the plugin declares a class.
+
 ## Contributing Only When Another Plugin Is Installed
 
 A `whenInstalled` block is merged into the plugin when the named plugin is installed, and leaves no trace when it isn't:

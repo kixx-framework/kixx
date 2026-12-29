@@ -41,6 +41,7 @@ const TOOLING_EXPORTS_CALLED = [
     'parseGitLsTree', // lib/publishing/commit-fingerprint.js
     'computeCodeFingerprint', // lib/publishing/commit-fingerprint.js
     'isValidGitObjectId', // lib/publishing/run-publish.js
+    'renderProjectFiles', // lib/plugins/add-plugin.js, lib/plugins/remove-plugin.js
 ];
 
 // The functions 7.0.0-alpha.2's kixx/tooling/mod.js exported. This list is

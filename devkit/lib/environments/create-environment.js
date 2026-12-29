@@ -2,6 +2,7 @@
  * `kixx-dev env create`: leaves a project ready for a new environment. It
  * records the environment's git branch and site origin in the project's own
  * `.kixx/config.json`, adds the environment to the app's config files,
+ * with the names of the Cloudflare resources the installed plugins declare,
  * creates its `.env.<name>`, and makes sure git ignores the rest of `.kixx/`.
  *
  * It writes files and runs no git command. It reads everything and works
@@ -14,6 +15,8 @@ import path from 'node:path';
 
 import defaultFileSystem from '../file-system.js';
 import { insertJsoncMember } from '../jsonc/edit-jsonc.js';
+import { FINGERPRINT_NOTE, formatStep } from '../next-steps.js';
+import { listPluginResources, planResourceConfig } from '../plugins/resource-config.js';
 import UsageError from '../usage-error.js';
 import { assertFunction, assertNonEmptyString, isNonEmptyString, isObjectNotNull } from '../vendor/kixx-assert/mod.js';
 import {
@@ -72,13 +75,6 @@ export const CLOUDFLARE_ENVIRONMENT_BLOCK = `{
     }
 }`;
 
-// Every file this command writes is tracked, and the code fingerprint
-// covers each one.
-const FINGERPRINT_NOTE = 'Committing these changes gives the project a new code fingerprint. An environment that is '
-    + 'already running then refuses content-only publishes from the new commit until its code is deployed again. '
-    + 'On Cloudflare, "kixx-dev deploy -e <environment>" does that. On a Node.js or Deno host, that means '
-    + 'pre-staging the content under a new build id and restarting the server with it.';
-
 
 /**
  * @typedef {Object} CreatedEnvironment
@@ -97,10 +93,11 @@ const FINGERPRINT_NOTE = 'Committing these changes gives the project a new code 
  * @param {string} args.name - The environment's name
  * @param {string} [args.branch] - The git branch it deploys; default `main` for `production`, else the name
  * @param {string} [args.origin] - Its site origin
- * @param {Object} args.tooling - The project's tooling bag; its `parseJsonc()` reads the config files
+ * @param {Object} args.tooling - The project's tooling bag. Its `parseJsonc()` reads the config files. Its `readInstallation()` lists the plugins' Cloudflare resources, and is called only when `cloudflare-config.jsonc` gets a new environment.
  * @param {import('../file-system.js').FileSystem} [args.fileSystem]
  * @returns {Promise<CreatedEnvironment>}
  * @throws {UsageError} When the name, the branch, or the origin is not valid; when a recorded value differs from one given or is not valid; when a config file can't be read or edited safely; or when `.gitignore` ignores all of `.kixx/`. Nothing is written.
+ * @throws {Error} What the project's `readInstallation()` throws for a project whose manifests are not valid. Nothing is written.
  */
 export async function createEnvironment(args) {
     const {
@@ -118,18 +115,18 @@ export async function createEnvironment(args) {
     assertFunction(parseJsonc, 'createEnvironment() requires the project\'s parseJsonc()');
 
     const given = checkArguments({ name, branch: givenBranch, origin: givenOrigin });
-    const project = { projectDirectory, fileSystem, parseJsonc, name };
+    const project = { projectDirectory, fileSystem, parseJsonc, tooling, name };
 
     // Check, then write: every plan below is read and worked out, and each
     // may refuse, before the first file changes.
     const settings = await planSettings(project, given);
 
-    const cloudflarePlan = await planCloudflareConfig(project);
+    const cloudflare = await planCloudflareConfig(project);
 
     const plans = [
         settings.plan,
         await planNodeConfig(project),
-        cloudflarePlan,
+        cloudflare?.plan,
     ];
 
     const dotenv = await planDotenv(project);
@@ -156,9 +153,12 @@ export async function createEnvironment(args) {
         branch,
         origin,
         files,
-        nextSteps: listNextSteps({ name, branch, origin, changed, cloudflare: cloudflarePlan !== null }),
+        nextSteps: listNextSteps({ name, branch, origin, changed, cloudflare: cloudflare !== null }),
         warnings: [
+            ...(cloudflare?.warnings ?? []),
             ...(dotenv.warning ? [ dotenv.warning ] : []),
+            // Every file this command writes is tracked, and the code
+            // fingerprint covers each one.
             ...(changed.length > 0 ? [ FINGERPRINT_NOTE ] : []),
         ],
     };
@@ -328,7 +328,7 @@ async function planNodeConfig(project) {
 // Only for a project that deploys to Cloudflare. Each environment is its
 // own Worker with its own resources.
 async function planCloudflareConfig(project) {
-    const { projectDirectory, fileSystem, name } = project;
+    const { projectDirectory, fileSystem, parseJsonc, tooling, name } = project;
     const filepath = path.join(projectDirectory, CLOUDFLARE_CONFIG_PATHNAME);
     const text = await readTextFile(fileSystem, filepath);
 
@@ -362,7 +362,40 @@ async function planCloudflareConfig(project) {
         return CLOUDFLARE_ENVIRONMENT_BLOCK.replaceAll(WORKER_NAME_TOKEN, () => escaped);
     };
 
-    return planConfigEdit(project, { pathname: CLOUDFLARE_CONFIG_PATHNAME, filepath, text, renderBlock });
+    const plan = planConfigEdit(project, { pathname: CLOUDFLARE_CONFIG_PATHNAME, filepath, text, renderBlock });
+
+    // An environment the file already has is left as it is, so nothing more
+    // is read for it.
+    if (plan.action === 'unchanged') {
+        return { plan, warnings: [] };
+    }
+
+    // The block above holds core's resources. An installed plugin's KV
+    // namespaces and D1 databases need a name in the new environment too,
+    // and only the manifests say which there are.
+    const installation = await tooling.tooling.readInstallation({
+        fileSystem: tooling.createProjectFileSystem(projectDirectory),
+    });
+
+    const named = planResourceConfig({
+        text: plan.text,
+        filepath,
+        parseJsonc,
+        resources: listPluginResources(installation),
+        environments: [ name ],
+    });
+
+    return {
+        plan: {
+            path: plan.path,
+            action: plan.action,
+            // Core's block and the plugins' names, in one write.
+            async write() {
+                await fileSystem.writeFile(filepath, named.text);
+            },
+        },
+        warnings: named.warnings,
+    };
 }
 
 // Adds `environments.<name>` to a JSONC config file, unless it is there.
@@ -427,6 +460,7 @@ function planConfigEdit(project, file) {
     return {
         path: pathname,
         action: 'updated',
+        text: edited,
         async write() {
             await fileSystem.writeFile(filepath, edited);
         },
@@ -512,10 +546,6 @@ function listNextSteps({ name, branch, origin, changed, cloudflare }) {
     }
 
     return steps;
-}
-
-function formatStep(instruction, commands) {
-    return `${ instruction }:\n${ indentLines(commands.join('\n')) }`;
 }
 
 function indentLines(text) {

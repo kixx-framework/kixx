@@ -115,6 +115,9 @@ found from `directory`, or from the working directory when you pass none.
    are placeholders (`replace-with-...-id`):
    [`kixx-dev cloudflare provision -e staging`](cloudflare.md) creates the
    namespaces and fills them in. Then it lists that command as a next step.
+   When a plugin you installed keeps data on Cloudflare, the block also
+   names that plugin's KV namespaces and D1 databases; see
+   [Plugins](#plugins) below.
 4. **Creates `.env.staging`** as a copy of `example.env`, for the
    environment's non-secret variables.
 5. **Makes sure git ignores `.kixx/`, except `config.json`.** It adds
@@ -172,10 +175,49 @@ Two environments may deploy the same branch:
 `kixx-dev env create deno-host --branch main` sets up a second site that
 deploys `main`, with its own origin, config sections, and `.env.deno-host`.
 
+### Plugins
+
+A plugin can declare Cloudflare resources of its own: the doc-store plugin
+declares a D1 database, at the config section `DOCUMENT_STORE`. Each
+environment has its own, so each environment's block must name it. When
+`env create` adds an environment to `cloudflare-config.jsonc`, it reads your
+installed plugins and writes those names too:
+
+```jsonc
+"staging": {
+    "WORKER": { "name": "my-site-staging" },
+    // ... the two KV namespaces ...
+    "DOCUMENT_STORE": {
+        "databaseName": "my-site-staging-document-store"
+    }
+}
+```
+
+- The name is the environment's Worker name, then the config section in
+  lowercase with hyphens: `DOCUMENT_STORE` gives `-document-store`. You may
+  change it before you provision.
+- Only the name is written. The binding name comes from the plugin's own
+  default, and [`kixx-dev cloudflare provision`](cloudflare.md) adds the id
+  (`databaseId`, or `namespaceId` for a KV namespace) when it finds or
+  creates the resource.
+- A project with no plugins, and a plugin that declares no KV namespace and
+  no D1 database, add nothing.
+
+**An environment that already exists is left as it is.** `env create` writes
+a plugin's names only into a block it adds. The environments you had when
+you installed the plugin got their names then:
+[`kixx-dev add`](add.md#cloudflare-resource-names) writes them into every
+environment the file has. When an environment still lacks one, run
+`kixx-dev add <plugin>` again: it leaves the installed plugin alone and
+fills in the missing name. `cloudflare provision` also tells you which
+member to add, and suggests the same name.
+
 ### Run it again whenever you like
 
 `env create` adds what is missing and leaves alone what is there. Run it a
-second time and it reports every file `unchanged` and writes nothing.
+second time and it reports every file `unchanged` and writes nothing. An
+environment that already has a block in a config file keeps that block as it
+is, [a plugin's resource names](#plugins) included.
 
 It never overwrites a recorded value. When the environment already has a
 branch or a site origin and you pass a different one, it stops, names the
@@ -216,6 +258,8 @@ Each of these exits `2` and writes nothing:
   git. Replace it with `.kixx/*` and `!.kixx/config.json`.
 - **A config file it can't edit safely**, such as one with no `environments`
   object. It prints the block to add, so you can add it yourself.
+- **A plugin whose `plugin.json` is not valid.** The message names the file
+  and the problem.
 - **A Worker name over 63 characters.** Shorten the environment's name, or
   the `name` in `cloudflare-config.jsonc`.
 
@@ -234,6 +278,9 @@ stderr.
 | `data.files[].action` | `"created"`, `"updated"`, or `"unchanged"`. |
 | `data.nextSteps` | What is left to do. Each entry is an instruction that ends with a colon, then one or more lines that each hold one command, indented four spaces. |
 | `data.warnings` | Notes to read, such as the one about the code fingerprint. Empty when nothing changed. |
+
+A plugin's resource names are part of `cloudflare-config.jsonc`, which is
+listed in `data.files`. They have no field of their own.
 
 New fields may be added. Fields are not removed or renamed.
 

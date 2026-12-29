@@ -98,7 +98,7 @@ is also the Cloudflare Worker's name. A directory like `2027` is refused
 
 | Option | Default | What it does |
 | --- | --- | --- |
-| `--preset <name>` | `core` | What to scaffold. Only `core` in this version. `website-studio` and `application` come in later versions. |
+| `--preset <name>` | `core` | What to scaffold. A preset is a list of plugins to install with the project. Only `core` in this version, which installs none: add plugins afterwards with [`kixx-dev add`](add.md). `website-studio` and `application` come in later versions. |
 | `--theme <name>` | `2027` | The starter theme. Only the 2027 Theme in this version. |
 | `--targets <both\|cloudflare\|node>` | `both` | Where you will deploy. See [Targets](#targets). |
 | `--repository <url>` | none | A git remote URL. `new` sets it as `origin` and pushes `main` to it. |
@@ -151,8 +151,10 @@ run your app on Node.js or Deno. The targets choose only what you deploy to:
   `cloudflare-registry.generated.js`, `cloudflare-durable-objects.generated.js`,
   `routes.generated.js`, and `example.env.secrets`), written by your project's
   own `kixx/` as `kixx-dev generate` writes them.
-- `kixx.lock.json`: the Kixx version and a SHA-256 of every vendored file,
-  which `kixx-dev upgrade` will use. See the
+- `kixx.lock.json`: the Kixx version and a SHA-256 of every vendored file.
+  [`kixx-dev add`](add.md) records each plugin it installs there,
+  [`kixx-dev remove`](remove.md) compares a plugin's files with it, and
+  `kixx-dev upgrade` will use it. See the
   [lockfile schema](../../devkit/docs/scaffold-and-lockfile.md#the-lockfile).
 - An empty `.env.development.secrets` for your development secrets. It is
   git-ignored. No secret is written to a tracked file.

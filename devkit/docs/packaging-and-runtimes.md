@@ -48,14 +48,14 @@ It depends on `kixx-dev` at exactly its own version: the one recorded exception 
 The Payload
 -----------
 
-`kixx-dev` carries the source of core, first-party plugins, starter themes, and the project skeleton for its own version (CLI-4). `new` copies from it, and `add` and `upgrade` will. All of it is read through one reader, `lib/payload/`, addressed by logical POSIX paths under four roots:
+`kixx-dev` carries the source of core, first-party plugins, starter themes, and the project skeleton for its own version (CLI-4). `new` and `add` copy from it, and `upgrade` will. All of it is read through one reader, `lib/payload/`, addressed by logical POSIX paths under four roots:
 
 - `kixx/...`: core.
 - `plugins/<name>/...`: each directory directly under the repository's `plugins/` that holds a `plugin.json`.
 - `themes/<name>/...`: each directory under `themes/`.
 - `skeleton/...`: the files of `templates/project/`.
 
-A reader has `version` (core's, from `kixx/plugin.json`), `listFiles(prefix)` (sorted logical paths), `readFile(path)` (exact bytes as a `Uint8Array`), and `listThemes()`. `locatePayload()` in `lib/payload/locate-payload.js` finds it from the devkit's own `import.meta.url`, trying in order:
+A reader has `version` (core's, from `kixx/plugin.json`), `listFiles(prefix)` (sorted logical paths that start with `prefix`, so pass `plugins/doc-store/` with its trailing slash), `readFile(path)` (exact bytes as a `Uint8Array`), `listThemes()`, and `listPlugins()` (the sorted names of the plugins it carries: each `<name>` with a `plugins/<name>/plugin.json`). `locatePayload()` in `lib/payload/locate-payload.js` finds it from the devkit's own `import.meta.url`, trying in order:
 
 1. **Source.** The devkit's parent directory holds `kixx/plugin.json`, `devkit/templates/project/`, and a `devkit/` whose real path is this devkit's: the monorepo. The roots are the monorepo's `kixx/`, `plugins/`, `themes/`, and `devkit/templates/project/`. The real-path check keeps an npm install (`node_modules/kixx-dev/`) from being taken for the monorepo. Source wins over a stale staged `payload/` in a checkout.
 2. **Packed on disk.** `payload/index.json` exists beside `lib/`: an npm install. The reader walks `payload/kixx/`, `payload/plugins/`, `payload/themes/`, and `payload/skeleton/`, takes the `.payload` suffix off each file's name, and refuses a file without it. It doesn't read the index. CI's `packed-scaffold` job takes this branch on every push: it installs the packed tarballs outside the checkout and scaffolds from them.
@@ -88,7 +88,7 @@ node tools/check-package-contents.js tmp/kixx-dev-jsr.txt
 
 The dry run can't show the bytes JSR will serve. After a publish, `node tools/check-published-payload.js <version>` can: it fetches JSR's version manifest (`https://jsr.io/@kixx/dev/<version>_meta.json`) and the published `payload/index.json`, and fails, naming each file, when a payload file is missing or its checksum differs from the index. Run it from a checkout of that version, because it maps paths with this tree's `packagePathFor()`. The release workflow runs it right after the JSR publish and before the npm ones.
 
-The npm package is proven by installing it: CI's `packed-scaffold` job packs `./devkit` and `./create-kixx`, installs the tarballs with no registry, and scaffolds a project through them, through `create-kixx` on Node.js and through the installed `kixx-dev` on Deno; the project's `kixx/` must equal the repository's, and the project passes its own tests and lint. To see npm's file list, run `npm pack ./devkit --dry-run`. Pass `npm pack` a path that starts with `./`: `devkit` alone names a package on the npm registry.
+The npm package is proven by installing it: CI's `packed-scaffold` job packs `./devkit` and `./create-kixx`, installs the tarballs with no registry, and scaffolds a project through them, through `create-kixx` on Node.js and through the installed `kixx-dev` on Deno; the project's `kixx/` must equal the repository's, and the project passes its own tests and lint. The packed `kixx-dev` then adds the doc-store plugin to that project, on Deno under the installed permissions: the project's `plugins/doc-store/` must equal the repository's, which proves the suffixed payload files reach `add` under their own names, and the project passes its tests and `kixx-dev check` with the plugin. To see npm's file list, run `npm pack ./devkit --dry-run`. Pass `npm pack` a path that starts with `./`: `devkit` alone names a package on the npm registry.
 
 Node.js and Deno Differences
 ----------------------------
@@ -115,7 +115,7 @@ The JSR install grants `-RWNE --allow-sys=homedir --allow-run`. The README expla
 The CLI runs project code in three ways, and no other:
 
 - `kixx-dev dev` and `kixx-dev local start` run the app's `node-server.js` in a child process.
-- A command that declares `requiresTooling` (today `kixx-dev generate`, `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, `kixx-dev dev`, `kixx-dev local create`, `kixx-dev local start`, `kixx-dev env create`, `kixx-dev deploy-key generate`, `kixx-dev deploy-key rotate`, `kixx-dev cloudflare provision`, `kixx-dev secrets`, `kixx-dev publish`, `kixx-dev deploy`, `kixx-dev release list`, and `kixx-dev release assign`) imports the project's own Kixx tooling into the CLI's process: `kixx/tooling/mod.js` and two adapter modules under `kixx/adapters/node/`.
+- A command that declares `requiresTooling` (today `kixx-dev add`, `kixx-dev remove`, `kixx-dev generate`, `kixx-dev check`, `kixx-dev routes`, `kixx-dev render`, `kixx-dev dev`, `kixx-dev local create`, `kixx-dev local start`, `kixx-dev env create`, `kixx-dev deploy-key generate`, `kixx-dev deploy-key rotate`, `kixx-dev cloudflare provision`, `kixx-dev secrets`, `kixx-dev publish`, `kixx-dev deploy`, `kixx-dev release list`, and `kixx-dev release assign`) imports the project's own Kixx tooling into the CLI's process: `kixx/tooling/mod.js` and two adapter modules under `kixx/adapters/node/`.
 - A command that calls the loader's `loadVirtualHosts()` or `loadApplication()` imports the project's app modules into the CLI's process, under the CLI's own permissions: `virtual-hosts.js` and the routes modules it imports, or `node-registry.generated.js`, `app/app.js`, and core's `build-node-application.js`. These are for `routes` and `render`. Nothing is imported until the command calls one, and no entry point is ever imported. On Deno that code gets the CLI's permissions, not the `-A` the `dev` child gets, so app or plugin code that needs more fails under `routes` or `render`. That is by design: don't widen the install permissions to make a project's code load.
 
 Everything else in a project is read as data: `kixx/plugin.json` for discovery and the version gate, the `.kixx/` settings, and files such as `cloudflare-config.jsonc`. Keep it that way.
