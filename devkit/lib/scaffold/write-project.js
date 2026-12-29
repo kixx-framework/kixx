@@ -34,9 +34,6 @@ const CLOUDFLARE_ONLY_FILES = Object.freeze([ 'cloudflare-server.js', 'cloudflar
 // project root (THM-2). The rest of a theme, such as its README, stays.
 const THEME_CONTENT_DIRECTORIES = Object.freeze([ 'pages', 'templates', 'static-assets', 'public' ]);
 
-// Where a Cloudflare project names its resources. A plugin's KV namespaces
-// and D1 databases are named here for every environment.
-
 // Empty and git-ignored: development secrets go here, never in a tracked
 // file (SCAF-8).
 const DEVELOPMENT_SECRETS_FILE = '.env.development.secrets';
