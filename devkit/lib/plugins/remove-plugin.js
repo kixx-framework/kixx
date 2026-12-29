@@ -17,9 +17,10 @@
 
 import path from 'node:path';
 
-import { CLOUDFLARE_CONFIG_FILE_NAME } from '../cloudflare-config-loader.js';
+import { CLOUDFLARE_CONFIG_FILE_NAME, NODE_CONFIG_FILE_NAME } from '../config-file-names.js';
 import { isRecordedName } from '../cloudflare/resource-names.js';
 import defaultFileSystem from '../file-system.js';
+import joinNames from '../join-names.js';
 import { LOCKFILE_NAME, readLockfile, removeLockfilePlugin, serializeLockfile, verifyLockfile } from '../lockfile/lockfile.js';
 import { FINGERPRINT_NOTE, formatStep } from '../next-steps.js';
 import UsageError from '../usage-error.js';
@@ -27,10 +28,10 @@ import { assertFunction, assertNonEmptyString, isObjectNotNull } from '../vendor
 import { PluginFilesEditedError, PluginInUseError } from './errors.js';
 import { createOverlayFileSystem } from './overlay-file-system.js';
 import { planGeneratedFiles, readTextFileIfPresent } from './project-files.js';
+import { listBucketMembers, listPluginResources } from './resource-config.js';
 
 
 const PLUGINS_DIRECTORY = 'plugins';
-const NODE_CONFIG_FILE_NAME = 'node-config.jsonc';
 
 // A refusal names this many files. Its data holds every one.
 const MAX_LISTED_FILES = 20;
@@ -54,7 +55,7 @@ const MAX_LISTED_FILES = 20;
  * directory was gone, or held no manifest.
  * @typedef {Object} PluginRemains
  * @property {Array<{ file: string, environment: string, key: string }>} config - Each of the plugin's config sections that an environment of a config file still holds
- * @property {{ kvNamespaces: Array<{ config: string, environment: string, namespaceName: (string|null), namespaceId: (string|null) }>, d1Databases: Array<{ config: string, environment: string, databaseName: (string|null), databaseId: (string|null) }>, durableObjects: Array<{ className: string, config: string }> }} cloudflare - Each KV namespace and D1 database it declared, for each environment of the Cloudflare config, with the name and id recorded there (`null` when none is), and each Durable Object class it declared. All three are empty in a project with no Cloudflare config.
+ * @property {{ kvNamespaces: Array<{ config: string, environment: string, namespaceName: (string|null), namespaceId: (string|null) }>, d1Databases: Array<{ config: string, environment: string, databaseName: (string|null), databaseId: (string|null) }>, r2Buckets: Array<{ config: string, environment: string, bucketName: (string|null), shared: boolean }>, durableObjects: Array<{ className: string, config: string }> }} cloudflare - Each KV namespace and D1 database it declared, for each environment of the Cloudflare config, with the name and id recorded there (`null` when none is); each of its R2 buckets the same way, where `config` is the bucket's own path and `shared` says every environment uses the one bucket; and each Durable Object class it declared. All four are empty in a project with no Cloudflare config.
  * @property {string[]} secrets - The names of the secrets it declared: never a value
  * @property {Array<{ key: string, value: * }>} nodeDefaults - The default of each of its config sections on Node.js and Deno, which says where it kept its data
  */
@@ -208,6 +209,7 @@ export async function removePlugin(args) {
         ],
         warnings: [
             describeStoredData(hasCloudflareConfig),
+            ...describeBuckets(remains.cloudflare.r2Buckets),
             ...describeSecrets(remains.secrets, hasCloudflareConfig),
             `App code that imports from ${ PLUGINS_DIRECTORY }/${ plugin }/, and a migration in app/app.json that uses it, `
             + 'fails until you change it.',
@@ -272,6 +274,7 @@ function listRemains({ installation, plugin, configFiles, cloudflareConfig }) {
     // A project whose core predates D1 databases resolves none.
     const kvNamespaces = (installation.kvNamespaces ?? []).filter(isOwned);
     const d1Databases = (installation.d1Databases ?? []).filter(isOwned);
+    const bucketMaps = listPluginResources(installation, [ plugin ]).filter(({ type }) => type === 'r2');
 
     return {
         // Only an environment's own block: a section at a file's top level
@@ -306,6 +309,21 @@ function listRemains({ installation, plugin, configFiles, cloudflareConfig }) {
                     };
                 });
             }),
+            r2Buckets: environments.flatMap(({ name, block }) => bucketMaps.flatMap((resource) => {
+                const { configMap, shared } = resource;
+                const buckets = readAtPath(block, configMap);
+
+                return listBucketMembers(resource, block).map((bucket) => {
+                    return {
+                        config: `${ configMap }.${ bucket }`,
+                        environment: name,
+                        bucketName: isRecord(buckets) && Object.hasOwn(buckets, bucket)
+                            ? readRecorded(buckets[bucket], 'bucketName')
+                            : null,
+                        shared: shared.includes(bucket),
+                    };
+                });
+            })),
             // A project with no Cloudflare config has nothing on Cloudflare.
             durableObjects: cloudflareConfig === null ? [] : (installation.durableObjects ?? []).filter(isOwned).map(({ className, config }) => {
                 return { className, config };
@@ -364,6 +382,23 @@ function describeStoredData(hasCloudflareConfig) {
         + 'Delete them yourself when you no longer need the data.';
 }
 
+function describeBuckets(r2Buckets) {
+    const recorded = r2Buckets.filter(({ bucketName }) => bucketName !== null);
+
+    if (recorded.length === 0) {
+        return [];
+    }
+
+    const shared = [ ...new Set(recorded.filter((bucket) => bucket.shared).map(({ bucketName }) => bucketName)) ];
+
+    return [
+        'kixx-dev never deletes an R2 bucket, or anything in one.'
+        + (shared.length > 0
+            ? ` Every environment uses the shared ${ shared.length === 1 ? 'bucket' : 'buckets' } ${ joinNames(shared) }.`
+            : ''),
+    ];
+}
+
 function describeSecrets(secrets, hasCloudflareConfig) {
     if (secrets.length === 0) {
         return [];
@@ -420,10 +455,6 @@ function readRecorded(resource, key) {
 
 function isRecord(value) {
     return isObjectNotNull(value) && !Array.isArray(value);
-}
-
-function joinNames(names) {
-    return names.length < 3 ? names.join(' and ') : `${ names.slice(0, -1).join(', ') }, and ${ names.at(-1) }`;
 }
 
 // The directories directly in a directory. A link is not one, as it is not

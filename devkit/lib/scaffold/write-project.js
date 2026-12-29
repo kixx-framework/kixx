@@ -1,5 +1,6 @@
 import path from 'node:path';
 
+import { CLOUDFLARE_CONFIG_FILE_NAME } from '../config-file-names.js';
 import { PROJECT_SETTINGS_PATH, serializeProjectSettings } from '../environments/project-settings.js';
 import { DEFAULT_ENVIRONMENT, DEFAULT_ENVIRONMENT_BRANCH } from '../environments/resolve-environment.js';
 import defaultFileSystem from '../file-system.js';
@@ -35,7 +36,6 @@ const THEME_CONTENT_DIRECTORIES = Object.freeze([ 'pages', 'templates', 'static-
 
 // Where a Cloudflare project names its resources. A plugin's KV namespaces
 // and D1 databases are named here for every environment.
-const CLOUDFLARE_CONFIG_FILE = 'cloudflare-config.jsonc';
 
 // Empty and git-ignored: development secrets go here, never in a tracked
 // file (SCAF-8).
@@ -257,12 +257,12 @@ export async function writeProject(options) {
     return { files: [ ...new Set(written) ].sort(), warnings };
 }
 
-// Adds the name of each KV namespace and D1 database the plugins declare to
-// every environment of the project's Cloudflare config, as `kixx-dev add`
-// does for a plugin installed later. A name the file already has is kept.
-// Resolves the plan's warnings.
+// Adds the name of each KV namespace, D1 database, and R2 bucket the plugins
+// declare to every environment of the project's Cloudflare config, as
+// `kixx-dev add` does for a plugin installed later. A name the file already
+// has is kept. Resolves the plan's warnings.
 async function writeResourceNames({ targetDirectory, owners, tooling, projectFileSystem, fileSystem }) {
-    const filepath = path.join(targetDirectory, CLOUDFLARE_CONFIG_FILE);
+    const filepath = path.join(targetDirectory, CLOUDFLARE_CONFIG_FILE_NAME);
     const installation = await tooling.readInstallation({ fileSystem: projectFileSystem });
     const text = await fileSystem.readFile(filepath);
 

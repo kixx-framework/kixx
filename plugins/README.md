@@ -454,7 +454,7 @@ Only KV namespaces, D1 databases, R2 buckets, and Durable Object classes can be 
 
 1. Each plugin's files, byte for byte, to `plugins/<name>/`. Nothing is copied into the project's own `pages/`, `templates/`, or `static-assets/`.
 2. The generated files.
-3. In each environment of `cloudflare-config.jsonc`, the name of each KV namespace and D1 database the plugins declare (`namespaceName` or `databaseName`). Project config receives nothing else: no binding name, no id, and no other value. A project with no `cloudflare-config.jsonc` gets no config change.
+3. In each environment of `cloudflare-config.jsonc`, the name of each KV namespace, D1 database, and R2 bucket the plugins declare (`namespaceName`, `databaseName`, or `bucketName`). Project config receives nothing else: no binding name, no id, and no other value. A project with no `cloudflare-config.jsonc` gets no config change.
 4. Each plugin's version, and a digest of each of its files, in `kixx.lock.json`.
 
 Before the first write, the project's own Kixx validates the installation with the new manifests added, so a plugin the project's validator rejects is never copied.
@@ -464,7 +464,7 @@ Before the first write, the project's own Kixx validates the installation with t
 For a plugin author, that sets these rules:
 
 - **Dependencies are installed first.** `add` installs each plugin in `dependencies` that the project lacks, before the plugin that names it. A dependency `kixx-dev` doesn't carry must be in the project already.
-- **The config path decides a resource's name.** `add` and `kixx-dev env create` name a KV namespace or a D1 database `<the environment's Worker name>-<suffix>`, where the suffix is the block's config path in lowercase with a hyphen at each word boundary. For a Worker named `my-site`, `DOCUMENT_STORE` gives `my-site-document-store`, and `VISITS.kvNamespace` gives `my-site-visits-kv-namespace`. Choose the path with the name in mind. The developer may change the name before provisioning.
+- **The config path decides a resource's name.** `add` and `kixx-dev env create` name a KV namespace or a D1 database `<the environment's Worker name>-<suffix>`, where the suffix is the block's config path in lowercase with a hyphen at each word boundary. For a Worker named `my-site`, `DOCUMENT_STORE` gives `my-site-document-store`, and `VISITS.kvNamespace` gives `my-site-visits-kv-namespace`. Choose the path with the name in mind. An R2 bucket's suffix is its member name alone: `files` in any map gives `my-site-files`. A shared bucket starts with the app's name, the top-level `name` of `cloudflare-config.jsonc`, so it has one name in every environment. The developer may change the name before provisioning.
 - **Give every `bindingName` a default** in the manifest's Cloudflare defaults. `add` writes only a resource's name, and provisioning only its id.
 - **Give every other config value a default.** `add` writes no value that is not a resource name, so a value with no default stays unset until the developer adds it by hand.
 - **A Durable Object class can't be removed from a deployed Worker yet.** Cloudflare refuses an upload that drops a class it has storage for, so an environment that was deployed with the plugin can't be deployed again without it. `remove` warns when the plugin declares a class.

@@ -116,7 +116,7 @@ found from `directory`, or from the working directory when you pass none.
    [`kixx-dev cloudflare provision -e staging`](cloudflare.md) creates the
    namespaces and fills them in. Then it lists that command as a next step.
    When a plugin you installed keeps data on Cloudflare, the block also
-   names that plugin's KV namespaces and D1 databases; see
+   names that plugin's KV namespaces, D1 databases, and R2 buckets; see
    [Plugins](#plugins) below.
 4. **Creates `.env.staging`** as a copy of `example.env`, for the
    environment's non-secret variables.
@@ -196,12 +196,16 @@ installed plugins and writes those names too:
 - The name is the environment's Worker name, then the config section in
   lowercase with hyphens: `DOCUMENT_STORE` gives `-document-store`. You may
   change it before you provision.
+- An R2 bucket's name ends with the bucket's own name in the plugin's
+  config. A bucket the plugin marks as shared is one bucket for every
+  environment: its name starts with your app's name, not the Worker's, so it
+  is the same in every block.
 - Only the name is written. The binding name comes from the plugin's own
   default, and [`kixx-dev cloudflare provision`](cloudflare.md) adds the id
   (`databaseId`, or `namespaceId` for a KV namespace) when it finds or
-  creates the resource.
-- A project with no plugins, and a plugin that declares no KV namespace and
-  no D1 database, add nothing.
+  creates the resource. An R2 bucket has no id.
+- A project with no plugins, and a plugin that declares no KV namespace, D1
+  database, or R2 bucket, add nothing.
 
 **An environment that already exists is left as it is.** `env create` writes
 a plugin's names only into a block it adds. The environments you had when

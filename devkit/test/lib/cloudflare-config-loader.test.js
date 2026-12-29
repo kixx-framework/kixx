@@ -3,10 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../lib/vendor/kixx-assert/mod.js';
-import {
-    CLOUDFLARE_CONFIG_FILE_NAME,
-    loadCloudflareConfig,
-} from '../../lib/cloudflare-config-loader.js';
+import { loadCloudflareConfig } from '../../lib/cloudflare-config-loader.js';
 import createMemoryFileSystem from '../helpers/memory-file-system.js';
 import { parseJsonc } from '../helpers/fake-parsers.js';
 
@@ -16,10 +13,6 @@ const FILEPATH = path.join(PROJECT_DIRECTORY, 'cloudflare-config.jsonc');
 
 
 describe('CloudflareConfigLoader', ({ it }) => {
-
-    it('names the JSONC file', () => {
-        assertEqual('cloudflare-config.jsonc', CLOUDFLARE_CONFIG_FILE_NAME);
-    });
 
     // The grammar is the project's: the loader parses nothing itself.
     it('gives the file\'s text to the injected parser and returns what it parses', async () => {

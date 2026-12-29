@@ -1,10 +1,8 @@
 import path from 'node:path';
 import { assertFunction, isObjectNotNull } from './vendor/kixx-assert/mod.js';
+import { CLOUDFLARE_CONFIG_FILE_NAME } from './config-file-names.js';
 import defaultFileSystem from './file-system.js';
 import UsageError from './usage-error.js';
-
-
-export const CLOUDFLARE_CONFIG_FILE_NAME = 'cloudflare-config.jsonc';
 
 
 /**

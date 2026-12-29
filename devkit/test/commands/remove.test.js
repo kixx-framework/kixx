@@ -283,7 +283,7 @@ describe('remove', ({ describe, it }) => {
         it('returns what removePlugin() resolved', () => {
             assertEqual('plugin,version,forced,removedFiles,files,remains,nextSteps,warnings', Object.keys(data).join(','));
             assertEqual('config,cloudflare,secrets,nodeDefaults', Object.keys(data.remains).join(','));
-            assertEqual('kvNamespaces,d1Databases,durableObjects', Object.keys(data.remains.cloudflare).join(','));
+            assertEqual('kvNamespaces,d1Databases,r2Buckets,durableObjects', Object.keys(data.remains.cloudflare).join(','));
             assertEqual('notes', data.plugin);
             assertEqual('7.2.0', data.version);
             assertEqual(false, data.forced);
@@ -349,6 +349,36 @@ describe('remove', ({ describe, it }) => {
                 project.read(),
             );
         });
+    });
+
+    it('prints each R2 bucket with a name, and says which one every environment uses (PLUG-4)', async () => {
+        const { command, fileSystem, read } = await makeCommand();
+
+        await fileSystem.writeFile(`${ PROJECT }/plugins/albums/plugin.json`, JSON.stringify({
+            name: 'albums',
+            version: '1.0.0',
+            cloudflare: { r2Buckets: [ { configMap: 'ALBUMS.buckets', shared: [ 'media' ] } ] },
+        }));
+        await fileSystem.writeFile(CLOUDFLARE_CONFIG, JSON.stringify({
+            environments: {
+                production: { ALBUMS: { buckets: { files: { bucketName: 'my-site-files' }, media: { bucketName: 'my-site-media' }, new: {} } } },
+            },
+        }));
+
+        await command.run({ force: true }, { plugin: 'albums' });
+
+        const printed = read();
+
+        assertMatches(
+            'Its Cloudflare resources, which this command never deletes:\n'
+            + '  production: R2 bucket my-site-files\n'
+            + '  production: R2 bucket my-site-media (shared by every environment)\n\n',
+            printed,
+        );
+        assertMatches(
+            wrapText('Note: kixx-dev never deletes an R2 bucket, or anything in one. Every environment uses the shared bucket my-site-media.'),
+            printed,
+        );
     });
 
     describe('in a project that does not target Cloudflare', ({ before, it }) => {

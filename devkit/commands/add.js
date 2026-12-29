@@ -1,5 +1,6 @@
 import process from 'node:process';
 import { locatePayload as defaultLocatePayload } from '../lib/payload/locate-payload.js';
+import joinNames from '../lib/join-names.js';
 import { addPlugin } from '../lib/plugins/add-plugin.js';
 import { wrapText } from '../lib/text-wrap.js';
 
@@ -115,8 +116,4 @@ function formatResult({ plugin, kixxVersion, plugins, files, config, nextSteps, 
     }
 
     return `${ blocks.join('\n\n') }\n`;
-}
-
-function joinNames(names) {
-    return names.length < 3 ? names.join(' and ') : `${ names.slice(0, -1).join(', ') }, and ${ names.at(-1) }`;
 }

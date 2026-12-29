@@ -28,7 +28,7 @@ import CloudflareAPIClient from '../cloudflare-api-client.js';
 import CloudflareApiError from '../cloudflare-api-error.js';
 import { readCloudflareEnvironment } from '../cloudflare-environment.js';
 import { toCloudflareAuthUsageError } from '../cloudflare-auth-guidance.js';
-import { CLOUDFLARE_CONFIG_FILE_NAME } from '../../cloudflare-config-loader.js';
+import { CLOUDFLARE_CONFIG_FILE_NAME } from '../../config-file-names.js';
 import { PROJECT_SECRETS_PATH, PROJECT_SETTINGS_PATH } from '../../environments/project-settings.js';
 import { editCloudflareConfig } from './cloudflare-config-edit.js';
 import { createKVNamespaces, decideKVNamespaces, listKVNamespaceIdChanges } from './kv-namespaces.js';

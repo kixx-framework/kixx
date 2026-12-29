@@ -72,8 +72,8 @@ Then it writes, in this order:
    writes them. They wire the plugin into your app. Your entry points
    import them, so nothing else is edited.
 3. **`cloudflare-config.jsonc`**, when your project has that file. Each
-   environment gets the name of every KV namespace and D1 database the
-   plugins declare. See [Cloudflare resource names](#cloudflare-resource-names).
+   environment gets the name of every KV namespace, D1 database, and R2
+   bucket the plugins declare. See [Cloudflare resource names](#cloudflare-resource-names).
 4. **`kixx.lock.json`**, last: each plugin's version, and a digest of each
    of its files.
 
@@ -89,7 +89,7 @@ Nothing is copied into your own `pages/`, `templates/`, or `static-assets/`.
 - **Create the Cloudflare resources**: one
   [`kixx-dev cloudflare provision -e <environment>`](cloudflare.md) for each
   environment in `cloudflare-config.jsonc`, when a plugin declares a KV
-  namespace or a D1 database.
+  namespace, a D1 database, or an R2 bucket.
 - **Set the plugins' secrets**, required ones first. On Cloudflare, use
   [`kixx-dev secrets set`](secrets.md). On a Node.js or Deno host, a secret
   goes in the environment's `.env.<environment>.secrets` file. `add` prints
@@ -123,8 +123,8 @@ and reports every plugin on its own line.
 
 ## Cloudflare resource names
 
-A plugin can declare KV namespaces and D1 databases: the doc-store plugin
-declares a D1 database, at the config section `DOCUMENT_STORE`. Each
+A plugin can declare KV namespaces, D1 databases, and R2 buckets. The
+doc-store plugin declares a D1 database, at the config section `DOCUMENT_STORE`. Each
 environment has its own, so `add` writes a name into every environment that
 `cloudflare-config.jsonc` has:
 
@@ -140,12 +140,22 @@ environment has its own, so `add` writes a name into every environment that
 
 - The name is the environment's Worker name, then the config section in
   lowercase with hyphens. You may change it before you provision.
+- An R2 bucket's name ends with the bucket's own name in the plugin's
+  config: a bucket named `files` is `my-site-files`. A plugin may mark a
+  bucket as shared, which makes it one bucket for every environment. Its
+  name starts with your app's name, the top-level `name` of the file, so it
+  is the same in every environment.
 - Only the name is written. The binding name comes from the plugin's own
   default, and [`kixx-dev cloudflare provision`](cloudflare.md) adds the id
-  when it finds or creates the resource.
+  when it finds or creates the resource. An R2 bucket has no id.
+- To add a bucket of your own to a plugin that has a map of buckets, add its
+  block to the map in each environment that needs it, with a `bindingName`.
+  Then give it a `bucketName`, or run `kixx-dev add` for that plugin again
+  to have it named by the same rule.
 - A name that is already there is never changed.
 - An environment whose block names no Worker gets a placeholder, such as
-  `replace-with-document-store-name`. `add` tells you which one to replace.
+  `replace-with-document-store-name`. So does a shared bucket in a file with
+  no top-level `name`. `add` tells you which one to replace.
 - The file is edited in place. Your comments and every other character of
   it stay as they are.
 
@@ -287,6 +297,7 @@ file.
   "cloudflare": {
     "kvNamespaces": [],
     "d1Databases": [ { "owner": "doc-store", "config": "DOCUMENT_STORE" } ],
+    "r2Buckets": [],
     "durableObjects": []
   },
   "secrets": [],

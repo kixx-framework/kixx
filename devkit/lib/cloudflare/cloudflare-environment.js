@@ -13,7 +13,8 @@
 import path from 'node:path';
 import UsageError from '../usage-error.js';
 import defaultFileSystem from '../file-system.js';
-import { CLOUDFLARE_CONFIG_FILE_NAME, readCloudflareConfigFile } from '../cloudflare-config-loader.js';
+import { readCloudflareConfigFile } from '../cloudflare-config-loader.js';
+import { CLOUDFLARE_CONFIG_FILE_NAME } from '../config-file-names.js';
 import { readSecretsManifest } from '../read-secrets-manifest.js';
 import { resolveEnvironment } from '../environments/resolve-environment.js';
 import { resolveCloudflareCredentials } from './cloudflare-credentials.js';

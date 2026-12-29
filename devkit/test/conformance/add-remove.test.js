@@ -97,6 +97,23 @@ const COUNTER_MANIFEST = {
     },
 };
 
+// A map of R2 buckets, one of them shared by every environment.
+const ALBUMS_MANIFEST = {
+    name: 'albums',
+    version: '1.0.0',
+    core: '7.0.0',
+    description: 'A fixture plugin with R2 buckets.',
+    config: {
+        keys: [ 'ALBUMS' ],
+        defaults: {
+            cloudflare: {
+                ALBUMS: { buckets: { exports: { bindingName: 'EXPORTS_BUCKET' }, media: { bindingName: 'MEDIA_BUCKET' } } },
+            },
+        },
+    },
+    cloudflare: { r2Buckets: [ { configMap: 'ALBUMS.buckets', shared: [ 'media' ] } ] },
+};
+
 const COUNTER_PLUGIN_FILES = Object.freeze({
     'counter/plugin.json': `${ JSON.stringify(COUNTER_MANIFEST, null, 4) }\n`,
     'counter/lib/counter-object.js': 'export class CounterObject {}\n',
@@ -347,6 +364,7 @@ describe('add and remove against a real project', ({ before, after, describe }) 
             assertEqual(JSON.stringify({
                 kvNamespaces: [ { owner: 'notes', config: 'NOTES.kvNamespace' } ],
                 d1Databases: [ { owner: 'store', config: 'STORE' } ],
+                r2Buckets: [],
                 durableObjects: [],
             }), JSON.stringify(result.cloudflare));
 
@@ -450,6 +468,77 @@ describe('add and remove against a real project', ({ before, after, describe }) 
             } finally {
                 await fsp.writeFile(manifestPath, manifestText);
             }
+        }, TIMEOUT);
+    });
+
+    // CF-1: each environment has its own resources, but for a shared bucket.
+    describe('a plugin with a map of R2 buckets', ({ before, it }) => {
+        const listNames = (projectDirectory) => {
+            const { environments } = parseJsonc(fs.readFileSync(path.join(projectDirectory, 'cloudflare-config.jsonc'), 'utf8'));
+
+            return Object.entries(environments).flatMap(([ environment, { ALBUMS } ]) => {
+                return Object.entries(ALBUMS?.buckets ?? {}).map(([ bucket, { bucketName } ]) => `${ environment } ${ bucket } ${ bucketName }`);
+            }).join('\n');
+        };
+
+        let payload;
+        let projectDirectory;
+        let original;
+
+        before(async () => {
+            const pluginsDirectory = path.join(temporaryDirectory, 'bucket-plugins');
+
+            await writeFiles(pluginsDirectory, { 'albums/plugin.json': JSON.stringify(ALBUMS_MANIFEST) });
+
+            payload = await createDirectoryPayload({
+                roots: {
+                    kixx: path.join(REPOSITORY_DIRECTORY, 'kixx'),
+                    plugins: pluginsDirectory,
+                    themes: path.join(REPOSITORY_DIRECTORY, 'themes'),
+                    skeleton: path.join(REPOSITORY_DIRECTORY, 'devkit', 'templates', 'project'),
+                },
+            });
+
+            projectDirectory = await makeProject(temporaryDirectory, 'my-albums', { payload });
+            original = readTree(projectDirectory);
+
+            await add(projectDirectory, 'albums', payload);
+        }, TIMEOUT);
+
+        it('names the buckets on add, and then for an environment env create adds (PLUG-3, CF-1)', async () => {
+            assertEqual('production exports my-albums-exports\nproduction media my-albums-media', listNames(projectDirectory));
+
+            // In a copy, so what `remove` leaves can be compared below.
+            const copy = path.join(temporaryDirectory, 'my-albums-copy');
+
+            await fsp.cp(projectDirectory, copy, { recursive: true });
+
+            const { code, stderr } = await runKixxDev([ 'env', 'create', 'staging', copy ]);
+
+            assertEqual(0, code, stderr);
+            assertEqual(
+                'production exports my-albums-exports\nproduction media my-albums-media\n'
+                + 'staging exports my-albums-staging-exports\nstaging media my-albums-media',
+                listNames(copy),
+            );
+        }, TIMEOUT);
+
+        it('names them the same in a project made with the plugin', async () => {
+            await fsp.mkdir(path.join(temporaryDirectory, 'with-buckets'));
+
+            const scaffolded = await makeProject(path.join(temporaryDirectory, 'with-buckets'), 'my-albums', { payload, plugins: [ 'albums' ] });
+
+            assertEqual('', compareTrees(readTree(scaffolded), readTree(projectDirectory)).join(','));
+        }, TIMEOUT);
+
+        it('leaves every file as it was but the Cloudflare config when it is removed (PLUG-4)', async () => {
+            const result = await remove(projectDirectory, 'albums');
+
+            assertEqual(JSON.stringify([
+                { config: 'ALBUMS.buckets.exports', environment: 'production', bucketName: 'my-albums-exports', shared: false },
+                { config: 'ALBUMS.buckets.media', environment: 'production', bucketName: 'my-albums-media', shared: true },
+            ]), JSON.stringify(result.remains.cloudflare.r2Buckets));
+            assertEqual('cloudflare-config.jsonc', compareTrees(original, readTree(projectDirectory)).join(','));
         }, TIMEOUT);
     });
 
@@ -737,6 +826,7 @@ describe('add and remove against a real project', ({ before, after, describe }) 
                 cloudflare: {
                     kvNamespaces: [],
                     d1Databases: [],
+                    r2Buckets: [],
                     durableObjects: [ { className: 'CounterObject', config: 'COUNTER.durableObject' } ],
                 },
                 secrets: [],
@@ -767,6 +857,7 @@ describe('add and remove against a real project', ({ before, after, describe }) 
                         { config: 'NOTES.kvNamespace', environment: 'staging', namespaceName: 'my-site-staging-notes-kv-namespace', namespaceId: null },
                     ],
                     d1Databases: [],
+                    r2Buckets: [],
                     durableObjects: [],
                 },
                 secrets: [ 'NOTES_API_KEY', 'NOTES_WEBHOOK_KEY' ],
@@ -909,7 +1000,7 @@ describe('add and remove against a real project', ({ before, after, describe }) 
             assertEqual('{}', JSON.stringify(lockfile.plugins));
 
             assertEqual(
-                JSON.stringify({ kvNamespaces: [], d1Databases: [], durableObjects: [] }),
+                JSON.stringify({ kvNamespaces: [], d1Databases: [], r2Buckets: [], durableObjects: [] }),
                 JSON.stringify(result.remains.cloudflare),
             );
             assertEqual(

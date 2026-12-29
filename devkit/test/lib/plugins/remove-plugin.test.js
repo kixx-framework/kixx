@@ -63,7 +63,23 @@ const NOTES_MANIFEST = {
     migrations: [ { id: '2026-12-01-create-notes', module: './migrations/create-notes.js' } ],
 };
 
+// A map of R2 buckets, one of them shared by every environment.
+const ALBUMS_MANIFEST = {
+    name: 'albums',
+    version: '7.1.0',
+    config: {
+        keys: [ 'ALBUMS' ],
+        defaults: {
+            cloudflare: {
+                ALBUMS: { buckets: { exports: { bindingName: 'EXPORTS_BUCKET' }, media: { bindingName: 'MEDIA_BUCKET' } } },
+            },
+        },
+    },
+    cloudflare: { r2Buckets: [ { configMap: 'ALBUMS.buckets', shared: [ 'media' ] } ] },
+};
+
 const PAYLOAD_FILES = {
+    '/payload/plugins/albums/plugin.json': `${ JSON.stringify(ALBUMS_MANIFEST) }\n`,
     '/payload/kixx/plugin.json': '{ "name": "kixx", "version": "7.1.0" }\n',
     '/payload/kixx/mod.js': 'export {};\n',
     '/payload/plugins/doc-store/plugin.json': `${ JSON.stringify(DOC_STORE_MANIFEST, null, 4) }\n`,
@@ -481,6 +497,7 @@ describe('removePlugin', ({ describe, it }) => {
                         { config: 'DOCUMENT_STORE', environment: 'staging', databaseName: 'my-site-staging-document-store', databaseId: null },
                         { config: 'DOCUMENT_STORE', environment: 'preview', databaseName: null, databaseId: null },
                     ],
+                    r2Buckets: [],
                     durableObjects: [],
                 },
                 secrets: [],
@@ -499,6 +516,58 @@ describe('removePlugin', ({ describe, it }) => {
     });
 
     // PLUG-4: what `add` wrote, `remove` takes back.
+    describe('a plugin with a map of R2 buckets', ({ before, it }) => {
+        const ENVIRONMENTS = {
+            production: {
+                WORKER: { name: 'my-site' },
+                ALBUMS: {
+                    buckets: {
+                        media: { bucketName: 'my-site-media' },
+                        exports: { bucketName: 'my-site-exports' },
+                        reports: { bindingName: 'REPORTS_BUCKET', bucketName: 'team-reports' },
+                    },
+                },
+            },
+            staging: {
+                WORKER: { name: 'my-site-staging' },
+                ALBUMS: { buckets: { exports: { bucketName: 'replace-with-exports-name' }, media: { bucketName: 'my-site-media' } } },
+            },
+        };
+
+        let project;
+        let result;
+
+        before(async () => {
+            project = await makeProject({
+                install: [ 'albums' ],
+                files: { [CLOUDFLARE_CONFIG]: JSON.stringify({ name: 'my-site', environments: ENVIRONMENTS }) },
+            });
+            result = await remove(project, 'albums');
+        });
+
+        it('lists each bucket of each environment, and which one is shared (PLUG-4)', () => {
+            assertEqual(JSON.stringify([
+                { config: 'ALBUMS.buckets.exports', environment: 'production', bucketName: 'my-site-exports', shared: false },
+                { config: 'ALBUMS.buckets.media', environment: 'production', bucketName: 'my-site-media', shared: true },
+                { config: 'ALBUMS.buckets.reports', environment: 'production', bucketName: 'team-reports', shared: false },
+                // A placeholder records nothing.
+                { config: 'ALBUMS.buckets.exports', environment: 'staging', bucketName: null, shared: false },
+                { config: 'ALBUMS.buckets.media', environment: 'staging', bucketName: 'my-site-media', shared: true },
+            ]), JSON.stringify(result.remains.cloudflare.r2Buckets));
+        });
+
+        it('notes that no bucket is deleted, and that every environment uses the shared one', () => {
+            assertEqual(
+                'kixx-dev never deletes an R2 bucket, or anything in one. Every environment uses the shared bucket my-site-media.',
+                result.warnings[1],
+            );
+        });
+
+        it('leaves the names in the file', () => {
+            assertEqual(JSON.stringify(ENVIRONMENTS), JSON.stringify(JSON.parse(text(project.memory, 'cloudflare-config.jsonc')).environments));
+        });
+    });
+
     it('leaves the project as it was before the plugins were added, but for the resource names add wrote (PLUG-4)', async () => {
         const project = await makeProject({ install: [ 'notes' ] });
 
@@ -643,7 +712,7 @@ describe('removePlugin', ({ describe, it }) => {
             assertEqual(
                 JSON.stringify({
                     config: [],
-                    cloudflare: { kvNamespaces: [], d1Databases: [], durableObjects: [] },
+                    cloudflare: { kvNamespaces: [], d1Databases: [], r2Buckets: [], durableObjects: [] },
                     secrets: [],
                     nodeDefaults: [],
                 }),
@@ -708,7 +777,7 @@ describe('removePlugin', ({ describe, it }) => {
         assertEqual(
             JSON.stringify({
                 config: [],
-                cloudflare: { kvNamespaces: [], d1Databases: [], durableObjects: [] },
+                cloudflare: { kvNamespaces: [], d1Databases: [], r2Buckets: [], durableObjects: [] },
                 secrets: [],
                 nodeDefaults: [],
             }),
@@ -736,7 +805,7 @@ describe('removePlugin', ({ describe, it }) => {
 
         it('lists nothing on Cloudflare, and still the secrets and the defaults', () => {
             assertEqual(
-                JSON.stringify({ kvNamespaces: [], d1Databases: [], durableObjects: [] }),
+                JSON.stringify({ kvNamespaces: [], d1Databases: [], r2Buckets: [], durableObjects: [] }),
                 JSON.stringify(result.remains.cloudflare),
             );
             assertEqual('NOTES_API_KEY,NOTES_WEBHOOK_KEY', result.remains.secrets.join(','));

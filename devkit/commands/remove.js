@@ -91,7 +91,7 @@ function formatResult({ plugin, version, removedFiles, files, remains, nextSteps
         ].join('\n'));
     }
 
-    const { kvNamespaces, d1Databases, durableObjects } = remains.cloudflare;
+    const { kvNamespaces, d1Databases, r2Buckets, durableObjects } = remains.cloudflare;
 
     const resources = [
         ...kvNamespaces.map(({ environment, namespaceName, namespaceId }) => {
@@ -104,6 +104,10 @@ function formatResult({ plugin, version, removedFiles, files, remains, nextSteps
         // An environment that records neither has nothing to show.
         .filter(({ name, id }) => name !== null || id !== null)
         .map(formatResource)
+        // Cloudflare gives a bucket no id.
+        .concat(r2Buckets.filter(({ bucketName }) => bucketName !== null).map(({ environment, bucketName, shared }) => {
+            return `  ${ environment }: R2 bucket ${ bucketName }${ shared ? ' (shared by every environment)' : '' }`;
+        }))
         .concat(durableObjects.map(({ className }) => {
             return `  Durable Object class ${ className }, in each environment deployed with the plugin`;
         }));

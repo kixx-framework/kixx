@@ -101,7 +101,8 @@ these when the plugin has one:
   like.
 - **Cloudflare resources.** Each KV namespace and D1 database the plugin
   declared, with the name and the id your config records for each
-  environment. They hold the plugin's data. Delete them in the Cloudflare
+  environment, and each R2 bucket with its name. A bucket marked as shared
+  is one bucket that every environment uses. They hold the plugin's data. Delete them in the Cloudflare
   dashboard when you no longer need it; `kixx-dev` never deletes one.
 - **Data on a Node.js or Deno host.** The plugin's files under your app's
   data directory. "Its default settings on Node.js and Deno were" shows
@@ -274,6 +275,7 @@ only.
       "d1Databases": [
         { "config": "DOCUMENT_STORE", "environment": "production", "databaseName": "my-site-document-store", "databaseId": null }
       ],
+      "r2Buckets": [],
       "durableObjects": []
     },
     "secrets": [],
@@ -307,8 +309,12 @@ only.
   entries `{ config, environment, databaseName, databaseId }`: one for each
   resource the plugin declared, in each environment of
   `cloudflare-config.jsonc`. A name or an id is `null` when the environment
-  records none. `durableObjects` entries are `{ className, config }`. All
-  three are empty in a project with no `cloudflare-config.jsonc`.
+  records none. `r2Buckets` entries are
+  `{ config, environment, bucketName, shared }`: one for each bucket in each
+  environment, the ones your own config added included. `config` is the
+  bucket's own path, and `shared` is `true` for the one bucket that every
+  environment uses. `durableObjects` entries are `{ className, config }`.
+  All four are empty in a project with no `cloudflare-config.jsonc`.
 - `remains.secrets` holds the names of the plugin's secrets. A secret's
   value is never in the output.
 - `remains.nodeDefaults` holds the default of each of the plugin's config
