@@ -374,6 +374,7 @@ export default [
                 fetch: 'readonly',
                 Headers: 'readonly',
                 ReadableStream: 'readonly',
+                TransformStream: 'readonly',
                 Request: 'readonly',
                 Response: 'readonly',
                 URL: 'readonly',
