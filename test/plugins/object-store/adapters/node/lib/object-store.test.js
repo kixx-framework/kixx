@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe } from 'kixx-test';
 import { assertEqual, assertMatches } from 'kixx-assert';
 import ObjectStore from '../../../../../../plugins/object-store/adapters/node/lib/object-store.js';
@@ -163,6 +164,89 @@ describe('Node ObjectStore', ({ describe, it }) => {
                 } finally {
                     store.close();
                 }
+            });
+        });
+    });
+
+    // The port promises that a failed put() leaves the stored object as it was.
+    describe('a put that fails', ({ it }) => {
+
+        // RAISE(ABORT) fails the statement and leaves the transaction open.
+        // RAISE(ROLLBACK) ends the transaction too, as SQLite does on a full disk.
+        function refuseRowWrites(root, action) {
+            const database = new DatabaseSync(path.join(root, '.manifest.sqlite'));
+
+            for (const statement of [ 'INSERT', 'UPDATE' ]) {
+                database.exec(`
+                    CREATE TRIGGER refuse_${ statement } BEFORE ${ statement } ON objects
+                    BEGIN SELECT RAISE(${ action }, 'the row is refused'); END
+                `);
+            }
+
+            database.close();
+        }
+
+        for (const action of [ 'ABORT', 'ROLLBACK' ]) {
+            it(`keeps the stored bytes and metadata when the row write fails with ${ action } (DATA-2)`, async () => {
+                await useStore(async (store, root) => {
+                    await store.put({}, 'files', 'a', 'old', { contentType: 'text/plain' });
+                    const before = await store.head({}, 'files', 'a');
+                    refuseRowWrites(root, action);
+
+                    const error = await catchAsyncError(() => store.put({}, 'files', 'a', 'newer', { contentType: 'text/html' }));
+
+                    assertEqual('OperationalError', error?.name);
+                    assertMatches('the row is refused', error.cause.message);
+
+                    assertEqual('old', await readText(store, 'a'));
+                    assertEqual(JSON.stringify(before), JSON.stringify(await store.head({}, 'files', 'a')));
+                    assertEqual(0, fs.readdirSync(path.join(root, '.tmp')).length, 'the staged file is removed');
+                });
+            });
+
+            it(`writes no file for a new object when the row write fails with ${ action }`, async () => {
+                await useStore(async (store, root) => {
+                    await store.head({}, 'files', 'a/b');
+                    refuseRowWrites(root, action);
+
+                    const error = await catchAsyncError(() => store.put({}, 'files', 'a/b', 'new'));
+
+                    assertMatches('the row is refused', error?.cause.message);
+                    assertEqual(null, await store.head({}, 'files', 'a/b'));
+                    assertEqual(0, fs.readdirSync(path.join(root, 'files')).length);
+                });
+            });
+        }
+
+        it('stores nothing when something not in the store is at the path (DATA-2)', async () => {
+            await useStore(async (store, root) => {
+                const occupied = path.join(root, 'files', 'a');
+                fs.mkdirSync(occupied, { recursive: true });
+                fs.writeFileSync(path.join(occupied, 'by-hand.txt'), 'by hand');
+
+                const error = await catchAsyncError(() => store.put({}, 'files', 'a', 'new'));
+
+                assertEqual('OperationalError', error?.name);
+                assertEqual(null, await store.head({}, 'files', 'a'));
+                assertEqual('by hand', fs.readFileSync(path.join(occupied, 'by-hand.txt'), 'utf8'));
+                assertEqual(0, fs.readdirSync(path.join(root, '.tmp')).length, 'the staged file is removed');
+            });
+        });
+
+        it('keeps the stored metadata when the rename fails', async () => {
+            await useStore(async (store, root) => {
+                await store.put({}, 'files', 'a', 'old', { contentType: 'text/plain' });
+                const before = await store.head({}, 'files', 'a');
+
+                // Someone put a directory where the object's file was.
+                const file = path.join(root, 'files', 'a');
+                fs.rmSync(file);
+                fs.mkdirSync(path.join(file, 'by-hand'), { recursive: true });
+
+                const error = await catchAsyncError(() => store.put({}, 'files', 'a', 'newer', { contentType: 'text/html' }));
+
+                assertEqual('OperationalError', error?.name);
+                assertEqual(JSON.stringify(before), JSON.stringify(await store.head({}, 'files', 'a')));
             });
         });
     });

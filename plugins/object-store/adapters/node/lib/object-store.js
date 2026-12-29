@@ -64,9 +64,13 @@ const textDecoder = new TextDecoder();
  *
  * Writes avoid exposing partial state: the body is streamed to a temp file while
  * its bytes are hashed and counted, and the temp file is fsynced. Then, in one
- * synchronous step under the manifest's write lock, it is atomically renamed into
- * place and the manifest row is upserted. A crash between the two leaves at most a
- * benign orphan body file (no manifest row, so it is invisible to the store).
+ * synchronous transaction under the manifest's write lock, the manifest row is
+ * upserted and the temp file is atomically renamed into place, just before the
+ * commit. A failed row write touches no file, and a failed rename rolls the row
+ * back, so either leaves the stored object as it was. Only a commit that fails, or
+ * a crash, after the rename is exposed: a new object's file is then a benign
+ * orphan (no manifest row, so it is invisible to the store), but an overwritten
+ * object has its new bytes under its old metadata until it is stored again.
  * `delete()` removes the manifest row first, then unlinks the body file, so a
  * crash leaves at most an orphan file.
  *
@@ -187,8 +191,7 @@ export default class ObjectStore {
         const db = this.#getDatabase();
         const filePath = this.#resolveFilePath(bucketDirectory, key);
 
-        // Stage the body to a temp file (hashing and counting as it streams), then
-        // atomically move it into place before the manifest row references it.
+        // Stage the body to a temp file, hashing and counting as it streams.
         const { tempPath, etag, contentLength } = await this.#writeBodyToTemp(
             readable,
             expectedContentLength,
@@ -196,13 +199,10 @@ export default class ObjectStore {
 
         const uploaded = Date.now();
         try {
-            // The check, the rename, and the row are one step to every other
+            // The check, the row, and the rename are one step to every other
             // writer, in this process or another. Nothing here may await.
             this.#runExclusive(db, () => {
                 this.#assertNoKeyConflict(db, bucket, key);
-
-                fs.mkdirSync(path.dirname(filePath), { recursive: true });
-                fs.renameSync(tempPath, filePath);
 
                 db.prepare(`
                     INSERT INTO objects (bucket, key, folded_key, content_type, etag, content_length, uploaded, custom_metadata)
@@ -223,6 +223,10 @@ export default class ObjectStore {
                     uploaded,
                     isUndefined(customMetadata) ? null : JSON.stringify(customMetadata),
                 );
+
+                // Last, because a rollback can't undo a rename.
+                fs.mkdirSync(path.dirname(filePath), { recursive: true });
+                fs.renameSync(tempPath, filePath);
             });
         } catch (cause) {
             await this.#unlinkQuietly(tempPath);
@@ -628,7 +632,12 @@ export default class ObjectStore {
             fn();
             db.exec('COMMIT');
         } catch (error) {
-            db.exec('ROLLBACK');
+            try {
+                db.exec('ROLLBACK');
+            } catch {
+                // SQLite ends the transaction itself on some errors, a full disk
+                // among them. The first error is the one to report.
+            }
             throw error;
         }
     }
