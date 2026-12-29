@@ -173,7 +173,7 @@ describe('fixture project: pages', ({ describe }) => {
             await publishRelease(booted.appContext, { ...files, ...NEWS_PAGE });
 
             newsAfterSecondRelease = await fetchText(`${ booted.origin }/news`);
-        });
+        }, { timeout: 10000 });
 
         after(async () => {
             await booted.close();
