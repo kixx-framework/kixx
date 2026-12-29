@@ -133,6 +133,15 @@ function unset(path) {
     };
 }
 
+// Declares one map of R2 buckets, with a default for each of its two members.
+function setBuckets(entry) {
+    return (manifest) => {
+        manifest.config.defaults.all.VISITS.buckets = { files: {} };
+        manifest.config.defaults.cloudflare.VISITS.buckets = { media: { bindingName: 'MEDIA_BUCKET' } };
+        manifest.cloudflare.r2Buckets = [ { configMap: 'VISITS.buckets', ...entry } ];
+    };
+}
+
 function catchError(fn) {
     try {
         fn();
@@ -247,6 +256,7 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual(0, result.secrets.length);
             assertEqual(0, result.cloudflare.kvNamespaces.length);
             assertEqual(0, result.cloudflare.d1Databases.length);
+            assertEqual(0, result.cloudflare.r2Buckets.length);
             assertEqual(0, result.cloudflare.durableObjects.length);
             assertEqual(0, result.routes.length);
             assertEqual(0, Object.keys(result.content).length);
@@ -281,6 +291,34 @@ describe('plugin-manifest', ({ describe }) => {
             const result = validatePluginManifest(makeMinimalManifest({ name: 'other' }), { file: PLUGIN_FILE });
 
             assertEqual('other', result.name);
+        });
+
+        it('accepts a map of R2 buckets, with and without shared members (PLUG-1)', () => {
+            const manifest = makeManifest();
+
+            setBuckets({ shared: [ 'media', 'files' ] })(manifest);
+            manifest.config.keys.push('MORE');
+            manifest.cloudflare.r2Buckets.push({ configMap: 'MORE.buckets' });
+
+            const { r2Buckets } = validatePlugin(manifest).cloudflare;
+
+            assertEqual(
+                JSON.stringify([
+                    { configMap: 'VISITS.buckets', shared: [ 'media', 'files' ] },
+                    { configMap: 'MORE.buckets', shared: [] },
+                ]),
+                JSON.stringify(r2Buckets),
+            );
+
+            assert(Object.isFrozen(r2Buckets[0].shared));
+        });
+
+        it('accepts a configMap whose name only starts like another config path', () => {
+            const manifest = makeManifest();
+
+            manifest.cloudflare.r2Buckets = [ { configMap: 'VISITS.databaseBuckets' } ];
+
+            assertEqual('VISITS.databaseBuckets', validatePlugin(manifest).cloudflare.r2Buckets[0].configMap);
         });
 
         it('accepts config defaults that are free-form JSON below the top-level keys', () => {
@@ -399,7 +437,48 @@ describe('plugin-manifest', ({ describe }) => {
             { rule: 'a D1 database config begins with a key in config.keys', change: set('cloudflare.d1Databases.0.config', 'OTHER.database'), source: 'cloudflare.d1Databases[0].config', value: '"OTHER.database"' },
             { rule: 'a D1 database config is not a KV namespace\'s', change: set('cloudflare.d1Databases.0.config', 'VISITS.kvNamespace'), source: 'cloudflare.d1Databases[0].config', value: '"VISITS.kvNamespace"' },
             { rule: 'a Durable Object config is not a D1 database\'s', change: set('cloudflare.durableObjects.0.config', 'VISITS.database'), source: 'cloudflare.durableObjects[0].config', value: '"VISITS.database"' },
-            { rule: 'cloudflare holds no r2Buckets yet', change: set('cloudflare.r2Buckets', []), source: 'cloudflare.r2Buckets', value: 'not a manifest key' },
+            { rule: 'r2Buckets is an array', change: set('cloudflare.r2Buckets', {}), source: 'cloudflare.r2Buckets', value: 'array' },
+            { rule: 'an R2 bucket map holds only its two keys', change: setBuckets({ config: 'VISITS.buckets' }), source: 'cloudflare.r2Buckets[0].config', value: 'not a manifest key' },
+            { rule: 'a configMap is required', change: set('cloudflare.r2Buckets', [ {} ]), source: 'cloudflare.r2Buckets[0].configMap', value: 'is required' },
+            { rule: 'a configMap is a config path', change: setBuckets({ configMap: 'VISITS.my-buckets' }), source: 'cloudflare.r2Buckets[0].configMap', value: '"VISITS.my-buckets"' },
+            { rule: 'a configMap begins with a key in config.keys', change: setBuckets({ configMap: 'OTHER.buckets' }), source: 'cloudflare.r2Buckets[0].configMap', value: '"OTHER.buckets"' },
+            { rule: 'a configMap is not a KV namespace\'s config', change: setBuckets({ configMap: 'VISITS.kvNamespace' }), source: 'cloudflare.r2Buckets[0].configMap', value: 'used more than once' },
+            { rule: 'a configMap is not a D1 database\'s config', change: setBuckets({ configMap: 'VISITS.database' }), source: 'cloudflare.r2Buckets[0].configMap', value: 'used more than once' },
+            { rule: 'a configMap is not a Durable Object\'s config', change: setBuckets({ configMap: 'VISITS.durableObject' }), source: 'cloudflare.r2Buckets[0].configMap', value: 'used more than once' },
+            { rule: 'a configMap is not inside another resource\'s block', change: setBuckets({ configMap: 'VISITS.database.buckets' }), source: 'cloudflare.r2Buckets[0].configMap', value: 'overlaps the config path "VISITS.database"' },
+            {
+                rule: 'another resource\'s block is not inside a configMap',
+                change: (m) => {
+                    setBuckets()(m);
+                    m.cloudflare.durableObjects[0].config = 'VISITS.buckets.media';
+                },
+                source: 'cloudflare.r2Buckets[0].configMap',
+                value: 'overlaps the config path "VISITS.buckets.media"',
+            },
+            {
+                rule: 'configMaps do not overlap',
+                change: (m) => {
+                    setBuckets()(m);
+                    m.cloudflare.r2Buckets.push({ configMap: 'VISITS.buckets.media' });
+                },
+                source: 'cloudflare.r2Buckets[1].configMap',
+                value: 'overlaps the config path "VISITS.buckets"',
+            },
+            { rule: 'shared is an array', change: setBuckets({ shared: 'media' }), source: 'cloudflare.r2Buckets[0].shared', value: 'array' },
+            { rule: 'a shared name is a config path segment', change: setBuckets({ shared: [ 'my-media' ] }), source: 'cloudflare.r2Buckets[0].shared[0]', value: '"my-media"' },
+            { rule: 'a shared name is not empty', change: setBuckets({ shared: [ '' ] }), source: 'cloudflare.r2Buckets[0].shared[0]', value: '""' },
+            { rule: 'shared names are unique', change: setBuckets({ shared: [ 'media', 'media' ] }), source: 'cloudflare.r2Buckets[0].shared[1]', value: '"media"' },
+            { rule: 'a shared name has a default member', change: setBuckets({ shared: [ 'media', 'reports' ] }), source: 'cloudflare.r2Buckets[0].shared[1]', value: 'VISITS.buckets.reports' },
+            { rule: 'a shared name is an own member', change: setBuckets({ shared: [ 'constructor' ] }), source: 'cloudflare.r2Buckets[0].shared[0]', value: 'VISITS.buckets.constructor' },
+            {
+                rule: 'a Node.js default is no default for a shared name',
+                change: (m) => {
+                    setBuckets({ shared: [ 'local' ] })(m);
+                    m.config.defaults.node.VISITS.buckets = { local: {} };
+                },
+                source: 'cloudflare.r2Buckets[0].shared[0]',
+                value: 'VISITS.buckets.local',
+            },
             {
                 rule: 'cloudflare holds no durableObjectMigrations yet',
                 change: set('cloudflare.durableObjectMigrations', []),

@@ -65,6 +65,7 @@ const APP_OWNER = 'app';
  * @property {Array<{ owner: string, className: string, module: string, config: string }>} durableObjects - Durable Object classes; `config` is the config path of the block that describes the binding
  * @property {Array<{ owner: string, config: string }>} kvNamespaces - KV namespaces; `config` is the config path of the block that describes the namespace
  * @property {Array<{ owner: string, config: string }>} d1Databases - D1 databases; `config` is the config path of the block that describes the database
+ * @property {Array<{ owner: string, configMap: string, shared: string[] }>} r2Buckets - Maps of R2 buckets; `configMap` is the config path of the map, and `shared` names the members that are one bucket for every environment
  * @property {Array<{ owner: string, id: string, module: string }>} migrations - Every migration core, the plugins, and the app declare, sorted by id; `module` is relative to the owner's directory (`app/` for the app)
  * @property {string[]} templateHelpers - Every template helper name core, the plugins, and the app declare, without repeats, sorted by code unit
  */
@@ -119,6 +120,7 @@ export function resolveInstallation(options) {
         durableObjects: collect(entries, (manifest) => manifest.cloudflare.durableObjects),
         kvNamespaces: collect(entries, (manifest) => manifest.cloudflare.kvNamespaces),
         d1Databases: collect(entries, (manifest) => manifest.cloudflare.d1Databases),
+        r2Buckets: collect(entries, (manifest) => manifest.cloudflare.r2Buckets),
         migrations: collectMigrations(entries, app),
         templateHelpers: collectTemplateHelpers(entries, app),
     };
