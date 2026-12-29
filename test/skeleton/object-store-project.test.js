@@ -2,10 +2,12 @@
 // module that imports it fails the boot here.
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
 
 import { createFakeR2Bucket } from '../fakes/r2-bucket.js';
+import { PNG } from '../plugins/object-store/lib/media/image-fixtures.js';
 import { assembleProject } from '../../tools/lib/assemble-project.js';
 import {
     BUILD_ID,
@@ -42,6 +44,31 @@ async function storeAndRead(context) {
     return `${ object.contentType }: ${ await new Response(object.body).text() }`;
 }
 
+// Stores an image with the project's own uploadMedia(), as its code would, and
+// asks the site for it.
+async function uploadAndFetch(project, context, fetchPath) {
+    const { uploadMedia } = await import(pathToFileURL(path.join(project.directory, 'plugins/object-store/mod.js')).href);
+    const { path: pathname } = await uploadMedia(context, PNG);
+
+    const response = await fetchPath(pathname);
+
+    assertEqual(200, response.status);
+    assertEqual('image/png', response.headers.get('content-type'));
+    assertEqual('public, max-age=31536000, immutable', response.headers.get('cache-control'));
+    assertEqual('nosniff', response.headers.get('x-content-type-options'));
+    assertEqual(PNG.join(','), new Uint8Array(await response.arrayBuffer()).join(','));
+
+    const notModified = await fetchPath(pathname, { headers: { 'if-none-match': response.headers.get('etag') } });
+    assertEqual(304, notModified.status);
+
+    const head = await fetchPath(pathname, { method: 'HEAD' });
+    assertEqual(200, head.status);
+    assertEqual(String(PNG.byteLength), head.headers.get('content-length'));
+
+    assertEqual(404, (await fetchPath(pathname.replace('.png', '.jpg'))).status);
+    assertEqual(404, (await fetchPath('/media/logo.png')).status);
+}
+
 
 describe('a project with only the object-store plugin', ({ before, after, it }) => {
     let project;
@@ -67,7 +94,7 @@ describe('a project with only the object-store plugin', ({ before, after, it }) 
         );
     });
 
-    it('boots on the Node.js adapters, and stores and reads an object (DATA-2)', async () => {
+    it('boots on the Node.js adapters, stores an object, and serves media (DATA-2, DATA-3)', async () => {
         const { captured, project: capturing } = withCapturedContext(project);
         const dataDirectory = path.join(project.temporaryDirectory, 'data-directory');
         const app = await bootOnNode(capturing, { env: { DATA_DIRECTORY: dataDirectory } });
@@ -76,12 +103,15 @@ describe('a project with only the object-store plugin', ({ before, after, it }) 
             assertEqual(200, (await fetch(`${ app.origin }/`)).status);
             assertEqual('text/plain: Hello', await storeAndRead(captured.appContext.createRequestContext({})));
             assertEqual(true, fs.existsSync(path.join(dataDirectory, 'data/object-store/files/notes/hello.txt')));
+
+            await uploadAndFetch(project, captured.appContext.createRequestContext({}), (pathname, init) => fetch(`${ app.origin }${ pathname }`, init));
+            assertEqual(1, fs.readdirSync(path.join(dataDirectory, 'data/media/media')).length);
         } finally {
             await app.close();
         }
     }, { timeout: 10000 });
 
-    it('boots as a Worker, and stores and reads an object (DATA-2)', async () => {
+    it('boots as a Worker, stores an object, and serves media (DATA-2, DATA-3)', async () => {
         const { captured, project: capturing } = withCapturedContext(project);
         const worker = bootOnCloudflare(capturing, {
             env: { FILES_BUCKET: createFakeR2Bucket(), MEDIA_BUCKET: createFakeR2Bucket(), ENVIRONMENT: 'production', BUILD_ID, DEPLOY_KEY_HASH },
@@ -90,5 +120,7 @@ describe('a project with only the object-store plugin', ({ before, after, it }) 
         await worker.fetch(`${ worker.origin }/`);
 
         assertEqual('text/plain: Hello', await storeAndRead(captured.appContext.createRequestContext(worker.env)));
+
+        await uploadAndFetch(project, captured.appContext.createRequestContext(worker.env), (pathname, init) => worker.fetch(`${ worker.origin }${ pathname }`, init));
     }, { timeout: 10000 });
 });

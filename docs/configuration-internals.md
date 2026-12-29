@@ -202,6 +202,7 @@ Paths are below `environments.<envName>` unless marked root.
 | `JOB_QUEUE.enabled`, `path`, `pollIntervalSeconds`, `concurrency`, `drainTimeoutSeconds`, `retention.completedMaxAgeDays`, `retention.failedMaxAgeDays` | yes | |
 | `OBJECT_STORE.path` | yes | The object-store plugin's manifest defaults it to `data/object-store`. |
 | `OBJECT_STORE.buckets` | yes | Keyed by bucket name; each value rendered whole: `{}`, or `{ "path": ... }` for a bucket with a directory of its own. The plugin's manifest defaults `files` to `{}` and `media` to `{ "path": "data/media" }`. |
+| `MEDIA.maxUploadBytes`, `MEDIA.allowedTypes` | optional | The object-store plugin's manifest has a default for each. |
 | `FILES.maxUploadBytes`, `FILES.bucket` | yes | |
 | `CONTENT_STORE.rootDirectory` | yes | Every environment, `development` included. |
 | `CONTENT_STORE.workingTree` | optional | Leave it out. In `development` the server renders the working tree by default; `true` outside `development` fails boot (core's `content-addressable-store/plugin.js`). |
@@ -229,6 +230,7 @@ Paths are below `environments.<envName>` unless marked root.
 | `KEY_VALUE_STORE.namespaceName` | yes | `type` `"kv_namespace"` and `bindingName` `"KEY_VALUE_STORE"` are framework-owned. |
 | `KEY_VALUE_STORE.namespaceId` | optional | As `databaseId`. |
 | `OBJECT_STORE.buckets.<bucketKey>.bucketName`, `.bindingName` | yes | `type` `"r2_bucket"` is framework-owned. The object-store plugin's manifest defaults the binding names of `files` (`FILES_BUCKET`) and `media` (`MEDIA_BUCKET`); a bucket the app adds names its own. |
+| `MEDIA.*` | optional | Same as Node.js. |
 | `FILES.maxUploadBytes`, `FILES.bucket` | yes | |
 | `JOB_QUEUE.enabled`, `concurrency`, `softDeadlineSeconds`, `retention.completedMaxAgeDays`, `retention.failedMaxAgeDays` | yes | `durableObjectBindingName` `"JOB_QUEUE_DURABLE_OBJECT"` and `durableObjectClassName` `"JobQueueStore"` are framework-owned. |
 | `CONTENT_STORE.blobReadCacheTtlSeconds`, `indexCacheTtlSeconds`, `kvNamespaceName` | yes | `kvBindingName` `"CA_STORE_KV_STORE"`, `durableObjectBindingName` `"CA_STORE_DURABLE_OBJECT"`, `durableObjectClassName` `"ContentAddressableIndexStore"` are framework-owned. |

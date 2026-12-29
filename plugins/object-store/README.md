@@ -3,7 +3,11 @@ Object Store
 
 The object-store plugin: a store for files of any size, by bucket and key. A bucket is a directory on Node.js and Deno, with a `node:sqlite` manifest beside it, and an R2 bucket on Cloudflare. Your app code is the same on both. It needs no other plugin.
 
+It also gives a site its media: images in the `media` bucket, served to anyone at `/media/<sha256>.<ext>`. `docs/media.md` is the guide.
+
 It registers one service, `ObjectStore`, with five operations: `put`, `get`, `head`, `delete`, and `list`. `docs/object-store.md` is the guide.
+
+Import its functions from `mod.js`, never from a file inside it: `uploadMedia()` stores an image as media, and `getMediaLimits()` reads its limits.
 
 Installing
 ----------
@@ -19,7 +23,11 @@ It copies the plugin into your project's `plugins/object-store/`, rewrites the g
 Configuration
 -------------
 
-One config key, `OBJECT_STORE`. The plugin declares no secret.
+Two config keys. The plugin declares no secret.
+
+`MEDIA` limits what may be uploaded as media, on both targets: `maxUploadBytes` is 10485760 (10 MB) by default, and `allowedTypes` lists five image types. See `docs/media.md`.
+
+`OBJECT_STORE` declares the buckets:
 
 | Target | Block | Default |
 | --- | --- | --- |
@@ -28,6 +36,8 @@ One config key, `OBJECT_STORE`. The plugin declares no secret.
 
 The manifest declares the whole map as R2 buckets (`cloudflare.r2Buckets`), so a bucket you add to an environment's config is created and bound like the plugin's own. It marks `media` as shared: every environment on Cloudflare uses the same `media` bucket.
 
+On Node.js and Deno each environment has its own media until each is given the same absolute `path` for the bucket; see `usage-docs/kixx-app/media.md`.
+
 Nothing opens a bucket at startup. Node.js creates the directories on the first operation, and Cloudflare reads the binding from the request's environment on every call.
 
 Layout
@@ -35,9 +45,13 @@ Layout
 
 ```
 plugins/object-store/
-├── plugin.json                      the manifest
+├── plugin.json, plugin.js           the manifest; checks the media config at boot
+├── mod.js                           the public functions; import from here
+├── media-routes.js                  /media/<sha256>.<ext>
 ├── docs/object-store.md             the guide to the ObjectStore service
+├── docs/media.md                    the guide to media
 ├── lib/object-store/                the contract every adapter meets, and the checks of keys and bodies they share
+├── lib/media/                       the types, uploadMedia(), and the request handler
 └── adapters/
     ├── node/                        the store on the file system, and the router over one store per directory
     └── cloudflare/                  the store on R2

@@ -459,6 +459,19 @@ name. `kixx-dev cloudflare provision` creates the buckets, and `kixx-dev deploy`
 binds them to the Worker. See `plugins/object-store/docs/object-store.md` in
 your project for the store itself.
 
+## Media settings
+
+`MEDIA` belongs to the object-store plugin too. It limits what can be uploaded
+to the `media` bucket. Both keys have defaults, and the app checks them at
+startup.
+
+| Key | Meaning |
+| --- | --- |
+| `maxUploadBytes` | The largest media file accepted, in bytes. Default: 10485760 (10 MB). |
+| `allowedTypes` | The image types accepted. Default: `image/jpeg`, `image/png`, `image/webp`, `image/gif`, and `image/avif`. No other type can be added. |
+
+See [Media](media.md), which also says how environments share media.
+
 ## Admin rate limits
 
 `RATE_LIMIT` throttles admin authentication by client IP. It has one policy

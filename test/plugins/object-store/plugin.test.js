@@ -25,6 +25,7 @@ describe('object-store plugin manifest', ({ it }) => {
         assertEqual('ObjectStore', validated.services.join(','));
         assertEqual('', validated.dependencies.join(','), 'needs no other plugin');
         assertEqual(0, validated.secrets.length, 'declares no secret');
+        assertEqual('/media media', validated.routes.map(({ mount, name }) => `${ mount } ${ name }`).join(','));
     });
 
     it('declares its buckets in config, with media shared (DATA-2, PLUG-1, CF-1)', async () => {
@@ -43,5 +44,14 @@ describe('object-store plugin manifest', ({ it }) => {
             JSON.stringify({ buckets: { files: { bindingName: 'FILES_BUCKET' }, media: { bindingName: 'MEDIA_BUCKET' } } }),
             JSON.stringify(cloudflare.configDefaults.OBJECT_STORE),
         );
+    });
+
+    it('allows five image types up to 10 MB by default, on both targets (STU-22)', async () => {
+        const { targets } = await readInstallation({ fileSystem: createProjectFileSystem(REPOSITORY_DIRECTORY) });
+
+        for (const { configDefaults } of [ targets.node, targets.cloudflare ]) {
+            assertEqual(10 * 1024 * 1024, configDefaults.MEDIA.maxUploadBytes);
+            assertEqual('image/jpeg,image/png,image/webp,image/gif,image/avif', configDefaults.MEDIA.allowedTypes.join(','));
+        }
     });
 });

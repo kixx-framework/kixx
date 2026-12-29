@@ -13,6 +13,8 @@ Kixx App
 - [Content](kixx-app/content.md) — where content lives, the checks it must
   pass before it becomes a Release, declaring a template helper, and
   collisions with plugin content.
+- [Media](kixx-app/media.md) — the site's images: using them in a page, what
+  can be uploaded, and sharing them between environments.
 - [Publishing API](kixx-app/publishing-api.md) — publish and roll back site
   content as immutable Releases assigned to builds. It is the HTTP API that
   [`kixx-dev publish`](kixx-dev/publish.md) and

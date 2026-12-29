@@ -2,15 +2,25 @@
     "name": "object-store",
     "version": "7.0.0-alpha.2",
     "core": "7.0.0",
-    "description": "An object store for files of any size, on the file system under Node.js and Deno and on R2 on Cloudflare.",
+    "description": "An object store for files of any size, on the file system under Node.js and Deno and on R2 on Cloudflare, and the site's media bucket.",
     "services": [ "ObjectStore" ],
+    "lifecycle": [ "./plugin.js" ],
+    "routes": [
+        { "module": "./media-routes.js", "mount": "/media", "name": "media" }
+    ],
     "adapters": {
         "node": { "lifecycle": [ "./adapters/node/plugin.js" ] },
         "cloudflare": { "lifecycle": [ "./adapters/cloudflare/plugin.js" ] }
     },
     "config": {
-        "keys": [ "OBJECT_STORE" ],
+        "keys": [ "OBJECT_STORE", "MEDIA" ],
         "defaults": {
+            "all": {
+                "MEDIA": {
+                    "maxUploadBytes": 10485760,
+                    "allowedTypes": [ "image/jpeg", "image/png", "image/webp", "image/gif", "image/avif" ]
+                }
+            },
             "node": {
                 "OBJECT_STORE": {
                     "path": "data/object-store",

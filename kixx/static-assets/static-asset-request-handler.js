@@ -4,7 +4,12 @@ import { BadRequestError, NotFoundError } from '../errors/mod.js';
 import { getContentType } from './mime-types.js';
 
 const REVALIDATING_CACHE_CONTROL = 'public, max-age=0, must-revalidate';
-const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
+
+/**
+ * The cache policy of a URL that names its content by hash, so what it serves
+ * never changes. A plugin that serves such URLs uses the same one.
+ */
+export const IMMUTABLE_CACHE_CONTROL = 'public, max-age=31536000, immutable';
 
 /**
  * @typedef {import('../context/request-context.js').default} RequestContext
