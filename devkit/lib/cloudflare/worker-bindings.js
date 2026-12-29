@@ -67,6 +67,12 @@ export function buildWorkerBindings(args) {
         add({ type: 'd1', name: bindingName, database_id: databaseId }, `${ config }.bindingName`);
     }
 
+    // A bucket is bound by its name. Whether it exists is provisioning's
+    // question, and Cloudflare's answer to the upload.
+    for (const { bindingName, bucketName, config } of model.r2Buckets ?? []) {
+        add({ type: 'r2_bucket', name: bindingName, bucket_name: bucketName }, `${ config }.bindingName`);
+    }
+
     for (const { bindingName, className, config } of model.durableObjects) {
         add({ type: 'durable_object_namespace', name: bindingName, class_name: className }, `${ config }.bindingName`);
     }

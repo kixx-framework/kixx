@@ -1,6 +1,6 @@
 /**
- * The rule every name bound into a Worker follows: a KV or Durable Object
- * binding, or a secret (a secret is a binding too).
+ * The rule every name bound into a Worker follows: a KV, D1, R2, or Durable
+ * Object binding, or a secret (a secret is a binding too).
  * @module cloudflare/binding-names
  */
 

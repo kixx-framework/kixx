@@ -2,6 +2,7 @@ import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from '../../../lib/vendor/kixx-assert/mod.js';
 import runDeploy from '../../../lib/cloudflare/run-deploy.js';
 import { GENERATED_CONFIG_FILE_NAME } from '../../../lib/cloudflare/generated-config.js';
+import { CLOUDFLARE_CONFIG_TEXT, CLOUDFLARE_TOOLING } from '../../helpers/cloudflare-project.js';
 import {
     DEPLOY_KEY,
     FINGERPRINT,
@@ -164,6 +165,44 @@ describe('cloudflare/run-deploy', ({ describe }) => {
                 scenario.events.indexOf(`site.assignBuild:${ NEW_BUILD_ID }`) < scenario.events.indexOf('cf.uploadScript'),
                 'the assignment precedes the upload',
             );
+        });
+
+        it('binds each R2 bucket, one only the config declares included, and asks for none (DATA-2)', async () => {
+            const buckets = {
+                files: { bucketName: 'my-site-files' },
+                reports: { bindingName: 'REPORTS_BUCKET', bucketName: 'my-site-reports' },
+            };
+            const configText = CLOUDFLARE_CONFIG_TEXT
+                .replace('replace-with-key-value-namespace-id', 'kv-key-value-id')
+                .replace('replace-with-content-namespace-id', 'kv-content-id')
+                .replace('"WORKER": { "name": "my-site" },', `$&\n"ALBUMS": ${ JSON.stringify({ buckets }) },`);
+            const scenario = makeDeployScenario({ configText });
+            const core = await CLOUDFLARE_TOOLING.tooling.readInstallation();
+            const { configDefaults } = core.targets.cloudflare;
+
+            const installation = {
+                ...core,
+                r2Buckets: [ { owner: 'albums', configMap: 'ALBUMS.buckets', shared: [] } ],
+                targets: {
+                    cloudflare: {
+                        configDefaults: { ...configDefaults, ALBUMS: { buckets: { files: { bindingName: 'FILES_BUCKET' } } } },
+                    },
+                },
+            };
+            const { tooling } = scenario.args;
+
+            await runDeploy({
+                ...scenario.args,
+                tooling: { ...tooling, tooling: { ...tooling.tooling, readInstallation: async () => installation } },
+            });
+
+            const [ , upload ] = scenario.account.callsTo('uploadScript')[0].args;
+
+            assertEqual(JSON.stringify([
+                { type: 'r2_bucket', name: 'FILES_BUCKET', bucket_name: 'my-site-files' },
+                { type: 'r2_bucket', name: 'REPORTS_BUCKET', bucket_name: 'my-site-reports' },
+            ]), JSON.stringify(upload.metadata.bindings.filter(({ type }) => type === 'r2_bucket')));
+            assertEqual(0, scenario.account.calls.filter(({ method }) => /R2/.test(method)).length);
         });
 
         it('uploads once, with strict inheritance, the build id, and a binding for each secret', async () => {

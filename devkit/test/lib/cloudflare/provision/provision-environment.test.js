@@ -23,6 +23,7 @@ const DEFAULT_MANIFEST = '# @required-outside-development\nDEPLOY_KEY_HASH=\n';
 const WRITE_METHODS = Object.freeze([
     'createKVNamespace',
     'createD1Database',
+    'createR2Bucket',
     'patchScriptSecrets',
     'uploadScript',
     'enableScriptSubdomain',
@@ -76,11 +77,25 @@ const DOC_STORE_BLOCK = [
     '            }',
 ].join('\n');
 
-// Core's installation, with doc-store's D1 database when `docStore`.
+// A per-environment bucket, a shared one, and one only this block declares.
+const ALBUMS_BLOCK = [
+    '            // The albums plugin.',
+    '            "ALBUMS": {',
+    '                "buckets": {',
+    '                    "files": { "bucketName": "my-site-files" },',
+    '                    "media": { "bucketName": "my-site-media" },',
+    '                    "reports": { "bindingName": "REPORTS_BUCKET", "bucketName": "my-site-reports" }',
+    '                }',
+    '            }',
+].join('\n');
+
+// Core's installation, with doc-store's D1 database when `docStore`, and a
+// map of R2 buckets when `albums`.
 function makeInstallation(options) {
-    const { plugin = false, pluginDefaults = {}, docStore = false } = options ?? {};
+    const { plugin = false, pluginDefaults = {}, docStore = false, albums = false } = options ?? {};
 
     return {
+        ...(albums ? { r2Buckets: [ { owner: 'albums', configMap: 'ALBUMS.buckets', shared: [ 'media' ] } ] } : {}),
         ...(docStore ? { d1Databases: [ { owner: 'doc-store', config: 'DOCUMENT_STORE' } ] } : {}),
         kvNamespaces: [
             { owner: 'kixx', config: 'KEY_VALUE_STORE' },
@@ -99,6 +114,9 @@ function makeInstallation(options) {
                         kvNamespace: { bindingName: 'CA_STORE_KV_STORE' },
                         durableObject: { bindingName: 'CA_STORE_DURABLE_OBJECT' },
                     },
+                    ...(albums ? {
+                        ALBUMS: { buckets: { files: { bindingName: 'FILES_BUCKET' }, media: { bindingName: 'MEDIA_BUCKET' } } },
+                    } : {}),
                     ...(docStore ? { DOCUMENT_STORE: { bindingName: 'DOCUMENT_STORE' } } : {}),
                     ...(plugin ? {
                         SEARCH: {
@@ -166,6 +184,7 @@ function makeProject(options) {
         text = makeConfigText(),
         account = createFakeCloudflareAccount(),
         installation = makeInstallation(),
+        environment = 'production',
         env = { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID, KIXX_DEPLOY_KEY: DEPLOY_KEY },
         manifest = DEFAULT_MANIFEST,
         files = {},
@@ -192,7 +211,7 @@ function makeProject(options) {
 
     const run = () => provisionEnvironment({
         projectDirectory: PROJECT,
-        environment: 'production',
+        environment,
         tooling: makeTooling(installation, generated),
         config: readJson(SETTINGS_FILEPATH),
         secrets: readSecrets(),
@@ -245,6 +264,10 @@ async function typeLines(input, lines) {
         });
         input.write(`${ line }\n`);
     }
+}
+
+function r2Calls(account) {
+    return account.calls.filter(({ method }) => /R2/.test(method));
 }
 
 function writeCalls(account) {
@@ -565,6 +588,165 @@ describe('cloudflare/provision/provisionEnvironment()', ({ it }) => {
 
         assertEqual('adopted', result.d1Databases[0].action);
         assertEqual(project.account.state.d1Databases[0].uuid, parseJsonc(project.readText()).environments.production.DOCUMENT_STORE.databaseId);
+    });
+
+    it('makes no R2 request and reports no bucket for an installation without r2Buckets', async () => {
+        const project = makeProject();
+        const result = await project.run();
+
+        assertEqual(0, result.r2Buckets.length);
+        assertEqual(0, r2Calls(project.account).length);
+    });
+
+    it('creates each declared R2 bucket, a config-only one too, and a re-run verifies them (CF-2, DATA-2)', async () => {
+        const project = makeProject({
+            text: makeConfigText({ accountIdLine: `    "accountId": "${ ACCOUNT_ID }",`, pluginBlock: ALBUMS_BLOCK }),
+            installation: makeInstallation({ albums: true }),
+        });
+
+        const result = await project.run();
+
+        assertEqual(JSON.stringify({
+            owner: 'albums',
+            config: 'ALBUMS.buckets.files',
+            bucket: 'files',
+            bindingName: 'FILES_BUCKET',
+            bucketName: 'my-site-files',
+            shared: false,
+            action: 'created',
+        }), JSON.stringify(result.r2Buckets[0]));
+        assertEqual(
+            'files:false:created,media:true:created,reports:false:created',
+            result.r2Buckets.map(({ bucket, shared, action }) => `${ bucket }:${ shared }:${ action }`).join(','),
+        );
+        assertEqual('my-site-files,my-site-media,my-site-reports', project.account.state.r2Buckets.join(','));
+        assertMatches(ALBUMS_BLOCK, project.readText());
+
+        const callCount = project.account.calls.length;
+        const second = await project.run();
+
+        assertEqual('verified,verified,verified', second.r2Buckets.map(({ action }) => action).join(','));
+        assertEqual(0, writeCalls({ calls: project.account.calls.slice(callCount) }).length);
+    });
+
+    it('reads every bucket before the first write, and creates each after D1 and before the Worker', async () => {
+        const project = makeProject({
+            text: makeConfigText({ pluginBlock: `${ DOC_STORE_BLOCK },\n${ ALBUMS_BLOCK }` }),
+            installation: makeInstallation({ docStore: true, albums: true }),
+        });
+
+        await project.run();
+
+        const methods = project.account.calls.map(({ method }) => method);
+        const firstWrite = methods.findIndex((method) => WRITE_METHODS.includes(method));
+
+        assertEqual(3, methods.slice(0, firstWrite).filter((method) => method === 'getR2Bucket').length);
+        assertEqual(3, project.account.callsTo('getR2Bucket').length);
+        assertEqual(3, project.account.callsTo('createR2Bucket').length);
+        assert(methods.lastIndexOf('createD1Database') < methods.indexOf('createR2Bucket'), 'after the D1 databases');
+        assert(methods.lastIndexOf('createR2Bucket') < methods.indexOf('uploadScript'), 'before the Worker');
+    });
+
+    it('verifies the shared bucket for a second environment and creates only its own (CF-1)', async () => {
+        const text = makeConfigText({ pluginBlock: ALBUMS_BLOCK });
+        const start = text.indexOf('        "production"');
+        const end = text.lastIndexOf('\n    }\n}');
+        const staging = text.slice(start, end)
+            .replace('"production"', '"staging"')
+            .replaceAll('"my-site', '"my-site-staging')
+            .replace('my-site-staging-media', 'my-site-media');
+        const both = `${ text.slice(0, end) },\n${ staging }${ text.slice(end) }`;
+        const account = createFakeCloudflareAccount();
+        const installation = makeInstallation({ albums: true });
+
+        await makeProject({ text: both, account, installation }).run();
+        const result = await makeProject({
+            text: both,
+            account,
+            installation,
+            environment: 'staging',
+            files: { [SETTINGS_FILEPATH]: JSON.stringify({ app: { environments: { staging: { branch: 'staging' } } } }) },
+        }).run();
+
+        assertEqual(
+            'my-site-staging-files:created,my-site-media:verified,my-site-staging-reports:created',
+            result.r2Buckets.map(({ bucketName, action }) => `${ bucketName }:${ action }`).join(','),
+        );
+        assertEqual(5, account.state.r2Buckets.length);
+    });
+
+    it('ends on a failed bucket create with Cloudflare\'s words, and a re-run creates the rest', async () => {
+        const project = makeProject({
+            text: makeConfigText({ pluginBlock: ALBUMS_BLOCK }),
+            installation: makeInstallation({ albums: true }),
+        });
+        const text = project.readText();
+        const createR2Bucket = project.account.createR2Bucket;
+        const attempts = [];
+
+        project.account.createR2Bucket = async (name) => {
+            attempts.push(name);
+
+            if (name === 'my-site-media') {
+                throw new CloudflareApiError('Cloudflare says no', {
+                    status: 409,
+                    errors: [ { code: 10073, message: 'Bucket name already exists.' } ],
+                    method: 'POST',
+                    url: 'https://api.cloudflare.com/client/v4/x',
+                });
+            }
+
+            return await createR2Bucket(name);
+        };
+
+        const error = await catchAsyncError(project.run);
+
+        assertEqual('CloudflareApiError', error?.name);
+        assertMatches('Cloudflare says no', error.message);
+        assertEqual('my-site-files,my-site-media', attempts.join(','));
+        assertEqual(3, project.account.callsTo('getR2Bucket').length, 'no bucket is read again');
+        assertEqual(0, project.account.callsTo('uploadScript').length);
+        assertEqual(text, project.readText());
+
+        project.account.createR2Bucket = createR2Bucket;
+        const result = await project.run();
+
+        assertEqual('verified,created,created', result.r2Buckets.map(({ action }) => action).join(','));
+    });
+
+    it('refuses each bad bucket block with no request sent', async () => {
+        const files = '"files": { "bucketName": "my-site-files" }';
+        const stagingBlock = '        },\n        "staging": {\n            "WORKER": { "name": "my-site-staging" },\n'
+            + '            "ALBUMS": { "buckets": { "files": { "bucketName": "my-site-files" } } }\n        }\n    }\n}';
+        const change = (from, to) => ALBUMS_BLOCK.replace(from, to);
+
+        const cases = [
+            [ '            "ALBUMS": { "buckets": "files" }', 'ALBUMS.buckets in' ],
+            [ change(files, '"files": "FILES_BUCKET"'), 'ALBUMS.buckets.files in' ],
+            [ change('"bindingName": "REPORTS_BUCKET", ', ''), 'ALBUMS.buckets.reports' ],
+            [ change('"REPORTS_BUCKET"', '"not a name"'), 'ALBUMS.buckets.reports.bindingName' ],
+            [ change('"REPORTS_BUCKET"', '"FILES_BUCKET"'), 'FILES_BUCKET' ],
+            [ change(files, '"files": {}'), 'ALBUMS.buckets.files.bucketName' ],
+            [ change('my-site-files', 'replace-with-files-name'), 'ALBUMS.buckets.files.bucketName' ],
+            [ change('my-site-files', 'My_Files'), 'ALBUMS.buckets.files.bucketName' ],
+            [ change('my-site-reports', 'my-site-files'), 'ALBUMS.buckets.reports.bucketName' ],
+            [ ALBUMS_BLOCK, 'environments.staging.ALBUMS.buckets.files.bucketName also names', stagingBlock ],
+        ];
+
+        for (const [ pluginBlock, phrase, other ] of cases) {
+            const text = makeConfigText({ pluginBlock });
+            const project = makeProject({
+                text: other ? text.replace('        }\n    }\n}', other) : text,
+                installation: makeInstallation({ albums: true }),
+            });
+            // eslint-disable-next-line no-await-in-loop
+            const error = await catchAsyncError(project.run);
+
+            assertEqual('UsageError', error?.name, phrase);
+            assertMatches(phrase, error.message);
+            assertMatches(CONFIG_FILEPATH, error.message);
+            assertEqual(0, project.account.calls.length);
+        }
     });
 
     it('turns a refused token into a usage error that names its source and never the token', async () => {
@@ -1191,7 +1373,7 @@ describe('cloudflare/provision/provisionEnvironment() workers.dev and the site o
         assert(!JSON.stringify(result).includes(DEPLOY_KEY), 'the result holds the key');
         assert(!JSON.stringify(result).includes(hash), 'the result holds the hash');
         assertEqual(
-            'environment,accountId,worker,kvNamespaces,d1Databases,durableObjects,secrets,workersDev,customDomain,origin,files,nextSteps,warnings',
+            'environment,accountId,worker,kvNamespaces,d1Databases,r2Buckets,durableObjects,secrets,workersDev,customDomain,origin,files,nextSteps,warnings',
             Object.keys(result).join(','),
         );
     });

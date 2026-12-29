@@ -444,7 +444,7 @@ Each environment has a bucket of its own for a member, unless `shared` lists it.
 
 **Durable Object classes.** The module's default export is the class. It is a thin shell: it imports `cloudflare:workers`, hands `ctx` and `env` to a plain class that holds the behavior, and delegates each method in one line (see "Thin Shells" in `test/README.md`). `cloudflare-durable-objects.generated.js` exports every declared class by its `className`, and the Cloudflare entry point re-exports that file. No other generated file imports a shell, so the Cloudflare registry loads in a unit test.
 
-Only KV namespaces, D1 databases, R2 buckets, and Durable Object classes can be declared today. `kixx-dev cloudflare provision` creates or finds each KV namespace and D1 database by the name its block records and writes the id back, and `kixx-dev deploy` binds each one to the Worker under its `bindingName`. Neither command handles R2 buckets yet.
+Only KV namespaces, D1 databases, R2 buckets, and Durable Object classes can be declared today. `kixx-dev cloudflare provision` creates or finds each KV namespace and D1 database by the name its block records and writes the id back, and `kixx-dev deploy` binds each one to the Worker under its `bindingName`. `provision` also creates each R2 bucket the account lacks, by its `bucketName`, and records nothing, since a bucket has no id; `deploy` binds it.
 
 ## Installing and Removing a Plugin
 

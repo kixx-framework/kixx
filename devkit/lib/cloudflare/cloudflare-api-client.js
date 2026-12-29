@@ -261,6 +261,51 @@ export default class CloudflareAPIClient {
     }
 
     /**
+     * Reads one R2 bucket by its name, in Cloudflare's default jurisdiction.
+     * @see https://developers.cloudflare.com/api/resources/r2/subresources/buckets/methods/get/
+     * @param {string} name - Bucket name
+     * @returns {Promise<?{ name: string }>} Null when the account has no such bucket (a 404)
+     * @throws {CloudflareApiError} When Cloudflare rejects the request
+     */
+    async getR2Bucket(name) {
+        assertNonEmptyString(name, 'CloudflareAPIClient#getR2Bucket() requires a name');
+
+        let result;
+
+        try {
+            result = await this.#fetchResult(this.#accountUrl(`r2/buckets/${ encodeURIComponent(name) }`), { method: 'GET' });
+        } catch (error) {
+            if (error?.name === 'CloudflareApiError' && error.status === 404) {
+                return null;
+            }
+            throw error;
+        }
+
+        return { name: result?.name ?? name };
+    }
+
+    /**
+     * Creates an R2 bucket in Cloudflare's default jurisdiction, with no
+     * location hint. Never retried: a re-run of provisioning finds a bucket a
+     * failed run created.
+     * @see https://developers.cloudflare.com/api/resources/r2/subresources/buckets/methods/create/
+     * @param {string} name - Bucket name
+     * @returns {Promise<{ name: string }>}
+     * @throws {CloudflareApiError} When Cloudflare rejects the request, such as for a name already in use
+     */
+    async createR2Bucket(name) {
+        assertNonEmptyString(name, 'CloudflareAPIClient#createR2Bucket() requires a name');
+
+        const result = await this.#fetchResult(this.#accountUrl('r2/buckets'), {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name }),
+        });
+
+        return { name: result?.name ?? name };
+    }
+
+    /**
      * Reads the account's workers.dev subdomain.
      * @see https://developers.cloudflare.com/api/resources/workers/subresources/subdomains/methods/get
      * @returns {Promise<?string>} The subdomain, or null when the account has none

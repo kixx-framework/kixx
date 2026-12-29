@@ -48,7 +48,7 @@ export function renderProvisionResult(result) {
 }
 
 function listItems(result) {
-    const { worker, kvNamespaces, d1Databases = [], durableObjects, secrets, workersDev, customDomain, origin, environment } = result;
+    const { worker, kvNamespaces, d1Databases = [], r2Buckets = [], durableObjects, secrets, workersDev, customDomain, origin, environment } = result;
 
     const rows = [ [ 'Worker', worker.name, worker.action ] ];
 
@@ -58,6 +58,14 @@ function listItems(result) {
 
     for (const database of d1Databases) {
         rows.push([ `D1 database ${ database.bindingName }`, database.databaseName, database.action ]);
+    }
+
+    for (const bucket of r2Buckets) {
+        rows.push([
+            `R2 bucket ${ bucket.bindingName }`,
+            bucket.bucketName,
+            `${ bucket.action }${ bucket.shared ? ', shared by every environment' : '' }`,
+        ]);
     }
 
     for (const durableObject of durableObjects) {

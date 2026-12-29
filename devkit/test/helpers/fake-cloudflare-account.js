@@ -17,6 +17,12 @@
  * - A D1 database name already in use is a 400 with error code 7502. Both
  *   the status and the code are guesses (the docs name neither), unverified
  *   until the operator's run.
+ * - A missing R2 bucket is a 404 with error code 10006, and creating a name
+ *   already in use is a 409 with error code 10073. R2's list of error codes
+ *   gives both pairs (developers.cloudflare.com/r2/api/error-codes/, read
+ *   2026-12-29), but the pages of the two REST endpoints name no error, so
+ *   that these endpoints answer with them is unconfirmed. The fake checks no
+ *   name's format: provisioning refuses a bad one before any request.
  * - Attaching a custom domain adds an AAAA record at the hostname.
  * - A script upload makes one version and deploys it at 100%. Its bindings
  *   replace the script's: a secret that no `secret_text` or `inherit` binding
@@ -56,6 +62,7 @@ const SECRET_PLACEHOLDER = '[secret]';
  * @param {?string} [options.accountSubdomain] - The account's workers.dev subdomain; null for none
  * @param {Array<{ id: string, title: string }>} [options.kvNamespaces]
  * @param {Array<{ uuid: string, name: string }>} [options.d1Databases]
+ * @param {string[]} [options.r2Buckets] - Bucket names
  * @param {Object<string, Object>} [options.scripts] - Name to `{ versions, deployments, secrets, workersDev }`:
  *     versions newest first, deployments newest first as `{ id, versions: [ { version_id, percentage } ] }`,
  *     secret names, and whether workers.dev is on. A version is its id, or a record
@@ -79,6 +86,7 @@ export default function createFakeCloudflareAccount(options) {
         accountSubdomain = 'acme',
         kvNamespaces = [],
         d1Databases = [],
+        r2Buckets = [],
         scripts = {},
         zones = [],
         dnsRecords = [],
@@ -100,6 +108,7 @@ export default function createFakeCloudflareAccount(options) {
         secretWritesDeploy,
         kvNamespaces: kvNamespaces.map((namespace) => ({ ...namespace })),
         d1Databases: d1Databases.map((database) => ({ ...database })),
+        r2Buckets: [ ...r2Buckets ],
         scripts: new Map(Object.entries(scripts).map(([ name, script ]) => [ name, makeScript(script) ])),
         zones: zones.map((zone) => ({ account: { id: accountId }, status: 'active', ...zone })),
         dnsRecords: dnsRecords.map((record) => ({ ...record })),
@@ -183,6 +192,27 @@ export default function createFakeCloudflareAccount(options) {
             state.d1Databases.push(database);
 
             return { id: database.uuid, name };
+        },
+
+        async getR2Bucket(name) {
+            // The client reads a 404 (code 10006) as null.
+            return state.r2Buckets.includes(name) ? { name } : null;
+        },
+
+        async createR2Bucket(name) {
+            if (state.r2Buckets.includes(name)) {
+                // Unconfirmed for this endpoint: see the header.
+                throw new CloudflareApiError('API error "Bucket name already exists."', {
+                    status: 409,
+                    errors: [ { code: 10073, message: 'Bucket name already exists.' } ],
+                    method: 'POST',
+                    url: accountUrl('r2/buckets'),
+                });
+            }
+
+            state.r2Buckets.push(name);
+
+            return { name };
         },
 
         async getAccountSubdomain() {

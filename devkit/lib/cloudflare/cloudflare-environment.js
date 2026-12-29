@@ -19,7 +19,7 @@ import { readSecretsManifest } from '../read-secrets-manifest.js';
 import { resolveEnvironment } from '../environments/resolve-environment.js';
 import { resolveCloudflareCredentials } from './cloudflare-credentials.js';
 import { BINDING_NAME_RULE, RESERVED_NAMES, isBindingName } from './binding-names.js';
-import { PLACEHOLDER_PREFIX, suggestResourceName } from './resource-names.js';
+import { PLACEHOLDER_PREFIX, isRecordedName, suggestBucketName, suggestResourceName } from './resource-names.js';
 import { isNonEmptyString, isObjectNotNull, isString } from '../vendor/kixx-assert/mod.js';
 
 
@@ -32,6 +32,11 @@ const MAX_NAMESPACE_NAME_LENGTH = 512;
 
 // The name rule of Cloudflare's create-database endpoint.
 const D1_DATABASE_NAME_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_-]*$/;
+
+// Cloudflare's rule for an R2 bucket name.
+const MIN_BUCKET_NAME_LENGTH = 3;
+const MAX_BUCKET_NAME_LENGTH = 63;
+const BUCKET_NAME_PATTERN = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
 
 const WORKER_NAME_PATH = 'WORKER.name';
 
@@ -51,6 +56,18 @@ const WORKER_NAME_PATH = 'WORKER.name';
  * @property {string} bindingName
  * @property {string} databaseName - The database's name on Cloudflare
  * @property {?string} databaseId - Null when absent or a placeholder
+ */
+
+/**
+ * One bucket: a member of a map of buckets a manifest declares, whether its
+ * block comes from the manifest's defaults, the environment, or both.
+ * @typedef {Object} CloudflareR2Bucket
+ * @property {string} owner - The plugin that declares the map
+ * @property {string} config - The bucket's own dotted config path, such as `OBJECT_STORE.buckets.media`
+ * @property {string} bucket - Its name in the map, such as `media`
+ * @property {string} bindingName
+ * @property {string} bucketName - The bucket's name on Cloudflare, which is also its id
+ * @property {boolean} shared - Whether it is one bucket for every environment
  */
 
 /**
@@ -76,6 +93,8 @@ const WORKER_NAME_PATH = 'WORKER.name';
  *     declares none
  * @property {Array<{ databaseId: string, path: string }>} d1DatabaseIdsElsewhere - Every D1 database id
  *     another environment's block records, with its dotted path in the file
+ * @property {CloudflareR2Bucket[]} r2Buckets - In manifest order, then each map's own; empty for a
+ *     project whose core declares none
  * @property {CloudflareDurableObject[]} durableObjects - In manifest order
  * @property {{ required: string[], optional: string[], requiredOutsideDevelopment: string[] }} secretsManifest
  */
@@ -157,6 +176,12 @@ export async function readCloudflareEnvironment(args) {
         return readD1Database({ owner, configPath, merged, problem });
     });
 
+    // A project whose core predates R2 buckets resolves none.
+    const bucketMaps = installation.r2Buckets ?? [];
+    const r2Buckets = bucketMaps.flatMap(({ owner, configMap, shared }) => {
+        return readR2Buckets({ owner, configMap, shared, merged, appName: readOwn(cloudflareConfig, 'name'), problem });
+    });
+
     const durableObjects = installation.durableObjects.map(({ owner, className, config: configPath }) => {
         const block = readBlock(merged, configPath);
 
@@ -175,9 +200,11 @@ export async function readCloudflareEnvironment(args) {
         fileSystem,
     });
 
-    checkBindingNames({ kvNamespaces, d1Databases, durableObjects, secretsManifest, problem });
+    checkBindingNames({ kvNamespaces, d1Databases, r2Buckets, durableObjects, secretsManifest, problem });
     checkKVNamespacesUnique(kvNamespaces, problem);
     checkD1DatabasesUnique(d1Databases, problem);
+    checkR2BucketsUnique(r2Buckets, problem);
+    checkR2OtherEnvironments({ environments, name, bucketMaps, r2Buckets, problem });
     const kvNamespaceIdsElsewhere = checkOtherEnvironments({
         environments,
         name,
@@ -205,6 +232,7 @@ export async function readCloudflareEnvironment(args) {
         kvNamespaceIdsElsewhere,
         d1Databases,
         d1DatabaseIdsElsewhere,
+        r2Buckets,
         durableObjects,
         secretsManifest,
     });
@@ -309,6 +337,55 @@ function readD1Database({ owner, configPath, merged, problem }) {
     return { owner, config: configPath, bindingName, databaseName, databaseId };
 }
 
+// Every bucket of one map. The members are the merged config's: the
+// manifest's defaults, and any the environment adds. A block must name its
+// bucket, as a KV or D1 block names its resource. Nothing is derived.
+function readR2Buckets({ owner, configMap, shared, merged, appName, problem }) {
+    const map = readPath(merged, configMap);
+
+    if (map === undefined) {
+        return [];
+    }
+
+    if (!isRecord(map)) {
+        throw problem(configMap, 'must be an object with one block for each R2 bucket, keyed by the bucket\'s name in your app.');
+    }
+
+    return Object.keys(map).map((bucket) => {
+        const configPath = `${ configMap }.${ bucket }`;
+        const block = map[bucket];
+        const isShared = shared.includes(bucket);
+        const example = suggestBucketName({ bucket, isShared, workerName: readPath(merged, WORKER_NAME_PATH), appName });
+        const addName = `Add "bucketName" with the bucket's name on Cloudflare, such as "${ example }".`;
+
+        if (!isRecord(block)) {
+            throw problem(configPath, `must be an object with a "bindingName" and a "bucketName". ${ addName }`);
+        }
+
+        const bucketName = readOwn(block, 'bucketName');
+
+        if (!isRecordedName(bucketName)) {
+            throw problem(`${ configPath }.bucketName`, `must name the R2 bucket. ${ addName }`);
+        }
+
+        if (
+            bucketName.length < MIN_BUCKET_NAME_LENGTH
+            || bucketName.length > MAX_BUCKET_NAME_LENGTH
+            || !BUCKET_NAME_PATTERN.test(bucketName)
+        ) {
+            throw problem(
+                `${ configPath }.bucketName`,
+                `is "${ bucketName }". An R2 bucket name is ${ MIN_BUCKET_NAME_LENGTH } to ${ MAX_BUCKET_NAME_LENGTH } `
+                + 'lowercase letters, digits, and hyphens, with no hyphen first or last.',
+            );
+        }
+
+        const bindingName = readBindingName(block, configPath, problem);
+
+        return { owner, config: configPath, bucket, bindingName, bucketName, shared: isShared };
+    });
+}
+
 // Only for the message: an example, never used as a name here. It is the
 // name `kixx-dev add` and `kixx-dev env create` write for the same block.
 function suggestName(merged, configPath) {
@@ -335,7 +412,7 @@ function readBindingName(block, configPath, problem) {
 }
 
 // A secret is a binding too, so its name can't be another binding's.
-function checkBindingNames({ kvNamespaces, d1Databases, durableObjects, secretsManifest, problem }) {
+function checkBindingNames({ kvNamespaces, d1Databases, r2Buckets, durableObjects, secretsManifest, problem }) {
     const owners = new Map();
 
     const claim = (bindingName, configPath) => {
@@ -364,7 +441,7 @@ function checkBindingNames({ kvNamespaces, d1Databases, durableObjects, secretsM
         owners.set(secretName, { configPath: null });
     }
 
-    for (const { bindingName, config: configPath } of [ ...kvNamespaces, ...d1Databases, ...durableObjects ]) {
+    for (const { bindingName, config: configPath } of [ ...kvNamespaces, ...d1Databases, ...r2Buckets, ...durableObjects ]) {
         claim(bindingName, configPath);
     }
 }
@@ -408,6 +485,50 @@ function checkD1DatabasesUnique(d1Databases, problem) {
                     `is "${ database.databaseId }", which ${ earlier.config }.databaseId also records. `
                     + 'Each D1 database needs its own id.',
                 );
+            }
+        }
+    }
+}
+
+function checkR2BucketsUnique(r2Buckets, problem) {
+    for (const [ index, bucket ] of r2Buckets.entries()) {
+        const earlier = r2Buckets.slice(0, index).find(({ bucketName }) => bucketName === bucket.bucketName);
+
+        if (earlier) {
+            throw problem(
+                `${ bucket.config }.bucketName`,
+                `is "${ bucket.bucketName }", which ${ earlier.config }.bucketName also names. `
+                + 'Each R2 bucket needs its own name.',
+            );
+        }
+    }
+}
+
+// Each environment has its own buckets, but for one the manifest marks
+// shared. Provisioning finds a bucket by its name alone, so the name
+// is the only thing two environments could record twice.
+function checkR2OtherEnvironments({ environments, name, bucketMaps, r2Buckets, problem }) {
+    const ownBuckets = r2Buckets.filter(({ shared }) => !shared);
+
+    for (const otherName of Object.keys(environments)) {
+        if (otherName === name) {
+            continue;
+        }
+
+        for (const { configMap } of bucketMaps) {
+            const otherMap = readBlock(environments[otherName], configMap) ?? {};
+
+            for (const otherBucket of Object.keys(otherMap)) {
+                const otherBucketName = readOwn(otherMap[otherBucket], 'bucketName');
+                const bucket = ownBuckets.find(({ bucketName }) => bucketName === otherBucketName);
+
+                if (bucket) {
+                    throw problem(
+                        `${ bucket.config }.bucketName`,
+                        `is "${ bucket.bucketName }", which environments.${ otherName }.${ configMap }.${ otherBucket }.bucketName `
+                        + 'also names. Each environment needs its own R2 bucket: give this one its own name.',
+                    );
+                }
             }
         }
     }
