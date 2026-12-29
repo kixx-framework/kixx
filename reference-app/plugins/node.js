@@ -4,10 +4,8 @@
 //
 // Delete an entry when its package becomes a plugin with a manifest, and
 // delete this file when the map is empty.
-import * as nodeObjectStore from './node-object-store/plugin.js';
 import * as nodeJobQueue from './node-job-queue/plugin.js';
 
 export const plugins = new Map([
-    [ 'nodeObjectStore', nodeObjectStore ],
     [ 'nodeJobQueue', nodeJobQueue ],
 ]);

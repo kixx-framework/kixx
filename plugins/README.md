@@ -618,6 +618,6 @@ Nothing in `app/`, `templates/`, or `pages/` should change. If a platform forces
 
 ## The Legacy Map
 
-Six v6 adapter packages are not plugins yet: the document store engine, the object store, and the job queue, each for Node.js and Cloudflare. They wait in `reference-app/plugins/`, listed by `reference-app/plugins/node.js` and `reference-app/plugins/cloudflare.js`. Nothing loads those two files.
+Two v6 adapter packages are not plugins yet: the job queue's, for Node.js and for Cloudflare. They wait in `reference-app/plugins/`, listed by `reference-app/plugins/node.js` and `reference-app/plugins/cloudflare.js`. Nothing loads those two files.
 
 When a package becomes a plugin with a manifest, delete its entry. Delete each file when it is empty.

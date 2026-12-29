@@ -609,6 +609,46 @@ describe('add and remove against a real project', ({ before, after, describe }) 
         }, TIMEOUT);
     });
 
+    // DATA-2: every environment's own bucket, and the one all of them share.
+    describe('object-store from the source payload', ({ before, it }) => {
+        let payload;
+        let projectDirectory;
+        let original;
+        let result;
+
+        before(async () => {
+            payload = await locatePayload();
+            projectDirectory = await makeProject(temporaryDirectory, 'my-media', { payload });
+            original = readTree(projectDirectory);
+            result = await add(projectDirectory, 'object-store', payload);
+        }, TIMEOUT);
+
+        it('installs alone, with both buckets named in production (PLUG-3)', () => {
+            assertEqual('object-store', result.plugins.map(({ name }) => name).join(','));
+            assertEqual(JSON.stringify([
+                { file: 'cloudflare-config.jsonc', environment: 'production', path: 'OBJECT_STORE.buckets.files.bucketName', value: 'my-media-files' },
+                { file: 'cloudflare-config.jsonc', environment: 'production', path: 'OBJECT_STORE.buckets.media.bucketName', value: 'my-media-media' },
+            ]), JSON.stringify(result.config));
+            assertEqual(
+                JSON.stringify([ { owner: 'object-store', configMap: 'OBJECT_STORE.buckets', shared: [ 'media' ] } ]),
+                JSON.stringify(result.cloudflare.r2Buckets),
+            );
+        });
+
+        it('passes kixx-dev check with the plugin installed', async () => {
+            const { code, stderr } = await runKixxDev([ 'check', projectDirectory ]);
+
+            assertEqual(0, code, stderr);
+        }, TIMEOUT);
+
+        it('leaves every file as it was but the Cloudflare config when it is removed (PLUG-4)', async () => {
+            const { remains } = await remove(projectDirectory, 'object-store');
+
+            assertEqual('my-media-files,my-media-media', remains.cloudflare.r2Buckets.map(({ bucketName }) => bucketName).join(','));
+            assertEqual('cloudflare-config.jsonc', compareTrees(original, readTree(projectDirectory)).join(','));
+        }, TIMEOUT);
+    });
+
     // CLI-5: the command, as a developer runs it, with the real loader.
     describe('kixx-dev add', ({ before, it }) => {
         let projectDirectory;

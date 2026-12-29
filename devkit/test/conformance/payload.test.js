@@ -8,6 +8,9 @@ import { locatePayload } from '../../lib/payload/locate-payload.js';
 
 const REPOSITORY_DIRECTORY = fileURLToPath(new URL('../../../', import.meta.url));
 
+// The first-party plugins that ship.
+const PLUGINS = Object.freeze([ 'doc-store', 'object-store' ]);
+
 // CLI-4, A5: run from this repository, the devkit reads its payload from
 // the monorepo itself.
 describe('the source payload', ({ before, it }) => {
@@ -35,20 +38,23 @@ describe('the source payload', ({ before, it }) => {
         assertEqual(JSON.stringify(coreFiles), JSON.stringify(files.filter((name) => name.startsWith('kixx/'))));
     });
 
-    it('holds every file of doc-store, the one plugin with a manifest', async () => {
-        const entries = await fsp.readdir(path.join(REPOSITORY_DIRECTORY, 'plugins', 'doc-store'), { recursive: true, withFileTypes: true });
-        const pluginFiles = entries
+    it('holds every file of each plugin with a manifest', async () => {
+        const directories = PLUGINS.map((name) => path.join(REPOSITORY_DIRECTORY, 'plugins', name));
+        const entries = await Promise.all(directories.map((directory) => fsp.readdir(directory, { recursive: true, withFileTypes: true })));
+        const pluginFiles = entries.flat()
             .filter((entry) => entry.isFile())
             .map((entry) => path.relative(REPOSITORY_DIRECTORY, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'))
             .sort();
 
-        assert(pluginFiles.includes('plugins/doc-store/plugin.json'), 'plugins/doc-store/plugin.json');
+        for (const name of PLUGINS) {
+            assert(pluginFiles.includes(`plugins/${ name }/plugin.json`), `plugins/${ name }/plugin.json`);
+        }
         assertEqual(JSON.stringify(pluginFiles), JSON.stringify(files.filter((name) => name.startsWith('plugins/'))));
     });
 
     // CLI-4: the plugins `add` can install are the ones the payload lists.
-    it('lists doc-store as its one plugin', async () => {
-        assertEqual(JSON.stringify([ 'doc-store' ]), JSON.stringify(await payload.listPlugins()));
+    it('lists each plugin with a manifest', async () => {
+        assertEqual(JSON.stringify(PLUGINS), JSON.stringify(await payload.listPlugins()));
     });
 
     it('holds the 2027 Theme', async () => {

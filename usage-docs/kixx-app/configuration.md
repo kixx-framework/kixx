@@ -250,18 +250,21 @@ On Cloudflare the manifest is also a build input; see
 
 Store paths in `node-config.jsonc` (`KEY_VALUE_STORE.path`,
 `CONTENT_STORE.rootDirectory`, and a plugin's, such as `DOCUMENT_STORE.path`)
-are relative, written with `/` separators. They resolve against the app
+are relative, written with `/` separators. (The object-store plugin's paths may
+also be absolute, and then are used as they are.) They resolve against the app
 directory, so `../data/document-store.sqlite` lands in a `data/` directory
 beside the app.
 
-Core's two stores, and the doc-store plugin's database, have default paths,
-so a config file needn't name them:
+Core's two stores, and the stores of the doc-store and object-store plugins,
+have default paths, so a config file needn't name them:
 
 | Setting | Default |
 | --- | --- |
 | `KEY_VALUE_STORE.path` | `data/key-value-store.sqlite` |
 | `CONTENT_STORE.rootDirectory` | `data/content-store` |
 | `DOCUMENT_STORE.path` (doc-store plugin) | `data/document-store.sqlite` |
+| `OBJECT_STORE.path` (object-store plugin) | `data/object-store` |
+| `OBJECT_STORE.buckets.media.path` (object-store plugin) | `data/media` |
 
 With no `DATA_DIRECTORY` they live in `data/` inside the app directory;
 keep `data/` out of git. Each store creates its directory on first use. Set
@@ -416,6 +419,45 @@ finds or creates the database by `databaseName` and records its id, and
 `kixx-dev deploy` binds it to the Worker; see
 [the provision guide](../kixx-dev/cloudflare.md#d1-databases). See
 `plugins/doc-store/README.md` in your project for the store itself.
+
+## Object store settings
+
+`OBJECT_STORE` belongs to the object-store plugin, so it matters only in a
+project that has `plugins/object-store/`. The plugin needs no secret.
+`OBJECT_STORE.buckets` holds one block for each bucket, by name. The plugin
+declares two, `files` and `media`; add a block to add a bucket of your own.
+
+On Node.js (and Deno) a bucket is a directory, and a default covers both, so
+the config file needs nothing:
+
+| Key | Meaning |
+| --- | --- |
+| `OBJECT_STORE.path` | The directory that holds every bucket with no `path` of its own. Default: `data/object-store`. |
+| `OBJECT_STORE.buckets.<name>.path` | A directory for this one bucket. Default for `media`: `data/media`. |
+
+Both resolve like other [store paths](#data_directory-and-store-paths), except
+that an absolute path is used as it is. Nothing is created before the first
+operation. An added bucket needs only an empty block: `"reports": {}`.
+
+On Cloudflare a bucket is an R2 bucket:
+
+```jsonc
+"OBJECT_STORE": {
+    "buckets": {
+        "files": { "bucketName": "my-app-files" },
+        "media": { "bucketName": "my-app-media" },
+        // A bucket of the app's own names its binding too.
+        "reports": { "bindingName": "REPORTS_BUCKET", "bucketName": "my-app-reports" },
+    },
+},
+```
+
+`bindingName` defaults to `"FILES_BUCKET"` and `"MEDIA_BUCKET"`.
+`kixx-dev add object-store` writes the bucket names it finds missing. Every
+environment has the same `media` bucket and a bucket of its own for each other
+name. `kixx-dev cloudflare provision` creates the buckets, and `kixx-dev deploy`
+binds them to the Worker. See `plugins/object-store/docs/object-store.md` in
+your project for the store itself.
 
 ## Admin rate limits
 

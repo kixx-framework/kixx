@@ -90,6 +90,18 @@ plugins/doc-store/docs/collections.md
 
 The data source layer over doc-store: importing the bases from `mod.js`, backing stores, defining document store Collections and custom helpers, writes, reads, cursors, deletes, IDs and sort keys, secondary indexes, Records, table collections over SQL tables of your own (`BaseTableCollection`, `TableNotReadyError`), and the `DocStoreDatabase` SQL interface and its portable rules.
 
+### Object Store Plugin
+
+plugins/object-store/README.md
+
+The object store plugin: its one service (`ObjectStore`), installing it with `kixx-dev add object-store` and the bucket names that writes, the `OBJECT_STORE` config per target, its two buckets (`files`, and `media`, which every environment shares), and its layout and tests.
+
+### Object Store Guide
+
+plugins/object-store/docs/object-store.md
+
+Using the `ObjectStore` service: the five operations, keys, bodies, metadata, listing, errors, and limits; adding a bucket of the app's own on each target; where objects live on Node.js and Deno; and bucket names on Cloudflare.
+
 ### Data Migrations
 
 plugins/doc-store/docs/migrations.md

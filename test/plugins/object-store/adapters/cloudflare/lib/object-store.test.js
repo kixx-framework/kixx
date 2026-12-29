@@ -1,62 +1,31 @@
+import { WritableStream } from 'node:stream/web';
 import { describe } from 'kixx-test';
-import { TransformStream, WritableStream } from 'node:stream/web';
-import { assert, assertEqual } from 'kixx-assert';
-import ObjectStore from '../../../../plugins/cloudflare-object-store/lib/object-store.js';
-import Logger from '../../../../kixx/logger/logger.js';
-import objectStoreConformance from '../../../kixx/object-store/object-store-conformance.js';
+import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import ObjectStore from '../../../../../../plugins/object-store/adapters/cloudflare/lib/object-store.js';
+import Logger from '../../../../../../kixx/logger/logger.js';
+import objectStoreConformance from '../../../lib/object-store/object-store-conformance.js';
+import { FakeFixedLengthStream, createFakeR2Bucket } from '../../../../../fakes/r2-bucket.js';
 
 const UNDERFLOW_MESSAGE = 'FixedLengthStream did not see all expected bytes before close().';
 const OVERFLOW_MESSAGE = 'Attempt to write too many bytes through a FixedLengthStream.';
 
-function makeR2(options) {
-    const { putError } = options ?? {};
-    const objects = new Map();
-    return {
-        async put(key, body, options) {
-            if (putError) {
-                throw putError;
-            }
-
-            const bytes = body instanceof ReadableStream
-                ? new Uint8Array(await new Response(body).arrayBuffer())
-                : new Uint8Array(await new Blob([ body ]).arrayBuffer());
-            const object = {
-                key,
-                size: bytes.byteLength,
-                etag: `etag-${ bytes.byteLength }`,
-                uploaded: new Date(),
-                httpMetadata: options.httpMetadata,
-                customMetadata: options.customMetadata,
-            };
-            objects.set(key, object);
-            return object;
-        },
-        async head(key) {
-            return objects.get(key) ?? null;
-        },
-    };
-}
-
 async function makeStore(options) {
-    const r2 = makeR2(options);
+    const { putError, buckets = { files: { bindingName: 'FILES' } } } = options ?? {};
+    const bucket = createFakeR2Bucket();
+    const r2 = putError ? { ...bucket, put: () => Promise.reject(putError) } : bucket;
+
     return {
         store: new ObjectStore({ logger: new Logger({ name: 'Test', level: 'NONE' }) }),
         context: {
-            config: { env: { OBJECT_STORE: { buckets: { files: { bindingName: 'FILES' } } } } },
+            config: { env: { OBJECT_STORE: { buckets } } },
             env: { FILES: r2 },
         },
         async close() {},
     };
 }
 
-function installPassThroughFixedLengthStream() {
-    globalThis.FixedLengthStream = class FixedLengthStream {
-        constructor() {
-            const stream = new TransformStream();
-            this.readable = stream.readable;
-            this.writable = stream.writable;
-        }
-    };
+function installFixedLengthStream() {
+    globalThis.FixedLengthStream = FakeFixedLengthStream;
 }
 
 function installSeparatedFixedLengthStream(producerError) {
@@ -104,16 +73,46 @@ async function assertLengthMismatch(args) {
     assertEqual(nativeError, error.cause);
     assertEqual(null, await subject.store.head(subject.context, 'files', 'mismatch'));
     await subject.close();
-    installPassThroughFixedLengthStream();
+    installFixedLengthStream();
 }
 
 describe('Cloudflare ObjectStore', ({ describe, before, after, it }) => {
-    before(installPassThroughFixedLengthStream);
+    before(installFixedLengthStream);
     after(() => {
         delete globalThis.FixedLengthStream;
     });
 
     objectStoreConformance(describe, makeStore);
+
+    it('stores a stream of the declared length', async () => {
+        const subject = await makeStore();
+        const body = new Blob([ 'abc' ]).stream();
+
+        await subject.store.put(subject.context, 'files', 'stream', body, { contentLength: 3 });
+
+        const object = await subject.store.get(subject.context, 'files', 'stream');
+        assertEqual('abc', await new Response(object.body).text());
+    });
+
+    it('refuses a bucket block with no bindingName, naming its config path (DATA-2)', async () => {
+        for (const block of [ {}, 'FILES', null, { bindingName: '' } ]) {
+            const subject = await makeStore({ buckets: { files: block } });
+            const error = await catchAsyncError(() => subject.store.head(subject.context, 'files', 'a'));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches('OBJECT_STORE.buckets.files must be an object with a "bindingName"', error.message);
+        }
+    });
+
+    it('refuses a bucket the config does not declare', async () => {
+        for (const bucket of [ 'other', 'constructor' ]) {
+            const subject = await makeStore();
+            const error = await catchAsyncError(() => subject.store.head(subject.context, bucket, 'a'));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches(`bucket "${ bucket }" is not configured`, error.message);
+        }
+    });
 
     describe('FixedLengthStream failures', ({ it }) => {
         it('normalizes a producer-side underflow', async () => {
@@ -158,7 +157,7 @@ describe('Cloudflare ObjectStore', ({ describe, before, after, it }) => {
             assertEqual(nativeError, error.cause);
             assertEqual(null, await subject.store.head(subject.context, 'files', 'failed'));
             await subject.close();
-            installPassThroughFixedLengthStream();
+            installFixedLengthStream();
         });
     });
 
@@ -178,6 +177,6 @@ describe('Cloudflare ObjectStore', ({ describe, before, after, it }) => {
         assertEqual(nativeError, error.cause);
         assertEqual(null, await subject.store.head(subject.context, 'files', 'failed'));
         await subject.close();
-        installPassThroughFixedLengthStream();
+        installFixedLengthStream();
     });
 });

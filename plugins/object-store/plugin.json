@@ -1,0 +1,33 @@
+{
+    "name": "object-store",
+    "version": "7.0.0-alpha.2",
+    "core": "7.0.0",
+    "description": "An object store for files of any size, on the file system under Node.js and Deno and on R2 on Cloudflare.",
+    "services": [ "ObjectStore" ],
+    "adapters": {
+        "node": { "lifecycle": [ "./adapters/node/plugin.js" ] },
+        "cloudflare": { "lifecycle": [ "./adapters/cloudflare/plugin.js" ] }
+    },
+    "config": {
+        "keys": [ "OBJECT_STORE" ],
+        "defaults": {
+            "node": {
+                "OBJECT_STORE": {
+                    "path": "data/object-store",
+                    "buckets": { "files": {}, "media": { "path": "data/media" } }
+                }
+            },
+            "cloudflare": {
+                "OBJECT_STORE": {
+                    "buckets": {
+                        "files": { "bindingName": "FILES_BUCKET" },
+                        "media": { "bindingName": "MEDIA_BUCKET" }
+                    }
+                }
+            }
+        }
+    },
+    "cloudflare": {
+        "r2Buckets": [ { "configMap": "OBJECT_STORE.buckets", "shared": [ "media" ] } ]
+    }
+}

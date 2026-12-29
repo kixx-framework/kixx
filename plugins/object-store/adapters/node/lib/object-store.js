@@ -15,15 +15,15 @@ import {
     isPlainObject,
     assert,
     assertNonEmptyString,
-} from '../../../kixx/assertions/mod.js';
-import { OperationalError } from '../../../kixx/errors/mod.js';
-import { generateShortId } from '../../../kixx/utils/crypto.js';
+} from '../../../../../kixx/assertions/mod.js';
+import { OperationalError } from '../../../../../kixx/errors/mod.js';
+import { generateShortId } from '../../../../../kixx/utils/crypto.js';
 
 /**
- * @typedef {import('../../../kixx/context/request-context.js').default} RequestContext
- * @typedef {import('../../../kixx/object-store/object-store-interface.js').ObjectMeta} ObjectMeta
- * @typedef {import('../../../kixx/object-store/object-store-interface.js').ObjectBody} ObjectBody
- * @typedef {import('../../../kixx/object-store/object-store-interface.js').ObjectList} ObjectList
+ * @typedef {import('../../../../../kixx/context/request-context.js').default} RequestContext
+ * @typedef {import('../../../lib/object-store/object-store-interface.js').ObjectMeta} ObjectMeta
+ * @typedef {import('../../../lib/object-store/object-store-interface.js').ObjectBody} ObjectBody
+ * @typedef {import('../../../lib/object-store/object-store-interface.js').ObjectList} ObjectList
  */
 
 // deno-lint-ignore no-control-regex
@@ -84,8 +84,8 @@ const textDecoder = new TextDecoder();
  * Reads are read-after-write consistent on the local machine, satisfying the
  * contract's strong-consistency guarantee.
  *
- * @implements {import('../../../kixx/object-store/object-store-interface.js').ObjectStoreInterface}
- * @see ObjectStore in ../../cloudflare-object-store/lib/object-store.js for the Cloudflare R2 implementation
+ * @implements {import('../../../lib/object-store/object-store-interface.js').ObjectStoreInterface}
+ * @see ObjectStore in ../../cloudflare/lib/object-store.js for the Cloudflare R2 implementation
  */
 export default class ObjectStore {
 
@@ -105,7 +105,7 @@ export default class ObjectStore {
 
     /**
      * @param {Object} options - Store configuration
-     * @param {import('../../../kixx/logger/logger.js').default} options.logger - Root logger used to create an ObjectStore child logger
+     * @param {import('../../../../../kixx/logger/logger.js').default} options.logger - Root logger used to create an ObjectStore child logger
      * @param {string} options.path - Object root directory
      * @param {Object} options.buckets - Bucket allow-list (`{ [bucketName]: { directory } }`)
      * @param {Object} [options.sqliteOptions] - Options forwarded to the `DatabaseSync` constructor when opening the manifest
@@ -152,7 +152,7 @@ export default class ObjectStore {
      * @param {string} bucket - Configured bucket name
      * @param {string} key - Object key
      * @param {ReadableStream|ArrayBuffer|ArrayBufferView|string|Blob} body - Object body; must be non-null
-     * @param {import('../../../kixx/object-store/object-store-interface.js').ObjectPutOptions} [options] - Write options
+     * @param {import('../../../lib/object-store/object-store-interface.js').ObjectPutOptions} [options] - Write options
      * @returns {Promise<ObjectMeta>} Metadata for the stored object
      * @throws {AssertionError} When the bucket, key, body, or options are invalid
      */
@@ -347,7 +347,7 @@ export default class ObjectStore {
      *
      * @param {RequestContext} _context - Request context accepted for store interface compatibility
      * @param {string} bucket - Configured bucket name
-     * @param {import('../../../kixx/object-store/object-store-interface.js').ObjectListOptions} [options] - List options
+     * @param {import('../../../lib/object-store/object-store-interface.js').ObjectListOptions} [options] - List options
      * @returns {Promise<ObjectList>} A keyset-paginated page of objects
      * @throws {AssertionError} When the bucket or options are invalid
      */

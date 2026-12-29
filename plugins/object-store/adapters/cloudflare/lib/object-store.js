@@ -8,14 +8,14 @@ import {
     isFunction,
     assert,
     assertNonEmptyString,
-} from '../../../kixx/assertions/mod.js';
-import { OperationalError } from '../../../kixx/errors/mod.js';
+} from '../../../../../kixx/assertions/mod.js';
+import { OperationalError } from '../../../../../kixx/errors/mod.js';
 
 /**
- * @typedef {import('../../../kixx/context/request-context.js').default} RequestContext
- * @typedef {import('../../../kixx/object-store/object-store-interface.js').ObjectMeta} ObjectMeta
- * @typedef {import('../../../kixx/object-store/object-store-interface.js').ObjectBody} ObjectBody
- * @typedef {import('../../../kixx/object-store/object-store-interface.js').ObjectList} ObjectList
+ * @typedef {import('../../../../../kixx/context/request-context.js').default} RequestContext
+ * @typedef {import('../../../lib/object-store/object-store-interface.js').ObjectMeta} ObjectMeta
+ * @typedef {import('../../../lib/object-store/object-store-interface.js').ObjectBody} ObjectBody
+ * @typedef {import('../../../lib/object-store/object-store-interface.js').ObjectList} ObjectList
  */
 
 // deno-lint-ignore no-control-regex
@@ -48,8 +48,8 @@ const textEncoder = new TextEncoder();
  * mapped onto plain `ObjectMeta`/`ObjectBody`/`ObjectList` objects rather than
  * leaking `R2Object` instances to callers.
  *
- * @implements {import('../../../kixx/object-store/object-store-interface.js').ObjectStoreInterface}
- * @see ObjectStore in ../../node-object-store/lib/object-store.js for the Node.js filesystem implementation
+ * @implements {import('../../../lib/object-store/object-store-interface.js').ObjectStoreInterface}
+ * @see ObjectStore in ../../node/lib/object-store.js for the Node.js filesystem implementation
  */
 export default class ObjectStore {
 
@@ -57,7 +57,7 @@ export default class ObjectStore {
 
     /**
      * @param {Object} options - Store configuration
-     * @param {import('../../../kixx/logger/logger.js').default} options.logger - Root logger used to create an ObjectStore child logger
+     * @param {import('../../../../../kixx/logger/logger.js').default} options.logger - Root logger used to create an ObjectStore child logger
      * @throws {AssertionError} When logger is not provided
      */
     constructor(options) {
@@ -74,7 +74,7 @@ export default class ObjectStore {
      * @param {string} bucket - Configured bucket name
      * @param {string} key - Object key
      * @param {ReadableStream|ArrayBuffer|ArrayBufferView|string|Blob} body - Object body; must be non-null
-     * @param {import('../../../kixx/object-store/object-store-interface.js').ObjectPutOptions} [options] - Write options
+     * @param {import('../../../lib/object-store/object-store-interface.js').ObjectPutOptions} [options] - Write options
      * @returns {Promise<ObjectMeta>} Metadata for the stored object
      * @throws {AssertionError} When the bucket, key, body, or options are invalid
      * @throws {OperationalError} With code `ObjectContentLengthMismatch` when the body length does not match `options.contentLength`; otherwise when R2 fails
@@ -242,7 +242,7 @@ export default class ObjectStore {
      *
      * @param {RequestContext} context - Request context exposing the configured R2 binding
      * @param {string} bucket - Configured bucket name
-     * @param {import('../../../kixx/object-store/object-store-interface.js').ObjectListOptions} [options] - List options
+     * @param {import('../../../lib/object-store/object-store-interface.js').ObjectListOptions} [options] - List options
      * @returns {Promise<ObjectList>} A keyset-paginated page of objects
      * @throws {AssertionError} When the bucket or options are invalid
      */
@@ -324,14 +324,15 @@ export default class ObjectStore {
             'ObjectStore requires context.config.env.OBJECT_STORE.buckets',
         );
 
-        const entry = bucketsConfig[bucket];
-        assert(entry, `ObjectStore bucket "${ bucket }" is not configured`);
+        assert(
+            Object.hasOwn(bucketsConfig, bucket),
+            `ObjectStore bucket "${ bucket }" is not configured`,
+        );
 
-        // A bucket entry may be the binding name directly or an object carrying it.
-        const bindingName = isNonEmptyString(entry) ? entry : entry?.bindingName;
+        const bindingName = bucketsConfig[bucket]?.bindingName;
         assertNonEmptyString(
             bindingName,
-            `ObjectStore bucket "${ bucket }" must configure a non-empty bindingName`,
+            `OBJECT_STORE.buckets.${ bucket } must be an object with a "bindingName"`,
         );
 
         const binding = context?.env?.[bindingName];

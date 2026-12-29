@@ -17,7 +17,8 @@
  * Worker cannot create an R2 bucket dynamically (bindings are declared at deploy
  * time). The store SELECTS among configured buckets; it does not create them.
  * - Cloudflare resolves `bucket name -> R2 binding` from configuration.
- * - Node.js resolves `bucket name -> subdirectory` under the configured root.
+ * - Node.js resolves `bucket name -> subdirectory` under the configured root, or
+ *   under the bucket's own root when its block has a `path`.
  *
  * An unknown bucket name is a configuration/programmer error and MUST throw an
  * `AssertionError` on every adapter.
@@ -102,8 +103,8 @@
  *   are accepted for interface compatibility but do not drive configuration.
  *
  * ## Runtime adapters
- * @see ObjectStore in ../../plugins/cloudflare-object-store/lib/object-store.js for the Cloudflare R2 implementation
- * @see ObjectStore in ../../plugins/node-object-store/lib/object-store.js for the Node.js filesystem implementation
+ * @see ObjectStore in ../../adapters/cloudflare/lib/object-store.js for the Cloudflare R2 implementation
+ * @see ObjectStore in ../../adapters/node/lib/object-store.js for the Node.js filesystem implementation
  */
 
 /**
