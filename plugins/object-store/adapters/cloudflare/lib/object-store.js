@@ -1,5 +1,4 @@
 import {
-    AssertionError,
     isUndefined,
     isString,
     isNonEmptyString,
@@ -10,6 +9,7 @@ import {
     assertNonEmptyString,
 } from '../../../../../kixx/assertions/mod.js';
 import { OperationalError } from '../../../../../kixx/errors/mod.js';
+import { assertValidBody, assertValidKey } from '../../../lib/object-store/validate-arguments.js';
 
 /**
  * @typedef {import('../../../../../kixx/context/request-context.js').default} RequestContext
@@ -18,18 +18,8 @@ import { OperationalError } from '../../../../../kixx/errors/mod.js';
  * @typedef {import('../../../lib/object-store/object-store-interface.js').ObjectList} ObjectList
  */
 
-// deno-lint-ignore no-control-regex
-const CONTROL_CHAR_PATTERN = /[\x00-\x1F\x7F]/; // eslint-disable-line no-control-regex
-
-// R2 and S3 cap object keys at 1024 bytes; the contract adopts the same limit.
-const MAX_KEY_BYTES = 1024;
-
 const INCLUDABLE_FIELDS = [ 'contentType', 'customMetadata' ];
 const MAX_LIST_LIMIT = 1000;
-const FIXED_LENGTH_STREAM_UNDERFLOW_MESSAGE =
-    'FixedLengthStream did not see all expected bytes before close().';
-const FIXED_LENGTH_STREAM_OVERFLOW_MESSAGE =
-    'Attempt to write too many bytes through a FixedLengthStream.';
 
 const textEncoder = new TextEncoder();
 
@@ -54,16 +44,19 @@ const textEncoder = new TextEncoder();
 export default class ObjectStore {
 
     #logger = null;
+    #FixedLengthStream = null;
 
     /**
      * @param {Object} options - Store configuration
      * @param {import('../../../../../kixx/logger/logger.js').default} options.logger - Root logger used to create an ObjectStore child logger
+     * @param {Function} [options.FixedLengthStream] - The Workers runtime's `FixedLengthStream` class, needed to store a stream
      * @throws {AssertionError} When logger is not provided
      */
     constructor(options) {
-        const { logger } = options ?? {};
+        const { logger, FixedLengthStream } = options ?? {};
         assert(logger, 'ObjectStore requires a logger');
         this.#logger = logger.createChild('ObjectStore');
+        this.#FixedLengthStream = FixedLengthStream;
     }
 
     /**
@@ -81,22 +74,21 @@ export default class ObjectStore {
      */
     async put(context, bucket, key, body, options) {
         const bucketBinding = this.#resolveBinding(context, bucket);
-        this.#assertValidKey(key);
-
-        const isAllowedBody = body instanceof ReadableStream
-            || body instanceof Blob
-            || body instanceof ArrayBuffer
-            || ArrayBuffer.isView(body)
-            || isString(body);
-        assert(
-            isAllowedBody,
-            'ObjectStore body must be a ReadableStream, Blob, ArrayBuffer, ArrayBufferView, or string',
-        );
+        assertValidKey(key);
 
         const contentType = options?.contentType;
         const customMetadata = options?.customMetadata;
         const contentLength = options?.contentLength;
         const putOptions = {};
+
+        assertValidBody(body, contentLength);
+
+        if (body instanceof ReadableStream) {
+            assert(
+                isFunction(this.#FixedLengthStream),
+                'ObjectStore requires the Workers runtime\'s FixedLengthStream to store a stream',
+            );
+        }
 
         if (!isUndefined(contentType)) {
             assertNonEmptyString(contentType, 'ObjectStore "contentType" must be a non-empty string when provided');
@@ -111,25 +103,15 @@ export default class ObjectStore {
             putOptions.customMetadata = customMetadata;
         }
 
-        if (!isUndefined(contentLength)) {
-            assert(
-                Number.isSafeInteger(contentLength) && contentLength >= 0,
-                'ObjectStore "contentLength" must be a nonnegative safe integer when provided',
-            );
-        }
-
         this.#logger.debug('put() writing object', { bucket, key });
 
         let object;
         try {
-            if (body instanceof ReadableStream && !isUndefined(contentLength)) {
-                object = await putExactLengthStream(bucketBinding, key, body, contentLength, putOptions);
+            if (body instanceof ReadableStream) {
+                object = await this.#putStream(bucketBinding, key, body, contentLength, putOptions);
             } else {
                 if (!isUndefined(contentLength) && getBodyLength(body) !== contentLength) {
-                    throw new OperationalError(
-                        `ObjectStore body does not match declared content length ${ contentLength }`,
-                        { code: 'ObjectContentLengthMismatch' },
-                    );
+                    throw createLengthMismatchError(contentLength);
                 }
                 object = await bucketBinding.put(key, body, putOptions);
             }
@@ -163,7 +145,7 @@ export default class ObjectStore {
      */
     async get(context, bucket, key) {
         const bucketBinding = this.#resolveBinding(context, bucket);
-        this.#assertValidKey(key);
+        assertValidKey(key);
         this.#logger.debug('get() loading object', { bucket, key });
 
         let object;
@@ -196,7 +178,7 @@ export default class ObjectStore {
      */
     async head(context, bucket, key) {
         const bucketBinding = this.#resolveBinding(context, bucket);
-        this.#assertValidKey(key);
+        assertValidKey(key);
         this.#logger.debug('head() loading metadata', { bucket, key });
 
         let object;
@@ -224,7 +206,7 @@ export default class ObjectStore {
      */
     async delete(context, bucket, key) {
         const bucketBinding = this.#resolveBinding(context, bucket);
-        this.#assertValidKey(key);
+        assertValidKey(key);
         this.#logger.debug('delete() removing object', { bucket, key });
 
         try {
@@ -341,64 +323,93 @@ export default class ObjectStore {
     }
 
     /**
-     * Validates an object key: a non-empty string of at most 1024 bytes with no
-     * control characters, no leading `/`, and no `"."` or `".."` path segment.
-     * @param {string} key - Object key to validate
-     * @throws {AssertionError} When the key is invalid
+     * Stores a stream. R2 takes one only when it knows the length, which the
+     * runtime's FixedLengthStream gives it. This counts the bytes itself,
+     * because the runtime reports a wrong count only in an error's message.
+     * @throws {OperationalError} With code `ObjectContentLengthMismatch` when the stream has another length
      */
-    #assertValidKey(key) {
-        assertNonEmptyString(key, 'ObjectStore key must be a non-empty string');
-        if (CONTROL_CHAR_PATTERN.test(key)) {
-            throw new AssertionError('ObjectStore key contains illegal control characters');
+    async #putStream(bucketBinding, key, body, contentLength, putOptions) {
+        const { readable, writable } = new this.#FixedLengthStream(contentLength);
+        const storage = bucketBinding.put(key, readable, putOptions);
+        const producer = writeExactLength({ body, writable, contentLength, storage });
+
+        // A stream that fails rejects both. Settle both, or one is an
+        // unhandled rejection. The producer's error says what went wrong first.
+        const [ producerResult, storageResult ] = await Promise.allSettled([ producer, storage ]);
+
+        if (producerResult.status === 'rejected') {
+            throw producerResult.reason;
         }
-        if (key.startsWith('/')) {
-            throw new AssertionError('ObjectStore key must not begin with "/"');
+        if (storageResult.status === 'rejected') {
+            throw storageResult.reason;
         }
-        if (textEncoder.encode(key).byteLength > MAX_KEY_BYTES) {
-            throw new AssertionError(`ObjectStore key must not exceed ${ MAX_KEY_BYTES } bytes`);
-        }
-        for (const segment of key.split('/')) {
-            if (segment === '.' || segment === '..') {
-                throw new AssertionError('ObjectStore key must not contain a "." or ".." path segment');
+
+        return storageResult.value;
+    }
+
+}
+
+/**
+ * Writes a body to the stream R2 reads, and refuses it when it doesn't have the
+ * declared length.
+ *
+ * This is a loop and not a pipe because R2 can refuse the write and stop
+ * reading. A pipe would then wait for a reader forever.
+ *
+ * @param {Object} args
+ * @param {ReadableStream} args.body
+ * @param {WritableStream} args.writable - The writable half of a FixedLengthStream
+ * @param {number} args.contentLength
+ * @param {Promise<R2Object>} args.storage - The put() that reads the other half
+ * @returns {Promise<void>}
+ * @throws The body's own error, a length mismatch, or what storage rejected with
+ */
+async function writeExactLength({ body, writable, contentLength, storage }) {
+    const reader = body.getReader();
+    const writer = writable.getWriter();
+    let received = 0;
+
+    // Rejects when the write to R2 fails, and never resolves.
+    const refused = storage.then(() => new Promise(() => {}));
+
+    try {
+        while (true) {
+            const { done, value } = await Promise.race([ reader.read(), refused ]);
+
+            if (done) {
+                break;
             }
+            if (!ArrayBuffer.isView(value)) {
+                throw new TypeError('ObjectStore requires a ReadableStream of Uint8Array chunks');
+            }
+
+            received += value.byteLength;
+
+            if (received > contentLength) {
+                throw createLengthMismatchError(contentLength);
+            }
+
+            await Promise.race([ writer.write(value), refused ]);
         }
-    }
 
+        if (received < contentLength) {
+            throw createLengthMismatchError(contentLength);
+        }
+
+        await Promise.race([ writer.close(), refused ]);
+    } catch (error) {
+        // The abort fails the stream R2 reads, so R2 stores nothing.
+        writer.abort(error).catch(() => {});
+        reader.cancel(error).catch(() => {});
+        throw error;
+    }
 }
 
-async function putExactLengthStream(bucketBinding, key, body, contentLength, putOptions) {
-    assert(
-        isFunction(globalThis.FixedLengthStream),
-        'ObjectStore exact-length streams require the Cloudflare FixedLengthStream runtime API',
+function createLengthMismatchError(contentLength) {
+    return new OperationalError(
+        `ObjectStore body does not match its declared content length of ${ contentLength } bytes`,
+        { code: 'ObjectContentLengthMismatch' },
     );
-
-    const fixedLengthStream = new globalThis.FixedLengthStream(contentLength);
-    const producer = body.pipeTo(fixedLengthStream.writable);
-    const storage = bucketBinding.put(key, fixedLengthStream.readable, putOptions);
-    const [ producerResult, storageResult ] = await Promise.allSettled([ producer, storage ]);
-
-    const mismatchResult = [ producerResult, storageResult ].find((result) => {
-        return result.status === 'rejected' && isFixedLengthStreamMismatch(result.reason);
-    });
-    if (mismatchResult) {
-        throw new OperationalError('ObjectStore body does not match its declared content length', {
-            cause: mismatchResult.reason,
-            code: 'ObjectContentLengthMismatch',
-        });
-    }
-    if (producerResult.status === 'rejected') {
-        throw producerResult.reason;
-    }
-    if (storageResult.status === 'rejected') {
-        throw storageResult.reason;
-    }
-    return storageResult.value;
-}
-
-function isFixedLengthStreamMismatch(error) {
-    return error?.name === 'TypeError'
-        && (error.message === FIXED_LENGTH_STREAM_UNDERFLOW_MESSAGE
-            || error.message === FIXED_LENGTH_STREAM_OVERFLOW_MESSAGE);
 }
 
 function getBodyLength(body) {
@@ -407,9 +418,6 @@ function getBodyLength(body) {
     }
     if (isString(body)) {
         return textEncoder.encode(body).byteLength;
-    }
-    if (body instanceof ArrayBuffer) {
-        return body.byteLength;
     }
     return body.byteLength;
 }

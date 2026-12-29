@@ -18,6 +18,7 @@ import {
 } from '../../../../../kixx/assertions/mod.js';
 import { OperationalError } from '../../../../../kixx/errors/mod.js';
 import { generateShortId } from '../../../../../kixx/utils/crypto.js';
+import { assertValidBody, assertValidKey } from '../../../lib/object-store/validate-arguments.js';
 
 /**
  * @typedef {import('../../../../../kixx/context/request-context.js').default} RequestContext
@@ -26,15 +27,9 @@ import { generateShortId } from '../../../../../kixx/utils/crypto.js';
  * @typedef {import('../../../lib/object-store/object-store-interface.js').ObjectList} ObjectList
  */
 
-// deno-lint-ignore no-control-regex
-const CONTROL_CHAR_PATTERN = /[\x00-\x1F\x7F]/; // eslint-disable-line no-control-regex
-
 // A bucket name or filesystem directory segment is restricted to a conservative
 // filename-safe set so it maps onto a single directory without traversal.
 const SAFE_SEGMENT_PATTERN = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/;
-
-// R2 and S3 cap object keys at 1024 bytes; the contract adopts the same limit.
-const MAX_KEY_BYTES = 1024;
 
 // The values `list()` may be asked to populate beyond the guaranteed fields.
 const INCLUDABLE_FIELDS = [ 'contentType', 'customMetadata' ];
@@ -68,11 +63,12 @@ const textDecoder = new TextDecoder();
  * manifest before opening the body file.
  *
  * Writes avoid exposing partial state: the body is streamed to a temp file while
- * its bytes are hashed and counted, the temp file is fsynced and atomically
- * renamed into place, and only then is the manifest row upserted. A crash between
- * the rename and the upsert leaves at most a benign orphan body file (no manifest
- * row, so it is invisible to the store). `delete()` removes the manifest row
- * first, then unlinks the body file, so a crash leaves at most an orphan file.
+ * its bytes are hashed and counted, and the temp file is fsynced. Then, in one
+ * synchronous step under the manifest's write lock, it is atomically renamed into
+ * place and the manifest row is upserted. A crash between the two leaves at most a
+ * benign orphan body file (no manifest row, so it is invisible to the store).
+ * `delete()` removes the manifest row first, then unlinks the body file, so a
+ * crash leaves at most an orphan file.
  *
  * The object root and bucket allow-list are resolved from immutable application
  * config during plugin registration and passed into the constructor. The
@@ -155,10 +151,19 @@ export default class ObjectStore {
      * @param {import('../../../lib/object-store/object-store-interface.js').ObjectPutOptions} [options] - Write options
      * @returns {Promise<ObjectMeta>} Metadata for the stored object
      * @throws {AssertionError} When the bucket, key, body, or options are invalid
+     * @throws {OperationalError} With code `ObjectContentLengthMismatch` when the body has another length than
+     *   `options.contentLength`; with code `ObjectKeyConflict` when a stored key and this one can't both be files;
+     *   otherwise when the file system or the manifest fails
      */
     async put(_context, bucket, key, body, options) {
         const bucketDirectory = this.#resolveBucketDirectory(bucket);
-        this.#assertValidKey(key);
+        assertValidKey(key);
+
+        const expectedContentLength = options?.contentLength;
+        assertValidBody(body, expectedContentLength);
+
+        const contentType = this.#resolveContentType(options);
+        const customMetadata = this.#resolveCustomMetadata(options);
 
         let readable;
         if (body instanceof ReadableStream) {
@@ -171,19 +176,12 @@ export default class ObjectStore {
             readable = Readable.from([ textEncoder.encode(body) ]);
         } else if (body instanceof ArrayBuffer) {
             readable = Readable.from([ new Uint8Array(body) ]);
-        } else if (ArrayBuffer.isView(body)) {
+        } else {
             // Copy only the view's own region so unrelated bytes from a shared
             // buffer are not persisted.
             readable = Readable.from([ new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)) ]);
-        } else {
-            throw new AssertionError(
-                'ObjectStore body must be a ReadableStream, Blob, ArrayBuffer, ArrayBufferView, or string',
-            );
         }
 
-        const contentType = this.#resolveContentType(options);
-        const customMetadata = this.#resolveCustomMetadata(options);
-        const expectedContentLength = this.#resolveContentLength(options);
         this.#logger.debug('put() writing object', { bucket, key });
 
         const db = this.#getDatabase();
@@ -198,38 +196,41 @@ export default class ObjectStore {
 
         const uploaded = Date.now();
         try {
-            await fsp.mkdir(path.dirname(filePath), { recursive: true });
-            await fsp.rename(tempPath, filePath);
+            // The check, the rename, and the row are one step to every other
+            // writer, in this process or another. Nothing here may await.
+            this.#runExclusive(db, () => {
+                this.#assertNoKeyConflict(db, bucket, key);
+
+                fs.mkdirSync(path.dirname(filePath), { recursive: true });
+                fs.renameSync(tempPath, filePath);
+
+                db.prepare(`
+                    INSERT INTO objects (bucket, key, folded_key, content_type, etag, content_length, uploaded, custom_metadata)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(bucket, key) DO UPDATE SET
+                        content_type = excluded.content_type,
+                        etag = excluded.etag,
+                        content_length = excluded.content_length,
+                        uploaded = excluded.uploaded,
+                        custom_metadata = excluded.custom_metadata
+                `).run(
+                    bucket,
+                    key,
+                    foldKey(key),
+                    contentType ?? null,
+                    etag,
+                    contentLength,
+                    uploaded,
+                    isUndefined(customMetadata) ? null : JSON.stringify(customMetadata),
+                );
+            });
         } catch (cause) {
             await this.#unlinkQuietly(tempPath);
+            if (cause.code === 'ObjectKeyConflict') {
+                throw cause;
+            }
             throw new OperationalError(
                 `ObjectStore failed to store object "${ bucket }/${ key }"`,
-                { cause },
-            );
-        }
-
-        try {
-            db.prepare(`
-                INSERT INTO objects (bucket, key, content_type, etag, content_length, uploaded, custom_metadata)
-                VALUES (?, ?, ?, ?, ?, ?, ?)
-                ON CONFLICT(bucket, key) DO UPDATE SET
-                    content_type = excluded.content_type,
-                    etag = excluded.etag,
-                    content_length = excluded.content_length,
-                    uploaded = excluded.uploaded,
-                    custom_metadata = excluded.custom_metadata
-            `).run(
-                bucket,
-                key,
-                contentType ?? null,
-                etag,
-                contentLength,
-                uploaded,
-                isUndefined(customMetadata) ? null : JSON.stringify(customMetadata),
-            );
-        } catch (cause) {
-            throw new OperationalError(
-                `ObjectStore failed to index object "${ bucket }/${ key }"`,
                 { cause },
             );
         }
@@ -255,13 +256,11 @@ export default class ObjectStore {
      */
     async get(_context, bucket, key) {
         const bucketDirectory = this.#resolveBucketDirectory(bucket);
-        this.#assertValidKey(key);
+        assertValidKey(key);
         this.#logger.debug('get() loading object', { bucket, key });
 
         const db = this.#getDatabase();
-        const row = db
-            .prepare('SELECT key, content_type, etag, content_length, uploaded, custom_metadata FROM objects WHERE bucket = ? AND key = ?')
-            .get(bucket, key);
+        const row = this.#readRow(db, bucket, key);
 
         if (!row) {
             return null;
@@ -298,13 +297,11 @@ export default class ObjectStore {
      */
     async head(_context, bucket, key) {
         this.#resolveBucketDirectory(bucket);
-        this.#assertValidKey(key);
+        assertValidKey(key);
         this.#logger.debug('head() loading metadata', { bucket, key });
 
         const db = this.#getDatabase();
-        const row = db
-            .prepare('SELECT key, content_type, etag, content_length, uploaded, custom_metadata FROM objects WHERE bucket = ? AND key = ?')
-            .get(bucket, key);
+        const row = this.#readRow(db, bucket, key);
 
         return row ? this.#rowToMeta(row) : null;
     }
@@ -321,24 +318,29 @@ export default class ObjectStore {
      */
     async delete(_context, bucket, key) {
         const bucketDirectory = this.#resolveBucketDirectory(bucket);
-        this.#assertValidKey(key);
+        assertValidKey(key);
         this.#logger.debug('delete() removing object', { bucket, key });
 
         const db = this.#getDatabase();
-        // Remove the manifest row first so the object becomes invisible immediately;
-        // a crash before the unlink leaves at most a benign orphan body file.
-        db.prepare('DELETE FROM objects WHERE bucket = ? AND key = ?').run(bucket, key);
-
         const filePath = this.#resolveFilePath(bucketDirectory, key);
+
         try {
-            await fsp.unlink(filePath);
+            // Remove the manifest row first so the object becomes invisible immediately;
+            // a crash before the unlink leaves at most a benign orphan body file.
+            db.prepare('DELETE FROM objects WHERE bucket = ? AND key = ?').run(bucket, key);
+
+            this.#runExclusive(db, () => {
+                // Another writer may have stored the key again since.
+                if (!this.#readRow(db, bucket, key)) {
+                    fs.rmSync(filePath, { force: true });
+                    this.#removeEmptyDirectories(bucketDirectory, path.dirname(filePath));
+                }
+            });
         } catch (cause) {
-            if (cause.code !== 'ENOENT') {
-                throw new OperationalError(
-                    `ObjectStore failed to delete the body for "${ bucket }/${ key }"`,
-                    { cause },
-                );
-            }
+            throw new OperationalError(
+                `ObjectStore failed to delete object "${ bucket }/${ key }"`,
+                { cause },
+            );
         }
     }
 
@@ -403,20 +405,27 @@ export default class ObjectStore {
 
         // The query path is synchronous SQLite work; the async signature keeps the
         // method portable with the streaming adapters.
-        return resolvedDelimiter
-            ? this.#listGrouped(db, bucket, {
-                prefix: resolvedPrefix,
-                delimiter: resolvedDelimiter,
-                limit: resolvedLimit,
-                include,
-                startAfter,
-            })
-            : this.#listSimple(db, bucket, {
-                prefix: resolvedPrefix,
-                limit: resolvedLimit,
-                include,
-                startAfter,
-            });
+        try {
+            return resolvedDelimiter
+                ? this.#listGrouped(db, bucket, {
+                    prefix: resolvedPrefix,
+                    delimiter: resolvedDelimiter,
+                    limit: resolvedLimit,
+                    include,
+                    startAfter,
+                })
+                : this.#listSimple(db, bucket, {
+                    prefix: resolvedPrefix,
+                    limit: resolvedLimit,
+                    include,
+                    startAfter,
+                });
+        } catch (cause) {
+            throw new OperationalError(
+                `ObjectStore failed to list objects in bucket "${ bucket }"`,
+                { cause },
+            );
+        }
     }
 
     /**
@@ -443,26 +452,7 @@ export default class ObjectStore {
     #listSimple(db, bucket, args) {
         const { prefix, limit, include, startAfter } = args;
 
-        const conditions = [ 'bucket = ?' ];
-        const params = [ bucket ];
-        if (prefix) {
-            conditions.push("key LIKE ? ESCAPE '\\'");
-            params.push(escapeLikePrefix(prefix) + '%');
-        }
-        if (startAfter !== null) {
-            conditions.push('key > ?');
-            params.push(startAfter);
-        }
-        params.push(limit + 1);
-
-        const rows = db.prepare(`
-            SELECT key, content_type, etag, content_length, uploaded, custom_metadata
-            FROM objects
-            WHERE ${ conditions.join(' AND ') }
-            ORDER BY key ASC
-            LIMIT ?
-        `).all(...params);
-
+        const rows = this.#queryListBatch(db, bucket, prefix, startAfter, limit + 1);
         const truncated = rows.length > limit;
         const page = truncated ? rows.slice(0, limit) : rows;
 
@@ -554,12 +544,21 @@ export default class ObjectStore {
         };
     }
 
+    // One batch of rows in key order. SQLite compares keys byte by byte, so the
+    // prefix is a range of keys, and its match is exact, letter case included.
     #queryListBatch(db, bucket, prefix, lowerBound, batchSize) {
         const conditions = [ 'bucket = ?' ];
         const params = [ bucket ];
         if (prefix) {
-            conditions.push("key LIKE ? ESCAPE '\\'");
-            params.push(escapeLikePrefix(prefix) + '%');
+            conditions.push('key >= ?');
+            params.push(prefix);
+
+            const upperBound = getPrefixUpperBound(prefix);
+
+            if (upperBound) {
+                conditions.push('key < ?');
+                params.push(upperBound);
+            }
         }
         if (lowerBound !== null) {
             conditions.push('key > ?');
@@ -574,6 +573,76 @@ export default class ObjectStore {
             ORDER BY key ASC
             LIMIT ?
         `).all(...params);
+    }
+
+    #readRow(db, bucket, key) {
+        try {
+            return db
+                .prepare('SELECT key, content_type, etag, content_length, uploaded, custom_metadata FROM objects WHERE bucket = ? AND key = ?')
+                .get(bucket, key);
+        } catch (cause) {
+            throw new OperationalError(
+                `ObjectStore failed to read metadata for "${ bucket }/${ key }"`,
+                { cause },
+            );
+        }
+    }
+
+    /**
+     * Refuses a key that can't be a file beside the stored ones. A file and a
+     * directory can't share a name, and on many file systems two names that
+     * differ only by case, or by how Unicode writes a character, are one. The
+     * answer is the same on every file system, so a site behaves on a Linux
+     * host as it does on a laptop.
+     * @throws {OperationalError} With code `ObjectKeyConflict`
+     */
+    #assertNoKeyConflict(db, bucket, key) {
+        const foldedKey = foldKey(key);
+        const segments = foldedKey.split('/');
+
+        // The key itself, then every directory above it.
+        const paths = segments.map((_, index) => segments.slice(0, index + 1).join('/'));
+
+        // "0" is the character after "/", so the range is every key under this one.
+        const row = db.prepare(`
+            SELECT key FROM objects
+            WHERE bucket = ? AND key <> ?
+                AND (folded_key IN (${ paths.map(() => '?').join(', ') }) OR (folded_key > ? AND folded_key < ?))
+            LIMIT 1
+        `).get(bucket, key, ...paths, `${ foldedKey }/`, `${ foldedKey }0`);
+
+        if (row) {
+            throw new OperationalError(
+                `ObjectStore can't store "${ bucket }/${ key }" beside the stored key "${ row.key }"`,
+                { code: 'ObjectKeyConflict' },
+            );
+        }
+    }
+
+    // Runs a synchronous function while this connection holds the manifest's
+    // one write lock.
+    #runExclusive(db, fn) {
+        db.exec('BEGIN IMMEDIATE');
+
+        try {
+            fn();
+            db.exec('COMMIT');
+        } catch (error) {
+            db.exec('ROLLBACK');
+            throw error;
+        }
+    }
+
+    // An empty directory would keep its name from becoming a key.
+    #removeEmptyDirectories(bucketDirectory, directory) {
+        for (let current = directory; current !== bucketDirectory; current = path.dirname(current)) {
+            try {
+                fs.rmdirSync(current);
+            } catch {
+                // It holds other objects, or is already gone.
+                return;
+            }
+        }
     }
 
     #rowToMeta(row) {
@@ -619,31 +688,6 @@ export default class ObjectStore {
         }
     }
 
-    /**
-     * Validates an object key: a non-empty string of at most 1024 bytes with no
-     * control characters, no leading `/`, and no `"."` or `".."` path segment.
-     * @param {string} key - Object key to validate
-     * @throws {AssertionError} When the key is invalid
-     */
-    #assertValidKey(key) {
-        assertNonEmptyString(key, 'ObjectStore key must be a non-empty string');
-        if (CONTROL_CHAR_PATTERN.test(key)) {
-            throw new AssertionError('ObjectStore key contains illegal control characters');
-        }
-        if (key.startsWith('/')) {
-            throw new AssertionError('ObjectStore key must not begin with "/"');
-        }
-        // The limit is measured against the key's byte length, not its character length.
-        if (textEncoder.encode(key).byteLength > MAX_KEY_BYTES) {
-            throw new AssertionError(`ObjectStore key must not exceed ${ MAX_KEY_BYTES } bytes`);
-        }
-        for (const segment of key.split('/')) {
-            if (segment === '.' || segment === '..') {
-                throw new AssertionError('ObjectStore key must not contain a "." or ".." path segment');
-            }
-        }
-    }
-
     #resolveContentType(options) {
         const contentType = options?.contentType;
         if (isUndefined(contentType)) {
@@ -662,19 +706,8 @@ export default class ObjectStore {
         for (const value of Object.values(customMetadata)) {
             assert(isString(value), 'ObjectStore "customMetadata" values must be strings');
         }
-        return customMetadata;
-    }
-
-    #resolveContentLength(options) {
-        const contentLength = options?.contentLength;
-        if (isUndefined(contentLength)) {
-            return undefined;
-        }
-        assert(
-            Number.isSafeInteger(contentLength) && contentLength >= 0,
-            'ObjectStore "contentLength" must be a nonnegative safe integer when provided',
-        );
-        return contentLength;
+        // None and an empty map are the same, as on R2.
+        return Object.keys(customMetadata).length > 0 ? customMetadata : undefined;
     }
 
     // Streams the body to a uniquely named temp file in the object root, hashing
@@ -778,31 +811,45 @@ export default class ObjectStore {
             this.#directoriesReady = true;
         }
 
-        if (!this.#database) {
-            this.#database = new DatabaseSync(this.#manifestPath, this.#sqliteOptions);
+        try {
+            if (!this.#database) {
+                this.#database = new DatabaseSync(this.#manifestPath, this.#sqliteOptions);
+            }
+            if (!this.#prepared) {
+                this.#prepareDatabase(this.#database);
+                this.#prepared = true;
+            }
+        } catch (cause) {
+            throw new OperationalError(`ObjectStore failed to open its manifest under ${ this.#root }`, { cause });
         }
 
-        if (!this.#prepared) {
-            // WAL lets readers proceed during a write and is the journaling mode
-            // that makes concurrent multi-process access on local disk practical.
-            this.#database.exec('PRAGMA journal_mode = WAL');
-            this.#database.exec(`PRAGMA busy_timeout = ${ BUSY_TIMEOUT_MS }`);
-            this.#database.exec(`
-                CREATE TABLE IF NOT EXISTS objects (
-                    bucket          TEXT NOT NULL,
-                    key             TEXT NOT NULL,
-                    content_type    TEXT,
-                    etag            TEXT NOT NULL,
-                    content_length  INTEGER NOT NULL,
-                    uploaded        INTEGER NOT NULL,
-                    custom_metadata TEXT,
-                    PRIMARY KEY (bucket, key)
-                )
-            `);
-            this.#logger.debug('prepared object store manifest database');
-            this.#prepared = true;
-        }
         return this.#database;
+    }
+
+    #prepareDatabase(db) {
+        // First, because WAL mode needs a lock another process may hold.
+        db.exec(`PRAGMA busy_timeout = ${ BUSY_TIMEOUT_MS }`);
+
+        // WAL lets readers proceed during a write and is the journaling mode
+        // that makes concurrent multi-process access on local disk practical.
+        db.exec('PRAGMA journal_mode = WAL');
+
+        db.exec(`
+            CREATE TABLE IF NOT EXISTS objects (
+                bucket          TEXT NOT NULL,
+                key             TEXT NOT NULL,
+                folded_key      TEXT NOT NULL,
+                content_type    TEXT,
+                etag            TEXT NOT NULL,
+                content_length  INTEGER NOT NULL,
+                uploaded        INTEGER NOT NULL,
+                custom_metadata TEXT,
+                PRIMARY KEY (bucket, key)
+            )
+        `);
+        db.exec('CREATE UNIQUE INDEX IF NOT EXISTS objects_folded_key ON objects (bucket, folded_key)');
+
+        this.#logger.debug('prepared object store manifest database');
     }
 
     #resolveBuckets(root, bucketsConfig) {
@@ -840,10 +887,37 @@ export default class ObjectStore {
 
 }
 
-// Escapes the LIKE wildcards (`%`, `_`) and the escape character itself so a
-// caller-supplied prefix is matched literally under `ESCAPE '\'`.
-function escapeLikePrefix(prefix) {
-    return prefix.replace(/[\\%_]/g, (char) => '\\' + char);
+// One form for every key that names the same file on a file system that ignores
+// letter case and Unicode normalization, as macOS's and Windows's do. Both case
+// mappings are needed for characters such as "ẞ", "ß", and "ss".
+function foldKey(key) {
+    return key
+        .normalize('NFD')
+        .toLowerCase()
+        .toUpperCase()
+        .toLowerCase()
+        .normalize('NFD')
+        // A sigma at the end of a word has a lowercase form of its own.
+        .replaceAll('ς', 'σ');
+}
+
+// The first key after every key that begins with the prefix, in SQLite's byte
+// order: the prefix with its last character raised by one. Null when there is
+// none.
+function getPrefixUpperBound(prefix) {
+    const codePoints = Array.from(prefix, (char) => char.codePointAt(0));
+
+    while (codePoints.length > 0) {
+        const last = codePoints.pop();
+
+        if (last < 0x10FFFF) {
+            // Surrogates are not characters.
+            const next = last === 0xD7FF ? 0xE000 : last + 1;
+            return String.fromCodePoint(...codePoints, next);
+        }
+    }
+
+    return null;
 }
 
 // Cursors are opaque resume tokens: the last returned key encoded as URL-safe

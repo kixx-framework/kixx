@@ -32,16 +32,35 @@ A read sees the latest write at once.
 
 **Metadata** is `key`, `contentType`, `contentLength` (bytes), `etag`, `uploaded` (a `Date`), and `customMetadata`. The `etag` is opaque, and differs in kind between platforms.
 
-**Bodies.** `put` takes a `ReadableStream`, an `ArrayBuffer`, a view of one, a string, or a `Blob`. Its options are `contentType`, `customMetadata` (an object of strings), and `contentLength`. Give `contentLength` with a stream. A body of another length is refused with an `OperationalError` whose code is `ObjectContentLengthMismatch`, and nothing is stored.
+**Bodies.** `put` takes a `ReadableStream`, an `ArrayBuffer`, a view of one, a string, or a `Blob`. Its options are `contentType`, `customMetadata` (an object of strings), and `contentLength`. A stream must carry bytes and needs a `contentLength`: R2 takes no stream of unknown length, so every platform refuses one. A body of another length fails with an `OperationalError` whose code is `ObjectContentLengthMismatch`. Nothing is stored, and an object already under the key stays as it was.
 
-**Listing.** `list` takes `prefix`, `limit` (at most 1000, the default), `cursor`, `delimiter`, and `include` (`contentType` and `customMetadata`, which a listed object has only when you ask). It resolves `{ objects, truncated, cursor, delimitedPrefixes }`. While `truncated` is true, pass `cursor` back with the same options for the next page. With a `delimiter` such as `/`, keys that share the text up to it become one entry in `delimitedPrefixes`.
+**Listing.** `list` takes `prefix`, `limit` (at most 1000, the default), `cursor`, `delimiter`, and `include` (`contentType` and `customMetadata`, which a listed object has only when you ask). It resolves `{ objects, truncated, cursor, delimitedPrefixes }`. While `truncated` is true, pass `cursor` back with the same options for the next page. With a `delimiter` such as `/`, keys that share the text up to it become one entry in `delimitedPrefixes`. A prefix matches exactly, letter case included.
 
 **Errors.** A bad argument or a bucket the config doesn't declare throws an `AssertionError`. A failure of the platform throws an `OperationalError` with the platform's error as its `cause`.
 
 Keys
 ----
 
-A key is a non-empty string of at most 1,024 bytes in UTF-8. It may hold `/`. It can't begin with `/`, hold a control character, or have a segment that is `.` or `..`.
+A key is a non-empty string of at most 1,024 bytes in UTF-8. It may hold `/`. It can't:
+
+- begin or end with `/`, or hold `//`
+- have a segment, the text between two `/`, that is `.` or `..` or is over 255 bytes
+- hold a control character, or text that isn't valid Unicode
+
+Some keys are fine alone but not together. A bucket on Node.js and Deno is a directory, where one name can't be both a file and a directory, and where, on many computers, `Logo.png` and `logo.png` are one file. So a `put` there fails, with an `OperationalError` whose code is `ObjectKeyConflict`, for:
+
+- a key and one below it, such as `a` and `a/b`
+- keys that differ only by letter case, or only by how Unicode writes a character such as `é`
+
+The stored object stays as it was. This is the same on every operating system. **R2 stores such keys and reports nothing**, so code tried only on Cloudflare can fail on Node.js later.
+
+Platform Limits
+---------------
+
+- On Cloudflare, one key takes one write a second. A faster `put` may fail with an `OperationalError`. Node.js has no such limit.
+- On Cloudflare, an object's metadata is at most 8,192 bytes. Node.js doesn't check.
+- On Node.js and Deno, an object's whole path, the bucket's directory included, must fit the operating system's limit: 1,024 bytes on macOS and 4,096 on Linux. macOS also refuses a character Unicode has not assigned.
+- An `etag` is the SHA-256 of the bytes on Node.js and R2's own value on Cloudflare. Compare it only with another from the same bucket.
 
 Adding a Bucket
 ---------------

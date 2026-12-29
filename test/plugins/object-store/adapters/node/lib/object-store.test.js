@@ -1,27 +1,40 @@
+import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { describe } from 'kixx-test';
-import { assert, assertEqual } from 'kixx-assert';
+import { assertEqual, assertMatches } from 'kixx-assert';
 import ObjectStore from '../../../../../../plugins/object-store/adapters/node/lib/object-store.js';
+import { register } from '../../../../../../plugins/object-store/adapters/node/plugin.js';
 import Logger from '../../../../../../kixx/logger/logger.js';
 import objectStoreConformance from '../../../lib/object-store/object-store-conformance.js';
 
-async function makeStore() {
-    const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'kixx-object-'));
-    const store = new ObjectStore({
-        logger: new Logger({ name: 'Test', level: 'NONE' }),
-        path: root,
-        buckets: { files: {} },
-    });
-    return {
-        store,
-        context: {},
-        async close() {
-            store.close();
-            await fsp.rm(root, { recursive: true, force: true });
-        },
-    };
+
+const logger = new Logger({ name: 'Test', level: 'NONE' });
+
+function makeStore(root, options) {
+    return new ObjectStore({ logger, path: root, buckets: { files: {} }, ...options });
+}
+
+function makeRoot() {
+    return fs.mkdtempSync(path.join(os.tmpdir(), 'kixx-object-'));
+}
+
+// Runs a test over a store in a new directory, and removes both.
+async function useStore(fn) {
+    const root = makeRoot();
+    const store = makeStore(root);
+
+    try {
+        await fn(store, root);
+    } finally {
+        store.close();
+        await fsp.rm(root, { recursive: true, force: true });
+    }
+}
+
+async function readText(store, key) {
+    return new Response((await store.get({}, 'files', key)).body).text();
 }
 
 async function catchAsyncError(fn) {
@@ -33,59 +46,195 @@ async function catchAsyncError(fn) {
     return null;
 }
 
+
 describe('Node ObjectStore', ({ describe, it }) => {
-    objectStoreConformance(describe, makeStore);
 
-    it('rejects short and excessive streams before publication', async () => {
-        const subject = await makeStore();
-        const short = await catchAsyncError(() => subject.store.put(
-            subject.context,
-            'files',
-            'short',
-            new Blob([ 'ab' ]).stream(),
-            { contentLength: 3 },
-        ));
-        const excess = await catchAsyncError(() => subject.store.put(
-            subject.context,
-            'files',
-            'excess',
-            new Blob([ 'abcd' ]).stream(),
-            { contentLength: 3 },
-        ));
+    // Built as the plugin's lifecycle module builds it, so the suite covers
+    // the router too.
+    describe('as the plugin registers it', ({ describe, after }) => {
+        const opened = [];
 
-        assert(short);
-        assert(excess);
-        assertEqual(null, await subject.store.head(subject.context, 'files', 'short'));
-        assertEqual(null, await subject.store.head(subject.context, 'files', 'excess'));
-        await subject.close();
+        after(async () => {
+            for (const { store, root } of opened) {
+                store.close();
+                await fsp.rm(root, { recursive: true, force: true });
+            }
+        });
+
+        objectStoreConformance(describe, () => {
+            const root = makeRoot();
+            let store;
+
+            register({
+                logger,
+                config: {
+                    env: { OBJECT_STORE: { path: 'data/object-store', buckets: { files: {}, media: { path: 'data/media' } } } },
+                    resolveFilepath: (filepath) => path.join(root, ...filepath.split('/')),
+                },
+                registerService(_name, service) {
+                    store = service;
+                },
+            });
+
+            opened.push({ store, root });
+
+            return { store, context: {}, bucket: 'files', async afterWrite() {} };
+        });
     });
 
     it('shares one root with another store, as two environments on one host do (DATA-3)', async () => {
-        const root = await fsp.mkdtemp(path.join(os.tmpdir(), 'kixx-object-'));
-        const stores = [ 'first', 'second' ].map(() => new ObjectStore({
-            logger: new Logger({ name: 'Test', level: 'NONE' }),
-            path: root,
-            buckets: { media: {} },
-        }));
+        await useStore(async (first, root) => {
+            const second = makeStore(root);
+
+            try {
+                await Promise.all([
+                    first.put({}, 'files', 'from-first', 'one'),
+                    second.put({}, 'files', 'from-second', 'two'),
+                ]);
+
+                assertEqual('one', await readText(second, 'from-first'));
+                assertEqual('two', await readText(first, 'from-second'));
+
+                await second.delete({}, 'files', 'from-first');
+                assertEqual(null, await first.head({}, 'files', 'from-first'));
+            } finally {
+                second.close();
+            }
+        });
+    });
+
+    // A file system can't hold these pairs. The refusal is the same on every
+    // one, whatever it could hold.
+    describe('keys that conflict with a stored key', ({ it }) => {
+        const conflicts = [
+            [ 'a key below a stored key', 'a', 'a/b' ],
+            [ 'a key deep below a stored key', 'a', 'a/b/c' ],
+            [ 'a key above a stored key', 'a/b', 'a' ],
+            [ 'a key that differs only by case', 'logos/Kixx.png', 'logos/kixx.PNG' ],
+            [ 'a key below a stored key in another case', 'A', 'a/b' ],
+            [ 'a key that differs only by Unicode normalization', 'caf\u00E9', 'cafe\u0301' ],
+            [ 'a key that a case-insensitive file system folds', 'stra\u00DFe', 'STRASSE' ],
+            [ 'a capital sharp s', '\u1E9E', 'ss' ],
+        ];
+
+        for (const [ name, stored, refused ] of conflicts) {
+            it(`refuses ${ name }, and keeps the stored object (DATA-2)`, async () => {
+                await useStore(async (store, root) => {
+                    await store.put({}, 'files', stored, 'stored');
+
+                    const error = await catchAsyncError(() => store.put({}, 'files', refused, 'refused'));
+
+                    assertEqual('OperationalError', error?.name);
+                    assertEqual('ObjectKeyConflict', error.code);
+
+                    assertEqual('stored', await readText(store, stored));
+                    assertEqual(null, await store.head({}, 'files', refused));
+                    assertEqual(0, fs.readdirSync(path.join(root, '.tmp')).length, 'the staged file is removed');
+                });
+            });
+        }
+
+        it('lets one of two writes at once win, and keeps it whole', async () => {
+            await useStore(async (store) => {
+                const results = await Promise.allSettled([
+                    store.put({}, 'files', 'logo', 'lower'),
+                    store.put({}, 'files', 'LOGO', 'UPPER'),
+                ]);
+                const refused = results.find(({ status }) => status === 'rejected');
+                const { value: stored } = results.find(({ status }) => status === 'fulfilled');
+
+                assertEqual('ObjectKeyConflict', refused.reason.code);
+                assertEqual(stored.key === 'logo' ? 'lower' : 'UPPER', await readText(store, stored.key));
+            });
+        });
+
+        it('stores a sibling whose name begins with a stored key, and the same key in two buckets', async () => {
+            await useStore(async (_store, root) => {
+                const store = makeStore(root, { buckets: { files: {}, other: {} } });
+
+                try {
+                    for (const key of [ 'a', 'a.b', 'ab', 'a0', 'A-', 'b/A/1', 'b/a/2' ]) {
+                        await store.put({}, 'files', key, key);
+                    }
+                    await store.put({}, 'other', 'A', 'other');
+
+                    assertEqual('a', await readText(store, 'a'));
+                    assertEqual('A-,a,a.b,a0,ab,b/A/1,b/a/2', (await store.list({}, 'files')).objects.map(({ key }) => key).join(','));
+                } finally {
+                    store.close();
+                }
+            });
+        });
+    });
+
+    it('removes the directories a delete empties, so their name can be a key', async () => {
+        await useStore(async (store, root) => {
+            await store.put({}, 'files', 'a/b/c', 'x');
+            await store.put({}, 'files', 'a/d', 'x');
+
+            await store.delete({}, 'files', 'a/b/c');
+            assertEqual('d', fs.readdirSync(path.join(root, 'files/a')).join(','));
+
+            await store.delete({}, 'files', 'a/d');
+            assertEqual('', fs.readdirSync(path.join(root, 'files')).join(','), 'the bucket directory stays');
+
+            await store.put({}, 'files', 'a', 'a file now');
+            assertEqual('a file now', await readText(store, 'a'));
+        });
+    });
+
+    it('lists by a prefix that ends with a character that has no next one', async () => {
+        await useStore(async (store) => {
+            await store.put({}, 'files', 'a', 'x');
+
+            // The last characters before the surrogates and of Unicode. No key
+            // here has them: macOS refuses them in a file name.
+            for (const prefix of [ '\uD7FF', '\u{10FFFF}', 'a\u{10FFFF}' ]) {
+                assertEqual(0, (await store.list({}, 'files', { prefix })).objects.length);
+            }
+        });
+    });
+
+    it('wraps a manifest failure in an OperationalError, on every operation (DATA-2)', async () => {
+        const root = makeRoot();
+        const cause = new Error('disk I/O error');
+
+        // A manifest that opens, then fails on every statement.
+        const database = {
+            exec() {},
+            prepare() {
+                throw cause;
+            },
+        };
+        const store = makeStore(root, { database });
 
         try {
-            const [ first, second ] = stores;
+            for (const operation of [ 'put', 'get', 'head', 'delete', 'list' ]) {
+                const args = operation === 'list' ? [] : [ 'key', 'body' ];
+                const error = await catchAsyncError(() => store[operation]({}, 'files', ...args));
 
-            await Promise.all([
-                first.put({}, 'media', 'from-first', 'one'),
-                second.put({}, 'media', 'from-second', 'two'),
-            ]);
-
-            const seenBySecond = await second.get({}, 'media', 'from-first');
-            const seenByFirst = await first.get({}, 'media', 'from-second');
-
-            assertEqual('one', await new Response(seenBySecond.body).text());
-            assertEqual('two', await new Response(seenByFirst.body).text());
-
-            await second.delete({}, 'media', 'from-first');
-            assertEqual(null, await first.head({}, 'media', 'from-first'));
+                assertEqual('OperationalError', error?.name, operation);
+                assertEqual(cause, error.cause, operation);
+            }
         } finally {
-            stores.forEach((store) => store.close());
+            await fsp.rm(root, { recursive: true, force: true });
+        }
+    });
+
+    it('wraps a failure to open the manifest', async () => {
+        const root = makeRoot();
+
+        fs.writeFileSync(path.join(root, '.manifest.sqlite'), 'This is not a database file. '.repeat(100));
+
+        const store = makeStore(root);
+
+        try {
+            const error = await catchAsyncError(() => store.head({}, 'files', 'a'));
+
+            assertEqual('OperationalError', error?.name);
+            assertMatches('failed to open its manifest', error.message);
+        } finally {
+            store.close();
             await fsp.rm(root, { recursive: true, force: true });
         }
     });

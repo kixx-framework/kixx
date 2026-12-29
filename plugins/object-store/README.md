@@ -37,7 +37,7 @@ Layout
 plugins/object-store/
 ├── plugin.json                      the manifest
 ├── docs/object-store.md             the guide to the ObjectStore service
-├── lib/object-store/                the contract every adapter meets
+├── lib/object-store/                the contract every adapter meets, and the checks of keys and bodies they share
 └── adapters/
     ├── node/                        the store on the file system, and the router over one store per directory
     └── cloudflare/                  the store on R2

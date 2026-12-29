@@ -1,49 +1,39 @@
-import { WritableStream } from 'node:stream/web';
 import { describe } from 'kixx-test';
-import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import { assertEqual, assertMatches } from 'kixx-assert';
 import ObjectStore from '../../../../../../plugins/object-store/adapters/cloudflare/lib/object-store.js';
 import Logger from '../../../../../../kixx/logger/logger.js';
 import objectStoreConformance from '../../../lib/object-store/object-store-conformance.js';
 import { FakeFixedLengthStream, createFakeR2Bucket } from '../../../../../fakes/r2-bucket.js';
 
-const UNDERFLOW_MESSAGE = 'FixedLengthStream did not see all expected bytes before close().';
-const OVERFLOW_MESSAGE = 'Attempt to write too many bytes through a FixedLengthStream.';
 
-async function makeStore(options) {
-    const { putError, buckets = { files: { bindingName: 'FILES' } } } = options ?? {};
-    const bucket = createFakeR2Bucket();
-    const r2 = putError ? { ...bucket, put: () => Promise.reject(putError) } : bucket;
+// A store over a fake R2 bucket. `binding` replaces some of the bucket's
+// methods, and `calls` lists the methods the adapter called on it.
+function makeSubject(options) {
+    const { binding, buckets = { files: { bindingName: 'FILES' } }, FixedLengthStream = FakeFixedLengthStream } = options ?? {};
+    let now = Date.now();
+    const bucket = { ...createFakeR2Bucket({ now: () => now }), ...binding };
+    const calls = [];
+
+    const recorded = Object.fromEntries(Object.entries(bucket).map(([ name, method ]) => {
+        return [ name, (...args) => {
+            calls.push(name);
+            return method(...args);
+        } ];
+    }));
 
     return {
-        store: new ObjectStore({ logger: new Logger({ name: 'Test', level: 'NONE' }) }),
+        store: new ObjectStore({ logger: new Logger({ name: 'Test', level: 'NONE' }), FixedLengthStream }),
         context: {
             config: { env: { OBJECT_STORE: { buckets } } },
-            env: { FILES: r2 },
+            env: { FILES: recorded },
         },
-        async close() {},
-    };
-}
+        bucket: 'files',
+        calls,
 
-function installFixedLengthStream() {
-    globalThis.FixedLengthStream = FakeFixedLengthStream;
-}
-
-function installSeparatedFixedLengthStream(producerError) {
-    globalThis.FixedLengthStream = class FixedLengthStream {
-        constructor() {
-            this.readable = new ReadableStream({
-                start(controller) {
-                    controller.close();
-                },
-            });
-            this.writable = new WritableStream({
-                close() {
-                    if (producerError) {
-                        throw producerError;
-                    }
-                },
-            });
-        }
+        // R2 takes one write per second to a key.
+        async afterWrite() {
+            now += 1000;
+        },
     };
 }
 
@@ -56,127 +46,152 @@ async function catchAsyncError(fn) {
     return null;
 }
 
-async function assertLengthMismatch(args) {
-    const { producerError, storageError } = args;
-    installSeparatedFixedLengthStream(producerError);
-
-    const subject = await makeStore({ putError: storageError });
-    const error = await catchAsyncError(() => {
-        const body = new Blob([ 'abc' ]).stream();
-        return subject.store.put(subject.context, 'files', 'mismatch', body, { contentLength: 2 });
-    });
-    const nativeError = producerError ?? storageError;
-
-    assert(error);
-    assertEqual('OperationalError', error.name);
-    assertEqual('ObjectContentLengthMismatch', error.code);
-    assertEqual(nativeError, error.cause);
-    assertEqual(null, await subject.store.head(subject.context, 'files', 'mismatch'));
-    await subject.close();
-    installFixedLengthStream();
+function makeStream(text) {
+    return new Blob([ text ]).stream();
 }
 
-describe('Cloudflare ObjectStore', ({ describe, before, after, it }) => {
-    before(installFixedLengthStream);
-    after(() => {
-        delete globalThis.FixedLengthStream;
-    });
 
-    objectStoreConformance(describe, makeStore);
+describe('Cloudflare ObjectStore', ({ describe }) => {
 
-    it('stores a stream of the declared length', async () => {
-        const subject = await makeStore();
-        const body = new Blob([ 'abc' ]).stream();
+    objectStoreConformance(describe, makeSubject);
 
-        await subject.store.put(subject.context, 'files', 'stream', body, { contentLength: 3 });
+    describe('bucket config', ({ it }) => {
+        it('refuses a bucket block with no bindingName, naming its config path (DATA-2)', async () => {
+            for (const block of [ {}, 'FILES', null, { bindingName: '' } ]) {
+                const { store, context } = makeSubject({ buckets: { files: block } });
+                const error = await catchAsyncError(() => store.head(context, 'files', 'a'));
 
-        const object = await subject.store.get(subject.context, 'files', 'stream');
-        assertEqual('abc', await new Response(object.body).text());
-    });
+                assertEqual('AssertionError', error?.name);
+                assertMatches('OBJECT_STORE.buckets.files must be an object with a "bindingName"', error.message);
+            }
+        });
 
-    it('refuses a bucket block with no bindingName, naming its config path (DATA-2)', async () => {
-        for (const block of [ {}, 'FILES', null, { bindingName: '' } ]) {
-            const subject = await makeStore({ buckets: { files: block } });
-            const error = await catchAsyncError(() => subject.store.head(subject.context, 'files', 'a'));
+        it('refuses the name of an inherited property', async () => {
+            const { store, context } = makeSubject();
+            const error = await catchAsyncError(() => store.head(context, 'constructor', 'a'));
 
             assertEqual('AssertionError', error?.name);
-            assertMatches('OBJECT_STORE.buckets.files must be an object with a "bindingName"', error.message);
-        }
-    });
+            assertMatches('bucket "constructor" is not configured', error.message);
+        });
 
-    it('refuses a bucket the config does not declare', async () => {
-        for (const bucket of [ 'other', 'constructor' ]) {
-            const subject = await makeStore();
-            const error = await catchAsyncError(() => subject.store.head(subject.context, bucket, 'a'));
+        it('refuses a binding the Worker does not have', async () => {
+            const { store, context } = makeSubject({ buckets: { files: { bindingName: 'OTHER' } } });
+            const error = await catchAsyncError(() => store.head(context, 'files', 'a'));
 
             assertEqual('AssertionError', error?.name);
-            assertMatches(`bucket "${ bucket }" is not configured`, error.message);
-        }
-    });
-
-    describe('FixedLengthStream failures', ({ it }) => {
-        it('normalizes a producer-side underflow', async () => {
-            await assertLengthMismatch({
-                producerError: new TypeError(UNDERFLOW_MESSAGE),
-                storageError: new Error('R2 stream aborted'),
-            });
-        });
-
-        it('normalizes a producer-side overflow', async () => {
-            await assertLengthMismatch({
-                producerError: new TypeError(OVERFLOW_MESSAGE),
-                storageError: new Error('R2 stream aborted'),
-            });
-        });
-
-        it('normalizes a consumer-side underflow', async () => {
-            await assertLengthMismatch({
-                storageError: new TypeError(UNDERFLOW_MESSAGE),
-            });
-        });
-
-        it('normalizes a consumer-side overflow', async () => {
-            await assertLengthMismatch({
-                storageError: new TypeError(OVERFLOW_MESSAGE),
-            });
-        });
-
-        it('keeps an unrelated R2 TypeError generic', async () => {
-            const nativeError = new TypeError('R2 unavailable');
-            installSeparatedFixedLengthStream();
-
-            const subject = await makeStore({ putError: nativeError });
-            const error = await catchAsyncError(() => {
-                const body = new Blob([ 'abc' ]).stream();
-                return subject.store.put(subject.context, 'files', 'failed', body, { contentLength: 3 });
-            });
-
-            assert(error);
-            assertEqual('OperationalError', error.name);
-            assertEqual('OPERATIONAL_ERROR', error.code);
-            assertEqual(nativeError, error.cause);
-            assertEqual(null, await subject.store.head(subject.context, 'files', 'failed'));
-            await subject.close();
-            installFixedLengthStream();
+            assertMatches('"OTHER" is not bound', error.message);
         });
     });
 
-    it('keeps an unrelated producer failure generic', async () => {
-        const nativeError = new TypeError('Request body failed');
-        installSeparatedFixedLengthStream(nativeError);
+    describe('binding calls', ({ it }) => {
+        it('makes one call for a put, and none to look for a conflicting key (DATA-2)', async () => {
+            const { store, context, calls } = makeSubject();
 
-        const subject = await makeStore({ putError: new Error('R2 stream aborted') });
-        const error = await catchAsyncError(() => {
-            const body = new Blob([ 'abc' ]).stream();
-            return subject.store.put(subject.context, 'files', 'failed', body, { contentLength: 3 });
+            await store.put(context, 'files', 'a', 'x');
+            await store.put(context, 'files', 'a/b', 'x');
+            await store.put(context, 'files', 'A', makeStream('x'), { contentLength: 1 });
+
+            assertEqual('put,put,put', calls.join(','));
         });
 
-        assert(error);
-        assertEqual('OperationalError', error.name);
-        assertEqual('OPERATIONAL_ERROR', error.code);
-        assertEqual(nativeError, error.cause);
-        assertEqual(null, await subject.store.head(subject.context, 'files', 'failed'));
-        await subject.close();
-        installFixedLengthStream();
+        it('makes no call for a refused key or a stream without its length', async () => {
+            const { store, context, calls } = makeSubject();
+
+            await catchAsyncError(() => store.put(context, 'files', 'a//b', 'x'));
+            await catchAsyncError(() => store.put(context, 'files', 'a', makeStream('x')));
+
+            assertEqual(0, calls.length);
+        });
+    });
+
+    describe('failures', ({ it }) => {
+        it('wraps an R2 failure in an OperationalError, on every operation', async () => {
+            const cause = new Error('We encountered an internal error. Please try again. (10001)');
+            const fail = () => Promise.reject(cause);
+            const { store, context } = makeSubject({ binding: { put: fail, get: fail, head: fail, delete: fail, list: fail } });
+
+            for (const operation of [ 'put', 'get', 'head', 'delete', 'list' ]) {
+                const args = operation === 'list' ? [] : [ 'key', 'body' ];
+                const error = await catchAsyncError(() => store[operation](context, 'files', ...args));
+
+                assertEqual('OperationalError', error?.name, operation);
+                assertEqual(cause, error.cause, operation);
+            }
+        });
+
+        it('fails, and does not wait, when R2 refuses a stream before it reads it', async () => {
+            const { store, context } = makeSubject();
+
+            // More than one chunk, so the pipe waits for a reader.
+            const body = new ReadableStream({
+                start(controller) {
+                    for (let i = 0; i < 10; i += 1) {
+                        controller.enqueue(new Uint8Array(10));
+                    }
+                    controller.close();
+                },
+            });
+
+            const error = await catchAsyncError(() => store.put(context, 'files', 'a', body, {
+                contentLength: 100,
+                customMetadata: { note: 'x'.repeat(8192) },
+            }));
+
+            assertEqual('OperationalError', error?.name);
+            assertMatches('(10012)', error.cause.message);
+        });
+
+        it('gives the source\'s own error as the cause when a stream fails', async () => {
+            const { store, context } = makeSubject();
+            const cause = new TypeError('Request body failed');
+            const body = new ReadableStream({
+                pull(controller) {
+                    controller.error(cause);
+                },
+            });
+
+            const error = await catchAsyncError(() => store.put(context, 'files', 'a', body, { contentLength: 3 }));
+
+            assertEqual('OPERATIONAL_ERROR', error?.code);
+            assertEqual(cause, error.cause);
+        });
+
+        // The runtime's own error for a wrong length has no code, and its
+        // words may change.
+        it('reports a length mismatch whatever error R2 gives', async () => {
+            for (const text of [ 'ab', 'abcd' ]) {
+                const { store, context } = makeSubject({
+                    binding: {
+                        async put(_key, value) {
+                            await new Response(value).arrayBuffer().catch(() => {});
+                            throw new Error('Some other words');
+                        },
+                    },
+                });
+
+                const error = await catchAsyncError(() => store.put(context, 'files', 'a', makeStream(text), { contentLength: 3 }));
+
+                assertEqual('ObjectContentLengthMismatch', error?.code);
+            }
+        });
+
+        it('keeps the cause when R2 fails after it read the whole stream', async () => {
+            const { store, context } = makeSubject();
+
+            await store.put(context, 'files', 'a', 'x');
+
+            const error = await catchAsyncError(() => store.put(context, 'files', 'a', makeStream('abc'), { contentLength: 3 }));
+
+            assertEqual('OPERATIONAL_ERROR', error?.code);
+            assertMatches('(10058)', error.cause.message);
+        });
+
+        it('refuses a stream when the runtime has no FixedLengthStream', async () => {
+            const { store, context } = makeSubject({ FixedLengthStream: null });
+            const error = await catchAsyncError(() => store.put(context, 'files', 'a', makeStream('abc'), { contentLength: 3 }));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches('FixedLengthStream', error.message);
+        });
     });
 });
