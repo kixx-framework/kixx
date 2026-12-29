@@ -3,7 +3,7 @@ Object Store
 
 The object-store plugin: a store for files of any size, by bucket and key. A bucket is a directory on Node.js and Deno, with a `node:sqlite` manifest beside it, and an R2 bucket on Cloudflare. Your app code is the same on both. It needs no other plugin.
 
-It also gives a site its media: images in the `media` bucket, served to anyone at `/media/<sha256>.<ext>`. `docs/media.md` is the guide.
+It also gives a site its media: images in the `media` bucket, served to anyone at `/media/<sha256>.<ext>`, and uploaded with the deploy key at `POST /admin-api/v1/media`. `docs/media.md` is the guide.
 
 It registers one service, `ObjectStore`, with five operations: `put`, `get`, `head`, `delete`, and `list`. `docs/object-store.md` is the guide.
 
@@ -48,10 +48,11 @@ plugins/object-store/
 ├── plugin.json, plugin.js           the manifest; checks the media config at boot
 ├── mod.js                           the public functions; import from here
 ├── media-routes.js                  /media/<sha256>.<ext>
+├── admin-media-routes.js            the upload endpoint, behind the deploy key
 ├── docs/object-store.md             the guide to the ObjectStore service
 ├── docs/media.md                    the guide to media
 ├── lib/object-store/                the contract every adapter meets, and the checks of keys and bodies they share
-├── lib/media/                       the types, uploadMedia(), and the request handler
+├── lib/media/                       the types, uploadMedia(), and the request handlers
 └── adapters/
     ├── node/                        the store on the file system, and the router over one store per directory
     └── cloudflare/                  the store on R2

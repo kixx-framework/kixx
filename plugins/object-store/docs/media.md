@@ -31,6 +31,13 @@ Every way to upload media must go through this function, so each applies the sam
 
 The key is a hash of the whole file, so the file is held in memory. `getMediaLimits(context)` returns `{ maxUploadBytes, allowedTypes }`. Use it to refuse a declared length before you read a body.
 
+Uploading Over HTTP
+-------------------
+
+`POST /admin-api/v1/media` takes a file's raw bytes from anyone who holds the deploy key, and answers with its path. It requires `Content-Length`, so a file that is too large is refused before it is read. The request's `Content-Type` is ignored. `usage-docs/kixx-app/admin-api.md` documents it.
+
+The handler, `lib/media/request-handlers/post-media.js`, calls `uploadMedia()`. It logs one line for each file it stores, with the deploy key's actor id and the file's key.
+
 Types
 -----
 

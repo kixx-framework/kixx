@@ -106,7 +106,7 @@ Using the `ObjectStore` service: the five operations, keys, bodies, metadata, li
 
 plugins/object-store/docs/media.md
 
-The site's images at `/media/<sha256>.<ext>`: `uploadMedia()`, the one function every upload goes through, and `getMediaLimits()`; the five types and how each is recognized by its bytes; the refusals and their codes; the immutable response; and the `MEDIA` config.
+The site's images at `/media/<sha256>.<ext>`: `uploadMedia()`, the one function every upload goes through, and `getMediaLimits()`; the deploy-key upload endpoint; the five types and how each is recognized by its bytes; the refusals and their codes; the immutable response; and the `MEDIA` config.
 
 ### Data Migrations
 
@@ -118,7 +118,7 @@ Migrations the app and plugins declare in their manifests and an operator runs o
 
 usage-docs/kixx-app/admin-api.md
 
-For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) take the deploy key; the jobs and invite endpoints describe code that isn't a plugin yet.
+For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; the jobs and invite endpoints describe code that isn't a plugin yet.
 
 ### Key/Value Store
 

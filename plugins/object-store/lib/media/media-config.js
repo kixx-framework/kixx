@@ -2,6 +2,7 @@ import {
     assert,
     isPlainObject,
 } from '../../../../kixx/assertions/mod.js';
+import { PayloadTooLargeError } from '../../../../kixx/errors/mod.js';
 import { MEDIA_BUCKET, MEDIA_TYPES } from './media-types.js';
 
 
@@ -16,6 +17,22 @@ export function getMediaLimits(context) {
     const { maxUploadBytes, allowedTypes } = context.config.env.MEDIA;
 
     return { maxUploadBytes, allowedTypes: allowedTypes.slice() };
+}
+
+/**
+ * @param {Object} context - Request or application context
+ * @param {number} size - A file's size in bytes, declared or real
+ * @throws {PayloadTooLargeError} With code `MediaTooLarge` when it is over `MEDIA.maxUploadBytes`
+ */
+export function assertMediaSize(context, size) {
+    const { maxUploadBytes } = getMediaLimits(context);
+
+    if (size > maxUploadBytes) {
+        throw new PayloadTooLargeError(
+            `The file is too large. The most is ${ maxUploadBytes } bytes.`,
+            { code: 'MediaTooLarge' },
+        );
+    }
 }
 
 /**

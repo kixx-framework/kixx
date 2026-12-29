@@ -6,7 +6,8 @@
     "services": [ "ObjectStore" ],
     "lifecycle": [ "./plugin.js" ],
     "routes": [
-        { "module": "./media-routes.js", "mount": "/media", "name": "media" }
+        { "module": "./media-routes.js", "mount": "/media", "name": "media" },
+        { "module": "./admin-media-routes.js", "mount": "/admin-api/v1/media", "name": "admin-api-media" }
     ],
     "adapters": {
         "node": { "lifecycle": [ "./adapters/node/plugin.js" ] },

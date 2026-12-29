@@ -1,7 +1,7 @@
 import { assert } from '../../../../kixx/assertions/mod.js';
-import { PayloadTooLargeError, UnsupportedMediaTypeError } from '../../../../kixx/errors/mod.js';
+import { UnsupportedMediaTypeError } from '../../../../kixx/errors/mod.js';
 import { sha256Hex } from '../../../../kixx/utils/crypto.js';
-import { getMediaLimits } from './media-config.js';
+import { assertMediaSize, getMediaLimits } from './media-config.js';
 import { MEDIA_BUCKET, MEDIA_TYPES } from './media-types.js';
 import { recognizeMediaType } from './recognize-media-type.js';
 
@@ -39,14 +39,9 @@ export default async function uploadMedia(context, bytes) {
 
     const file = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
     const size = file.byteLength;
-    const { maxUploadBytes, allowedTypes } = getMediaLimits(context);
+    const { allowedTypes } = getMediaLimits(context);
 
-    if (size > maxUploadBytes) {
-        throw new PayloadTooLargeError(
-            `The file is too large. The most is ${ maxUploadBytes } bytes.`,
-            { code: 'MediaTooLarge' },
-        );
-    }
+    assertMediaSize(context, size);
 
     const contentType = recognizeMediaType(file);
 

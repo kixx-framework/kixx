@@ -7,10 +7,11 @@ import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
 
 import { createFakeR2Bucket } from '../fakes/r2-bucket.js';
-import { PNG } from '../plugins/object-store/lib/media/image-fixtures.js';
+import { JPEG, PNG } from '../plugins/object-store/lib/media/image-fixtures.js';
 import { assembleProject } from '../../tools/lib/assemble-project.js';
 import {
     BUILD_ID,
+    DEPLOY_KEY,
     DEPLOY_KEY_HASH,
     assembleAndLoad,
     bootOnCloudflare,
@@ -69,6 +70,44 @@ async function uploadAndFetch(project, context, fetchPath) {
     assertEqual(404, (await fetchPath('/media/logo.png')).status);
 }
 
+// Uploads an image over HTTP with the deploy key, and asks the site for it.
+async function postAndFetch(app, fetchPath) {
+    const post = (body, headers) => fetchPath('/admin-api/v1/media', { method: 'POST', body, headers });
+    const authorization = `Bearer ${ DEPLOY_KEY }`;
+    const length = { 'content-length': String(JPEG.byteLength) };
+
+    for (const headers of [ length, { ...length, authorization: 'Bearer kxdk_wrong' } ]) {
+        const refused = await post(JPEG, headers);
+        assertEqual(401, refused.status);
+        assertEqual('DeployKeyRequired', (await refused.json()).errors[0].code);
+    }
+
+    // The first answer also shows that no refused request stored the image.
+    const created = await post(JPEG, { ...length, authorization, 'content-type': 'text/plain' });
+    assertEqual(201, created.status);
+    const { data } = await created.json();
+    assertEqual('Media', data.type);
+    assertEqual(`/media/${ data.id }`, data.attributes.path);
+
+    const again = await post(JPEG, { ...length, authorization });
+    assertEqual(200, again.status);
+    assertEqual(data.attributes.path, (await again.json()).data.attributes.path);
+
+    const served = await fetchPath(data.attributes.path);
+    assertEqual('image/jpeg', served.headers.get('content-type'));
+    assertEqual(JPEG.join(','), new Uint8Array(await served.arrayBuffer()).join(','));
+
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"/>';
+    const notAllowed = await post(svg, { authorization, 'content-length': String(svg.length) });
+    assertEqual(415, notAllowed.status);
+    assertEqual('application/vnd.api+json; charset=utf-8', notAllowed.headers.get('content-type'));
+    assertEqual('MediaTypeNotAllowed', (await notAllowed.json()).errors[0].code);
+
+    const lines = app.logLines.join('\n');
+    assertEqual(true, lines.includes(data.id), 'the upload is logged');
+    assertEqual(false, lines.includes(DEPLOY_KEY), 'the deploy key is not');
+}
+
 
 describe('a project with only the object-store plugin', ({ before, after, it }) => {
     let project;
@@ -94,10 +133,10 @@ describe('a project with only the object-store plugin', ({ before, after, it }) 
         );
     });
 
-    it('boots on the Node.js adapters, stores an object, and serves media (DATA-2, DATA-3)', async () => {
+    it('boots on the Node.js adapters, stores an object, and takes and serves media (DATA-2, DATA-3)', async () => {
         const { captured, project: capturing } = withCapturedContext(project);
         const dataDirectory = path.join(project.temporaryDirectory, 'data-directory');
-        const app = await bootOnNode(capturing, { env: { DATA_DIRECTORY: dataDirectory } });
+        const app = await bootOnNode(capturing, { env: { DATA_DIRECTORY: dataDirectory, DEPLOY_KEY_HASH } });
 
         try {
             assertEqual(200, (await fetch(`${ app.origin }/`)).status);
@@ -105,13 +144,14 @@ describe('a project with only the object-store plugin', ({ before, after, it }) 
             assertEqual(true, fs.existsSync(path.join(dataDirectory, 'data/object-store/files/notes/hello.txt')));
 
             await uploadAndFetch(project, captured.appContext.createRequestContext({}), (pathname, init) => fetch(`${ app.origin }${ pathname }`, init));
-            assertEqual(1, fs.readdirSync(path.join(dataDirectory, 'data/media/media')).length);
+            await postAndFetch(app, (pathname, init) => fetch(`${ app.origin }${ pathname }`, init));
+            assertEqual(2, fs.readdirSync(path.join(dataDirectory, 'data/media/media')).length);
         } finally {
             await app.close();
         }
     }, { timeout: 10000 });
 
-    it('boots as a Worker, stores an object, and serves media (DATA-2, DATA-3)', async () => {
+    it('boots as a Worker, stores an object, and takes and serves media (DATA-2, DATA-3)', async () => {
         const { captured, project: capturing } = withCapturedContext(project);
         const worker = bootOnCloudflare(capturing, {
             env: { FILES_BUCKET: createFakeR2Bucket(), MEDIA_BUCKET: createFakeR2Bucket(), ENVIRONMENT: 'production', BUILD_ID, DEPLOY_KEY_HASH },
@@ -122,5 +162,15 @@ describe('a project with only the object-store plugin', ({ before, after, it }) 
         assertEqual('text/plain: Hello', await storeAndRead(captured.appContext.createRequestContext(worker.env)));
 
         await uploadAndFetch(project, captured.appContext.createRequestContext(worker.env), (pathname, init) => worker.fetch(`${ worker.origin }${ pathname }`, init));
+        await postAndFetch(worker, (pathname, init) => worker.fetch(`${ worker.origin }${ pathname }`, init));
+
+        // A Request made here has no Content-Length unless it is given one.
+        const noLength = await worker.fetch(`${ worker.origin }/admin-api/v1/media`, {
+            method: 'POST',
+            body: JPEG,
+            headers: { authorization: `Bearer ${ DEPLOY_KEY }` },
+        });
+        assertEqual(411, noLength.status);
+        assertEqual('LengthRequired', (await noLength.json()).errors[0].code);
     }, { timeout: 10000 });
 });

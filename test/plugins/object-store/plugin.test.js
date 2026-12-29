@@ -25,7 +25,7 @@ describe('object-store plugin manifest', ({ it }) => {
         assertEqual('ObjectStore', validated.services.join(','));
         assertEqual('', validated.dependencies.join(','), 'needs no other plugin');
         assertEqual(0, validated.secrets.length, 'declares no secret');
-        assertEqual('/media media', validated.routes.map(({ mount, name }) => `${ mount } ${ name }`).join(','));
+        assertEqual('/media media,/admin-api/v1/media admin-api-media', validated.routes.map(({ mount, name }) => `${ mount } ${ name }`).join(','));
     });
 
     it('declares its buckets in config, with media shared (DATA-2, PLUG-1, CF-1)', async () => {

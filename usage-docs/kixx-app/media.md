@@ -37,8 +37,12 @@ file's bytes, not its name or claimed type. SVG is not allowed, because it can
 hold scripts. Images are served as they were uploaded: they are not resized or
 converted.
 
-Your app's code uploads with `uploadMedia()`; see
-`plugins/object-store/docs/media.md` in your project.
+There are two ways to upload, and both apply the same limits:
+
+- Send the file to `POST /admin-api/v1/media` with the environment's deploy key;
+  see [Upload media](admin-api.md#upload-media). The answer holds its path.
+- From your app's code, call `uploadMedia()`; see
+  `plugins/object-store/docs/media.md` in your project.
 
 ## Settings
 
@@ -91,6 +95,29 @@ already have by moving the whole directory, with the servers stopped: it holds
 the index of its files. Environments on different hosts can't share media this
 way, and a network drive doesn't work.
 
-**Your laptop has media of its own too.** An image uploaded to a deployed
-environment doesn't appear in `kixx-dev dev`, on any platform, until the same
-file is uploaded there. Its path is the same in both places.
+Your laptop has media of its own too; see the next section.
+
+## Media in local development
+
+The dev server, `kixx-dev dev`, keeps media in your project's own `data/media`,
+whatever platform you deploy to. An image uploaded to a deployed environment
+isn't there. A page that uses it shows a broken image on your laptop until you
+send the same file to the dev server too. The same file has the same `/media/`
+path everywhere, so the page doesn't change.
+
+With the dev server running, send it the file:
+
+```bash
+curl --data-binary @photo.jpg \
+    --header "Content-Type: application/octet-stream" \
+    http://localhost:2026/admin-api/v1/media
+```
+
+The answer holds the image's path, at `data.attributes.path`.
+
+In development no key is needed while `DEPLOY_KEY_HASH` isn't set. If you set
+one, send the key as well: `--header "Authorization: Bearer $DEPLOY_KEY"`, as in
+[the Admin API](admin-api.md#authentication-the-deploy-key).
+
+It works the other way too: an image sent only to the dev server is missing from
+a deployed environment until you send it there.

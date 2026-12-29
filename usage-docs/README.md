@@ -19,7 +19,7 @@ Kixx App
   content as immutable Releases assigned to builds. It is the HTTP API that
   [`kixx-dev publish`](kixx-dev/publish.md) and
   [`kixx-dev release`](kixx-dev/release.md) speak for you.
-- [Admin API](kixx-app/admin-api.md) — data migrations, background jobs,
+- [Admin API](kixx-app/admin-api.md) — data migrations, media upload, background jobs,
   and admin invites.
 - [Administrative Data API](kixx-app/admin-data-api.md) — version-checked
   direct access to registered application records.
