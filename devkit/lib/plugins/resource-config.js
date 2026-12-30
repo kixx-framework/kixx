@@ -107,12 +107,13 @@ export function listBucketMembers(resource, block) {
  * each member's path, creating the objects on the way that the
  * block lacks. A block that already has the member is left alone, whatever
  * its value. The name is `<the environment's WORKER.name>-<suffix>`, and a
- * shared bucket's is `<the file's top-level name>-<suffix>`, the same in
- * every environment. When there is no such name to start with, it is a
+ * shared bucket's is the name another environment already records for it,
+ * else `<the file's top-level name>-<suffix>`, the same in every
+ * environment. When there is no such name to start with, it is a
  * `replace-with-` placeholder and a warning says which member to set. No existing member is changed or
  * removed, and every comment and every other byte of the text is kept.
  *
- * Only an environment's own block is read, with one exception: the file's
+ * Only the environments' own blocks are read, with one exception: the file's
  * top-level `name`, which names the app. A section at the file's top level
  * is not part of any environment's config.
  * @param {Object} args
@@ -122,7 +123,7 @@ export function listBucketMembers(resource, block) {
  * @param {PluginResource[]} args.resources
  * @param {string[]} [args.environments] - The environments to cover. Default: every one the file has.
  * @returns {{ text: string, changes: ResourceConfigChange[], warnings: string[] }} The same text when there is no change
- * @throws {UsageError} When the file can't be parsed, a block on the way is not an object, or the edit can't be made exactly. It says nothing was written and lists the members to set by hand.
+ * @throws {UsageError} When the file can't be parsed, a block on the way is not an object, the environments record different names for a shared bucket that needs one, or the edit can't be made exactly. It says nothing was written and lists the members to set by hand.
  */
 export function planResourceConfig(args) {
     const { text, filepath, parseJsonc, resources, environments: covered } = args;
@@ -155,8 +156,12 @@ export function planResourceConfig(args) {
     for (const environment of names) {
         const block = readOwn(environments, environment);
 
-        for (const target of resources.flatMap((resource) => listNameTargets({ resource, block, appName }))) {
+        for (const target of resources.flatMap((resource) => listNameTargets({ resource, block, appName, environments }))) {
             const addition = planAddition({ environment, block, target });
+
+            if (addition?.recorded.some(({ name }) => name !== addition.value)) {
+                throw refuseSharedNames(filepath, addition);
+            }
 
             if (addition) {
                 additions.push(addition);
@@ -246,8 +251,9 @@ export function planResourceConfig(args) {
 
 // The blocks of one environment that hold a resource's names: the block of a
 // KV namespace or a D1 database, or one for each bucket of a map. Each has
-// the name its resource gets.
-function listNameTargets({ resource, block, appName }) {
+// the name its resource gets, and `recorded`, the names the environments
+// already record for it when it is a shared bucket.
+function listNameTargets({ resource, block, appName, environments }) {
     const { type } = resource;
     const member = NAME_MEMBERS[type];
     const workerName = readOwn(readOwn(block, WORKER_SECTION), WORKER_NAME_KEY);
@@ -257,22 +263,41 @@ function listNameTargets({ resource, block, appName }) {
         const isPlaceholder = !isRecordedName(workerName);
         const value = isPlaceholder ? placeholderResourceName(config) : suggestResourceName({ workerName, configPath: config });
 
-        return [ { segments: config.split('.'), member, value, isPlaceholder, isShared: false } ];
+        return [ { segments: config.split('.'), member, value, isPlaceholder, isShared: false, recorded: [] } ];
     }
 
     return listBucketMembers(resource, block).map((bucket) => {
         const isShared = resource.shared.includes(bucket);
-        const isPlaceholder = !isRecordedName(isShared ? appName : workerName);
 
-        return {
-            // A member the developer added may be any key, a dot included.
-            segments: [ ...resource.configMap.split('.'), bucket ],
-            member,
-            value: isPlaceholder ? placeholderResourceName(bucket) : suggestBucketName({ bucket, isShared, workerName, appName }),
-            isPlaceholder,
-            isShared,
-        };
+        // A member the developer added may be any key, a dot included.
+        const segments = [ ...resource.configMap.split('.'), bucket ];
+        const recorded = isShared ? listRecordedNames(environments, [ ...segments, member ]) : [];
+        const isPlaceholder = recorded.length === 0 && !isRecordedName(isShared ? appName : workerName);
+        const suggested = isPlaceholder
+            ? placeholderResourceName(bucket)
+            : suggestBucketName({ bucket, isShared, workerName, appName });
+
+        return { segments, member, value: recorded[0]?.name ?? suggested, isPlaceholder, isShared, recorded };
     });
+}
+
+// The name each environment records at one path, placeholders left out.
+function listRecordedNames(environments, segments) {
+    return listKeys(environments)
+        .map((environment) => ({ environment, name: segments.reduce(readOwn, environments[environment]) }))
+        .filter(({ name }) => isRecordedName(name));
+}
+
+// A shared bucket is one bucket, so only the developer can say which name is
+// right.
+function refuseSharedNames(filepath, { environment, path, recorded }) {
+    const members = recorded.map((entry) => `    environments.${ entry.environment }.${ path }: ${ JSON.stringify(entry.name) }`);
+
+    return new UsageError(
+        `Unable to add Cloudflare resource names to ${ filepath }: environments.${ environment }.${ path } names a bucket `
+        + 'that every environment shares, and the other environments record different names for it. Nothing was written. '
+        + `Give it the same name in all of them, then run the command again:\n\n${ members.join('\n') }\n`,
+    );
 }
 
 // The name members of a resource in any environment, for a file that can't

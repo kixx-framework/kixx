@@ -144,7 +144,9 @@ environment has its own, so `add` writes a name into every environment that
   config: a bucket named `files` is `my-site-files`. A plugin may mark a
   bucket as shared, which makes it one bucket for every environment. Its
   name starts with your app's name, the top-level `name` of the file, so it
-  is the same in every environment.
+  is the same in every environment. When another environment already records
+  a name for it, `add` uses that one. When they record different names, `add`
+  stops, lists them, and writes nothing: give them all the same name first.
 - Only the name is written. The binding name comes from the plugin's own
   default, and [`kixx-dev cloudflare provision`](cloudflare.md) adds the id
   when it finds or creates the resource. An R2 bucket has no id.

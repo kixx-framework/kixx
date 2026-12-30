@@ -35,6 +35,9 @@ first deploy, the Worker answers every request with a placeholder (see
   for your whole account, so you choose it in the Cloudflare dashboard
   (Workers & Pages) before the first run.
 - **An API token** with the permissions [below](#the-api-token).
+- **R2 enabled on the account**, when an installed plugin declares an R2
+  bucket. Enable it in the Cloudflare dashboard before the first run. When it
+  isn't, provisioning stops and says so.
 - **Your account id.** See [Credentials](#credentials).
 - **For a custom domain**, the domain's zone in the same Cloudflare account,
   with its setup finished (the zone is active).
@@ -294,7 +297,7 @@ plugin marks shared. That is one bucket for every environment, so every
 environment records the same name, which starts with your app's name rather
 than the Worker's. The first environment you provision creates it, and the
 others report it as verified. Provisioning's output says which bucket is
-shared.
+shared. To use another name, change it in every environment.
 
 **A bucket of your own.** Add a member to the map, in each environment that
 needs it, with a `bindingName` and a `bucketName`:
@@ -316,7 +319,11 @@ It refuses:
 - a `bucketName` that isn't 3 to 63 lowercase letters, digits, and hyphens,
   or that starts or ends with a hyphen;
 - two buckets with the same name, or a name another environment's block also
-  records, unless the bucket is shared.
+  records, unless the bucket is shared;
+- a shared bucket that another environment's block records under a different
+  name.
+
+[`kixx-dev deploy`](deploy.md) refuses the same things.
 
 When Cloudflare refuses to create a bucket, the run stops with Cloudflare's
 own message. Run it again after fixing the cause: the buckets already made are

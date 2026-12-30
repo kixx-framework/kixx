@@ -231,6 +231,9 @@ These exit `2`, each with a message that names the fix:
   `--build-id` that is not a build id, or that is the running build's.
 - The environment has no Worker yet, a KV namespace or D1 database has no recorded id, or
   the Worker lacks a required secret: run `kixx-dev cloudflare provision`.
+- An R2 bucket block in `cloudflare-config.jsonc` that
+  [`cloudflare provision` refuses](cloudflare.md#r2-buckets) too, such as a
+  shared bucket that two environments record under different names.
 - A name in `.env.<environment>` that can't be bound, or a `WORKER_VERSION`
   key that is not one of the six.
 - Cloudflare refused the token: the message says what the token needs.

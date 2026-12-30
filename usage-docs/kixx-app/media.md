@@ -81,7 +81,8 @@ doing, and Cloudflare refuses a request body over your domain's plan limit,
 **On Cloudflare every environment uses the same R2 bucket**, `<app name>-media`.
 An image uploaded to staging is there in production. The name is in
 `cloudflare-config.jsonc`, at `OBJECT_STORE.buckets.media.bucketName` in each
-environment. Keep it the same in all of them.
+environment. It must be the same in all of them: `kixx-dev` refuses to
+provision or deploy otherwise.
 
 **On Node.js and Deno each environment has media of its own until you
 configure it.** The default directory, `data/media`, is inside each

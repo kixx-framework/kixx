@@ -278,6 +278,64 @@ describe('plugins/resource-config planResourceConfig()', ({ describe, it }) => {
             assertEqual(0, again.changes.length);
         });
 
+        it('gives a shared bucket the name another environment records, and not a placeholder (CF-1)', () => {
+            const record = (bucketName) => withProduction([ `"OBJECT_STORE": { "buckets": { "media": { "bucketName": ${ JSON.stringify(bucketName) } } } },` ]);
+
+            for (const [ recorded, expected ] of [
+                [ 'acme-pictures', 'acme-pictures' ],
+                [ 'replace-with-media-name', 'my-site-media' ],
+                [ null, 'my-site-media' ],
+            ]) {
+                const { changes, warnings } = plan({ text: record(recorded), resources: [ BUCKETS ], environments: [ 'staging' ] });
+
+                assertEqual(
+                    'staging OBJECT_STORE.buckets.files.bucketName my-site-staging-files\n'
+                    + `staging OBJECT_STORE.buckets.media.bucketName ${ expected }`,
+                    describeChanges(changes),
+                );
+                assertEqual(0, warnings.length);
+            }
+
+            const noApp = plan({
+                text: record('acme-pictures').replace('    "name": "my-site",\n', ''),
+                resources: [ BUCKETS ],
+                environments: [ 'staging' ],
+            });
+
+            assertEqual('acme-pictures', noApp.changes[1].value);
+            assertEqual(0, noApp.warnings.length);
+        });
+
+        it('refuses to choose between two names recorded for a shared bucket, and only when one is to be written (CF-1)', () => {
+            const makeText = (preview) => {
+                const config = parseJsonc(CONFIG);
+                const makeBlock = (name, media) => ({
+                    WORKER: { name },
+                    OBJECT_STORE: { buckets: { files: { bucketName: `${ name }-files` }, media } },
+                });
+
+                config.environments.production = makeBlock('my-site', { bucketName: 'one-media' });
+                config.environments.staging = makeBlock('my-site-staging', { bucketName: 'other-media' });
+                config.environments.preview = makeBlock('my-site-preview', preview);
+
+                return JSON.stringify(config, null, 4);
+            };
+
+            const error = catchRefusal({ text: makeText({}), resources: [ BUCKETS ] });
+
+            assertEqual('UsageError', error?.name);
+            assertMatches(FILEPATH, error.message);
+            assertMatches('Nothing was written', error.message);
+            assertMatches('    environments.production.OBJECT_STORE.buckets.media.bucketName: "one-media"\n', error.message);
+            assertMatches('    environments.staging.OBJECT_STORE.buckets.media.bucketName: "other-media"\n', error.message);
+
+            const text = makeText({ bucketName: 'replace-with-media-name' });
+            const result = plan({ text, resources: [ BUCKETS ] });
+
+            assertEqual(text, result.text);
+            assertEqual(0, result.changes.length);
+        });
+
         it('names a member only the environment\'s own block has, after the defaults, in that environment only (DATA-2)', () => {
             const text = withProduction([ '"OBJECT_STORE": { "buckets": { "my.reports": { "bindingName": "REPORTS" }, "monthlyReports": {} } },' ]);
             const { changes, text: edited } = plan({ text, resources: [ BUCKETS ] });

@@ -104,4 +104,4 @@ The manifest is what says an object exists. A file put into a bucket's directory
 Bucket Names on Cloudflare
 --------------------------
 
-`kixx-dev add` and `kixx-dev env create` name each environment's buckets `<Worker name>-<bucket>`, as in `my-site-staging-files`. A shared bucket has one name for every environment: `<app name>-<bucket>`, as in `my-site-media`. The names are recorded in `cloudflare-config.jsonc`, and you may choose others.
+`kixx-dev add` and `kixx-dev env create` name each environment's buckets `<Worker name>-<bucket>`, as in `my-site-staging-files`. A shared bucket has one name for every environment: `<app name>-<bucket>`, as in `my-site-media`. The names are recorded in `cloudflare-config.jsonc`, and you may choose others. A shared bucket's must be the same in every environment.

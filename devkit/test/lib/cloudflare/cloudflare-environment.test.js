@@ -685,6 +685,32 @@ describe('cloudflare/readCloudflareEnvironment()', ({ describe, it }) => {
             assertMatches('environments.staging.ALBUMS.buckets.files.bucketName also names', error.message);
             assertMatches(CONFIG_FILEPATH, error.message);
         });
+
+        it('refuses a shared bucket another environment records under another name (CF-1)', async () => {
+            const readWith = async (media) => {
+                const production = makeEnvironmentBlock();
+                const staging = makeEnvironmentBlock('my-site-staging');
+
+                production.ALBUMS = { buckets: makeBuckets() };
+                staging.ALBUMS = { buckets: { files: { bucketName: 'my-site-staging-files' }, media } };
+
+                return await catchRead({ installation: albums(), environments: { production, staging } });
+            };
+
+            const error = await readWith({ bucketName: 'acme-pictures' });
+
+            assertEqual('UsageError', error?.name);
+            assertMatches('environments.production.ALBUMS.buckets.media.bucketName', error.message);
+            assertMatches('"my-site-media"', error.message);
+            assertMatches('environments.staging.ALBUMS.buckets.media.bucketName', error.message);
+            assertMatches('"acme-pictures"', error.message);
+            assertMatches(CONFIG_FILEPATH, error.message);
+
+            for (const media of [ { bucketName: 'my-site-media' }, { bucketName: 'replace-with-media-name' }, {}, undefined ]) {
+                // eslint-disable-next-line no-await-in-loop
+                assertEqual(null, await readWith(media) ?? null, JSON.stringify(media));
+            }
+        });
     });
 
     it('never puts the token in the model\'s errors', async () => {

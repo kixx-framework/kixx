@@ -199,7 +199,10 @@ installed plugins and writes those names too:
 - An R2 bucket's name ends with the bucket's own name in the plugin's
   config. A bucket the plugin marks as shared is one bucket for every
   environment: its name starts with your app's name, not the Worker's, so it
-  is the same in every block.
+  is the same in every block. When another environment already records a name
+  for it, `env create` uses that one. When they record different names,
+  `env create` stops, lists them, and writes nothing: give them all the same
+  name first.
 - Only the name is written. The binding name comes from the plugin's own
   default, and [`kixx-dev cloudflare provision`](cloudflare.md) adds the id
   (`databaseId`, or `namespaceId` for a KV namespace) when it finds or

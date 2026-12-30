@@ -714,6 +714,46 @@ describe('cloudflare/provision/provisionEnvironment()', ({ it }) => {
         assertEqual('verified,created,created', result.r2Buckets.map(({ action }) => action).join(','));
     });
 
+    // Error code 10042: developers.cloudflare.com/r2/api/error-codes/.
+    it('says to enable R2 when the account doesn\'t have it, on a read and on a create (CF-2)', async () => {
+        const makeError = (method, code, message) => new CloudflareApiError('Unexpected HTTP status 403', {
+            status: 403,
+            errors: [ { code, message } ],
+            method,
+            url: 'https://api.cloudflare.com/client/v4/accounts/x/r2/buckets',
+            tokenStatus: 'valid',
+        });
+        const makeRun = (failures) => makeProject({
+            text: makeConfigText({ pluginBlock: ALBUMS_BLOCK }),
+            installation: makeInstallation({ albums: true }),
+            account: createFakeCloudflareAccount({ failures }),
+            // No deploy key anywhere, so the run makes and saves one.
+            env: { CLOUDFLARE_API_TOKEN: TOKEN, CLOUDFLARE_ACCOUNT_ID: ACCOUNT_ID },
+        });
+
+        for (const [ method, clientMethod ] of [ [ 'GET', 'getR2Bucket' ], [ 'POST', 'createR2Bucket' ] ]) {
+            const notEntitled = makeRun({ [clientMethod]: makeError(method, 10042, 'Account not entitled to this feature') });
+            // eslint-disable-next-line no-await-in-loop
+            const error = await catchAsyncError(notEntitled.run);
+
+            assertEqual('UsageError', error?.name, clientMethod);
+            assertMatches('R2 is not enabled', error.message);
+            assertMatches('Cloudflare dashboard', error.message);
+            assertMatches('run the command again', error.message);
+            assertMatches('Account not entitled to this feature', error.message);
+            assert(!error.message.includes('missing a permission'), 'the token is not blamed');
+            assert(!error.message.includes(TOKEN), 'the message holds the token');
+            assertEqual(clientMethod === 'createR2Bucket', error.message.includes('a new deploy key'), clientMethod);
+
+            const refused = makeRun({ [clientMethod]: makeError(method, 10000, 'Authentication error') });
+            // eslint-disable-next-line no-await-in-loop
+            const other = await catchAsyncError(refused.run);
+
+            assertEqual('UsageError', other?.name, clientMethod);
+            assertMatches('missing a permission', other.message);
+        }
+    });
+
     it('refuses each bad bucket block with no request sent', async () => {
         const files = '"files": { "bucketName": "my-site-files" }';
         const stagingBlock = '        },\n        "staging": {\n            "WORKER": { "name": "my-site-staging" },\n'

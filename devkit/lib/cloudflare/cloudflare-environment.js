@@ -505,8 +505,8 @@ function checkR2BucketsUnique(r2Buckets, problem) {
 }
 
 // Each environment has its own buckets, but for one the manifest marks
-// shared. Provisioning finds a bucket by its name alone, so the name
-// is the only thing two environments could record twice.
+// shared, which every environment must record under one name. Provisioning
+// finds a bucket by its name alone, so the name is all there is to compare.
 function checkR2OtherEnvironments({ environments, name, bucketMaps, r2Buckets, problem }) {
     const ownBuckets = r2Buckets.filter(({ shared }) => !shared);
 
@@ -527,6 +527,17 @@ function checkR2OtherEnvironments({ environments, name, bucketMaps, r2Buckets, p
                         `${ bucket.config }.bucketName`,
                         `is "${ bucket.bucketName }", which environments.${ otherName }.${ configMap }.${ otherBucket }.bucketName `
                         + 'also names. Each environment needs its own R2 bucket: give this one its own name.',
+                    );
+                }
+
+                const shared = r2Buckets.find(({ config, shared: isShared }) => isShared && config === `${ configMap }.${ otherBucket }`);
+
+                if (shared && isRecordedName(otherBucketName) && otherBucketName !== shared.bucketName) {
+                    throw problem(
+                        `${ shared.config }.bucketName`,
+                        `is "${ shared.bucketName }", but environments.${ otherName }.${ shared.config }.bucketName `
+                        + `is "${ otherBucketName }". This R2 bucket is one bucket for every environment: give both the `
+                        + 'same name.',
                     );
                 }
             }
