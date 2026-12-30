@@ -10,6 +10,7 @@ import {
     nameRunResources,
     readCloudflareCredentials,
     refusalOf,
+    SHARED_MEDIA_BUCKET_NAME,
     THROWAWAY_WORKER_PREFIX,
 } from '../../../../test-app/test/test-helpers/kixx-dev-session.js';
 import { createFakeSpawn } from '../../lib/process-fakes.js';
@@ -106,6 +107,7 @@ function createFakeApi({ fail = [] } = {}) {
         deleteKvNamespace: async (id) => call('deleteKvNamespace', id, true),
         findD1DatabasesByName: async (names) => call('findD1DatabasesByName', names.join('+'), [ { id: 'db-1' } ]),
         deleteD1Database: async (id) => call('deleteD1Database', id, true),
+        deleteR2Bucket: async (name) => call('deleteR2Bucket', name, true),
     };
 }
 
@@ -131,6 +133,8 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
                 names.namespaceTitles.join(','),
             );
             assertEqual(`kixx-test-app-it-${ RUN_ID }-document-store`, names.databaseName);
+            assertEqual(`kixx-test-app-it-${ RUN_ID }-files`, names.bucketNames.join(','));
+            assertFalsy(names.bucketNames.includes(SHARED_MEDIA_BUCKET_NAME));
             assert(nameRunResources(createRunId()).environment.length <= 32);
         });
 
@@ -385,7 +389,7 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
     describe('deleteRunResources()', ({ it }) => {
         const names = nameRunResources(RUN_ID);
 
-        it('deletes the run\'s domain, Worker, namespaces, and database, found by the run\'s names', async () => {
+        it('deletes the run\'s domain, Worker, namespaces, database, and bucket, found by the run\'s names', async () => {
             const api = createFakeApi();
 
             const leftBehind = await deleteRunResources({
@@ -393,6 +397,7 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
                 worker: names.worker,
                 namespaceTitles: names.namespaceTitles,
                 databaseNames: [ names.databaseName ],
+                bucketNames: names.bucketNames,
                 hostname: 'it.example.com',
             });
 
@@ -407,6 +412,7 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
                     'deleteKvNamespace ns-2',
                     `findD1DatabasesByName ${ names.databaseName }`,
                     'deleteD1Database db-1',
+                    `deleteR2Bucket ${ names.worker }-files`,
                 ]),
                 JSON.stringify(api.calls),
             );
@@ -415,13 +421,94 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
         it('goes on after a failure, and resolves what it could not delete', async () => {
             const api = createFakeApi({ fail: [ 'deleteWorker' ] });
 
-            const leftBehind = await deleteRunResources({ api, worker: names.worker, namespaceTitles: names.namespaceTitles, databaseNames: [] });
+            const leftBehind = await deleteRunResources({ api, worker: names.worker, namespaceTitles: names.namespaceTitles, databaseNames: [], bucketNames: [] });
 
             assertEqual(1, leftBehind.length);
             assertMatches(`the Worker ${ names.worker } (`, leftBehind[0]);
             assert(api.calls.includes('deleteKvNamespace ns-2'));
             assertFalsy(api.calls.some((call) => call.startsWith('listWorkerDomains')));
             assertFalsy(api.calls.some((call) => call.startsWith('findD1DatabasesByName')), 'no database to look for');
+            assertFalsy(api.calls.some((call) => call.startsWith('deleteR2Bucket')), 'no bucket to delete');
+        });
+
+        it('says which bucket it could not delete, as one that holds an object', async () => {
+            const api = createFakeApi({ fail: [ 'deleteR2Bucket' ] });
+
+            const leftBehind = await deleteRunResources({
+                api,
+                worker: names.worker,
+                namespaceTitles: names.namespaceTitles,
+                databaseNames: [ names.databaseName ],
+                bucketNames: names.bucketNames,
+            });
+
+            assertEqual(1, leftBehind.length);
+            assertMatches(`the R2 bucket ${ names.worker }-files (`, leftBehind[0]);
+        });
+
+        // The shared bucket holds the media of every environment of the test
+        // app, so a mistake here can't be undone. Each case names it, or
+        // another bucket that isn't the run's, beside the run's own.
+        it('refuses the shared media bucket, and any bucket that is not the run\'s, and deletes nothing (CF-1, SEC-5)', async () => {
+            const [ own ] = names.bucketNames;
+
+            const cases = [
+                { bucketNames: [ SHARED_MEDIA_BUCKET_NAME ], message: 'is never deleted' },
+                { bucketNames: [ own, SHARED_MEDIA_BUCKET_NAME ], message: 'is never deleted' },
+                { bucketNames: [ own, 'kixx-test-app-files' ], message: 'must start with the Worker\'s name' },
+                { bucketNames: [ own, 'another-app-media' ], message: 'must start with the Worker\'s name' },
+                { bucketNames: [ own, `${ THROWAWAY_WORKER_PREFIX }another-files` ], message: 'must start with the Worker\'s name' },
+                { bucketNames: [ own, names.worker ], message: 'must start with the Worker\'s name' },
+                { bucketNames: [ own, '' ], message: 'must start with the Worker\'s name' },
+                { bucketNames: [ own, null ], message: 'must start with the Worker\'s name' },
+                { bucketNames: SHARED_MEDIA_BUCKET_NAME, message: 'must be an array' },
+                { bucketNames: undefined, message: 'must be an array' },
+            ];
+
+            for (const { bucketNames, message } of cases) {
+                const api = createFakeApi();
+                let error = null;
+
+                try {
+                    // eslint-disable-next-line no-await-in-loop
+                    await deleteRunResources({
+                        api,
+                        worker: names.worker,
+                        namespaceTitles: names.namespaceTitles,
+                        databaseNames: [ names.databaseName ],
+                        bucketNames,
+                        hostname: 'it.example.com',
+                    });
+                } catch (caught) {
+                    error = caught;
+                }
+
+                assertEqual('AssertionError', error?.name, JSON.stringify(bucketNames));
+                assertMatches(message, error.message);
+                assertEqual(0, api.calls.length, JSON.stringify(bucketNames));
+            }
+        });
+
+        // The one Worker name the shared bucket's name does start with.
+        it('refuses the shared media bucket whatever the Worker, and deletes nothing (CF-1, SEC-5)', async () => {
+            const api = createFakeApi();
+            let error = null;
+
+            try {
+                await deleteRunResources({
+                    api,
+                    worker: 'kixx-test-app',
+                    namespaceTitles: [ 'kixx-test-app-content-store' ],
+                    databaseNames: [],
+                    bucketNames: [ SHARED_MEDIA_BUCKET_NAME ],
+                });
+            } catch (caught) {
+                error = caught;
+            }
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches(`${ SHARED_MEDIA_BUCKET_NAME } is shared by every environment and is never deleted`, error.message);
+            assertEqual(0, api.calls.length);
         });
 
         it('refuses a Worker or a namespace that is not a throwaway run\'s, and deletes nothing', async () => {
@@ -439,6 +526,7 @@ describe('test-app/test/test-helpers/kixx-dev-session.js', ({ describe }) => {
                 const api = createFakeApi();
 
                 options.databaseNames = Object.hasOwn(options, 'databaseNames') ? options.databaseNames : [ names.databaseName ];
+                options.bucketNames = names.bucketNames;
 
                 let error = null;
 
