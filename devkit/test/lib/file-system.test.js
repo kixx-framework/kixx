@@ -35,6 +35,19 @@ describe('file system', ({ after, before, it }) => {
         assertEqual('0,127,128,255', new Uint8Array(buffer).join(','));
     });
 
+    it('checks that a file can be read, and rejects for one that is not there', async () => {
+        await fileSystem.checkReadable(path.join(directory, 'source.js'));
+
+        let caught = null;
+        try {
+            await fileSystem.checkReadable(path.join(directory, 'gone.js'));
+        } catch (error) {
+            caught = error;
+        }
+
+        assertEqual('ENOENT', caught?.code);
+    });
+
     it('reads directory entries with type information', async () => {
         const entries = await fileSystem.readDirectory(directory);
         const source = entries.find(({ name }) => name === 'source.js');

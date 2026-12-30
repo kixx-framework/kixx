@@ -2,7 +2,7 @@
  * Client for the Kixx Admin API. It owns the wire format: nothing above it
  * knows HTTP.
  *
- * The migrations endpoints are authenticated by the deploy key
+ * The migrations and media endpoints are authenticated by the deploy key
  * (`Authorization: Bearer <key>`). Accepting an invite is authenticated by
  * the invite token instead, so a client made without a deploy key can still
  * accept one.
@@ -41,8 +41,9 @@ const TOO_MANY_FAILED_ATTEMPTS = 'TooManyFailedAttempts';
 /**
  * Sends Admin API requests to one application environment.
  *
- * Read requests (`GET`) retry on 429 and 5xx answers and on network
- * failures. Write requests (`POST`) retry on 429 only: a 5xx answer or a
+ * Read requests (`GET`) and media uploads retry on 429 and 5xx answers and on
+ * network failures. An upload is a `POST`, but it is idempotent: the server
+ * stores a file by its content. The other `POST` requests retry on 429 only: a 5xx answer or a
  * network failure on a write surfaces at once, because
  * `POST /migrations/:id/run` changes the migration ledger, and the client
  * must not rely on a migration being idempotent to cover its own retries.
@@ -60,7 +61,7 @@ export default class AdminAPIClient {
     /**
      * @param {Object} options - Client configuration
      * @param {string} options.origin - The environment's site origin
-     * @param {string} [options.deployKey] - The environment's deploy key; required by the migrations methods. Never printed
+     * @param {string} [options.deployKey] - The environment's deploy key; required by the migrations and media methods. Never printed
      * @param {typeof fetch} [options.fetch] - Fetch implementation
      * @param {(milliseconds: number) => Promise<void>} [options.wait] - Retry wait implementation
      * @param {() => number} [options.random] - Retry jitter source
@@ -147,6 +148,27 @@ export default class AdminAPIClient {
         });
 
         return { ...response.data.attributes };
+    }
+
+    /**
+     * Uploads one image as the site's media.
+     * @param {ArrayBuffer|Uint8Array} bytes - The file's bytes
+     * @returns {Promise<{id: string, path: string, contentType: string, size: number, created: boolean}>} `created` is false when the site already had the file
+     * @throws {AdminApiError} When the site refuses the file (413 or 415) or fails
+     */
+    async uploadMedia(bytes) {
+        assert(bytes, 'uploadMedia() requires the bytes of a file');
+
+        const { data, status } = await this.#request('media', {
+            method: 'POST',
+            isWrite: false,
+            authorization: this.#deployKeyAuthorization('uploadMedia()'),
+            body: bytes,
+            headers: { 'content-type': 'application/octet-stream' },
+        });
+
+        // 201 means stored now, and 200 means it was already there.
+        return { id: data.id, ...data.attributes, created: status === 201 };
     }
 
     /**

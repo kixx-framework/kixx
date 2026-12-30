@@ -353,6 +353,7 @@ Content-Length: <bytes>
 
 Stores one image as the site's media. Needs the object-store plugin. What media
 is, and how environments share it, is in [Media](media.md).
+[`kixx-dev media upload`](../kixx-dev/media.md) calls this endpoint for you.
 
 ### Request
 

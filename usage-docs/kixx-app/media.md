@@ -37,7 +37,14 @@ file's bytes, not its name or claimed type. SVG is not allowed, because it can
 hold scripts. Images are served as they were uploaded: they are not resized or
 converted.
 
-There are two ways to upload, and both apply the same limits:
+There are three ways to upload, and all apply the same limits:
+
+- Send files to a deployed environment with `kixx-dev`, which prints the path of
+  each one; see [`kixx-dev media upload`](../kixx-dev/media.md):
+
+  ```bash
+  kixx-dev media upload -e production --file photo.jpg --file logo.png
+  ```
 
 - Send the file to `POST /admin-api/v1/media` with the environment's deploy key;
   see [Upload media](admin-api.md#upload-media). The answer holds its path.
@@ -105,7 +112,8 @@ isn't there. A page that uses it shows a broken image on your laptop until you
 send the same file to the dev server too. The same file has the same `/media/`
 path everywhere, so the page doesn't change.
 
-With the dev server running, send it the file:
+`kixx-dev media upload` sends files only to deployed environments. With the dev
+server running, send it the file with `curl`:
 
 ```bash
 curl --data-binary @photo.jpg \
@@ -120,4 +128,5 @@ one, send the key as well: `--header "Authorization: Bearer $DEPLOY_KEY"`, as in
 [the Admin API](admin-api.md#authentication-the-deploy-key).
 
 It works the other way too: an image sent only to the dev server is missing from
-a deployed environment until you send it there.
+a deployed environment until you send it there with
+[`kixx-dev media upload`](../kixx-dev/media.md).

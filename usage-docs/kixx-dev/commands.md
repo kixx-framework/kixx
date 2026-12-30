@@ -39,6 +39,7 @@ and both words of a two-word name go together, before the command's options:
 | `deploy` | Deploys the checked-out commit to an environment on Cloudflare: its code and its content together. Publishes content only when the code has not changed. See [deploy.md](deploy.md). |
 | `release list` | Shows what has been published to an environment and what its site is serving. See [release.md](release.md). |
 | `release assign` | Emergency rollback: points the running site back at a Release it served before. See [release.md](release.md). |
+| `media upload` | Uploads images to an environment's site as its media, with the deploy key, and prints the path of each one. See [media.md](media.md). |
 | `admin migrations` | Lists the migrations an environment's app declares, and runs one batch of one, with the deploy key. See [admin.md](admin.md). |
 
 ## Commands that are not available in this version
@@ -53,7 +54,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `agents sync` | Regenerate harness files |
 | `local seed` | Create the root admin of a local instance |
 | `local publish` | Publish content to a local instance |
-| `media upload` | Upload media to the site media bucket |
 | `admin invite` | Invite an admin, with the deploy key |
 | `admin reset` | Reset an admin, with the deploy key |
 | `admin jobs` | Inspect background jobs, with the deploy key |
@@ -221,8 +221,8 @@ $ kixx-dev generate --json
 A command that is not available in this version (exit `4`):
 
 ```
-$ kixx-dev media upload --json
-{"ok":false,"command":"media upload","error":{"code":"CommandNotAvailable","exitCode":4,"message":"The \"media upload\" command is not available in this version of kixx-dev."}}
+$ kixx-dev admin jobs --json
+{"ok":false,"command":"admin jobs","error":{"code":"CommandNotAvailable","exitCode":4,"message":"The \"admin jobs\" command is not available in this version of kixx-dev."}}
 ```
 
 A content check that found a problem (exit `10`). The failure carries
@@ -295,6 +295,7 @@ Each number means the same thing for every command.
 | `29` | `PluginNotInstallable` | The project's own Kixx refused the plugin: the installation with it added is not valid. |
 | `30` | `PluginInUse` | Another installed plugin depends on the plugin, so it can't be removed. |
 | `31` | `PluginFilesEdited` | The plugin's files differ from kixx.lock.json, so removing it needs --force. |
+| `32` | `MediaRejected` | The site refused one or more files as media: too large, or not an allowed image type. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an

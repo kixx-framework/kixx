@@ -54,6 +54,59 @@ describe('admin/admin-api-client', ({ it }) => {
         assertEqual(0, fetchMock.calls.length);
     });
 
+    // CLI-5, DATA-3
+    it('uploads media as raw bytes with the deploy key, and says whether it was created', async () => {
+        const attributes = { path: '/media/abc.png', contentType: 'image/png', size: 3 };
+        const statuses = [ 201, 200 ];
+        const fetchMock = makeRecordingFetch(() => makeResponse(statuses.shift(), {
+            data: { type: 'Media', id: 'abc.png', attributes },
+        }));
+        const client = makeClient(fetchMock);
+        const bytes = new Uint8Array([ 1, 2, 3 ]);
+
+        const first = await client.uploadMedia(bytes);
+        const second = await client.uploadMedia(bytes);
+
+        const { url, init } = fetchMock.calls[0];
+
+        assertEqual(JSON.stringify({ id: 'abc.png', ...attributes, created: true }), JSON.stringify(first));
+        assertEqual(false, second.created);
+        assertEqual(`${ ORIGIN }/admin-api/v1/media`, url.href);
+        assertEqual('POST', init.method);
+        assertEqual(`Bearer ${ DEPLOY_KEY }`, init.headers.authorization);
+        assertEqual('application/octet-stream', init.headers['content-type']);
+        assert(init.body === bytes, 'the bytes as given');
+    });
+
+    it('retries an upload on a network failure, a 5xx, and a 429, because it is idempotent', async () => {
+        const answers = [
+            () => {
+                throw new Error('connection reset');
+            },
+            () => makeResponse(500, { errors: [ { code: 'INTERNAL_SERVER_ERROR' } ] }),
+            () => makeResponse(429, { errors: [ { code: 'RateLimited' } ] }),
+            () => makeResponse(201, { data: { id: 'abc.png', attributes: {} } }),
+        ];
+        const fetchMock = makeRecordingFetch(() => answers.shift()());
+
+        await makeClient(fetchMock).uploadMedia(new Uint8Array(1));
+
+        assertEqual(4, fetchMock.calls.length);
+    });
+
+    it('never retries an upload the site refused', async () => {
+        for (const [ status, code ] of [ [ 415, 'MediaTypeNotAllowed' ], [ 429, 'TooManyFailedAttempts' ] ]) {
+            const fetchMock = makeRecordingFetch(() => makeResponse(status, { errors: [ { code, detail: 'No.' } ] }));
+
+            // eslint-disable-next-line no-await-in-loop
+            const caught = await catchAsyncError(() => makeClient(fetchMock).uploadMedia(new Uint8Array(1)));
+
+            assertEqual(1, fetchMock.calls.length);
+            assertEqual(status, caught.status);
+            assertEqual(code, caught.apiCode);
+        }
+    });
+
     it('refuses a blank deploy key', () => {
         let caught = null;
         try {

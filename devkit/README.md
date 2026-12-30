@@ -201,6 +201,9 @@ Commands
 - `kixx-dev release assign <release-id> -e <env>` — emergency rollback:
   point the running site back at a Release it served before. It changes
   nothing in git.
+- `kixx-dev media upload -e <env> --file <path>` — upload images to an
+  environment's site and print the `/media/` path of each one. Repeat
+  `--file` for each file.
 - `kixx-dev admin migrations -e <env>` — list the migrations the
   environment's app and its plugins declare, with each one's status. With
   `--run <id>` it runs one batch of one, with `--dry-run` to preview it or
@@ -213,7 +216,6 @@ version, under their own heading. Each has `--help`, and running one exits
 - `upgrade`
 - `agents sync`
 - `local seed`, `local publish`
-- `media upload`
 - `admin invite`, `admin reset`, `admin jobs`
 
 The Kixx 6 command names (`kixx dev start`, the `app` commands, the

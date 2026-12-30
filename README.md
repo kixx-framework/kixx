@@ -141,9 +141,10 @@ Every command supports `--help` and `--json`, and exits with a code from one doc
 - `kixx-dev deploy` - Deploy a commit to an environment on Cloudflare: its code and its content together.
 - `kixx-dev release list` - Show what has been published to an environment and what its site is serving.
 - `kixx-dev release assign` - Emergency rollback: point the running site back at a Release it served before.
+- `kixx-dev media upload` - Upload images to an environment's site as its media.
 - `kixx-dev admin migrations` - List an environment's migrations, and run them one batch at a time, with the deploy key.
 
-The rest of the command tree (`upgrade`, `media upload`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
+The rest of the command tree (`upgrade`, `local publish`, and the others `kixx-dev --help` lists) is registered but not built yet: each command has `--help` and exits `4` when run.
 
 `devkit/templates/project/` is the project skeleton: every hand-written file of a new project with no plugins. It ships inside the devkit's payload, and holds no core and no generated file.
 

@@ -92,6 +92,9 @@ Every command has `--help` and `--json`. See the
   has been published and what the site is serving; and
   `kixx-dev release assign`: the emergency rollback, which Releases it can
   go back to, and how to make it last.
+- [`kixx-dev media`](kixx-dev/media.md) — `kixx-dev media upload`: send
+  images to an environment's site and get the path of each one; several
+  files, the dev server, and a file the site refuses.
 - [`kixx-dev admin`](kixx-dev/admin.md) — `kixx-dev admin migrations`: list
   the migrations an environment's app declares and run them one batch at a
   time with the deploy key; dry runs, `--force`, and what each refusal

@@ -51,6 +51,7 @@ export const EXIT_CODES = Object.freeze([
     { code: 29, name: 'PluginNotInstallable', meaning: 'The project\'s own Kixx refused the plugin: the installation with it added is not valid.' },
     { code: 30, name: 'PluginInUse', meaning: 'Another installed plugin depends on the plugin, so it can\'t be removed.' },
     { code: 31, name: 'PluginFilesEdited', meaning: 'The plugin\'s files differ from kixx.lock.json, so removing it needs --force.' },
+    { code: 32, name: 'MediaRejected', meaning: 'The site refused one or more files as media: too large, or not an allowed image type.' },
 ].map((row) => Object.freeze(row)));
 
 const SUCCESS = 'Success';
