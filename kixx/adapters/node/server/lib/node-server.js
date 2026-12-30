@@ -214,6 +214,7 @@ export async function startNodeServer(options) {
         // equivalent GET, but never a body. Emit headers and end the response without
         // writing or piping a body, even if middleware left one set.
         if (isHeadRequest || body === null || body === undefined) {
+            releaseStream(body);
             nodeResponse.end();
             return;
         }
@@ -236,13 +237,38 @@ export async function startNodeServer(options) {
 
     // pipe() does not forward source errors or tear down the destination, so a body
     // stream that fails mid-response would otherwise leak the socket. Destroy the
-    // Node response on error to terminate the connection.
+    // Node response on error to terminate the connection. Nor does it destroy the
+    // source when a client leaves early, which would leak an open file. A client
+    // may leave at any time, so that is not an error.
     function pipeStream(readStream, nodeResponse) {
         readStream.on('error', (cause) => {
             logger.error('error streaming response body', null, cause);
             nodeResponse.destroy(cause);
         });
+
+        // The client left while the request was being handled, so 'close' has
+        // already been emitted.
+        if (nodeResponse.destroyed) {
+            readStream.destroy();
+            return;
+        }
+
+        nodeResponse.once('close', () => readStream.destroy());
         readStream.pipe(nodeResponse);
+    }
+
+    // Lets go of a stream that will not be sent. Any other body holds nothing.
+    function releaseStream(body) {
+        const onError = (cause) => {
+            logger.error('error releasing the body of a HEAD response', null, cause);
+        };
+
+        if (body instanceof ReadableStream) {
+            body.cancel().catch(onError);
+        } else if (isFunction(body?.pipe)) {
+            body.on('error', onError);
+            body.destroy();
+        }
     }
 
     const nodeServer = http.createServer(handleRequest);
