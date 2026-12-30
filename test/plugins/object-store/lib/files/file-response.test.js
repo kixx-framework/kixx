@@ -4,7 +4,7 @@ import { assertEqual } from 'kixx-assert';
 import {
     getContentDisposition,
     getFileEtag,
-} from '../../../../app/presentation/lib/file-response.js';
+} from '../../../../../plugins/object-store/lib/files/file-response.js';
 
 describe('file-response', ({ it }) => {
     it('uses the committed generation as a quoted validator', () => {

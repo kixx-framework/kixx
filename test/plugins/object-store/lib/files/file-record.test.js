@@ -1,6 +1,6 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import FileRecord from '../../../app/collections/file-record.js';
+import FileRecord from '../../../../../plugins/object-store/lib/files/file-record.js';
 
 function makeRecord(overrides) {
     return FileRecord.forWrite({

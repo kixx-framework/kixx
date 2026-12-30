@@ -1,4 +1,4 @@
-import { BadRequestError, ConflictError, NotFoundError } from '../../../kixx/errors/mod.js';
+import { BadRequestError, ConflictError, NotFoundError } from '../../../../../kixx/errors/mod.js';
 
 /**
  * Stores one upload attempt's bytes under a fresh generation key.

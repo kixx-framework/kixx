@@ -5,9 +5,11 @@ The object-store plugin: a store for files of any size, by bucket and key. A buc
 
 It also gives a site its media: images in the `media` bucket, served to anyone at `/media/<sha256>.<ext>`, and uploaded with the deploy key at `POST /admin-api/v1/media`. `docs/media.md` is the guide.
 
+With the doc-store plugin installed it also has Files: uploads of any type, served at `/files/:fileId`, that can be replaced and unpublished. `docs/files.md` is the guide.
+
 It registers one service, `ObjectStore`, with five operations: `put`, `get`, `head`, `delete`, and `list`. `docs/object-store.md` is the guide.
 
-Import its functions from `mod.js`, never from a file inside it: `uploadMedia()` stores an image as media, and `getMediaLimits()` reads its limits.
+Import its functions from `mod.js`, never from a file inside it: `uploadMedia()` stores an image as media, and `getMediaLimits()` reads its limits. Files has an entry of its own, `files-mod.js`, which only a project with doc-store can load.
 
 Installing
 ----------
@@ -23,9 +25,11 @@ It copies the plugin into your project's `plugins/object-store/`, rewrites the g
 Configuration
 -------------
 
-Two config keys. The plugin declares no secret.
+Three config keys. The plugin declares no secret.
 
 `MEDIA` limits what may be uploaded as media, on both targets: `maxUploadBytes` is 10485760 (10 MB) by default, and `allowedTypes` lists five image types. See `docs/media.md`.
+
+`FILES` is used only with doc-store installed: `bucket` is `files` and `maxUploadBytes` is 52428800 (50 MB) by default. See `docs/files.md`.
 
 `OBJECT_STORE` declares the buckets:
 
@@ -49,10 +53,14 @@ plugins/object-store/
 ├── mod.js                           the public functions; import from here
 ├── media-routes.js                  /media/<sha256>.<ext>
 ├── admin-media-routes.js            the upload endpoint, behind the deploy key
+├── files-plugin.js, files-routes.js Files, loaded only with doc-store installed
+├── files-mod.js                     the public functions of Files
 ├── docs/object-store.md             the guide to the ObjectStore service
 ├── docs/media.md                    the guide to media
+├── docs/files.md                    the guide to Files
 ├── lib/object-store/                the contract every adapter meets, and the checks of keys and bodies they share
 ├── lib/media/                       the types, uploadMedia(), and the request handlers
+├── lib/files/                       the File record, collections, transaction scripts, forms, and request handler
 └── adapters/
     ├── node/                        the store on the file system, and the router over one store per directory
     └── cloudflare/                  the store on R2
@@ -61,7 +69,7 @@ plugins/object-store/
 Tests
 -----
 
-The tests mirror this directory under `test/plugins/object-store/`. One contract suite, `test/plugins/object-store/lib/object-store/object-store-conformance.js`, runs against both adapters: over a real directory, and over the shared R2 fake.
+The tests mirror this directory under `test/plugins/object-store/`. One contract suite, `test/plugins/object-store/lib/object-store/object-store-conformance.js`, runs against both adapters: over a real directory, and over the shared R2 fake. `test/skeleton/object-store-project.test.js` boots a project that has this plugin and no doc-store.
 
 ```
 node run-tests.js test/plugins/object-store

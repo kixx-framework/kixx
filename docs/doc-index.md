@@ -94,7 +94,7 @@ The data source layer over doc-store: importing the bases from `mod.js`, backing
 
 plugins/object-store/README.md
 
-The object store plugin: its one service (`ObjectStore`), installing it with `kixx-dev add object-store` and the bucket names that writes, the `OBJECT_STORE` and `MEDIA` config, its two buckets (`files`, and `media`, which every environment shares on Cloudflare), its public entry `mod.js`, and its layout and tests.
+The object store plugin: its one service (`ObjectStore`), installing it with `kixx-dev add object-store` and the bucket names that writes, the `OBJECT_STORE`, `MEDIA`, and `FILES` config, its two buckets (`files`, and `media`, which every environment shares on Cloudflare), its public entries `mod.js` and `files-mod.js`, and its layout and tests.
 
 ### Object Store Guide
 
@@ -107,6 +107,12 @@ Using the `ObjectStore` service: the five operations, keys, bodies, metadata, li
 plugins/object-store/docs/media.md
 
 The site's images at `/media/<sha256>.<ext>`: `uploadMedia()`, the one function every upload goes through, and `getMediaLimits()`; the deploy-key upload endpoint; the five types and how each is recognized by its bytes; the refusals and their codes; the immutable response; and the `MEDIA` config.
+
+### Files Guide
+
+plugins/object-store/docs/files.md
+
+Uploads of any type at `/files/:fileId`, replaceable and unpublishable, only with the doc-store plugin installed: the public route, the transaction scripts and forms in `files-mod.js`, where records and content are kept, and the `FILES` config.
 
 ### Data Migrations
 

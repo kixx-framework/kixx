@@ -70,6 +70,22 @@ async function uploadAndFetch(project, context, fetchPath) {
     assertEqual(404, (await fetchPath('/media/logo.png')).status);
 }
 
+// Files needs doc-store. Without it /files answers as any path the project
+// doesn't serve. The Worker answers 503 there: it has no published pages.
+async function assertNoFiles(status, fetchPath) {
+    const describeAnswer = async (pathname) => {
+        const response = await fetchPath(pathname);
+        const text = await response.text();
+
+        return `${ response.status } ${ response.headers.get('content-type') } ${ text.replaceAll(pathname, '') }`;
+    };
+
+    const answer = await describeAnswer('/files/anything');
+
+    assertEqual(await describeAnswer('/nothing'), answer);
+    assertEqual(true, answer.startsWith(`${ status } `), answer);
+}
+
 // Uploads an image over HTTP with the deploy key, and asks the site for it.
 async function postAndFetch(app, fetchPath) {
     const post = (body, headers) => fetchPath('/admin-api/v1/media', { method: 'POST', body, headers });
@@ -133,6 +149,15 @@ describe('a project with only the object-store plugin', ({ before, after, it }) 
         );
     });
 
+    it('names no module of Files, which needs doc-store (DATA-5)', () => {
+        for (const name of [ 'node-registry', 'cloudflare-registry', 'routes' ]) {
+            const source = project.readFile(`${ name }.generated.js`);
+
+            assertEqual(true, source.includes('/object-store/'), name);
+            assertEqual(false, source.includes('/object-store/files-'), name);
+        }
+    });
+
     it('boots on the Node.js adapters, stores an object, and takes and serves media (DATA-2, DATA-3)', async () => {
         const { captured, project: capturing } = withCapturedContext(project);
         const dataDirectory = path.join(project.temporaryDirectory, 'data-directory');
@@ -140,6 +165,7 @@ describe('a project with only the object-store plugin', ({ before, after, it }) 
 
         try {
             assertEqual(200, (await fetch(`${ app.origin }/`)).status);
+            await assertNoFiles(404, (pathname) => fetch(`${ app.origin }${ pathname }`));
             assertEqual('text/plain: Hello', await storeAndRead(captured.appContext.createRequestContext({})));
             assertEqual(true, fs.existsSync(path.join(dataDirectory, 'data/object-store/files/notes/hello.txt')));
 
@@ -158,6 +184,7 @@ describe('a project with only the object-store plugin', ({ before, after, it }) 
         });
 
         await worker.fetch(`${ worker.origin }/`);
+        await assertNoFiles(503, (pathname) => worker.fetch(`${ worker.origin }${ pathname }`));
 
         assertEqual('text/plain: Hello', await storeAndRead(captured.appContext.createRequestContext(worker.env)));
 

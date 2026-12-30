@@ -1,12 +1,11 @@
-import Record from './base-document-store-record.js';
-import { ValidationError } from '../../kixx/errors/mod.js';
+import { BaseDocumentStoreRecord, isIsoDateTime } from '../../../doc-store/mod.js';
+import { ValidationError } from '../../../../kixx/errors/mod.js';
 import {
     isBoolean,
     isNonEmptyString,
     isPlainObject,
     isString,
-} from '../../kixx/assertions/mod.js';
-import { isIsoDateTime } from '../lib/iso-date-time.js';
+} from '../../../../kixx/assertions/mod.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const HEADER_VALUE_PATTERN = /^[\t\x20-\x7e\x80-\xff]+$/u;
@@ -20,7 +19,7 @@ const UNPAIRED_SURROGATE_PATTERN = /[\uD800-\uDFFF]/u;
 const CONTENT_FIELDS = [ 'key', 'filename', 'contentType', 'etag', 'generation', 'length' ];
 
 /** Stored metadata and the active immutable object reference for an admin file. */
-export default class FileRecord extends Record {
+export default class FileRecord extends BaseDocumentStoreRecord {
 
     static schema = {
         type: 'object',

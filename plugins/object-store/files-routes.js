@@ -1,15 +1,20 @@
-import * as Files from '../app/presentation/request-handlers/files/mod.js';
+import { getPublicFile } from './lib/files/request-handlers/file-content.js';
 
-export default [
-    {
-        pattern: '/files/:fileId',
-        name: 'files',
-        targets: [
-            {
-                name: 'download',
-                methods: [ 'GET', 'HEAD' ],
-                requestHandlers: [ Files.getPublicFile ],
-            },
-        ],
-    },
-];
+
+// Files, mounted at /files by the manifest when doc-store is installed.
+// Anyone may read a published one.
+export default {
+    routes: [
+        {
+            pattern: '/:fileId',
+            name: 'file',
+            targets: [
+                {
+                    name: 'download',
+                    methods: [ 'GET', 'HEAD' ],
+                    requestHandlers: [ getPublicFile ],
+                },
+            ],
+        },
+    ],
+};

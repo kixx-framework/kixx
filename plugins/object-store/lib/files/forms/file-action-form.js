@@ -1,11 +1,10 @@
-import BaseForm from '../base-form.js';
-import { ValidationError } from '../../../../kixx/errors/mod.js';
-import { isNonEmptyString } from '../../../../kixx/assertions/mod.js';
+import { ValidationError } from '../../../../../kixx/errors/mod.js';
+import { isNonEmptyString } from '../../../../../kixx/assertions/mod.js';
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 
 /** Validates the stable identity used by file mutation scripts. */
-export default class FileActionForm extends BaseForm {
+export default class FileActionForm {
 
     static schema = {
         type: 'object',
@@ -14,7 +13,6 @@ export default class FileActionForm extends BaseForm {
     };
 
     constructor(attributes) {
-        super();
         this.fileId = attributes?.fileId;
     }
 

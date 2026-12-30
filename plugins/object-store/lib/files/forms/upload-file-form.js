@@ -1,13 +1,12 @@
-import BaseForm from '../base-form.js';
-import { ValidationError, PayloadTooLargeError } from '../../../../kixx/errors/mod.js';
-import { isNonEmptyString } from '../../../../kixx/assertions/mod.js';
-import { getContentType } from '../../../../kixx/static-assets/mime-types.js';
+import { ValidationError, PayloadTooLargeError } from '../../../../../kixx/errors/mod.js';
+import { isNonEmptyString } from '../../../../../kixx/assertions/mod.js';
+import { getContentType } from '../../../../../kixx/static-assets/mime-types.js';
 
 // deno-lint-ignore no-control-regex
 const CONTROL_CHAR_PATTERN = /[\u0000-\u001f\u007f]/u; // eslint-disable-line no-control-regex
 
 /** Validated transport values for a raw file upload or replacement. */
-export default class UploadFileForm extends BaseForm {
+export default class UploadFileForm {
 
     static schema = {
         type: 'object',
@@ -20,7 +19,6 @@ export default class UploadFileForm extends BaseForm {
     };
 
     constructor(attributes) {
-        super();
         const { filename, contentType, contentLength, body, maxUploadBytes } = attributes ?? {};
         this.filename = normalizeFilename(filename);
         // Browser-supplied MIME values are untrusted. The shared extension map

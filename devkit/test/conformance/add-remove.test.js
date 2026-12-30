@@ -649,6 +649,64 @@ describe('add and remove against a real project', ({ before, after, describe }) 
         }, TIMEOUT);
     });
 
+    // DATA-5: Files is part of object-store, and works only beside doc-store.
+    // Neither plugin depends on the other.
+    describe('object-store and doc-store from the source payload', ({ before, it }) => {
+        let mediaOnly;
+        let withBoth;
+        let withoutDocStore;
+
+        // Node.js loads a project's routes once, so each state of the project
+        // is a copy with a directory of its own.
+        before(async () => {
+            const payload = await locatePayload();
+
+            mediaOnly = await makeProject(temporaryDirectory, 'my-files', { payload });
+            withBoth = path.join(temporaryDirectory, 'my-files-with-both');
+            withoutDocStore = path.join(temporaryDirectory, 'my-files-without-doc-store');
+
+            await add(mediaOnly, 'object-store', payload);
+
+            await fsp.cp(mediaOnly, withBoth, { recursive: true });
+            await add(withBoth, 'doc-store', payload);
+
+            await fsp.cp(withBoth, withoutDocStore, { recursive: true });
+            await remove(withoutDocStore, 'doc-store');
+        }, TIMEOUT);
+
+        async function runOver(projectDirectory, command) {
+            const { code, stdout, stderr } = await runKixxDev([ command, projectDirectory ]);
+            assertEqual(0, code, stderr);
+            return stdout;
+        }
+
+        it('has no /files route while doc-store is not installed (PLUG-3)', async () => {
+            const routes = await runOver(mediaOnly, 'routes');
+
+            assertMatches('/media/:filename', routes);
+            assertMatches('/admin-api/v1/media', routes);
+            assertFalsy(routes.includes('/files'));
+        }, TIMEOUT);
+
+        it('gains the /files route when doc-store is added, and passes kixx-dev check (PLUG-3)', async () => {
+            const routes = await runOver(withBoth, 'routes');
+
+            assertMatches('/files/:fileId', routes);
+            assertMatches('/media/:filename', routes);
+            await runOver(withBoth, 'check');
+        }, TIMEOUT);
+
+        it('lets doc-store be removed, and is as it was before (PLUG-4)', async () => {
+            assertEqual('cloudflare-config.jsonc', compareTrees(readTree(mediaOnly), readTree(withoutDocStore)).join(','));
+
+            const routes = await runOver(withoutDocStore, 'routes');
+
+            assertMatches('/media/:filename', routes);
+            assertFalsy(routes.includes('/files'));
+            await runOver(withoutDocStore, 'check');
+        }, TIMEOUT);
+    });
+
     // CLI-5: the command, as a developer runs it, with the real loader.
     describe('kixx-dev add', ({ before, it }) => {
         let projectDirectory;

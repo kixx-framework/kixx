@@ -28,6 +28,17 @@ describe('object-store plugin manifest', ({ it }) => {
         assertEqual('/media media,/admin-api/v1/media admin-api-media', validated.routes.map(({ mount, name }) => `${ mount } ${ name }`).join(','));
     });
 
+    it('adds Files only when doc-store is installed (DATA-5)', () => {
+        const { whenInstalled, ...rest } = JSON.parse(fs.readFileSync(MANIFEST_FILE, 'utf8'));
+
+        assertEqual('doc-store', Object.keys(whenInstalled).join(','));
+        assertEqual(
+            JSON.stringify({ lifecycle: [ './files-plugin.js' ], routes: [ { module: './files-routes.js', mount: '/files', name: 'files' } ] }),
+            JSON.stringify(whenInstalled['doc-store']),
+        );
+        assertEqual(false, JSON.stringify(rest).includes('./files-'));
+    });
+
     it('declares its buckets in config, with media shared (DATA-2, PLUG-1, CF-1)', async () => {
         const installation = await readInstallation({ fileSystem: createProjectFileSystem(REPOSITORY_DIRECTORY) });
         const { node, cloudflare } = installation.targets;
@@ -44,6 +55,14 @@ describe('object-store plugin manifest', ({ it }) => {
             JSON.stringify({ buckets: { files: { bindingName: 'FILES_BUCKET' }, media: { bindingName: 'MEDIA_BUCKET' } } }),
             JSON.stringify(cloudflare.configDefaults.OBJECT_STORE),
         );
+    });
+
+    it('takes files up to 50 MB into the files bucket by default, on both targets (DATA-5)', async () => {
+        const { targets } = await readInstallation({ fileSystem: createProjectFileSystem(REPOSITORY_DIRECTORY) });
+
+        for (const { configDefaults } of [ targets.node, targets.cloudflare ]) {
+            assertEqual(JSON.stringify({ bucket: 'files', maxUploadBytes: 50 * 1024 * 1024 }), JSON.stringify(configDefaults.FILES));
+        }
     });
 
     it('allows five image types up to 10 MB by default, on both targets (STU-22)', async () => {

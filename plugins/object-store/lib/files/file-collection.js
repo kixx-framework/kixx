@@ -1,9 +1,9 @@
-import Collection from './base-document-store-collection.js';
+import { BaseDocumentStoreCollection } from '../../../doc-store/mod.js';
 import FileRecord from './file-record.js';
-import { assertNonEmptyString } from '../../kixx/assertions/mod.js';
+import { assertNonEmptyString } from '../../../../kixx/assertions/mod.js';
 
 /** Document-store gateway for stable file identities. */
-export default class FileCollection extends Collection {
+export default class FileCollection extends BaseDocumentStoreCollection {
 
     static TYPE = 'File';
     static Record = FileRecord;

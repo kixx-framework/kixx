@@ -1,7 +1,7 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
-import FileRecord from '../../../../app/collections/file-record.js';
-import { replaceFile } from '../../../../app/transaction-scripts/files/replace-file.js';
+import FileRecord from '../../../../../../plugins/object-store/lib/files/file-record.js';
+import { replaceFile } from '../../../../../../plugins/object-store/lib/files/transaction-scripts/replace-file.js';
 
 function makeRecord(contentKey, isPublished) {
     return FileRecord.forWrite({

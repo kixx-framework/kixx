@@ -1,14 +1,8 @@
-import BaseForm from '../base-form.js';
-import { ValidationError } from '../../../../kixx/errors/mod.js';
-import { isString } from '../../../../kixx/assertions/mod.js';
-import { normalizeOptionalStringAttribute } from '../utils.js';
+import { ValidationError } from '../../../../../kixx/errors/mod.js';
+import { isString, isUndefined } from '../../../../../kixx/assertions/mod.js';
 
 /** Validated optional admin-only metadata. */
-export default class FileMetadataForm extends BaseForm {
-
-    static target = 'admin-panel/file-metadata/metadata';
-
-    static method = 'POST';
+export default class FileMetadataForm {
 
     static schema = {
         type: 'object',
@@ -33,16 +27,11 @@ export default class FileMetadataForm extends BaseForm {
      * @param {Object} [attributes] - Raw submitted metadata attributes.
      * @param {*} [attributes.title] - Operator-entered title.
      * @param {*} [attributes.description] - Operator-entered description.
-     * @param {*} [attributes.fileId] - File identity used only to compile the action URL.
      */
     constructor(attributes) {
-        super();
-        const { title, description, fileId } = attributes ?? {};
+        const { title, description } = attributes ?? {};
         this.title = normalizeOptionalStringAttribute(title);
         this.description = normalizeOptionalStringAttribute(description);
-        // Not a schema field, so it never renders as an input: carried only so
-        // getFormContext() can compile the :fileId segment of the action URL.
-        this.fileId = fileId;
     }
 
     /** @returns {void} @throws {ValidationError} When metadata exceeds its bounds. */
@@ -58,4 +47,16 @@ export default class FileMetadataForm extends BaseForm {
             throw error;
         }
     }
+}
+
+// Trims a value, and turns a missing or blank one into null. Anything but a
+// string is left for validate() to refuse.
+function normalizeOptionalStringAttribute(value) {
+    if (value === null || isUndefined(value)) {
+        return null;
+    }
+    if (!isString(value)) {
+        return value;
+    }
+    return value.trim() || null;
 }

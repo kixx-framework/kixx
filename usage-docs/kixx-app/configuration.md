@@ -298,13 +298,20 @@ CPU-heavy jobs raise `WORKER_VERSION.limits.cpu_ms` (maximum 300000).
 
 ## File upload settings
 
-`FILES` is a per-environment block in both config files. Both keys are
-required; the app checks them at startup.
+`FILES` is a per-environment block in both config files. It comes with the
+object-store plugin, and is used only when the doc-store plugin is installed
+too. Both keys have defaults, so leave it out unless you want other values. The
+app checks them at startup.
 
-| Key | Meaning |
-| --- | --- |
-| `maxUploadBytes` | Largest file upload accepted. Shipped: 52428800 (50 MiB). |
-| `bucket` | Object store bucket for file contents; must name a bucket under `OBJECT_STORE.buckets`. Shipped: `files`. |
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `maxUploadBytes` | 52428800 (50 MB) | Largest file upload accepted. |
+| `bucket` | `files` | Object store bucket for file contents; must name a bucket under `OBJECT_STORE.buckets`. |
+
+These are files of any type, served at `/files/<id>`, which your app can replace
+and unpublish; see `plugins/object-store/docs/files.md` in your project. Images
+in your pages are [media](media.md), with [settings](media.md#settings) of their
+own.
 
 ## Page rendering settings
 

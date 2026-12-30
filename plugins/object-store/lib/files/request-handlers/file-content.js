@@ -1,10 +1,8 @@
-import { NotFoundError, OperationalError } from '../../../../kixx/errors/mod.js';
-import { getFile } from '../../../transaction-scripts/files/get-file.js';
-import {
-    getContentDisposition,
-    getFileEtag,
-    matchesIfNoneMatch,
-} from '../../lib/file-response.js';
+import { OperationalError } from '../../../../../kixx/errors/mod.js';
+import matchesIfNoneMatch from '../../../../../kixx/http-router/matches-if-none-match.js';
+import { getContentDisposition, getFileEtag } from '../file-response.js';
+import { getFile } from '../transaction-scripts/get-file.js';
+
 
 const READ_RETRY_LIMIT = 3;
 
@@ -19,13 +17,13 @@ export async function getPublicFile(context, request, response) {
 
     const etag = getFileEtag(file);
     if (matchesIfNoneMatch(request.headers.get('if-none-match'), etag)) {
-        return respondFile(response, request, file, null, 304, false);
+        return respondFile(response, request, file, null, 304);
     }
 
     for (let attempt = 0; attempt <= READ_RETRY_LIMIT; attempt += 1) {
         const object = await context.getCollection('FileContent').get(context, file.content.key);
         if (object) {
-            return respondFile(response, request, file, object.body, 200, false);
+            return respondFile(response, request, file, object.body, 200);
         }
 
         const latest = await getFile(context, fileId);
@@ -43,25 +41,10 @@ export async function getPublicFile(context, request, response) {
     });
 }
 
-/** Serves authenticated admin downloads as private attachments. */
-export async function getAdminFileDownload(context, request, response) {
-    const file = await getFile(context, request.pathnameParams.fileId);
-    if (!file) {
-        throw new NotFoundError('File was not found', { code: 'FileNotFound' });
-    }
-    const object = await context.getCollection('FileContent').get(context, file.content.key);
-    if (!object) {
-        throw new OperationalError(`File content is unavailable for "${ file.id }"`, {
-            code: 'FileContentUnavailable',
-        });
-    }
-    return respondFile(response, request, file, object.body, 200, true);
-}
-
-function respondFile(response, request, file, body, status, forceAttachment) {
+function respondFile(response, request, file, body, status) {
     const headers = {
-        'cache-control': forceAttachment ? 'private, no-store' : 'public, no-cache',
-        'content-disposition': getContentDisposition(file, forceAttachment),
+        'cache-control': 'public, no-cache',
+        'content-disposition': getContentDisposition(file),
         etag: getFileEtag(file),
         'x-content-type-options': 'nosniff',
     };

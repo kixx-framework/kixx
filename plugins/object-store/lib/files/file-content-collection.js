@@ -1,4 +1,4 @@
-import { assert, assertNonEmptyString } from '../../kixx/assertions/mod.js';
+import { assert, assertNonEmptyString } from '../../../../kixx/assertions/mod.js';
 
 /**
  * Object-store gateway owning private file-content keys and bucket selection.

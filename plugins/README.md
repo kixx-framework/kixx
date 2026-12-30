@@ -485,6 +485,15 @@ A `whenInstalled` block is merged into the plugin when the named plugin is insta
 
 Its lifecycle modules and routes are added after the plugin's own, and its `content` is one more content root. It is not a dependency: the plugin works without the other one. "Installed" means a directory under `plugins/` with a `plugin.json`.
 
+To keep that true:
+
+- **Nothing outside the block may import the other plugin.** A module the manifest names elsewhere, or `mod.js`, loads in every project, and an import of a plugin that isn't there fails the boot. `test/kixx/import-hygiene.test.js` checks it for the plugins in this repository.
+- **Give the feature its own public entry**, beside `mod.js`, for the same reason.
+- **Register in `initialize()` whatever needs the other plugin's services.** A `whenInstalled` name doesn't order lifecycle modules as a dependency does, so the other plugin's `register()` may run after yours.
+- **The block holds no config key and no Cloudflare resource.** Declare those at the top level. They exist whether or not the other plugin is installed.
+
+The object-store plugin is the example: Files, in `files-plugin.js`, `files-routes.js`, and `files-mod.js`, is there only with doc-store.
+
 ## Entry Points
 
 An entry point is a thin shell. It names no plugin and no service, so installing a plugin never changes it.

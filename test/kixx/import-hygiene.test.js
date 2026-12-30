@@ -32,6 +32,10 @@
 // tested here, for the skeleton and for every first-party plugin. Nothing
 // enforces it inside a project.
 //
+// A plugin works without any plugin that is not in its `dependencies`. So
+// nothing its manifest names outside `whenInstalled`, and not its mod.js,
+// reaches a file of another plugin (PLUG-1).
+//
 // The probe in test-app/probe/ is bundled into every target the
 // integration suite runs on (QA-8). So everything it reaches imports by
 // relative path only, and nothing under test-app/ imports a cloudflare:*
@@ -53,6 +57,7 @@
 // from LEAVING_CORE or KNOWN_EDGES. The rule "lists no module or edge that
 // is already gone" fails until you do.
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe } from 'kixx-test';
@@ -544,6 +549,69 @@ describe('import hygiene', ({ it }) => {
         assertEqual('', formatViolations(violations));
     });
 
+    it('reaches no plugin a plugin doesn\'t depend on, but for its whenInstalled modules (PLUG-1)', () => {
+        const names = fs.readdirSync(PLUGINS_DIRECTORY).filter((name) => {
+            return fs.existsSync(path.join(PLUGINS_DIRECTORY, name, 'plugin.json'));
+        });
+
+        assertEqual('', names.flatMap((name) => findUndeclaredPluginImports(PLUGINS_DIRECTORY, name)).join('\n'));
+    });
+
+    it('finds an import of a plugin that isn\'t a dependency', () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kixx-import-hygiene-'));
+
+        const write = (name, content) => {
+            fs.mkdirSync(path.dirname(path.join(directory, name)), { recursive: true });
+            fs.writeFileSync(path.join(directory, name), content);
+        };
+
+        const writeManifest = (dependencies) => write('notes/plugin.json', JSON.stringify({
+            dependencies,
+            lifecycle: [ './plugin.js' ],
+            routes: [ { module: './routes.js', mount: '/notes' } ],
+            adapters: { node: { lifecycle: [ './adapters/node/plugin.js' ] } },
+            whenInstalled: { store: { lifecycle: [ './store-plugin.js' ] } },
+        }));
+
+        try {
+            write('store/mod.js', '');
+            write('notes/lib/uses-store.js', "import '../../store/mod.js';");
+            write('notes/store-plugin.js', "import './lib/uses-store.js';");
+            write('notes/plugin.js', '');
+            write('notes/routes.js', "import './lib/uses-store.js';");
+            write('notes/adapters/node/plugin.js', "import '../../../store/mod.js';");
+
+            writeManifest([]);
+            assertEqual(
+                'notes/adapters/node/plugin.js -> store/mod.js',
+                findUndeclaredPluginImports(directory, 'notes').join('\n'),
+                'the shortest way there',
+            );
+
+            write('notes/adapters/node/plugin.js', '');
+            assertEqual(
+                'notes/routes.js -> notes/lib/uses-store.js -> store/mod.js',
+                findUndeclaredPluginImports(directory, 'notes').join('\n'),
+            );
+
+            writeManifest([ 'store' ]);
+            assertEqual('', findUndeclaredPluginImports(directory, 'notes').join('\n'));
+
+            // The whenInstalled module alone may import it.
+            writeManifest([]);
+            write('notes/routes.js', '');
+            assertEqual('', findUndeclaredPluginImports(directory, 'notes').join('\n'));
+
+            write('notes/mod.js', "export * from './lib/uses-store.js';");
+            assertEqual(
+                'notes/mod.js -> notes/lib/uses-store.js -> store/mod.js',
+                findUndeclaredPluginImports(directory, 'notes').join('\n'),
+            );
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
     it('keeps the fixture\'s platform-neutral files platform-neutral', () => {
         const violations = [];
 
@@ -760,6 +828,42 @@ function listPluginPlatformNeutralFiles() {
         .filter((entry) => entry.isDirectory())
         .map((entry) => path.join(PLUGINS_DIRECTORY, entry.name))
         .flatMap(listPlatformNeutralFiles);
+}
+
+// Follows a plugin's imports from every module its manifest names outside
+// `whenInstalled`, and from its mod.js. Returns the way to each file of a plugin
+// that is not in its `dependencies`.
+function findUndeclaredPluginImports(pluginsDirectory, name) {
+    const { whenInstalled: _whenInstalled, ...manifest } = JSON.parse(
+        fs.readFileSync(path.join(pluginsDirectory, name, 'plugin.json'), 'utf8'),
+    );
+
+    const allowed = [ name, ...(manifest.dependencies ?? []) ];
+    const toPluginsPath = (filepath) => path.relative(pluginsDirectory, filepath).split(path.sep).join('/');
+
+    const entryFiles = listModulePaths(manifest).map((modulePath) => path.join(pluginsDirectory, name, modulePath));
+    const publicEntry = path.join(pluginsDirectory, name, 'mod.js');
+
+    if (fs.existsSync(publicEntry)) {
+        entryFiles.push(publicEntry);
+    }
+
+    const isUndeclared = (filepath) => {
+        return isInsideDirectory(pluginsDirectory, filepath) && !allowed.includes(toPluginsPath(filepath).split('/')[0]);
+    };
+
+    return readImportGraph(entryFiles, isUndeclared)
+        .filter(({ file }) => isUndeclared(file))
+        .map(({ chain }) => chain.map(toPluginsPath).join(' -> '));
+}
+
+// Every module path in a manifest, at any depth.
+function listModulePaths(value) {
+    if (typeof value === 'string') {
+        return value.startsWith('./') && value.endsWith('.js') ? [ value ] : [];
+    }
+
+    return value && typeof value === 'object' ? Object.values(value).flatMap(listModulePaths) : [];
 }
 
 // Every .js file of a plugin outside its adapters/, as absolute paths.

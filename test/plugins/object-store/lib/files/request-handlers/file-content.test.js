@@ -1,11 +1,8 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
 
-import ServerResponse from '../../../../../kixx/http-router/server-response.js';
-import {
-    getAdminFileDownload,
-    getPublicFile,
-} from '../../../../../app/presentation/request-handlers/files/file-content.js';
+import ServerResponse from '../../../../../../kixx/http-router/server-response.js';
+import { getPublicFile } from '../../../../../../plugins/object-store/lib/files/request-handlers/file-content.js';
 
 describe('file content handlers', ({ it }) => {
     it('returns a non-cacheable 404 without reading bytes while unpublished', async () => {
@@ -44,29 +41,6 @@ describe('file content handlers', ({ it }) => {
         assertEqual(null, response.headers.get('accept-ranges'));
         assertEqual(true, response.body instanceof ReadableStream);
         assertEqual(false, context.wasCanceled());
-    });
-
-    it('streams the body of a GET admin download', async () => {
-        const context = makeContext(makeFile({ isPublished: false }));
-        const response = new ServerResponse();
-
-        await getAdminFileDownload(context, makeRequest(), response);
-
-        assertEqual(200, response.status);
-        assertEqual(true, response.body instanceof ReadableStream);
-        assertEqual(false, context.wasCanceled());
-    });
-
-    it('allows a private attachment download while unpublished', async () => {
-        const context = makeContext(makeFile({ isPublished: false }));
-        const response = new ServerResponse();
-
-        await getAdminFileDownload(context, makeRequest({ isHeadRequest: true }), response);
-
-        assertEqual(200, response.status);
-        assertEqual(null, response.body);
-        assertEqual('private, no-store', response.headers.get('cache-control'));
-        assertEqual(true, context.wasCanceled());
     });
 });
 
