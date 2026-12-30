@@ -4,9 +4,11 @@ import { assert, assertEqual, assertMatches } from 'kixx-assert';
 import { createFakeDurableObjectNamespace } from '../../fakes/durable-object.js';
 import { createFakeKVNamespace } from '../../fakes/workers-kv.js';
 import { createFakeD1Database } from '../../fakes/d1-database.js';
+import { FakeFixedLengthStream, createFakeR2Bucket } from '../../fakes/r2-bucket.js';
 import ContentAddressableIndexStoreCore from '../../../kixx/adapters/cloudflare/content-store/lib/content-addressable-index-store-core.js';
 import KeyValueStore from '../../../kixx/adapters/cloudflare/key-value-store/lib/key-value-store.js';
 import DocStoreDatabase from '../../../plugins/doc-store/adapters/cloudflare/lib/doc-store-database.js';
+import ObjectStore from '../../../plugins/object-store/adapters/cloudflare/lib/object-store.js';
 import { initialize } from '../../../test-app/integration-probe/adapters/cloudflare/plugin.js';
 import { PROBE_DOC_STORE_INDEXES } from '../../../test-app/integration-probe/lib/doc-store-indexes.js';
 import Logger from '../../../kixx/logger/logger.js';
@@ -22,10 +24,15 @@ const CONTENT_STORE_CONFIG = {
     durableObject: { bindingName: 'CA_STORE_DURABLE_OBJECT' },
 };
 
+// What object-store's manifest gives a Worker by default.
+const OBJECT_STORE_CONFIG = {
+    buckets: { files: { bindingName: 'FILES_BUCKET' }, media: { bindingName: 'MEDIA_BUCKET' } },
+};
 
-// A request context over fakes of the four bindings, with a clock the
-// injected wait moves: Workers KV, and the fake, take one write per second
-// to a key.
+
+// A request context over fakes of the bindings, with a clock the
+// injected wait moves: Workers KV and R2, and their fakes, take one write
+// per second to a key.
 function makeTarget() {
     const clock = { now: Date.now() };
     const waits = [];
@@ -53,17 +60,29 @@ function makeTarget() {
         batch: (statements) => d1.batch(statements),
     };
 
-    const services = { KeyValueStore: keyValueStore, DocStoreDatabase: new DocStoreDatabase() };
+    const filesBucket = recordCalls(createFakeR2Bucket({ now: () => clock.now }));
+    const mediaBucket = recordCalls(createFakeR2Bucket({ now: () => clock.now }));
+
+    const services = {
+        KeyValueStore: keyValueStore,
+        DocStoreDatabase: new DocStoreDatabase(),
+        ObjectStore: new ObjectStore({
+            logger: new Logger({ name: 'Test', level: 'NONE' }),
+            FixedLengthStream: FakeFixedLengthStream,
+        }),
+    };
 
     const context = {
         // As boot leaves the app's logger: it takes no new child, so a
         // factory can't hand it to a store it builds during a request.
         logger: new Logger({ name: 'Test', level: 'NONE' }).finalize(),
-        config: { env: { CONTENT_STORE: CONTENT_STORE_CONFIG, DOCUMENT_STORE: { bindingName: 'DOCUMENT_STORE' } } },
+        config: { env: { CONTENT_STORE: CONTENT_STORE_CONFIG, DOCUMENT_STORE: { bindingName: 'DOCUMENT_STORE' }, OBJECT_STORE: OBJECT_STORE_CONFIG } },
         env: {
             DOCUMENT_STORE: documentStoreBinding,
             KEY_VALUE_STORE: keyValueNamespace,
             CA_STORE_KV_STORE: contentNamespace,
+            FILES_BUCKET: filesBucket.bucket,
+            MEDIA_BUCKET: mediaBucket.bucket,
             CA_STORE_DURABLE_OBJECT: {
                 getByName(name) {
                     durableObjectNames.push(name);
@@ -85,18 +104,32 @@ function makeTarget() {
         createId: () => `id-${ ids += 1 }`,
     });
 
-    return { context, portFactories, waits, keyValueNamespace, contentNamespace, durableObjectNames, d1, d1Calls };
+    return { context, portFactories, waits, keyValueNamespace, contentNamespace, durableObjectNames, d1, d1Calls, filesBucket, mediaBucket };
+}
+
+// An R2 bucket binding, and the names of the methods called on it.
+function recordCalls(binding) {
+    const calls = [];
+
+    const bucket = Object.fromEntries(Object.entries(binding).map(([ name, method ]) => {
+        return [ name, (...args) => {
+            calls.push(name);
+            return method(...args);
+        } ];
+    }));
+
+    return { bucket, calls };
 }
 
 
-// The four port suites, run through the factories the test app's probe
+// The seven port suites, run through the factories the test app's probe
 // hands them on Cloudflare, over fakes. They first run on Cloudflare at M1.
 describe('integration-probe: Cloudflare port factories', ({ describe, it }) => {
     const target = makeTarget();
 
     it('has a factory builder for each port suite, and no other', () => {
         assertEqual(
-            'content-store,doc-store-database,doc-store-engine,key-value-store,logger-writer,server-request',
+            'content-store,doc-store-database,doc-store-engine,key-value-store,logger-writer,object-store,server-request',
             Object.keys(target.portFactories).sort().join(','),
         );
     });
@@ -113,6 +146,7 @@ describe('integration-probe: Cloudflare port factories', ({ describe, it }) => {
         assertEqual(0, fresh.durableObjectNames.length);
         assertEqual(0, fresh.waits.length);
         assertEqual(0, fresh.d1Calls.prepares);
+        assertEqual(0, fresh.filesBucket.calls.length);
     });
 
     it('refuses an engine an index the probe\'s set lacks, and names it', async () => {
@@ -147,7 +181,7 @@ describe('integration-probe: Cloudflare port factories', ({ describe, it }) => {
         assertEqual(JSON.stringify(PROBE_DOC_STORE_INDEXES), JSON.stringify(declared[0]));
     });
 
-    for (const name of [ 'key-value-store', 'content-store', 'doc-store-engine', 'doc-store-database', 'logger-writer', 'server-request' ]) {
+    for (const name of [ 'key-value-store', 'content-store', 'doc-store-engine', 'doc-store-database', 'logger-writer', 'object-store', 'server-request' ]) {
         describe(name, ({ describe }) => {
             PROBE_SUITES[name](describe, target.portFactories[name](target.context));
         });
@@ -156,9 +190,15 @@ describe('integration-probe: Cloudflare port factories', ({ describe, it }) => {
     // A block's own tests run before its child blocks, so what the suites
     // did is checked in a block after them.
     describe('after the suites', ({ it }) => {
-        it('waits out the one write a second Workers KV allows a key', () => {
-            assert(target.waits.length > 0, 'expected the key/value suite to wait after a write');
+        it('waits out the one write a second Workers KV and R2 allow a key', () => {
+            assert(target.waits.length > 0, 'expected the suites to wait after a write');
             assertEqual('1100', [ ...new Set(target.waits) ].join(','));
+        });
+
+        // SEC-5.
+        it('runs the object store suite in the files bucket, and never in the media bucket', () => {
+            assert(target.filesBucket.calls.includes('put'), 'expected the suite to write to the files bucket');
+            assertEqual('', target.mediaBucket.calls.join(','));
         });
 
         it('gives each content store test a Durable Object of its own', () => {

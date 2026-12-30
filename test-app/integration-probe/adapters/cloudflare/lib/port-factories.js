@@ -12,6 +12,9 @@ import { PROBE_DOC_STORE_INDEXES, assertProbeIndexes } from '../../../lib/doc-st
 // Workers KV allows one write per second to a key.
 const KV_WRITE_WAIT_MILLISECONDS = 1100;
 
+// R2 allows one write per second to a key.
+const R2_WRITE_WAIT_MILLISECONDS = 1100;
+
 const ORIGIN = 'https://www.example.com';
 
 
@@ -99,6 +102,15 @@ export function createPortFactories({ wait, createId }) {
             database: context.getService('DocStoreDatabase'),
             context,
             close() {},
+        }),
+
+        // The app's own service and its files bucket, never the media bucket.
+        // The suite's keys are unique to each test, and their objects stay.
+        'object-store': (context) => () => ({
+            store: context.getService('ObjectStore'),
+            context,
+            bucket: 'files',
+            afterWrite: () => wait(R2_WRITE_WAIT_MILLISECONDS),
         }),
 
         // Never the real console: it carries the Worker's own logs.

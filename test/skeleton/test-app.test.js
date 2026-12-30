@@ -6,8 +6,11 @@ import { assert, assertEqual, assertFalsy, assertMatches } from 'kixx-assert';
 
 import IntegrationProbeSqlStoreCore from '../../test-app/integration-probe/adapters/cloudflare/lib/integration-probe-sql-store-core.js';
 import { comparePlatformObservation } from '../../test-app/integration-probe/lib/platform-expectations.js';
+import { createFakeD1Database } from '../fakes/d1-database.js';
 import { createFakeDurableObjectNamespace } from '../fakes/durable-object.js';
+import { FakeFixedLengthStream, createFakeR2Bucket } from '../fakes/r2-bucket.js';
 import { createProbeClient } from '../../test-app/probe/probe-client.js';
+import { MEDIA_IMAGES, getMediaPath } from '../../test-app/test/test-helpers/media-fixtures.js';
 import { publishTestAppContent } from '../../test-app/test/test-helpers/publish.js';
 import { assembleTestApp } from '../../tools/lib/assemble-project.js';
 import {
@@ -23,7 +26,7 @@ import {
 const SKELETON_DIRECTORY = fileURLToPath(new URL('../../devkit/templates/project/', import.meta.url));
 const THEME_DIRECTORY = fileURLToPath(new URL('../../themes/2027/', import.meta.url));
 const ABOUT_PAGE_DIRECTORY = fileURLToPath(new URL('../../test-app/pages/about/', import.meta.url));
-const DOC_STORE_DIRECTORY = fileURLToPath(new URL('../../plugins/doc-store/', import.meta.url));
+const PLUGINS_DIRECTORY = fileURLToPath(new URL('../../plugins/', import.meta.url));
 const CLOUDFLARE_CONFIG_FILE = fileURLToPath(new URL('../../test-app/cloudflare-config.jsonc', import.meta.url));
 
 const PROBE_PATHNAME = '/integration-probe/probe';
@@ -105,14 +108,89 @@ function assertProbe({ tests, results, withoutKey, environment, home }, target) 
     assertEqual('BuildNotServable', home.body.errors[0].code);
 }
 
+// Uploads an image as media, and takes a File from its creation to its
+// deletion, through a fetch function.
+async function useObjectStore(fetch, origin) {
+    const [ jpeg, png ] = MEDIA_IMAGES;
+
+    const send = async (method, pathname, body) => {
+        const response = await fetch(`${ origin }${ pathname }`, {
+            method,
+            body,
+            headers: {
+                authorization: `Bearer ${ DEPLOY_KEY }`,
+                'content-length': String(body?.byteLength ?? 0),
+            },
+        });
+
+        return { status: response.status, body: await response.json() };
+    };
+
+    const read = async (pathname) => {
+        const response = await fetch(`${ origin }${ pathname }`);
+        const bytes = new Uint8Array(await response.arrayBuffer());
+
+        return `${ response.status } ${ response.headers.get('content-type') } ${ bytes.join(',') }`;
+    };
+
+    const uploaded = await send('POST', '/admin-api/v1/media', png.bytes);
+    const media = await read(await getMediaPath(png));
+
+    const created = await send('POST', '/integration-probe/files?filename=pixel.png', png.bytes);
+    const { id } = created.body;
+    const reads = {};
+
+    reads.created = await read(`/files/${ id }`);
+
+    const statuses = [ created.status ];
+
+    for (const [ name, method, suffix, body ] of [
+        [ 'published', 'POST', '/publish' ],
+        [ 'replaced', 'PUT', '?filename=pixel.jpg', jpeg.bytes ],
+        [ 'deletedPublished', 'DELETE', '' ],
+        [ 'unpublished', 'POST', '/unpublish' ],
+        [ 'deleted', 'DELETE', '' ],
+        [ 'publishedAgain', 'POST', '/publish' ],
+    ]) {
+        statuses.push((await send(method, `/integration-probe/files/${ id }${ suffix }`, body)).status);
+        reads[name] = await read(`/files/${ id }`);
+    }
+
+    const withoutKey = await fetch(`${ origin }/integration-probe/files/${ id }`, { method: 'DELETE' });
+
+    await withoutKey.arrayBuffer();
+
+    return { uploaded, media, statuses, reads, withoutKey: withoutKey.status };
+}
+
+function assertObjectStore({ uploaded, media, statuses, reads, withoutKey }) {
+    const [ jpeg, png ] = MEDIA_IMAGES;
+    const servedPng = `200 image/png ${ png.bytes.join(',') }`;
+    const servedJpeg = `200 image/jpeg ${ jpeg.bytes.join(',') }`;
+
+    assertEqual(201, uploaded.status);
+    assertEqual(servedPng, media);
+
+    assertEqual('201,200,200,409,200,200,404', statuses.join(','));
+    assertEqual(servedPng, reads.published);
+    assertEqual(servedJpeg, reads.replaced);
+    assertEqual(servedJpeg, reads.deletedPublished);
+
+    for (const name of [ 'created', 'unpublished', 'deleted', 'publishedAgain' ]) {
+        assert(reads[name].startsWith('404 '), `${ name }: ${ reads[name] }`);
+    }
+
+    assertEqual(401, withoutKey);
+}
+
 // Assembling copies about 250 files, which a busy CI runner doesn't always
 // do inside the default second. Every block here gets this much.
 const TIMEOUT = { timeout: 5000 };
 
 
 // The integration suite's test app: the skeleton, core, the theme, the
-// doc-store plugin, an /about page, and the integration-probe plugin,
-// assembled once for this file and booted the way the core-only project
+// doc-store and object-store plugins, an /about page, and the
+// integration-probe plugin, assembled once for this file and booted the way the core-only project
 // is. The integration suite runs it on real hosts.
 describe('test app', ({ before, after, describe, it }) => {
     let project;
@@ -148,18 +226,18 @@ describe('test app', ({ before, after, describe, it }) => {
         assertMatches(/^# kixx-test-app\n/, project.readFile('README.md'));
     });
 
-    it('locks core and the doc-store and integration-probe plugins with their versions (A-LOCK)', () => {
+    it('locks core and its three plugins with their versions (A-LOCK)', () => {
         const lockfile = JSON.parse(project.readFile('kixx.lock.json'));
-        const probeManifest = JSON.parse(project.readFile('plugins/integration-probe/plugin.json'));
-        const docStoreManifest = JSON.parse(project.readFile('plugins/doc-store/plugin.json'));
         const names = Object.keys(lockfile.files);
 
-        assertEqual(probeManifest.version, lockfile.plugins['integration-probe'].version);
-        assertEqual(docStoreManifest.version, lockfile.plugins['doc-store'].version);
-        assertEqual('doc-store,integration-probe', Object.keys(lockfile.plugins).sort().join(','));
+        assertEqual('doc-store,integration-probe,object-store', Object.keys(lockfile.plugins).sort().join(','));
+
+        for (const [ name, { version } ] of Object.entries(lockfile.plugins)) {
+            assertEqual(JSON.parse(project.readFile(`plugins/${ name }/plugin.json`)).version, version, name);
+            assert(names.includes(`plugins/${ name }/plugin.json`), `${ name } is locked`);
+        }
+
         assert(names.includes('kixx/plugin.json'), 'core is locked');
-        assert(names.includes('plugins/integration-probe/plugin.json'), 'the plugin is locked');
-        assert(names.includes('plugins/doc-store/plugin.json'), 'doc-store is locked');
         assertFalsy(names.some((name) => !name.startsWith('kixx/') && !name.startsWith('plugins/')), 'only vendored files');
     });
 
@@ -223,6 +301,7 @@ describe('test app', ({ before, after, describe, it }) => {
             'test/kixx/content-addressable-store/content-store-conformance.js',
             'test/plugins/doc-store/lib/document-store/document-store-engine-conformance.js',
             'test/plugins/doc-store/lib/database/doc-store-database-conformance.js',
+            'test/plugins/object-store/lib/object-store/object-store-conformance.js',
         ]) {
             assert(project.written.includes(name), `${ name } was not written`);
         }
@@ -258,35 +337,66 @@ describe('test app', ({ before, after, describe, it }) => {
         assertEqual(undefined, project.nodeRegistry.configDefaults.INTEGRATION_PROBE);
     });
 
-    // PLUG-3: the project writer installs it from the payload, as
-    // `kixx-dev add doc-store` does. The probe's imports of its files copy
-    // nothing over it.
-    it('installs doc-store as a plugin, with no extra or missing file, byte for byte (PLUG-3)', () => {
-        const names = listFiles(DOC_STORE_DIRECTORY);
+    // PLUG-3: the project writer installs them from the payload, as
+    // `kixx-dev add` does. The probe's imports of their files copy nothing
+    // over them.
+    it('installs doc-store and object-store as plugins, with no extra or missing file, byte for byte (PLUG-3)', () => {
+        for (const plugin of [ 'doc-store', 'object-store' ]) {
+            const source = path.join(PLUGINS_DIRECTORY, plugin);
+            const installed = path.join(project.directory, 'plugins', plugin);
+            const names = listFiles(source);
 
-        assertEqual(
-            names.join('\n'),
-            listFiles(path.join(project.directory, 'plugins', 'doc-store')).join('\n'),
-        );
+            assertEqual(names.join('\n'), listFiles(installed).join('\n'));
 
-        for (const name of names) {
-            assert(
-                fs.readFileSync(path.join(DOC_STORE_DIRECTORY, ...name.split('/'))).equals(
-                    fs.readFileSync(path.join(project.directory, 'plugins', 'doc-store', ...name.split('/'))),
-                ),
-                `plugins/doc-store/${ name } differs from the plugin`,
-            );
+            for (const name of names) {
+                assert(
+                    fs.readFileSync(path.join(source, ...name.split('/')))
+                        .equals(fs.readFileSync(path.join(installed, ...name.split('/')))),
+                    `plugins/${ plugin }/${ name } differs from the plugin`,
+                );
+            }
+
+            assert(project.nodeRegistry.plugins.has(`${ plugin }:./adapters/node/plugin.js`));
+            assert(project.cloudflareRegistry.plugins.has(`${ plugin }:./adapters/cloudflare/plugin.js`));
         }
-
-        assert(project.nodeRegistry.plugins.has('doc-store:./adapters/node/plugin.js'));
-        assert(project.cloudflareRegistry.plugins.has('doc-store:./adapters/cloudflare/plugin.js'));
-        assertMatches('./plugins/doc-store/routes.js', project.readFile('routes.generated.js'));
     });
 
-    // The test app's config names the document store's database already,
-    // so installing the plugin adds nothing to it.
-    it('holds its own cloudflare-config.jsonc byte for byte', () => {
-        assertEqual(fs.readFileSync(CLOUDFLARE_CONFIG_FILE, 'utf8'), project.readFile('cloudflare-config.jsonc'));
+    it('wires the routes of both plugins, Files\' among them, which needs both (DATA-3, DATA-5)', () => {
+        const routes = project.readFile('routes.generated.js');
+
+        for (const name of [
+            'doc-store/routes.js',
+            'object-store/media-routes.js',
+            'object-store/admin-media-routes.js',
+            'object-store/files-routes.js',
+        ]) {
+            assert(routes.includes(`./plugins/${ name }`), `${ name } is not in the routes`);
+        }
+    });
+
+    // The writer adds the names of object-store's buckets, which the tracked
+    // file doesn't hold. It names the document store's database already.
+    it('holds its own cloudflare-config.jsonc, with the names of its two buckets added and nothing else (CF-1)', () => {
+        const source = project.readFile('cloudflare-config.jsonc');
+        const tracked = project.parseJsonc(fs.readFileSync(CLOUDFLARE_CONFIG_FILE, 'utf8'));
+        const built = project.parseJsonc(source);
+
+        const { OBJECT_STORE, ...production } = built.environments.production;
+
+        assertEqual(
+            JSON.stringify({
+                buckets: {
+                    files: { bucketName: 'kixx-test-app-files' },
+                    media: { bucketName: 'kixx-test-app-media' },
+                },
+            }),
+            JSON.stringify(OBJECT_STORE),
+        );
+
+        built.environments.production = production;
+
+        assertEqual(JSON.stringify(tracked), JSON.stringify(built));
+        assertFalsy(source.includes('replace-with-'));
     });
 
     it('lists the probe\'s two migrations in both registries, by id', () => {
@@ -314,6 +424,7 @@ describe('test app', ({ before, after, describe, it }) => {
         let held;
         let cachedPages;
         let platformCheck;
+        let objectStoreUse;
 
         before(async () => {
             booted = await bootOnNode(project, {
@@ -351,6 +462,8 @@ describe('test app', ({ before, after, describe, it }) => {
             });
 
             await platformCheck.arrayBuffer();
+
+            objectStoreUse = await useObjectStore(fetch, booted.origin);
         });
 
         after(async () => {
@@ -371,6 +484,10 @@ describe('test app', ({ before, after, describe, it }) => {
             assertEqual(200, pluginPage.status);
             assertMatches('<h1>Integration probe page</h1>', pluginPage.text);
             assertMatches('<title>Integration probe page</title>', pluginPage.text);
+        });
+
+        it('takes and serves an image, and a File through its life (DATA-3, DATA-5)', () => {
+            assertObjectStore(objectStoreUse);
         });
 
         it('holds a request for the time asked', () => {
@@ -435,16 +552,26 @@ describe('test app', ({ before, after, describe, it }) => {
     // run here: it waits a real second through the Workers scheduler, which
     // only Cloudflare has. The Cloudflare factories run every test against
     // fakes in test/test-app/integration-probe/.
-    describe('in production as a Worker against fakes', ({ before, it }) => {
+    describe('in production as a Worker against fakes', ({ before, after, it }) => {
         let used;
+        let objectStoreUse;
         const platformChecks = [];
 
+        // A Worker has this global, and object-store's adapter reads it when
+        // the Worker boots.
+        const realFixedLengthStream = globalThis.FixedLengthStream;
+
         before(async () => {
+            globalThis.FixedLengthStream = FakeFixedLengthStream;
+
             const booted = bootOnCloudflare(project, {
                 env: {
                     ENVIRONMENT: 'production',
                     BUILD_ID,
                     DEPLOY_KEY_HASH,
+                    DOCUMENT_STORE: createFakeD1Database(),
+                    FILES_BUCKET: createFakeR2Bucket(),
+                    MEDIA_BUCKET: createFakeR2Bucket(),
                     // The plugin's own Durable Object, under the binding
                     // name its manifest defaults to.
                     INTEGRATION_PROBE_SQL_STORE: createFakeDurableObjectNamespace((state) => {
@@ -454,6 +581,7 @@ describe('test app', ({ before, after, describe, it }) => {
             });
 
             used = await useProbe(booted.fetch, booted.origin, [ READ_TEST ]);
+            objectStoreUse = await useObjectStore(booted.fetch, booted.origin);
 
             for (const name of PLATFORM_CHECKS) {
                 const response = await booted.fetch(`${ booted.origin }${ PLATFORM_CHECKS_PATHNAME }/${ name }`, {
@@ -463,6 +591,18 @@ describe('test app', ({ before, after, describe, it }) => {
 
                 platformChecks.push({ name, status: response.status, body: await response.json() });
             }
+        });
+
+        after(() => {
+            if (realFixedLengthStream === undefined) {
+                delete globalThis.FixedLengthStream;
+            } else {
+                globalThis.FixedLengthStream = realFixedLengthStream;
+            }
+        });
+
+        it('takes and serves an image, and a File through its life (DATA-3, DATA-5)', () => {
+            assertObjectStore(objectStoreUse);
         });
 
         it('runs a probe test with the deploy key, refuses without it, and says what it is', () => {

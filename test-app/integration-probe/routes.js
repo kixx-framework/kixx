@@ -13,6 +13,13 @@ import { requireDeployKey, verifyDeployKey } from '../../kixx/deploy-key/mod.js'
 import { BadRequestError, NotFoundError } from '../../kixx/errors/mod.js';
 import { createProbeHandler } from '../../test-app/probe/probe-handler.js';
 import { BUILT_IN_FACTORIES, PROBE_SUITES } from '../../test-app/probe/probe-suites.js';
+import {
+    deleteFileById,
+    postFile,
+    postPublishFile,
+    postUnpublishFile,
+    putFile,
+} from './lib/file-handlers.js';
 
 
 // The longest /hold waits. A test's whole request must fit the runner's
@@ -25,6 +32,7 @@ const PORT_SUITES = [
     'doc-store-engine',
     'key-value-store',
     'logger-writer',
+    'object-store',
     'server-request',
 ];
 
@@ -144,6 +152,35 @@ export default {
             name: 'key-value-keys',
             targets: [
                 { name: 'count', methods: [ 'GET' ], requestHandlers: [ countKeyValueKeys ] },
+            ],
+        },
+        {
+            pattern: '/files',
+            name: 'files',
+            targets: [
+                { name: 'create', methods: [ 'POST' ], requestHandlers: [ postFile ] },
+            ],
+        },
+        {
+            pattern: '/files/:fileId',
+            name: 'file',
+            targets: [
+                { name: 'replace', methods: [ 'PUT' ], requestHandlers: [ putFile ] },
+                { name: 'delete', methods: [ 'DELETE' ], requestHandlers: [ deleteFileById ] },
+            ],
+        },
+        {
+            pattern: '/files/:fileId/publish',
+            name: 'publish-file',
+            targets: [
+                { name: 'publish', methods: [ 'POST' ], requestHandlers: [ postPublishFile ] },
+            ],
+        },
+        {
+            pattern: '/files/:fileId/unpublish',
+            name: 'unpublish-file',
+            targets: [
+                { name: 'unpublish', methods: [ 'POST' ], requestHandlers: [ postUnpublishFile ] },
             ],
         },
     ],
