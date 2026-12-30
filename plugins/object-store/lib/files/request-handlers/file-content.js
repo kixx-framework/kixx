@@ -1,5 +1,6 @@
 import { OperationalError } from '../../../../../kixx/errors/mod.js';
 import matchesIfNoneMatch from '../../../../../kixx/http-router/matches-if-none-match.js';
+import { UUID_PATTERN } from '../file-record.js';
 import { getContentDisposition, getFileEtag } from '../file-response.js';
 import { getFile } from '../transaction-scripts/get-file.js';
 
@@ -9,6 +10,13 @@ const READ_RETRY_LIMIT = 3;
 /** Serves published file bytes from the stable public pathname. */
 export async function getPublicFile(context, request, response) {
     const fileId = request.pathnameParams.fileId;
+
+    // The document store throws on an id it can't hold, such as one with a
+    // control character, and that error would stop a Node.js server.
+    if (!UUID_PATTERN.test(fileId)) {
+        return respondNotFound(response);
+    }
+
     let file = await getFile(context, fileId);
 
     if (!file?.isPublished) {

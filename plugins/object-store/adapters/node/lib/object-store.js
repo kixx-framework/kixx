@@ -71,8 +71,10 @@ const textDecoder = new TextDecoder();
  * a crash, after the rename is exposed: a new object's file is then a benign
  * orphan (no manifest row, so it is invisible to the store), but an overwritten
  * object has its new bytes under its old metadata until it is stored again.
- * `delete()` removes the manifest row first, then unlinks the body file, so a
- * crash leaves at most an orphan file.
+ * `delete()` removes the row and then the body file in one such transaction, and
+ * touches no file when there was no row. A failed removal rolls the row back. A
+ * crash after the removal and before the commit leaves a row without its file;
+ * deleting the object again clears it.
  *
  * The object root and bucket allow-list are resolved from immutable application
  * config during plugin registration and passed into the constructor. The
@@ -329,13 +331,14 @@ export default class ObjectStore {
         const filePath = this.#resolveFilePath(bucketDirectory, key);
 
         try {
-            // Remove the manifest row first so the object becomes invisible immediately;
-            // a crash before the unlink leaves at most a benign orphan body file.
-            db.prepare('DELETE FROM objects WHERE bucket = ? AND key = ?').run(bucket, key);
-
+            // One step to every other writer. Nothing here may await.
             this.#runExclusive(db, () => {
-                // Another writer may have stored the key again since.
-                if (!this.#readRow(db, bucket, key)) {
+                const { changes } = db.prepare('DELETE FROM objects WHERE bucket = ? AND key = ?').run(bucket, key);
+
+                // The path of a key that isn't stored may be another object's
+                // file, where the file system ignores letter case, or a
+                // directory that holds others.
+                if (changes > 0) {
                     fs.rmSync(filePath, { force: true });
                     this.#removeEmptyDirectories(bucketDirectory, path.dirname(filePath));
                 }

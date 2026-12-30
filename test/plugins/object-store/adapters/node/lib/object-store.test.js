@@ -267,6 +267,29 @@ describe('Node ObjectStore', ({ describe, it }) => {
         });
     });
 
+    it('keeps an object whose file can\'t be removed, so the delete can be retried (DATA-2)', async () => {
+        await useStore(async (store, root) => {
+            await store.put({}, 'files', 'a', 'old');
+            const before = await store.head({}, 'files', 'a');
+
+            // Someone put a directory where the object's file was.
+            const file = path.join(root, 'files', 'a');
+            fs.rmSync(file);
+            fs.mkdirSync(path.join(file, 'by-hand'), { recursive: true });
+
+            const error = await catchAsyncError(() => store.delete({}, 'files', 'a'));
+
+            assertEqual('OperationalError', error?.name);
+            assertEqual(JSON.stringify(before), JSON.stringify(await store.head({}, 'files', 'a')));
+
+            // Now the row has no file, as after a crash inside a delete.
+            fs.rmSync(file, { recursive: true });
+
+            await store.delete({}, 'files', 'a');
+            assertEqual(null, await store.head({}, 'files', 'a'));
+        });
+    });
+
     it('lists by a prefix that ends with a character that has no next one', async () => {
         await useStore(async (store) => {
             await store.put({}, 'files', 'a', 'x');

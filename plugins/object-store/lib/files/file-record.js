@@ -7,7 +7,8 @@ import {
     isString,
 } from '../../../../kixx/assertions/mod.js';
 
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
+/** Matches a file's id and a content generation. */
+export const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/iu;
 const HEADER_VALUE_PATTERN = /^[\t\x20-\x7e\x80-\xff]+$/u;
 // In Unicode mode, valid surrogate pairs match as a single code point outside
 // this range. Only unpaired surrogates remain, which encodeURIComponent rejects.

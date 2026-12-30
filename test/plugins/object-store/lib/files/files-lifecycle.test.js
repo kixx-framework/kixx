@@ -142,6 +142,18 @@ describe('Files', ({ it }) => {
         });
     });
 
+    // The router decodes the id, so a client can send any character.
+    it('answers 404 to an id that is not a UUID, without asking a store (DATA-5)', async () => {
+        await useFiles(async (context) => {
+            for (const fileId of [ '\u0001', 'a\nb', 'x'.repeat(5000), 'report.txt' ]) {
+                const response = await fetchFile(context, fileId);
+
+                assertEqual(404, response.status);
+                assertEqual('no-store', response.headers.get('cache-control'));
+            }
+        });
+    });
+
     it('refuses to delete a published file', async () => {
         await useFiles(async (context) => {
             const { id } = await createFile(context, makeUpload('report.txt', 'first'));

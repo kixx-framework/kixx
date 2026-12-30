@@ -53,7 +53,7 @@ Each function validates its form. A file over `maxUploadBytes` is a `PayloadTooL
 Where It Is Kept
 ----------------
 
-A file's record is a `File` document in doc-store, with its title, description, and publish state. It needs no migration. Its content is an object in the `FILES.bucket` bucket, under `<file id>/<generation>`; each upload is a new generation. The two can't be written as one step, so a server that stops between them can leave an object no record names. It is never served.
+A file's record is a `File` document in doc-store, with its title, description, and publish state. It needs no migration. Its content is an object in the `FILES.bucket` bucket, under `<file id>/<generation>`; each upload is a new generation. The two can't be written as one step, so a server that stops between them can leave an object no record names. So can a database that fails to answer: when it also can't say whether the record was saved, the object is kept. Such an object is never served.
 
 Configuration
 -------------

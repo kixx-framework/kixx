@@ -1,4 +1,4 @@
-import { cleanupContent, storeContent } from './lib.js';
+import { settleFailedWrite, storeContent } from './lib.js';
 
 /** Stores bytes before making a new unpublished file visible. */
 export async function createFile(context, form) {
@@ -17,7 +17,10 @@ export async function createFile(context, form) {
         });
         return record.toObject();
     } catch (cause) {
-        await cleanupContent(context, content.key, 'failed file creation');
+        const saved = await settleFailedWrite(context, id, content.key, 'failed file creation');
+        if (saved) {
+            return saved.toObject();
+        }
         throw cause;
     }
 }

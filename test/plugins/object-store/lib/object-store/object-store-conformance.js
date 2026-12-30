@@ -249,6 +249,28 @@ export default function objectStoreConformance(describe, makeObjectStore) {
             assertEqual(undefined, await store.delete(context, bucket, key));
             assertEqual(null, await store.head(context, bucket, key));
         });
+
+        // On a file system each of these paths is, or runs through, the
+        // stored object's own. Only the first key is ever stored.
+        const absentKeys = {
+            'that differs from a stored key only by case': 'album/photo.JPG',
+            'above a stored key': 'album',
+            'below a stored key': 'album/Photo.jpg/small',
+        };
+
+        for (const [ name, absent ] of Object.entries(absentKeys)) {
+            it(`delete of a missing key ${ name } keeps the stored object (DATA-2)`, async () => {
+                const { store, context, bucket } = makeObjectStore();
+                const prefix = `${ makeKey('neighbor') }/`;
+                const stored = `${ prefix }album/Photo.jpg`;
+
+                await store.put(context, bucket, stored, 'stored');
+
+                assertEqual(undefined, await store.delete(context, bucket, prefix + absent));
+                assertEqual('stored', await readText(await store.get(context, bucket, stored)));
+                assertEqual(null, await store.head(context, bucket, prefix + absent));
+            });
+        }
     });
 
     describe('contract: refused arguments', ({ it }) => {

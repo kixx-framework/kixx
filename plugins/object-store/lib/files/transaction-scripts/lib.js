@@ -42,6 +42,31 @@ export function publishedDeleteError() {
     });
 }
 
+/**
+ * Settles new content after its record write failed. A database can save a
+ * write and still fail to answer, so the record says whether it was saved. When
+ * it was not, the content is deleted. When the record can't be read, the
+ * content is kept: an unused object costs less than a file without its bytes.
+ * @returns {Promise<FileRecord|null>} The record when it names the content, so the write was saved
+ */
+export async function settleFailedWrite(context, fileId, key, operation) {
+    let record;
+
+    try {
+        record = await context.getCollection('File').getFile(context, fileId);
+    } catch (error) {
+        context.logger?.error?.(`File content kept after ${ operation }: its record can't be read`, { fileId, key }, error);
+        return null;
+    }
+
+    if (record?.get('content').key === key) {
+        return record;
+    }
+
+    await cleanupContent(context, key, operation);
+    return null;
+}
+
 export async function cleanupContent(context, key, operation) {
     try {
         await context.getCollection('FileContent').delete(context, key);
