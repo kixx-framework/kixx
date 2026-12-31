@@ -15,6 +15,7 @@ import { assert, assertFunction, isObjectNotNull } from '../../../../assertions/
  * @property {{ required: string[], optional: string[], requiredOutsideDevelopment: string[] }} secrets - Every declared secret name
  * @property {string[]} [templateHelpers] - Every declared template helper name; when given, boot warns about each difference from the helpers registered
  * @property {Array<{ owner: string, id: string, module: Object }>} [migrations] - Every declared migration, sorted by id; the app context exposes them
+ * @property {Array<{ owner: string, name: string, module: Object }>} [jobs] - Every declared background job, sorted by name; the app context exposes them
  */
 
 /**
@@ -81,8 +82,9 @@ export function createWorker(options) {
         app,
         secrets: registry.secrets,
         templateHelpers: registry.templateHelpers,
-        // A registry generated before migrations existed has no export.
+        // A registry generated before migrations or jobs existed has no export.
         migrations: registry.migrations ?? [],
+        jobs: registry.jobs ?? [],
     });
 
     const router = new HttpRouter(virtualHosts);

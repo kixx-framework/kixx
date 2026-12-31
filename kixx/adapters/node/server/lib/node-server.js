@@ -30,6 +30,7 @@ const SHUTDOWN_TIMEOUT_MS = 10000;
  * @property {string[]} [templateHelpers] - Every declared template helper name; when given, boot warns about each difference from the helpers registered
  * @property {Object[]} [contentRoots] - The installed plugins' content directories. Needed, with templateHelpers, when the server renders the working tree.
  * @property {Array<{ owner: string, id: string, module: Object }>} [migrations] - Every declared migration, sorted by id; the app context exposes them
+ * @property {Array<{ owner: string, name: string, module: Object }>} [jobs] - Every declared background job, sorted by name; the app context exposes them
  */
 
 /**

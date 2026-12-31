@@ -28,6 +28,16 @@ import {
  * @property {Object} module - The migration module's namespace object
  */
 
+/**
+ * A background job a manifest declares, as the generated registry lists it.
+ * Core only carries the list; the plugin that runs jobs defines what the
+ * module must export.
+ * @typedef {Object} DeclaredJob
+ * @property {string} owner - `kixx`, a plugin's name, or `app`
+ * @property {string} name - The job's name, such as `send-digest`
+ * @property {Object} module - The job module's namespace object
+ */
+
 
 /**
  * Application-scoped context that owns the shared service and collection
@@ -48,6 +58,7 @@ export default class ApplicationContext extends BaseContext {
     #collections = new Map();
     #closed = false;
     #migrations;
+    #jobs;
 
     /**
      * @param {Object} options
@@ -56,7 +67,8 @@ export default class ApplicationContext extends BaseContext {
      * @param {Object} options.env - Environment variables, secrets, and platform bindings.
      * @param {AppRuntime} options.runtime - Runtime metadata shared with every request context.
      * @param {DeclaredMigration[]} [options.migrations] - Declared migrations, sorted by id. Defaults to an empty list.
-     * @throws {AssertionError} When options.migrations is given and is not an array
+     * @param {DeclaredJob[]} [options.jobs] - Declared jobs, sorted by name. Defaults to an empty list.
+     * @throws {AssertionError} When options.migrations or options.jobs is given and is not an array
      */
     constructor(options) {
         const {
@@ -65,15 +77,18 @@ export default class ApplicationContext extends BaseContext {
             logger,
             runtime,
             migrations = [],
+            jobs = [],
         } = options ?? {};
 
         super({ config, env, logger, runtime });
 
         assertArray(migrations, 'ApplicationContext: options.migrations');
+        assertArray(jobs, 'ApplicationContext: options.jobs');
 
         // Frozen one level deep only: each `module` is a module namespace,
         // which is already sealed and must not be walked.
         this.#migrations = Object.freeze(migrations.map((migration) => Object.freeze({ ...migration })));
+        this.#jobs = Object.freeze(jobs.map((job) => Object.freeze({ ...job })));
     }
 
     /**
@@ -83,6 +98,15 @@ export default class ApplicationContext extends BaseContext {
      */
     get migrations() {
         return this.#migrations;
+    }
+
+    /**
+     * Every background job the installed manifests declare, sorted by name, as
+     * the generated registry lists it. Frozen. Core never runs them.
+     * @type {ReadonlyArray<DeclaredJob>}
+     */
+    get jobs() {
+        return this.#jobs;
     }
 
     /**

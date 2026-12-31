@@ -61,12 +61,16 @@ function makePlugin(name, overrides) {
     return validatePluginManifest(manifest, { file: `plugins/${ name }/plugin.json`, directoryName: name });
 }
 
-function makeApp(secrets, templateHelpers, migrations) {
-    return validateAppManifest({ secrets, templateHelpers, migrations }, { file: 'app/app.json' });
+function makeApp(secrets, templateHelpers, migrations, jobs) {
+    return validateAppManifest({ secrets, templateHelpers, migrations, jobs }, { file: 'app/app.json' });
 }
 
 function migration(id) {
     return { id, module: `./migrations/${ id }.js` };
+}
+
+function job(name) {
+    return { name, module: `./jobs/${ name }.js` };
 }
 
 // A plugin that uses every part of a manifest the model reads.
@@ -415,6 +419,24 @@ describe('resolveInstallation', ({ describe }) => {
             assert(Object.isFrozen(installation.migrations[0]));
         });
 
+        it('lists the jobs of the plugins and the app with their owners, sorted by name', () => {
+            const installation = resolve(
+                [
+                    makePlugin('visits', { jobs: [ job('d-job'), job('a-job') ] }),
+                    makePlugin('admin', { jobs: [ job('c-job') ] }),
+                ],
+                { app: makeApp([], [], [], [ job('b-job') ]) },
+            );
+
+            assertEqual(
+                'visits:a-job,app:b-job,admin:c-job,visits:d-job',
+                installation.jobs.map((item) => `${ item.owner }:${ item.name }`).join(','),
+            );
+
+            assertEqual('./jobs/b-job.js', installation.jobs[1].module);
+            assert(Object.isFrozen(installation.jobs[0]));
+        });
+
         it('lists the template helper names of core, the plugins, and the app, sorted, each once', () => {
             const installation = resolveInstallation({
                 core: makeCore({ templateHelpers: [ 'if', 'each', 'formatDate' ] }),
@@ -437,6 +459,7 @@ describe('resolveInstallation', ({ describe }) => {
             assertEqual(0, installation.routes.length);
             assertEqual(0, installation.templateHelpers.length);
             assertEqual(0, installation.migrations.length);
+            assertEqual(0, installation.jobs.length);
             assertEqual(0, installation.d1Databases.length);
             assertEqual(0, installation.r2Buckets.length);
         });
@@ -538,6 +561,20 @@ describe('resolveInstallation', ({ describe }) => {
             const caught = catchError(() => resolve([ makePlugin('visits', { migrations }) ], { app: makeApp([], [], migrations) }));
 
             assertProblems(caught, [ 'migration id "2026-12-17-shared" is declared by visits and the app' ]);
+        });
+
+        it('reports a job name two plugins declare', () => {
+            const jobs = [ job('send-digest') ];
+            const caught = catchError(() => resolve([ makePlugin('admin', { jobs }), makePlugin('visits', { jobs }) ]));
+
+            assertProblems(caught, [ 'job name "send-digest" is declared by admin and visits' ]);
+        });
+
+        it('reports a job name a plugin and the app declare', () => {
+            const jobs = [ job('send-digest') ];
+            const caught = catchError(() => resolve([ makePlugin('visits', { jobs }) ], { app: makeApp([], [], [], jobs) }));
+
+            assertProblems(caught, [ 'job name "send-digest" is declared by visits and the app' ]);
         });
 
         it('allows a template helper name in several manifests', () => {

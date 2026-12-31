@@ -97,6 +97,35 @@ describe('ApplicationContext', ({ describe }) => {
         });
     });
 
+    describe('jobs', ({ it }) => {
+        it('is an empty frozen list when the option is absent', () => {
+            const context = makeApplicationContext();
+
+            assertEqual(0, context.jobs.length);
+            assert(Object.isFrozen(context.jobs));
+        });
+
+        it('is a frozen copy of the given list, each entry frozen and each module untouched', () => {
+            const module = { description: 'Sends the digest.' };
+            const jobs = [ { owner: 'app', name: 'send-digest', module } ];
+
+            const context = new ApplicationContext({ logger: {}, env: {}, runtime: {}, jobs });
+
+            assert(context.jobs !== jobs, 'expected a copy');
+            assert(Object.isFrozen(context.jobs));
+            assert(Object.isFrozen(context.jobs[0]));
+            assertEqual(module, context.jobs[0].module);
+            assertEqual(false, Object.isFrozen(module));
+        });
+
+        it('throws an AssertionError when the option is not an array', () => {
+            const error = catchError(() => new ApplicationContext({ logger: {}, env: {}, runtime: {}, jobs: {} }));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches('options.jobs', error.message);
+        });
+    });
+
     describe('registerService / getService', ({ it }) => {
         it('registers a service and returns this for chaining', () => {
             const context = makeApplicationContext();

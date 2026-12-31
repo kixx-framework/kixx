@@ -87,6 +87,9 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
     "migrations": [
         { "id": "2026-12-17-create-visits-table", "module": "./migrations/2026-12-17-create-visits-table.js" }
     ],
+    "jobs": [
+        { "name": "count-visits", "module": "./jobs/count-visits.js" }
+    ],
     "whenInstalled": {
         "admin": {
             "routes": [ { "module": "./admin-routes.js", "mount": "/admin/visits", "name": "admin-visits" } ]
@@ -118,6 +121,7 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
 | `content` | `pagesDirectory`, `templatesDirectory`, and `staticAssetsDirectory`: at least one, each a directory path. Recorded in the registries as `contentRoots`, which the content compiler reads. See "Content". |
 | `templateHelpers` | The names of the template helpers the plugin registers with `registerTemplateHelper()`. Letters, digits, and underscores, not starting with a digit. See "Template Helpers". |
 | `migrations` | Objects with only `id` and `module` (a module path). See "Migrations". |
+| `jobs` | Objects with only `name` and `module` (a module path). See "Jobs". |
 | `whenInstalled` | An object keyed by another plugin's name. Each value holds `lifecycle`, `routes`, or `content`, at least one, under the rules above. See "Contributing Only When Another Plugin Is Installed". |
 
 Three kinds of path appear:
@@ -128,9 +132,9 @@ Three kinds of path appear:
 
 **Core's manifest** (`kixx/plugin.json`) uses the same keys, with three differences. It has no `core`, `dependencies`, or `whenInstalled`. Each of its adapters must also name `loggerWriter` and `serverRequest`: a module path whose default export is the class. A plugin's manifest can't hold either.
 
-**The app manifest** (`app/app.json`) holds only `secrets`, `templateHelpers`, and `migrations`. Its module paths are relative to `app/`. A project without the file declares none.
+**The app manifest** (`app/app.json`) holds only `secrets`, `templateHelpers`, `migrations`, and `jobs`. Its module paths are relative to `app/`. A project without the file declares none.
 
-**Across manifests**, the generator rejects: a dependency that isn't installed, a dependency cycle, a plugin whose `core` is newer than core or of another major version, and a service, config key, secret, Durable Object class, route mount, route name, or migration id declared twice. It reports every such problem in one error.
+**Across manifests**, the generator rejects: a dependency that isn't installed, a dependency cycle, a plugin whose `core` is newer than core or of another major version, and a service, config key, secret, Durable Object class, route mount, route name, migration id, or job name declared twice. It reports every such problem in one error.
 
 The validator is `validatePluginManifest()` in `kixx/tooling/plugin-manifest.js`. A new manifest key goes into the validator, the resolver (`kixx/tooling/resolve-installation.js`), and this guide in one change.
 
@@ -174,7 +178,7 @@ The generator reads `kixx/plugin.json`, each `plugins/<name>/plugin.json`, and `
 
 | File | Holds |
 |---|---|
-| `node-registry.generated.js` | For Node.js and Deno: `LoggerWriter`, `ServerRequest`, `plugins`, `configDefaults`, `secrets`, `contentRoots`, `templateHelpers`, `migrations`. |
+| `node-registry.generated.js` | For Node.js and Deno: `LoggerWriter`, `ServerRequest`, `plugins`, `configDefaults`, `secrets`, `contentRoots`, `templateHelpers`, `migrations`, `jobs`. |
 | `cloudflare-registry.generated.js` | The same exports for Cloudflare. It imports no Durable Object class. |
 | `cloudflare-durable-objects.generated.js` | One export per Durable Object class. Only Cloudflare can load it. |
 | `routes.generated.js` | `pluginRoutes`: every route the plugins contribute. For both targets. |
@@ -189,6 +193,7 @@ A target registry's exports:
 - `contentRoots`: where plugin content lives, as paths from the project root.
 - `templateHelpers`: every declared template helper name, sorted, each once.
 - `migrations`: every declared migration, sorted by id, as `{ owner, id, module }`, where `owner` is `kixx`, a plugin's name, or `app`, and `module` is the migration module itself. The entry point passes the list to boot, and the `ApplicationContext` exposes it, frozen, as `context.migrations`.
+- `jobs`: every declared background job, sorted by name, as `{ owner, name, module }`. It reaches `context.jobs` the same way.
 
 Rules:
 
@@ -376,6 +381,45 @@ A plugin lists its migrations under `migrations` in `plugin.json`, and the app l
 Core runs no migration. It only carries the declared list from the manifests, through the generated registries, to `context.migrations`.
 
 The doc-store plugin runs them, so a plugin that declares migrations depends on doc-store. A migration module exports `description`, a string for operators, and `migrate(context, { cursor, dryRun })`, which runs one bounded batch and resolves `{ done, cursor, stats }`. Nothing runs a migration at startup or deploy: an operator runs each one, one batch per request, through the deploy-key endpoints doc-store mounts at `/admin-api/v1/migrations`, and its `Migration` ledger records the progress. A table-creating migration is an ordinary one that sends idempotent `CREATE … IF NOT EXISTS` statements in one `DocStoreDatabase` `batch()`. The contract, dry runs, and an example are in `plugins/doc-store/docs/migrations.md`.
+
+## Jobs
+
+A plugin lists its background jobs under `jobs` in `plugin.json`, and the app lists its own in `app/app.json`:
+
+```json
+"jobs": [
+    { "name": "count-visits", "module": "./jobs/count-visits.js" }
+]
+```
+
+**Only the job-queue plugin runs jobs. In a project without it, declared jobs, schedules included, never run, and nothing reports it: no error and no warning.** To run an app's jobs, install the plugin with `kixx-dev add job-queue`. A plugin whose jobs must run lists `job-queue` in its `dependencies`.
+
+- **The name** is lowercase words joined by hyphens: `count-visits`. It is unique across the whole project. The generator rejects a name declared twice, in one manifest or in two.
+- **The module** is a module path, relative to the manifest's directory (`app/` for the app).
+- **Not in a `whenInstalled` block.**
+
+A job module's exports:
+
+| Export | Rule |
+|---|---|
+| `description` | Required. A string that tells operators what the job does. |
+| `handler(context, job)` | Required. Does the work. It may be async. |
+| `maxAttempts` | Optional. How many times a failing job is tried. |
+| `timeoutSeconds` | Optional. How long one attempt may take. |
+| `schedule` | Optional. `{ cron }`: runs the job on a five-field cron expression, in UTC. |
+
+```js
+// plugins/visits/jobs/count-visits.js
+export const description = 'Counts yesterday\'s visits.';
+
+export const schedule = { cron: '0 3 * * *' };
+
+export async function handler(context, job) { }
+```
+
+The module may export nothing else, so a mistyped setting is never silently ignored.
+
+Core runs no job and reads no job module. It only carries the declared list from the manifests, through the generated registries, to `context.jobs`. The job-queue plugin checks each module's exports at boot.
 
 ## Deploy Key
 

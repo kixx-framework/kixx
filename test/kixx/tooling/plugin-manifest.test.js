@@ -68,6 +68,10 @@ function makeManifest() {
             { id: '2026-12-17-create-visits-table', module: './migrations/2026-12-17-create-visits-table.js' },
             { id: '2026-12-18-backfill', module: './migrations/2026-12-18-backfill.js' },
         ],
+        jobs: [
+            { name: 'send-digest', module: './jobs/send-digest.js' },
+            { name: 'purge2', module: './jobs/purge.js' },
+        ],
         whenInstalled: {
             admin: {
                 routes: [ { module: './admin-routes.js', mount: '/admin/visits', name: 'admin-visits' } ],
@@ -213,6 +217,10 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual('2026-12-17-create-visits-table,2026-12-18-backfill', result.migrations.map((m) => m.id).join(','));
             assertEqual('./migrations/2026-12-18-backfill.js', result.migrations[1].module);
             assertEqual('id,module', Object.keys(result.migrations[0]).join(','));
+            // PLUG-1: jobs keep manifest order here; the resolver sorts them.
+            assertEqual('send-digest,purge2', result.jobs.map((job) => job.name).join(','));
+            assertEqual('./jobs/purge.js', result.jobs[1].module);
+            assertEqual('name,module', Object.keys(result.jobs[0]).join(','));
             assertEqual('/admin/visits', result.whenInstalled.admin.routes[0].mount);
             assertEqual(0, result.whenInstalled.admin.lifecycle.length);
             assertEqual(0, Object.keys(result.whenInstalled.admin.content).length);
@@ -235,6 +243,7 @@ describe('plugin-manifest', ({ describe }) => {
             assert(Object.isFrozen(result.templateHelpers));
             assert(Object.isFrozen(result.cloudflare.d1Databases[0]));
             assert(Object.isFrozen(result.migrations[0]));
+            assert(Object.isFrozen(result.jobs[0]));
             assert(Object.isFrozen(result.whenInstalled.admin.routes[0]));
 
             assertEqual(before, JSON.stringify(manifest));
@@ -262,6 +271,7 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual(0, Object.keys(result.content).length);
             assertEqual(0, result.templateHelpers.length);
             assertEqual(0, result.migrations.length);
+            assertEqual(0, result.jobs.length);
             assertEqual(0, Object.keys(result.whenInstalled).length);
         });
 
@@ -571,8 +581,30 @@ describe('plugin-manifest', ({ describe }) => {
                 value: 'not a manifest key',
             },
 
+            // jobs (PLUG-1)
+            { rule: 'jobs is an array', change: set('jobs', {}), source: 'jobs', value: 'array' },
+            { rule: 'a job is an object', change: set('jobs.0', './a.js'), source: 'jobs[0]', value: 'JSON object' },
+            { rule: 'a job holds only name and module', change: set('jobs.0.schedule', '* * * * *'), source: 'jobs[0].schedule', value: 'not a manifest key' },
+            { rule: 'a job name is required', change: unset('jobs.0.name'), source: 'jobs[0].name', value: 'is required' },
+            { rule: 'a job name is kebab-case', change: set('jobs.0.name', 'Send_Digest'), source: 'jobs[0].name', value: '"Send_Digest"' },
+            { rule: 'a job name has no empty word', change: set('jobs.0.name', 'send--digest'), source: 'jobs[0].name', value: '"send--digest"' },
+            { rule: 'a job module is required', change: unset('jobs.0.module'), source: 'jobs[0].module', value: 'is required' },
+            { rule: 'a job module is a module path', change: set('jobs.0.module', '../jobs/a.js'), source: 'jobs[0].module', value: '"../jobs/a.js"' },
+            {
+                rule: 'a job name is declared once',
+                change: set('jobs.1.name', 'send-digest'),
+                source: 'jobs[1].name',
+                value: '"send-digest" is declared more than once',
+            },
+            {
+                rule: 'a whenInstalled block declares no jobs',
+                change: set('whenInstalled.admin.jobs', [ { name: 'admin-job', module: './a.js' } ]),
+                source: 'whenInstalled.admin.jobs',
+                value: 'not a manifest key',
+            },
+
             // unknown keys
-            { rule: 'an unknown top-level key', change: set('jobs', []), source: 'jobs', value: '"jobs" is not a manifest key' },
+            { rule: 'an unknown top-level key', change: set('permissions', []), source: 'permissions', value: '"permissions" is not a manifest key' },
         ];
 
         for (const { rule, change, source, value } of cases) {
@@ -742,10 +774,12 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual(0, result.secrets.length);
             assertEqual(0, result.templateHelpers.length);
             assertEqual(0, result.migrations.length);
+            assertEqual(0, result.jobs.length);
             assert(Object.isFrozen(result));
             assert(Object.isFrozen(result.secrets));
             assert(Object.isFrozen(result.templateHelpers));
             assert(Object.isFrozen(result.migrations));
+            assert(Object.isFrozen(result.jobs));
         });
 
         it('accepts migrations, with module paths as written', () => {
@@ -777,6 +811,33 @@ describe('plugin-manifest', ({ describe }) => {
             );
 
             assertMatches('migrations[2].id "2026-12-17-a" is declared more than once', caught.message);
+        });
+
+        it('accepts jobs, with module paths as written', () => {
+            const result = validateApp({ jobs: [ { name: 'send-digest', module: './jobs/send-digest.js' } ] });
+
+            assertEqual('send-digest', result.jobs[0].name);
+            assertEqual('./jobs/send-digest.js', result.jobs[0].module);
+            assert(Object.isFrozen(result.jobs[0]));
+        });
+
+        it('applies the job rules', () => {
+            const caught = catchError(() => {
+                validateApp({
+                    jobs: [
+                        { name: 'a', module: './a.js' },
+                        { name: 'bad name', module: 'b.js' },
+                        { name: 'a', module: './c.js', schedule: { cron: '* * * * *' } },
+                    ],
+                });
+            });
+
+            assert(caught, 'expected an error to be thrown');
+
+            assertEqual(
+                'jobs[2].schedule | jobs[1].name | jobs[1].module | jobs[2].name',
+                caught.errors.map((p) => p.source).join(' | '),
+            );
         });
 
         it('accepts secrets and normalizes them', () => {
