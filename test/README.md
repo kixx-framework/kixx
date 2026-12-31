@@ -231,8 +231,8 @@ A fake stands in for a platform service in unit tests. Fakes live in `test/fakes
 | Module | Factory | Stands in for |
 |---|---|---|
 | `test/fakes/workers-kv.js` | `createFakeKVNamespace({ initial, now })` | A Workers KV namespace binding. It keeps a log of calls in `calls`. |
-| `test/fakes/durable-object-storage.js` | `createFakeDurableObjectStorage({ path })` | SQLite-backed Durable Object storage (`ctx.storage`), built on `node:sqlite`. |
-| `test/fakes/durable-object.js` | `createFakeDurableObjectState({ storage })` and `createFakeDurableObjectNamespace(createObject)` | A Durable Object's `ctx`, and a namespace binding whose stubs behave like RPC. |
+| `test/fakes/durable-object-storage.js` | `createFakeDurableObjectStorage({ path })` | SQLite-backed Durable Object storage (`ctx.storage`), built on `node:sqlite`, with its alarm. |
+| `test/fakes/durable-object.js` | `createFakeDurableObjectState({ storage })` and `createFakeDurableObjectNamespace(createObject)` | A Durable Object's `ctx`, and a namespace binding whose stubs behave like RPC. `fireFakeAlarm({ state, object, now })` fires an object's alarm when it is due by the test's clock, with the platform's retries. |
 | `test/fakes/d1-database.js` | `createFakeD1Database()` | A D1 database binding, built on an in-memory `node:sqlite` database. `startInvocation()` resets its count toward D1's 1,000 queries per Worker invocation. |
 | `test/fakes/r2-bucket.js` | `createFakeR2Bucket({ now })` and the class `FakeFixedLengthStream` | An R2 bucket binding, and the `FixedLengthStream` a Worker wraps a stream in to store it. |
 

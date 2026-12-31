@@ -1,8 +1,16 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches, assertUndefined } from 'kixx-assert';
 
 import { createFakeDurableObjectStorage } from './durable-object-storage.js';
-import { createFakeDurableObjectNamespace, createFakeDurableObjectState } from './durable-object.js';
+import {
+    createFakeDurableObjectNamespace,
+    createFakeDurableObjectState,
+    fireFakeAlarm,
+} from './durable-object.js';
 
 
 class NotesError extends Error {
@@ -127,7 +135,320 @@ async function flushPromises() {
 }
 
 
+// A Durable Object whose alarm() runs the given function, on a clock the test
+// moves. `fire()` fires its alarm if it is due.
+function makeAlarmObject(onAlarm, options) {
+    const { storage, initialize } = options ?? {};
+    const clock = { now: 1000 };
+    const state = createFakeDurableObjectState(storage ? { storage } : {});
+    const times = [];
+
+    class Alarmed {
+        constructor(ctx) {
+            if (initialize) {
+                ctx.blockConcurrencyWhile(() => initialize(ctx.storage));
+            }
+        }
+
+        async alarm() {
+            times.push(clock.now);
+            await onAlarm({ storage: state.storage, clock, count: times.length });
+        }
+    }
+
+    const object = new Alarmed(state);
+
+    return {
+        clock,
+        times,
+        storage: state.storage,
+        fire: () => fireFakeAlarm({ state, object, now: () => clock.now }),
+    };
+}
+
+
 describe('fake Durable Object', ({ describe }) => {
+    // Cloudflare's documented alarm rules, both sides of each limit (QA-7).
+    describe('fireFakeAlarm', ({ it }) => {
+        it('fires nothing when no alarm is set', async () => {
+            const { fire, times } = makeAlarmObject(() => {});
+
+            assertEqual(null, await fire());
+            assertEqual(0, times.length);
+        });
+
+        it('fires at the alarm\'s time and not a millisecond before', async () => {
+            const { fire, times, clock, storage } = makeAlarmObject(() => {});
+            await storage.setAlarm(2000);
+
+            clock.now = 1999;
+            assertEqual(null, await fire());
+            assertEqual(2000, await storage.getAlarm());
+
+            clock.now = 2000;
+            const fired = await fire();
+
+            assertEqual(null, fired.error);
+            assertEqual('2000', times.join(','));
+        });
+
+        it('fires an alarm set in the past', async () => {
+            const { fire, times, storage } = makeAlarmObject(() => {});
+            await storage.setAlarm(1);
+
+            await fire();
+
+            assertEqual(1, times.length);
+        });
+
+        it('fires an alarm once', async () => {
+            const { fire, times, clock, storage } = makeAlarmObject(() => {});
+            await storage.setAlarm(1000);
+
+            await fire();
+            clock.now += 1000000;
+
+            assertEqual(null, await fire());
+            assertEqual(null, await storage.getAlarm());
+            assertEqual(1, times.length);
+        });
+
+        it('shows the handler no alarm until it sets one, which is kept', async () => {
+            const seen = [];
+            const { fire, storage } = makeAlarmObject(async ({ storage: inside }) => {
+                seen.push(await inside.getAlarm());
+                await inside.setAlarm(5000);
+                seen.push(await inside.getAlarm());
+            });
+            await storage.setAlarm(1000);
+
+            await fire();
+
+            assertEqual('[null,5000]', JSON.stringify(seen));
+            assertEqual(5000, await storage.getAlarm());
+        });
+
+        it('waits for blockConcurrencyWhile(), and fires an alarm that is set there', async () => {
+            const initialization = makeDeferred();
+            const { fire, times } = makeAlarmObject(() => {}, {
+                async initialize(storage) {
+                    await initialization.promise;
+                    await storage.setAlarm(1000);
+                },
+            });
+
+            const firing = fire();
+            await flushPromises();
+
+            assertEqual(0, times.length);
+
+            initialization.resolve();
+            await firing;
+
+            assertEqual(1, times.length);
+        });
+
+        it('rejects when a blockConcurrencyWhile() callback rejected, and keeps the alarm', async () => {
+            const failure = new Error('incompatible schema');
+            const { fire, times, storage } = makeAlarmObject(() => {}, {
+                async initialize() {
+                    throw failure;
+                },
+            });
+            await storage.setAlarm(1000);
+
+            assertEqual(failure, await catchAsyncError(fire));
+            assertEqual(0, times.length);
+            assertEqual(1000, await storage.getAlarm());
+        });
+
+        it('retries a handler that throws after 2 seconds, doubling, 6 times, and then never', async () => {
+            const failure = new Error('store failed');
+            const { fire, times, clock, storage } = makeAlarmObject(() => {
+                throw failure;
+            });
+            await storage.setAlarm(1000);
+
+            assertEqual(failure, (await fire()).error);
+
+            for (const delay of [ 2000, 4000, 8000, 16000, 32000, 64000 ]) {
+                const retryTime = clock.now + delay;
+
+                assertEqual(retryTime, await storage.getAlarm());
+
+                clock.now = retryTime - 1;
+                assertEqual(null, await fire());
+
+                clock.now = retryTime;
+                assertEqual(failure, (await fire()).error);
+            }
+
+            assertEqual(7, times.length);
+            assertEqual(null, await storage.getAlarm());
+        });
+
+        it('counts a retry from when the handler failed', async () => {
+            const { fire, clock, storage } = makeAlarmObject(() => {
+                clock.now += 500;
+                throw new Error('failed late');
+            });
+            await storage.setAlarm(1000);
+
+            await fire();
+
+            assertEqual(1500 + 2000, await storage.getAlarm());
+        });
+
+        it('stops retrying once the handler succeeds, and starts over for the next alarm', async () => {
+            const { fire, times, clock, storage } = makeAlarmObject(({ count }) => {
+                if (count !== 2) {
+                    throw new Error('failed');
+                }
+            });
+            await storage.setAlarm(1000);
+
+            await fire();
+            clock.now += 2000;
+            assertEqual(null, (await fire()).error);
+            assertEqual(null, await storage.getAlarm());
+
+            await storage.setAlarm(clock.now);
+            await fire();
+
+            assertEqual(3, times.length);
+            assertEqual(clock.now + 2000, await storage.getAlarm());
+        });
+
+        it('keeps an alarm the handler set before it threw, with its retries unused', async () => {
+            const { fire, clock, storage } = makeAlarmObject(async ({ storage: inside, count }) => {
+                if (count === 2) {
+                    await inside.setAlarm(9000);
+                }
+                throw new Error('failed');
+            });
+            await storage.setAlarm(1000);
+
+            await fire();
+            clock.now += 2000;
+            await fire();
+            assertEqual(9000, await storage.getAlarm());
+
+            // The first retry of the new alarm, not the third of the old one.
+            clock.now = 9000;
+            await fire();
+            assertEqual(9000 + 2000, await storage.getAlarm());
+        });
+
+        it('retries a handler that deleted the alarm before it threw', async () => {
+            const { fire, storage } = makeAlarmObject(async ({ storage: inside }) => {
+                await inside.deleteAlarm();
+                throw new Error('failed');
+            });
+            await storage.setAlarm(1000);
+
+            await fire();
+
+            assertEqual(1000 + 2000, await storage.getAlarm());
+        });
+
+        it('runs one alarm() at a time', async () => {
+            const running = makeDeferred();
+            const { fire, times, storage } = makeAlarmObject(async ({ storage: inside, count }) => {
+                if (count === 1) {
+                    await inside.setAlarm(1000);
+                    await running.promise;
+                }
+            });
+            await storage.setAlarm(1000);
+
+            const first = fire();
+            await flushPromises();
+
+            assertEqual(null, await fire());
+            assertEqual(1, times.length);
+
+            running.resolve();
+            await first;
+            await fire();
+
+            assertEqual(2, times.length);
+        });
+
+        it('fires an alarm, and keeps count of its retries, after a restart', async () => {
+            const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kixx-fake-durable-object-'));
+            const filepath = path.join(directory, 'storage.sqlite');
+            let storage = createFakeDurableObjectStorage({ path: filepath });
+
+            const fail = () => {
+                throw new Error('failed');
+            };
+
+            try {
+                const before = makeAlarmObject(fail, { storage });
+                await storage.setAlarm(1000);
+                await before.fire();
+                storage.close();
+
+                storage = createFakeDurableObjectStorage({ path: filepath });
+                const after = makeAlarmObject(fail, { storage });
+
+                assertEqual(3000, await storage.getAlarm());
+
+                after.clock.now = 3000;
+                await after.fire();
+
+                // The second retry: 4 seconds.
+                assertEqual(1, after.times.length);
+                assertEqual(3000 + 4000, await storage.getAlarm());
+            } finally {
+                storage.close();
+                fs.rmSync(directory, { recursive: true, force: true });
+            }
+        });
+
+        it('fires the alarm of an object a namespace made', async () => {
+            const made = {};
+            let count = 0;
+
+            class Counter {
+                #storage;
+
+                constructor(ctx) {
+                    this.#storage = ctx.storage;
+                }
+
+                async schedule(time) {
+                    await this.#storage.setAlarm(time);
+                }
+
+                alarm() {
+                    count += 1;
+                }
+            }
+
+            const namespace = createFakeDurableObjectNamespace((state) => {
+                made.state = state;
+                made.object = new Counter(state);
+                return made.object;
+            });
+
+            await namespace.getByName('a').schedule(new Date(1000));
+            await fireFakeAlarm({ ...made, now: () => 1000 });
+
+            assertEqual(1, count);
+        });
+
+        it('throws TypeError for an object with no alarm() method', async () => {
+            const state = createFakeDurableObjectState();
+            const object = new Notes(state);
+
+            const caught = await catchAsyncError(() => fireFakeAlarm({ state, object, now: () => 0 }));
+
+            assertEqual('TypeError', caught.name);
+            assertMatches('alarm()', caught.message);
+        });
+    });
+
     describe('createFakeDurableObjectState', ({ it }) => {
         it('has an in-memory storage of its own by default', () => {
             const first = createFakeDurableObjectState();

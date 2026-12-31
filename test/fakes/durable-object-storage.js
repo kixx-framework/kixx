@@ -29,6 +29,12 @@
  *   string, or BLOB. The statement limit is counted as 100,000 UTF-8 bytes.
  *   The row limit is counted as 2,000,000 bytes across one statement's string
  *   and BLOB bindings, and fails with an error starting `SQLITE_TOOBIG`.
+ * - `getAlarm()`, `setAlarm(time)`, and `deleteAlarm()` are async. An object
+ *   has one alarm: `setAlarm()` replaces the one that is set, and `getAlarm()`
+ *   gives its time in milliseconds, or `null`. A time is a number of
+ *   milliseconds or a `Date`. The alarm is kept with the data, so it survives
+ *   a restart. It never fires on its own: a test fires it with
+ *   `fireFakeAlarm()` in `durable-object.js`.
  *
  * Where it is stricter than the platform:
  *
@@ -60,7 +66,14 @@
  *
  * - `raw()`, `columnNames`, `rowsRead`, and `rowsWritten` on the cursor, and
  *   `sql.databaseSize`. They are left out.
- * - The key-value storage API, the async `storage.transaction()`, and alarms.
+ * - The key-value storage API, and the async `storage.transaction()`.
+ * - The options of the alarm methods, and the platform's refusal to set an
+ *   alarm for a class with no `alarm()` method. `fireFakeAlarm()` throws for
+ *   such an object.
+ * - Where the platform keeps an alarm. The fake keeps it in a table named
+ *   `_cf_fake_alarm`, created by the first `setAlarm()`, which a query over
+ *   `sqlite_master` can see. An alarm set inside a `transactionSync()` that
+ *   rolls back is rolled back with it; that isn't documented.
  * - The 10 GB limit per object and the limit of 100 columns per table.
  * - Lazy cursors. Rows are read eagerly when `exec` runs.
  * - The platform's error messages. Apart from the `SQLITE_TOOBIG` prefix and
@@ -74,6 +87,10 @@
  *
  * - https://developers.cloudflare.com/durable-objects/api/sqlite-storage-api/
  * - https://developers.cloudflare.com/durable-objects/platform/limits/
+ *
+ * Checked 2026-12-31:
+ *
+ * - https://developers.cloudflare.com/durable-objects/api/alarms/
  *
  * When a run on Cloudflare shows that this fake differs from the platform,
  * fix the fake and pin the difference with a unit test.
@@ -109,7 +126,16 @@ const WRONG_BINDING_COUNT_MESSAGE = 'Wrong number of parameter bindings for SQL 
 // node:sqlite's message for a value beyond the statement's parameters.
 const OUT_OF_RANGE_PATTERN = /column index out of range/;
 
+// A failed alarm is retried 2 seconds later, then after twice as long each
+// time, up to 6 times.
+const FIRST_ALARM_RETRY_MS = 2000;
+const MAX_ALARM_RETRIES = 6;
+
 const textEncoder = new TextEncoder();
+
+// Each storage's alarm record. Kept here, and not on the storage, so that a
+// storage has only the platform's methods and close().
+const alarmRecords = new WeakMap();
 
 
 /**
@@ -127,6 +153,12 @@ const textEncoder = new TextEncoder();
  *   statement eagerly and returns an iterable cursor over its rows
  * @property {function(function(): *): *} transactionSync - Runs the callback
  *   in a transaction (a savepoint when nested) and returns its value
+ * @property {function(): Promise<number|null>} getAlarm - The time of the
+ *   alarm that is set, in milliseconds, or null
+ * @property {function(number|Date): Promise<void>} setAlarm - Sets the alarm,
+ *   replacing the one that is set. Rejects with `TypeError` unless the time is
+ *   a finite number or a valid `Date`.
+ * @property {function(): Promise<void>} deleteAlarm - Unsets the alarm
  * @property {function(): void} close - Closes the database
  */
 
@@ -247,13 +279,117 @@ export function createFakeDurableObjectStorage(options) {
         parameterCounts.set(query, values.length);
     }
 
-    return {
+    const alarm = createAlarmRecord(database);
+
+    const storage = {
         sql,
         transactionSync,
+        async getAlarm() {
+            return alarm.read()?.time ?? null;
+        },
+        async setAlarm(time) {
+            alarm.write(toAlarmTime(time), 0);
+        },
+        async deleteAlarm() {
+            alarm.clear();
+        },
         close() {
             database.close();
         },
     };
+
+    alarmRecords.set(storage, alarm);
+    return storage;
+}
+
+/**
+ * Clears a storage's alarm when it is due, as the platform does before it
+ * calls `alarm()`. Used by `fireFakeAlarm()`; a test calls that instead.
+ * @param {FakeDurableObjectStorage} storage
+ * @param {number} time - The current time in milliseconds
+ * @returns {{retryCount: number}|null} How many times this alarm has been
+ *   retried, or null when no alarm is due
+ */
+export function takeDueAlarm(storage, time) {
+    const alarm = getAlarmRecord(storage);
+    const record = alarm.read();
+
+    if (record === null || record.time > time) {
+        return null;
+    }
+
+    alarm.clear();
+    return { retryCount: record.retryCount };
+}
+
+/**
+ * Sets the retry of an alarm whose handler threw, unless an alarm was set
+ * since it was taken or its 6 retries are used up. Used by `fireFakeAlarm()`.
+ * @param {FakeDurableObjectStorage} storage
+ * @param {Object} options
+ * @param {number} options.retryCount - As takeDueAlarm() returned it
+ * @param {number} options.time - The current time in milliseconds
+ * @returns {void}
+ */
+export function setAlarmRetry(storage, { retryCount, time }) {
+    const alarm = getAlarmRecord(storage);
+
+    if (alarm.read() !== null || retryCount >= MAX_ALARM_RETRIES) {
+        return;
+    }
+
+    alarm.write(time + (FIRST_ALARM_RETRY_MS * (2 ** retryCount)), retryCount + 1);
+}
+
+
+function getAlarmRecord(storage) {
+    const alarm = alarmRecords.get(storage);
+
+    if (!alarm) {
+        throw new TypeError('the storage must come from createFakeDurableObjectStorage()');
+    }
+
+    return alarm;
+}
+
+// The alarm's row. It is in the database so that it survives a restart, in a
+// table made on first use so that code which sets no alarm never sees it.
+function createAlarmRecord(database) {
+    const hasTable = () => {
+        return database.prepare('SELECT 1 FROM sqlite_master WHERE name = \'_cf_fake_alarm\'').all().length > 0;
+    };
+
+    return {
+        read() {
+            if (!hasTable()) {
+                return null;
+            }
+
+            const [ row ] = database.prepare('SELECT time, retry_count FROM _cf_fake_alarm').all();
+            return row ? { time: row.time, retryCount: row.retry_count } : null;
+        },
+
+        write(time, retryCount) {
+            database.exec('CREATE TABLE IF NOT EXISTS _cf_fake_alarm (id INTEGER PRIMARY KEY, time REAL NOT NULL, retry_count INTEGER NOT NULL)');
+            database.prepare('INSERT OR REPLACE INTO _cf_fake_alarm (id, time, retry_count) VALUES (1, ?, ?)').run(time, retryCount);
+        },
+
+        clear() {
+            if (hasTable()) {
+                database.exec('DELETE FROM _cf_fake_alarm');
+            }
+        },
+    };
+}
+
+function toAlarmTime(value) {
+    const time = value instanceof Date ? value.getTime() : value;
+
+    if (!Number.isFinite(time)) {
+        throw new TypeError('setAlarm() requires a finite number of milliseconds or a valid Date');
+    }
+
+    return time;
 }
 
 

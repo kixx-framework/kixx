@@ -22,6 +22,11 @@
  *   the same `name` and `message`, the serializable own properties (`code`
  *   and `cause` among them), and `remote: true`. It is not an instance of the
  *   original class.
+ * - Alarms, fired by hand. `fireFakeAlarm()` calls the object's `alarm()` when
+ *   the alarm in its storage is due by the test's clock. While `alarm()` runs,
+ *   `getAlarm()` gives `null` unless one was set since it began. An `alarm()`
+ *   that throws is retried 2 seconds later, then 4, 8, 16, 32, and 64: up to
+ *   6 retries, then never again. An alarm set while it ran replaces the retry.
  *
  * Where it is stricter than the platform:
  *
@@ -29,6 +34,8 @@
  *   `Date`, `ArrayBuffer`, and views. Anything else rejects with a
  *   `DataCloneError`. The platform also passes `Map`, `Set`, and other
  *   built-in types. Widen the list when a real method needs one.
+ * - `deleteAlarm()` inside `alarm()` never prevents a retry. On the platform
+ *   it may, on a best-effort basis.
  *
  * What it doesn't model:
  *
@@ -36,7 +43,12 @@
  *   platform constructs the object again. In the fake, every later call to
  *   it rejects with that error, delivered like any error the object throws.
  * - On the state: `id`, the 30-second `blockConcurrencyWhile` timeout,
- *   `waitUntil`, `acceptWebSocket`, alarms, and `abort`.
+ *   `waitUntil`, `acceptWebSocket`, and `abort`.
+ * - On alarms: firing without a test asking for it, the argument `alarm()` is
+ *   given (`retryCount`, `isRetry`, and `scheduledTime`), the 15-minute limit,
+ *   and running again an `alarm()` that a crash cut off. The documentation
+ *   doesn't say what `getAlarm()` gives between a failure and its retry; the
+ *   fake gives the time of the retry.
  * - On the namespace: `idFromName`, `idFromString`, `newUniqueId`, `get(id)`,
  *   `jurisdiction`, and location hints.
  * - On a stub: `fetch`, reading a property that isn't a method, and the
@@ -51,17 +63,24 @@
  * - https://developers.cloudflare.com/durable-objects/best-practices/error-handling/
  * - https://developers.cloudflare.com/workers/runtime-apis/rpc/error-handling/
  *
+ * Checked 2026-12-31:
+ *
+ * - https://developers.cloudflare.com/durable-objects/api/alarms/
+ *
  * When a run on Cloudflare shows that this fake differs from the platform,
  * fix the fake and pin the difference with a unit test.
  */
 
-import { createFakeDurableObjectStorage } from './durable-object-storage.js';
+import { createFakeDurableObjectStorage, setAlarmRetry, takeDueAlarm } from './durable-object-storage.js';
 
 
 // Each state's pending blockConcurrencyWhile() promises and first failure.
 // Kept here, and not on the state, so that a state has only the platform's
 // properties.
 const concurrencyBlocks = new WeakMap();
+
+// The objects whose alarm() is running. The platform runs one at a time.
+const objectsInAlarm = new WeakSet();
 
 
 /**
@@ -160,6 +179,65 @@ export function createFakeDurableObjectNamespace(createObject) {
     };
 }
 
+/**
+ * Fires an object's alarm if it is due, as the platform would.
+ *
+ * It waits for the object's pending `blockConcurrencyWhile` calls, which may
+ * set the alarm, then clears the alarm and calls the object's `alarm()`. When
+ * `alarm()` throws, the retry is set and the error is returned, not thrown,
+ * because on the platform no caller receives it.
+ *
+ * An object made by a namespace is reached through the state and the instance
+ * its `createObject` callback saw.
+ * @param {Object} options
+ * @param {FakeDurableObjectState} options.state - The state the object was
+ *   constructed with
+ * @param {Object} options.object - The object, with an `alarm()` method on its
+ *   prototype chain
+ * @param {function(): number} options.now - The test's clock, in milliseconds.
+ *   A retry is counted from when `alarm()` failed.
+ * @returns {Promise<{error: *}|null>} Null when no alarm is due or `alarm()`
+ *   is already running; otherwise what `alarm()` threw, or an `error` of null
+ * @throws {TypeError} When the object has no `alarm()` method
+ * @throws {*} When a `blockConcurrencyWhile` callback rejected, its error. The
+ *   alarm stays set.
+ */
+export async function fireFakeAlarm({ state, object, now }) {
+    const method = findMethod(object, 'alarm');
+
+    if (!method) {
+        throw new TypeError('The Durable Object does not implement alarm()');
+    }
+
+    const block = await waitForConcurrencyBlocks(state);
+
+    if (block.hasFailed) {
+        throw block.error;
+    }
+
+    if (objectsInAlarm.has(object)) {
+        return null;
+    }
+
+    const due = takeDueAlarm(state.storage, now());
+
+    if (due === null) {
+        return null;
+    }
+
+    objectsInAlarm.add(object);
+
+    try {
+        await method.call(object);
+        return { error: null };
+    } catch (error) {
+        setAlarmRetry(state.storage, { retryCount: due.retryCount, time: now() });
+        return { error };
+    } finally {
+        objectsInAlarm.delete(object);
+    }
+}
+
 
 function createStub(instance) {
     return new Proxy({}, {
@@ -178,7 +256,11 @@ function createStub(instance) {
 async function callMethod(instance, name, args) {
     const { state, object } = instance;
 
-    await waitForConcurrencyBlocks(state);
+    const block = await waitForConcurrencyBlocks(state);
+
+    if (block.hasFailed) {
+        throw toRemoteError(block.error);
+    }
 
     const method = findMethod(object, name);
     if (!method) {
@@ -205,9 +287,7 @@ async function waitForConcurrencyBlocks(state) {
         await Promise.allSettled(block.pending);
     }
 
-    if (block.hasFailed) {
-        throw toRemoteError(block.error);
-    }
+    return block;
 }
 
 // Only prototype methods are callable. Instance properties stay private to
