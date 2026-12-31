@@ -10,8 +10,11 @@ import Logger from '../../../kixx/logger/logger.js';
 import DocumentStoreEngine from '../../../plugins/doc-store/adapters/node/lib/document-store-engine.js';
 import { register as registerObjectStore } from '../../../plugins/object-store/adapters/node/plugin.js';
 import DocStoreDatabase from '../../../plugins/doc-store/adapters/node/lib/doc-store-database.js';
+import JobQueue from '../../../plugins/job-queue/adapters/node/lib/job-queue.js';
 import { PROBE_SUITES } from '../../../test-app/probe/probe-suites.js';
 import { createPortFactories } from '../../../test-app/integration-probe/adapters/node/lib/port-factories.js';
+import { createTickingClock } from '../../plugins/job-queue/helpers/conformance-queues.js';
+import { loadProbeJobRegistry } from './probe-job-registry.js';
 
 
 // What object-store's manifest gives a Node.js server by default.
@@ -21,7 +24,7 @@ const OBJECT_STORE_CONFIG = {
 };
 
 
-// The seven port suites, run through the factories the test app's probe
+// The eight port suites, run through the factories the test app's probe
 // hands them on Node.js and Deno, over real SQLite in a temporary directory.
 describe('integration-probe: Node.js port factories', ({ before, after, describe, it }) => {
     let dataDirectory;
@@ -29,6 +32,7 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
     let appEngine;
     let context;
     let objectStore;
+    let jobQueue;
     let ids = 0;
 
     const resolveFilepath = (relativePath) => path.join(dataDirectory, ...relativePath.split('/'));
@@ -37,6 +41,8 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
     // `context` is read when a factory runs, inside a test: it isn't set yet.
     const portFactories = createPortFactories({
         resolveFilepath,
+        // Nothing starts the queue's loop here, so a pass stands in for it.
+        wait: () => jobQueue.processDueJobs(),
         createId: () => `id-${ ids += 1 }`,
     });
 
@@ -57,7 +63,27 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
         // As doc-store's Node.js adapter builds the app's two services.
         appEngine = new DocumentStoreEngine({ logger, path: path.join(dataDirectory, 'document-store.sqlite') });
 
-        const services = { KeyValueStore: keyValueStore, DocStoreDatabase: new DocStoreDatabase({ engine: appEngine }) };
+        jobQueue = new JobQueue({
+            logger,
+            path: ':memory:',
+            enabled: true,
+            pollIntervalSeconds: 1,
+            concurrency: 4,
+            drainTimeoutSeconds: 8,
+            retention: { completedMaxAgeDays: 7, failedMaxAgeDays: 30 },
+            createContext: (job) => ({ job }),
+            now: createTickingClock(),
+        });
+        jobQueue.setRegistry(await loadProbeJobRegistry());
+
+        // As a server's first pass does, it reads the schedules.
+        await jobQueue.processDueJobs();
+
+        const services = {
+            KeyValueStore: keyValueStore,
+            DocStoreDatabase: new DocStoreDatabase({ engine: appEngine }),
+            JobQueue: jobQueue,
+        };
 
         // As object-store's Node.js adapter registers the app's service.
         registerObjectStore({
@@ -85,13 +111,14 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
     after(async () => {
         keyValueStore.close();
         appEngine.close();
+        jobQueue.close();
         objectStore.close();
         await fsp.rm(dataDirectory, { recursive: true, force: true });
     });
 
     it('has a factory builder for each port suite, and no other', () => {
         assertEqual(
-            'content-store,doc-store-database,doc-store-engine,key-value-store,logger-writer,object-store,server-request',
+            'content-store,doc-store-database,doc-store-engine,job-queue,key-value-store,logger-writer,object-store,server-request',
             Object.keys(portFactories).sort().join(','),
         );
     });
@@ -105,7 +132,7 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
         assertEqual('', fs.readdirSync(dataDirectory).join(','));
     });
 
-    for (const name of [ 'key-value-store', 'content-store', 'doc-store-engine', 'doc-store-database', 'logger-writer', 'object-store', 'server-request' ]) {
+    for (const name of [ 'key-value-store', 'content-store', 'doc-store-engine', 'doc-store-database', 'job-queue', 'logger-writer', 'object-store', 'server-request' ]) {
         describe(name, ({ describe }) => {
             PROBE_SUITES[name](describe, portFactories[name](lateContext));
         });

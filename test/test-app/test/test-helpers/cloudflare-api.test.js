@@ -204,6 +204,24 @@ describe('test-app/test/test-helpers/cloudflare-api.js', ({ it }) => {
         assertEqual(`${ BASE }/d1/database/db-1`, requests[0].url);
     });
 
+    it('listDurableObjectClasses() keeps the named Worker\'s classes, from every page', async () => {
+        const { api, requests } = createApi([
+            {
+                body: envelope(
+                    [ { id: 'a', class: 'Second', script: 'my-worker' }, { id: 'b', class: 'Third', script: 'my-worker-2' } ],
+                    { result_info: { total_pages: 2 } },
+                ),
+            },
+            { body: envelope([ { id: 'c', class: 'First', script: 'my-worker' }, { id: 'd', class: 'Unowned' } ], { result_info: { total_pages: 2 } }) },
+        ]);
+
+        assertEqual('First,Second', (await api.listDurableObjectClasses('my-worker')).join(','));
+        assertEqual(
+            [ 1, 2 ].map((page) => `GET ${ BASE }/workers/durable_objects/namespaces?page=${ page }&per_page=1000`).join('\n'),
+            requests.map(({ method, url }) => `${ method } ${ url }`).join('\n'),
+        );
+    });
+
     it('getR2Bucket() asks for one bucket by name, and resolves null for a 404', async () => {
         const { api, requests } = createApi([
             { body: envelope({ name: 'my-bucket', creation_date: '2026-12-29T00:00:00.000Z' }) },

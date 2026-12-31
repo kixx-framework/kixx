@@ -446,9 +446,9 @@ describe('probe client', ({ describe }) => {
     });
 
     describe('the registered suites', ({ it }) => {
-        it('registers the seven port suites and the two golden suites', () => {
+        it('registers the eight port suites and the two golden suites', () => {
             assertEqual(
-                'content-compiler,content-store,doc-store-database,doc-store-engine,format-date,key-value-store,logger-writer,object-store,server-request',
+                'content-compiler,content-store,doc-store-database,doc-store-engine,format-date,job-queue,key-value-store,logger-writer,object-store,server-request',
                 Object.keys(PROBE_SUITES).sort().join(','),
             );
             assert(Object.isFrozen(PROBE_SUITES), 'expected PROBE_SUITES to be frozen');

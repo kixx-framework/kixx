@@ -26,7 +26,7 @@ async function makeContext() {
 
     const portFactories = {};
 
-    for (const name of [ 'content-store', 'doc-store-database', 'doc-store-engine', 'key-value-store', 'logger-writer', 'object-store', 'server-request' ]) {
+    for (const name of [ 'content-store', 'doc-store-database', 'doc-store-engine', 'job-queue', 'key-value-store', 'logger-writer', 'object-store', 'server-request' ]) {
         portFactories[name] = (requestContext) => {
             built.push(name);
 
@@ -119,7 +119,7 @@ describe('integration-probe: routes', ({ describe, it }) => {
 
     it('mounts each route for its methods, and none that lists or reads files', () => {
         assertEqual(
-            '/environment,/files,/files/:fileId,/files/:fileId/publish,/files/:fileId/unpublish,/hold,/key-value-keys,/platform-checks/:name,/probe,/unexpected-error',
+            '/environment,/files,/files/:fileId,/files/:fileId/publish,/files/:fileId/unpublish,/hold,/jobs,/key-value-keys,/platform-checks/:name,/probe,/unexpected-error',
             routes.routes.map(({ pattern }) => pattern).sort().join(','),
         );
         assertEqual('GET,POST', findHandler('/probe').methods.join(','));
@@ -130,6 +130,8 @@ describe('integration-probe: routes', ({ describe, it }) => {
         assertEqual('PUT,DELETE', findHandler('/files/:fileId').route.targets.flatMap(({ methods }) => methods).join(','));
         assertEqual('POST', findHandler('/files/:fileId/publish').methods.join(','));
         assertEqual('POST', findHandler('/files/:fileId/unpublish').methods.join(','));
+
+        assertEqual('POST', findHandler('/jobs').methods.join(','));
 
         for (const pattern of [ '/environment', '/hold', '/key-value-keys', '/unexpected-error' ]) {
             assertEqual('GET', findHandler(pattern).methods.join(','), pattern);
@@ -160,7 +162,7 @@ describe('integration-probe: routes', ({ describe, it }) => {
             assertEqual(0, namespace.calls.length);
         });
 
-        it('lists all nine suites', async () => {
+        it('lists all ten suites', async () => {
             const { context } = await makeContext();
             const names = [
                 'content-compiler',
@@ -168,6 +170,7 @@ describe('integration-probe: routes', ({ describe, it }) => {
                 'doc-store-database',
                 'doc-store-engine',
                 'format-date',
+                'job-queue',
                 'key-value-store',
                 'logger-writer',
                 'object-store',
@@ -243,6 +246,54 @@ describe('integration-probe: routes', ({ describe, it }) => {
             });
 
             assertEqual(413, error.httpStatusCode);
+        });
+    });
+
+    describe('/jobs', ({ it }) => {
+        const { handler } = findHandler('/jobs');
+        const url = 'https://target.test/integration-probe/jobs';
+
+        // Records what reaches the queue.
+        async function post(body) {
+            const { context } = await makeContext();
+            const calls = [];
+
+            const queue = {
+                async enqueue(_context, name, payload, options) {
+                    calls.push({ name, payload, options });
+                    return { id: 'job-1', name, status: 'pending' };
+                },
+            };
+
+            context.getService = (name) => (name === 'JobQueue' ? queue : null);
+
+            const request = makeRequest({ method: 'POST', url, body });
+            let result = null;
+            const error = await catchAsyncError(async () => {
+                result = await send(handler, context, request);
+            });
+
+            return { result, error, calls };
+        }
+
+        it('enqueues one of the plugin\'s jobs and answers what the queue recorded', async () => {
+            const { result, calls } = await post({ name: 'integration-probe-slow', payload: { n: 1 }, key: 'k', delaySeconds: 3 });
+
+            assertEqual(201, result.status);
+            assertEqual('job-1', result.body.id);
+            assertEqual(
+                JSON.stringify([ { name: 'integration-probe-slow', payload: { n: 1 }, options: { key: 'k', delaySeconds: 3 } } ]),
+                JSON.stringify(calls),
+            );
+        });
+
+        it('refuses any other job, and enqueues nothing', async () => {
+            for (const body of [ { name: 'send-digest' }, { name: 'integration-probe-scheduled' }, { payload: 1 }, [] ]) {
+                const { error, calls } = await post(body);
+
+                assertEqual(400, error?.httpStatusCode, JSON.stringify(body));
+                assertEqual(0, calls.length);
+            }
         });
     });
 

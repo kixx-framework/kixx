@@ -3,7 +3,7 @@
     "version": "7.0.0-alpha.0",
     "core": "7.0.0",
     "description": "Test only. Mounts the integration suite's probe behind the deploy key.",
-    "dependencies": [ "doc-store", "object-store" ],
+    "dependencies": [ "doc-store", "job-queue", "object-store" ],
     "services": [ "IntegrationProbe" ],
     "adapters": {
         "node": { "lifecycle": [ "./adapters/node/plugin.js" ] },
@@ -30,6 +30,13 @@
     "migrations": [
         { "id": "2026-12-18-create-probe-rows", "module": "./migrations/2026-12-18-create-probe-rows.js" },
         { "id": "2026-12-18-fill-probe-rows", "module": "./migrations/2026-12-18-fill-probe-rows.js" }
+    ],
+    "jobs": [
+        { "name": "integration-probe-succeeds", "module": "./jobs/succeeds.js" },
+        { "name": "integration-probe-fails", "module": "./jobs/fails.js" },
+        { "name": "integration-probe-times-out", "module": "./jobs/times-out.js" },
+        { "name": "integration-probe-slow", "module": "./jobs/slow.js" },
+        { "name": "integration-probe-scheduled", "module": "./jobs/scheduled.js" }
     ],
     "routes": [
         { "module": "./routes.js", "mount": "/integration-probe", "name": "integration-probe" }
