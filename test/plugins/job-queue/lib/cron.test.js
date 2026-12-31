@@ -1,6 +1,6 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { parseCron, nextOccurrence } from '../../../kixx/jobs/cron.js';
+import { parseCron, nextOccurrence } from '../../../../plugins/job-queue/lib/cron.js';
 
 
 describe('cron', ({ describe }) => {

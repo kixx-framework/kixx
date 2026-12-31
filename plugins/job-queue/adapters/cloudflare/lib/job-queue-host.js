@@ -21,7 +21,7 @@ export class JobQueueHost {
     registry = null;
 
     /** @type {(function(Object, Object): Object)|null} `(env, job) => context` */
-    createJobContext = null;
+    createContext = null;
 
     /**
      * Maps a job context created inside a Durable Object to that Durable

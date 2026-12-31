@@ -4,7 +4,7 @@ import {
     validateJobRegistry,
     DEFAULT_MAX_ATTEMPTS,
     DEFAULT_TIMEOUT_SECONDS,
-} from '../../../kixx/jobs/job-registry.js';
+} from '../../../../plugins/job-queue/lib/job-registry.js';
 
 
 describe('job-registry', ({ describe }) => {

@@ -5,8 +5,8 @@
  * so application code remains runtime-agnostic.
  *
  * Application code enqueues a job by registered name; the queue runs it as soon
- * as possible, at a later time, or on a recurring UTC cron schedule declared in
- * code on the registry entry.
+ * as possible, at a later time, or on a recurring UTC cron schedule declared by
+ * the job's module.
  *
  * ```js
  * const queue = context.getService('JobQueue');
@@ -60,7 +60,7 @@
  * policies are not part of the contract.
  *
  * ## Recurring schedules
- * Schedules are declared on registry entries (see `job-registry.js`) and
+ * Schedules are declared by job modules (see `declared-jobs.js`) and
  * reconciled into the store at startup. A schedule that falls behind runs ONCE
  * to catch up, then resumes. At most one occurrence of a schedule is active at
  * a time; an occurrence that comes due while its predecessor is still active
@@ -85,12 +85,12 @@
  * - Priorities, named queues, per-name concurrency, runtime schedules, and bulk
  *   retry are absent: none is required by the portable floor and each would
  *   widen what every adapter must implement.
- * - `start()`, `stop()`, and `processDueJobs()` are adapter lifecycle, not part
- *   of the port: application code enqueues and inspects, and never drives
- *   execution.
+ * - `setRegistry()`, `start()`, `stop()`, `wake()`, and `processDueJobs()` are
+ *   wiring and lifecycle inside the plugin, not part of the port: application
+ *   code enqueues and inspects, and never drives execution.
  *
- * @see JobQueue in ../../plugins/node-job-queue/lib/job-queue.js for the Node.js implementation
- * @see JobQueue in ../../plugins/cloudflare-job-queue/lib/job-queue.js for the Cloudflare implementation
+ * @see JobQueue in ../adapters/node/lib/job-queue.js for the Node.js implementation
+ * @see JobQueue in ../adapters/cloudflare/lib/job-queue.js for the Cloudflare implementation
  */
 
 /**
@@ -197,9 +197,6 @@
  *
  * @property {function(Object): Promise<JobScheduleRecord[]>} listSchedules
  *   Lists declared recurring schedules with their next and last run.
- *
- * @property {function(Map): void} setRegistry
- *   Supplies the validated job registry. Called once from `app.register()`.
  */
 
 export {};

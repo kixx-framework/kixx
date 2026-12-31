@@ -435,7 +435,7 @@ export async function handler(context, job) { }
 
 The module may export nothing else, so a mistyped setting is never silently ignored.
 
-Core runs no job and reads no job module. It only carries the declared list from the manifests, through the generated registries, to `context.jobs`. The job-queue plugin checks each module's exports at boot.
+Core runs no job and reads no job module. It only carries the declared list from the manifests, through the generated registries, to `context.jobs`. The job-queue plugin checks each module's exports at boot. Handlers, enqueueing, schedules, and retries are in `plugins/job-queue/docs/jobs.md`.
 
 ## Deploy Key
 
@@ -684,9 +684,3 @@ A new target needs:
 4. A `<platform>-config.jsonc` config file.
 
 Nothing in `app/`, `templates/`, or `pages/` should change. If a platform forces a change in `app/`, a port is missing or a contract promised more than the portable floor.
-
-## The Legacy Map
-
-Two v6 adapter packages are not plugins yet: the job queue's, for Node.js and for Cloudflare. They wait in `reference-app/plugins/`, listed by `reference-app/plugins/node.js` and `reference-app/plugins/cloudflare.js`. Nothing loads those two files.
-
-When a package becomes a plugin with a manifest, delete its entry. Delete each file when it is empty.

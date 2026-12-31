@@ -1,10 +1,12 @@
-import { DatabaseSync } from 'node:sqlite';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import JobRunner from '../../../kixx/jobs/job-runner.js';
-import JobStateStore from '../../../kixx/jobs/job-state-store.js';
-import { validateJobRegistry } from '../../../kixx/jobs/job-registry.js';
-import { OperationalError, ValidationError } from '../../../kixx/errors/mod.js';
+import JobRunner from '../../../../plugins/job-queue/lib/job-runner.js';
+import JobStateStore from '../../../../plugins/job-queue/lib/job-state-store.js';
+import { validateJobRegistry } from '../../../../plugins/job-queue/lib/job-registry.js';
+import { createDurableObjectSqlExecutor } from '../../../../plugins/job-queue/adapters/cloudflare/lib/durable-object-sql-executor.js';
+import { createFakeDurableObjectStorage } from '../../../fakes/durable-object-storage.js';
+import { createManualTimers, settlePromises } from '../helpers/manual-timers.js';
+import { OperationalError, ValidationError } from '../../../../kixx/errors/mod.js';
 
 
 const RETENTION = { completedMaxAgeDays: 7, failedMaxAgeDays: 30 };
@@ -69,7 +71,7 @@ describe('JobRunner', ({ describe }) => {
 
             const running = h.run();
 
-            await sleep(10);
+            await settlePromises();
 
             // Job 1 is still blocked; job 3 ran in the slot job 2 freed.
             assertEqual('1,2,3', started.join(','));
@@ -93,7 +95,7 @@ describe('JobRunner', ({ describe }) => {
                     handler: async () => {
                         active += 1;
                         peak = Math.max(peak, active);
-                        await sleep(5);
+                        await settlePromises();
                         active -= 1;
                     },
                 } ],
@@ -194,58 +196,48 @@ describe('JobRunner', ({ describe }) => {
 
     describe('timeouts', ({ it }) => {
         it('aborts the signal at timeoutSeconds and clears the timer on completion', async () => {
-            const timers = stubTimers();
+            let signal;
+            const h = makeHarness({
+                entries: [ {
+                    name: 'slow',
+                    timeoutSeconds: 2,
+                    handler: async (_context, job) => {
+                        signal = job.signal;
 
-            try {
-                let signal;
-                const h = makeHarness({
-                    entries: [ {
-                        name: 'slow',
-                        timeoutSeconds: 2,
-                        handler: async (_context, job) => {
-                            signal = job.signal;
+                        await new Promise((resolve) => {
+                            job.signal.addEventListener('abort', resolve);
+                        });
 
-                            await new Promise((resolve) => {
-                                job.signal.addEventListener('abort', resolve);
-                            });
+                        throw new OperationalError('timed out');
+                    },
+                }, {
+                    name: 'quick',
+                    handler: async () => {},
+                } ],
+            });
 
-                            throw new OperationalError('timed out');
-                        },
-                    }, {
-                        name: 'quick',
-                        handler: async () => {},
-                    } ],
-                });
+            const slow = h.enqueue('slow', null, 0);
 
-                const slow = h.enqueue('slow', null, 0);
+            const running = h.run();
+            const timer = await h.timers.next(2000);
 
-                const running = h.run();
+            assertEqual(false, signal.aborted);
 
-                await sleep(0);
+            timer.fire();
 
-                const [ timer ] = timers.pending;
+            await running;
 
-                assertEqual(2000, timer.ms);
-                assertEqual(false, signal.aborted);
+            assertEqual(true, signal.aborted);
+            assertEqual('TimeoutError', signal.reason.name);
+            assertEqual('pending', h.store.get(slow.id).status);
+            assertEqual('timed out', h.store.get(slow.id).lastError.message);
 
-                timer.fire();
+            // A job that finishes normally clears its timer.
+            h.enqueue('quick', null, 1);
+            await h.run();
 
-                await running;
-
-                assertEqual(true, signal.aborted);
-                assertEqual('TimeoutError', signal.reason.name);
-                assertEqual('pending', h.store.get(slow.id).status);
-                assertEqual('timed out', h.store.get(slow.id).lastError.message);
-
-                // A job that finishes normally clears its timer.
-                h.enqueue('quick', null, 1);
-                timers.cleared.length = 0;
-                await h.run();
-
-                assertEqual(1, timers.cleared.length);
-            } finally {
-                timers.restore();
-            }
+            assertEqual(0, h.timers.pending.length);
+            assertEqual(1, h.timers.cleared.length);
         });
 
         it('sets each lease to the job timeout plus a margin', async () => {
@@ -384,7 +376,7 @@ describe('JobRunner', ({ describe }) => {
 
             const running = h.run();
 
-            await sleep(10);
+            await settlePromises();
             slow.resolve();
 
             const result = await running;
@@ -518,26 +510,8 @@ function makeHarness(options) {
         },
     };
 
-    const db = new DatabaseSync(':memory:');
-    const sql = {
-        all: (statement, ...params) => db.prepare(statement).all(...params).map((row) => ({ ...row })),
-        run: (statement, ...params) => {
-            db.prepare(statement).run(...params);
-        },
-        transaction(fn) {
-            db.exec('BEGIN IMMEDIATE');
-
-            try {
-                const result = fn();
-                db.exec('COMMIT');
-                return result;
-            } catch (error) {
-                db.exec('ROLLBACK');
-                throw error;
-            }
-        },
-    };
-
+    const sql = createDurableObjectSqlExecutor(createFakeDurableObjectStorage());
+    const timers = createManualTimers();
     const logs = [];
     const record = (level) => (message, info, error) => logs.push({ level, message, info, error });
     const logger = { info: record('info'), warn: record('warn'), error: record('error'), debug: record('debug') };
@@ -551,7 +525,7 @@ function makeHarness(options) {
         { description: `Runs ${ entry.name }`, ...entry },
     ])));
 
-    const runner = new JobRunner({ store, registry, logger, concurrency, retention: RETENTION, random });
+    const runner = new JobRunner({ store, registry, logger, concurrency, retention: RETENTION, random, ...timers });
 
     return {
         store,
@@ -559,6 +533,7 @@ function makeHarness(options) {
         runner,
         clock,
         logs,
+        timers,
         // Distinct created_at values give a deterministic claim order.
         enqueue: (name, payload, offsetMs = 0) => store.enqueue(new Date(T0 + offsetMs), {
             name,
@@ -588,47 +563,4 @@ function deferred() {
     });
 
     return result;
-}
-
-function sleep(ms) {
-    return new Promise((resolve) => {
-        setTimeout(resolve, ms);
-    });
-}
-
-// Replaces the global timers so a test can fire a job's timeout by hand
-// instead of waiting for it. Only timers with a delay of 1s or more are
-// captured; short ones (such as sleep()) still run for real.
-function stubTimers() {
-    const realSetTimeout = globalThis.setTimeout;
-    const realClearTimeout = globalThis.clearTimeout;
-    const state = { pending: [], cleared: [] };
-
-    globalThis.setTimeout = (fn, ms, ...args) => {
-        if (ms < 1000) {
-            return realSetTimeout(fn, ms, ...args);
-        }
-
-        const timer = { ms, fire: fn, cleared: false };
-
-        state.pending.push(timer);
-        return timer;
-    };
-
-    globalThis.clearTimeout = (handle) => {
-        if (state.pending.includes(handle)) {
-            handle.cleared = true;
-            state.cleared.push(handle);
-            return;
-        }
-
-        realClearTimeout(handle);
-    };
-
-    state.restore = () => {
-        globalThis.setTimeout = realSetTimeout;
-        globalThis.clearTimeout = realClearTimeout;
-    };
-
-    return state;
 }

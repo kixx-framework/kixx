@@ -221,7 +221,7 @@ export async function bootOnNode(project, options = {}) {
  * @param {Object} project - What assembleAndLoad() resolved
  * @param {Object} [options]
  * @param {Object} [options.env] - Variables and secrets, beside the bindings
- * @returns {Object} The bindings' env, logLines, and a fetch(url, init) with the signature of the global one
+ * @returns {Object} The bindings' env, logLines, a fetch(url, init) with the signature of the global one, and settle()
  */
 export function bootOnCloudflare(project, options = {}) {
     const env = {
@@ -246,9 +246,12 @@ export function bootOnCloudflare(project, options = {}) {
         },
     });
 
+    const background = [];
+
     const executionContext = {
         waitUntil(promise) {
             promise.catch(() => {});
+            background.push(promise);
         },
     };
 
@@ -260,6 +263,11 @@ export function bootOnCloudflare(project, options = {}) {
         // Cloudflare hands fetch() the environment again on every request.
         fetch(url, init) {
             return worker.fetch(new Request(url, init), env, executionContext);
+        },
+
+        // Waits for the work the requests so far handed to waitUntil().
+        async settle() {
+            await Promise.all(background.splice(0));
         },
     };
 }

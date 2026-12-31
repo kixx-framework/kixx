@@ -1,6 +1,6 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
-import JobLogger from '../../../kixx/jobs/job-logger.js';
+import JobLogger from '../../../../plugins/job-queue/lib/job-logger.js';
 
 
 describe('JobLogger', ({ it }) => {

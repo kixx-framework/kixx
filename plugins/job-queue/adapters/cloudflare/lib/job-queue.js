@@ -1,15 +1,14 @@
-import { validateJobRegistry } from '../../../kixx/jobs/job-registry.js';
-import { resolveEnqueue } from '../../../kixx/jobs/enqueue-options.js';
+import { resolveEnqueue } from '../../../lib/enqueue-options.js';
 import {
     assert,
     assertNonEmptyString,
-} from '../../../kixx/assertions/mod.js';
+} from '../../../../../kixx/assertions/mod.js';
 import {
     ConflictError,
     NotFoundError,
     PayloadTooLargeError,
     ValidationError,
-} from '../../../kixx/errors/mod.js';
+} from '../../../../../kixx/errors/mod.js';
 
 
 const DURABLE_OBJECT_NAME = 'default';
@@ -33,40 +32,44 @@ const RPC_ERROR_CLASSES = {
  * the host, and calls go straight to that object instead of through a stub
  * to itself.
  *
- * @implements {import('../../../kixx/jobs/job-queue-interface.js').JobQueueInterface}
+ * @implements {import('../../../lib/job-queue-interface.js').JobQueueInterface}
  */
 export default class JobQueue {
 
     #host;
     #bindingName;
+    #now;
 
     /**
      * @param {Object} options
      * @param {import('./job-queue-host.js').JobQueueHost} options.host
      * @param {string} options.bindingName - Durable Object namespace binding name.
+     * @param {function(): Date} [options.now] - Clock. Defaults to the system clock.
      */
     constructor(options) {
-        const { host, bindingName } = options ?? {};
+        const { host, bindingName, now = () => new Date() } = options ?? {};
 
         assert(host, 'JobQueue requires a host');
         assertNonEmptyString(bindingName, 'JobQueue options.bindingName');
 
         this.#host = host;
         this.#bindingName = bindingName;
+        this.#now = now;
     }
 
     /**
-     * Installs the job registry. Called once from `app.register()`.
-     * @param {Map} registry - Unvalidated application registry.
-     * @throws {AssertionError} When the registry is invalid.
+     * Installs the job registry. Called once, by the plugin's `initialize()`.
+     * @param {Map<string, import('../../../lib/job-registry.js').ResolvedJobEntry>} registry - Output of `validateJobRegistry()`.
      */
     setRegistry(registry) {
-        this.#host.registry = validateJobRegistry(registry);
+        assert(registry instanceof Map, 'JobQueue#setRegistry() registry must be a Map');
+
+        this.#host.registry = registry;
     }
 
     async enqueue(context, name, payload, options) {
         // Validate here so callers get AssertionErrors rather than RPC-flattened ones.
-        const { runAt, key } = resolveEnqueue(this.#requireRegistry(), name, options, new Date());
+        const { runAt, key } = resolveEnqueue(this.#requireRegistry(), name, options, this.#now());
 
         return this.#call(context, (queue) => queue.enqueue(name, payload, {
             runAt: runAt.toISOString(),
@@ -93,11 +96,11 @@ export default class JobQueue {
     /**
      * Instantiates the Durable Object so schedule changes from a deploy are
      * reconciled without waiting for the first job.
-     * @param {Object} context - Request context.
+     * @param {Object} context - Request or background context.
      * @returns {Promise<boolean>}
      */
-    async ping(context) {
-        return this.#call(context, (queue) => queue.ping());
+    async wake(context) {
+        return this.#call(context, (queue) => queue.wake());
     }
 
     #requireRegistry() {
@@ -115,7 +118,7 @@ export default class JobQueue {
         const namespace = context.env[this.#bindingName];
         assert(namespace, `JobQueue Durable Object namespace binding "${ this.#bindingName }" is not bound on context.env`);
 
-        return namespace.get(namespace.idFromName(DURABLE_OBJECT_NAME));
+        return namespace.getByName(DURABLE_OBJECT_NAME);
     }
 
     async #call(context, callback) {

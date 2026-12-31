@@ -3,18 +3,24 @@ import path from 'node:path';
 import os from 'node:os';
 
 import { describe } from 'kixx-test';
-import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import { assertEqual } from 'kixx-assert';
 
-import { register } from '../../../plugins/node-job-queue/plugin.js';
-import Logger from '../../../kixx/logger/logger.js';
-import { OperationalError } from '../../../kixx/errors/mod.js';
+import JobQueue from '../../../../../../plugins/job-queue/adapters/node/lib/job-queue.js';
+import { validateJobRegistry } from '../../../../../../plugins/job-queue/lib/job-registry.js';
+import Logger from '../../../../../../kixx/logger/logger.js';
+import { OperationalError } from '../../../../../../kixx/errors/mod.js';
+import { createManualTimers, settlePromises } from '../../../helpers/manual-timers.js';
 import {
     heartbeatRuns,
     createRecurringTestRegistry,
-} from '../../fixtures/jobs/example-noop-heartbeat.js';
+} from '../../../helpers/example-noop-heartbeat.js';
 
 
 const T0 = Date.UTC(2026, 2, 10, 0, 0, 0);
+
+// Unlike each other and every job timeout, so a test can tell the timers apart.
+const POLL_INTERVAL_MS = 1500;
+const DRAIN_TIMEOUT_MS = 8000;
 
 const tempDirs = [];
 const queues = [];
@@ -25,54 +31,37 @@ async function makeTempDir() {
     return dir;
 }
 
-function makeConfig(overrides = {}) {
-    return {
-        env: {
-            JOB_QUEUE: {
-                enabled: true,
-                path: 'job_queue.sqlite',
-                pollIntervalSeconds: 0.02,
-                concurrency: 2,
-                drainTimeoutSeconds: 1,
-                retention: { completedMaxAgeDays: 7, failedMaxAgeDays: 30 },
-                ...overrides,
-            },
-        },
-        resolveFilepath: (relative) => relative,
-    };
-}
+// A queue over a clock that stands at T0 and timers the test fires by hand.
+function makeQueue(directory, { registry, ...overrides } = {}) {
+    const timers = createManualTimers();
 
-// Registers the plugin against a fake application context and returns the service.
-function makeQueue(directory, { registry, overrides } = {}) {
-    const config = makeConfig(overrides);
-    config.env.JOB_QUEUE.path = path.join(directory, 'job_queue.sqlite');
-
-    let service;
-    const context = {
-        config,
-        env: { fake: true },
+    const queue = new JobQueue({
         logger: new Logger({ name: 'Test', level: 'NONE' }),
-        registerService: (name, instance) => {
-            assertEqual('JobQueue', name);
-            service = instance;
-        },
-        createJobContext: (env, job) => ({ env, job }),
-    };
+        path: path.join(directory, 'nested', 'job_queue.sqlite'),
+        enabled: true,
+        pollIntervalSeconds: POLL_INTERVAL_MS / 1000,
+        concurrency: 2,
+        drainTimeoutSeconds: DRAIN_TIMEOUT_MS / 1000,
+        retention: { completedMaxAgeDays: 7, failedMaxAgeDays: 30 },
+        createContext: (job) => ({ job }),
+        now: () => new Date(T0),
+        setTimeout: timers.setTimeout,
+        clearTimeout: timers.clearTimeout,
+        ...overrides,
+    });
 
-    register(context);
-    service.setRegistry(registry ?? new Map());
-    queues.push(service);
-    return service;
+    queue.setRegistry(validateJobRegistry(registry ?? new Map()));
+    queues.push(queue);
+
+    return { queue, timers };
 }
 
 function entry(name, handler, extra = {}) {
     return [ name, { name, description: `Test job ${ name }.`, handler, ...extra } ];
 }
 
-function sleep(ms) {
-    return new Promise((resolve) => {
-        setTimeout(resolve, ms);
-    });
+function exists(filepath) {
+    return fsp.access(filepath).then(() => true, () => false);
 }
 
 function deferred() {
@@ -83,29 +72,8 @@ function deferred() {
     return { promise, resolve };
 }
 
-async function waitFor(predicate, timeoutMs = 2000) {
-    const start = Date.now();
 
-    while (!predicate()) {
-        if (Date.now() - start > timeoutMs) {
-            throw new Error('waitFor timed out');
-        }
-
-        await sleep(5);
-    }
-}
-
-function catchError(fn) {
-    try {
-        fn();
-    } catch (error) {
-        return error;
-    }
-    return null;
-}
-
-
-describe('node-job-queue', ({ after, describe }) => {
+describe('job-queue Node.js JobQueue', ({ after, describe }) => {
 
     after(async () => {
         for (const queue of queues) {
@@ -117,28 +85,11 @@ describe('node-job-queue', ({ after, describe }) => {
         }
     });
 
-    describe('plugin register()', ({ it }) => {
-        it('names the missing config field', () => {
-            const config = makeConfig({ concurrency: 0 });
-            const context = { config, logger: {}, registerService: () => {} };
-            const error = catchError(() => register(context));
-
-            assertMatches('context.config.env.JOB_QUEUE.concurrency', error.message);
-        });
-
-        it('requires the JOB_QUEUE block', () => {
-            const context = { config: { env: {}, resolveFilepath: (p) => p }, logger: {}, registerService: () => {} };
-            const error = catchError(() => register(context));
-
-            assertMatches('context.config.env.JOB_QUEUE', error.message);
-        });
-    });
-
     describe('enqueue and processDueJobs()', ({ it }) => {
-        it('runs an immediate job with the job context and completes it', async () => {
+        it('runs an immediate job with its context and completes it', async () => {
             const directory = await makeTempDir();
             const calls = [];
-            const queue = makeQueue(directory, {
+            const { queue } = makeQueue(directory, {
                 registry: new Map([ entry('one', async (context, job) => calls.push({ context, job })) ]),
             });
 
@@ -150,7 +101,7 @@ describe('node-job-queue', ({ after, describe }) => {
 
             assertEqual(1, result.ran);
             assertEqual(1, calls.length);
-            assertEqual(true, calls[0].context.env.fake);
+            assertEqual(enqueued.id, calls[0].context.job.id);
             assertEqual(enqueued.id, calls[0].job.id);
             assertEqual('completed', (await queue.get({}, enqueued.id)).status);
         });
@@ -158,7 +109,7 @@ describe('node-job-queue', ({ after, describe }) => {
         it('holds a delayed job until it is due', async () => {
             const directory = await makeTempDir();
             const ran = [];
-            const queue = makeQueue(directory, {
+            const { queue } = makeQueue(directory, {
                 registry: new Map([ entry('one', async (_context, job) => ran.push(job.id)) ]),
             });
 
@@ -172,7 +123,7 @@ describe('node-job-queue', ({ after, describe }) => {
 
         it('rejects unknown names and conflicting timing options', async () => {
             const directory = await makeTempDir();
-            const queue = makeQueue(directory, { registry: new Map([ entry('one', async () => {}) ]) });
+            const { queue } = makeQueue(directory, { registry: new Map([ entry('one', async () => {}) ]) });
 
             let error = await queue.enqueue({}, 'missing', null).catch((e) => e);
             assertEqual('AssertionError', error.name);
@@ -183,7 +134,7 @@ describe('node-job-queue', ({ after, describe }) => {
 
         it('dedupes on key while the job is active', async () => {
             const directory = await makeTempDir();
-            const queue = makeQueue(directory, { registry: new Map([ entry('one', async () => {}) ]) });
+            const { queue } = makeQueue(directory, { registry: new Map([ entry('one', async () => {}) ]) });
 
             const first = await queue.enqueue({}, 'one', null, { key: 'k' });
             const second = await queue.enqueue({}, 'one', null, { key: 'k' });
@@ -194,7 +145,7 @@ describe('node-job-queue', ({ after, describe }) => {
 
         it('runs a UTC cron occurrence once due and lists the schedule', async () => {
             const directory = await makeTempDir();
-            const queue = makeQueue(directory, { registry: createRecurringTestRegistry() });
+            const { queue } = makeQueue(directory, { registry: createRecurringTestRegistry() });
 
             heartbeatRuns.length = 0;
 
@@ -214,12 +165,12 @@ describe('node-job-queue', ({ after, describe }) => {
         it('keeps jobs across a restart', async () => {
             const directory = await makeTempDir();
             const registry = new Map([ entry('one', async () => {}) ]);
-            const first = makeQueue(directory, { registry });
+            const { queue: first } = makeQueue(directory, { registry });
 
             const { id } = await first.enqueue({}, 'one', { n: 1 });
             first.close();
 
-            const second = makeQueue(directory, { registry });
+            const { queue: second } = makeQueue(directory, { registry });
 
             assertEqual('pending', (await second.get({}, id)).status);
             assertEqual(1, (await second.processDueJobs()).ran);
@@ -229,9 +180,9 @@ describe('node-job-queue', ({ after, describe }) => {
         it('records jobs without running them when disabled', async () => {
             const directory = await makeTempDir();
             const calls = [];
-            const queue = makeQueue(directory, {
+            const { queue } = makeQueue(directory, {
                 registry: new Map([ entry('one', async () => calls.push(1)) ]),
-                overrides: { enabled: false },
+                enabled: false,
             });
 
             const { id } = await queue.enqueue({}, 'one', null);
@@ -247,7 +198,7 @@ describe('node-job-queue', ({ after, describe }) => {
 
         it('retries a failed job through the retry method', async () => {
             const directory = await makeTempDir();
-            const queue = makeQueue(directory, {
+            const { queue } = makeQueue(directory, {
                 registry: new Map([ entry('one', async () => {
                     throw new OperationalError('nope', { retryable: false });
                 }, { maxAttempts: 1 }) ]),
@@ -270,10 +221,10 @@ describe('node-job-queue', ({ after, describe }) => {
             const seen = [];
             const registry = new Map([ entry('one', async (_context, job) => {
                 seen.push(job.id);
-                await sleep(2);
+                await settlePromises();
             }) ]);
-            const a = makeQueue(directory, { registry });
-            const b = makeQueue(directory, { registry });
+            const { queue: a } = makeQueue(directory, { registry });
+            const { queue: b } = makeQueue(directory, { registry });
 
             for (let i = 0; i < 20; i += 1) {
                 await a.enqueue({}, 'one', { i });
@@ -289,25 +240,27 @@ describe('node-job-queue', ({ after, describe }) => {
         it('retries a job abandoned by a killed process after its lease expires', async () => {
             const directory = await makeTempDir();
             const release = deferred();
+            const claimed = deferred();
             const attempts = [];
             const registry = new Map([ entry('one', async (_context, job) => {
                 attempts.push(job.attempt);
 
                 if (job.attempt === 1) {
+                    claimed.resolve();
                     await release.promise;
                 }
             }, { timeoutSeconds: 1 }) ]);
 
-            const a = makeQueue(directory, { registry });
-            const b = makeQueue(directory, { registry });
+            const { queue: a } = makeQueue(directory, { registry });
+            const { queue: b } = makeQueue(directory, { registry });
             const { id } = await a.enqueue({}, 'one', null);
 
             // Process A claims the job and hangs, as if killed mid-run.
             const hung = a.processDueJobs();
-            await waitFor(() => attempts.length === 1);
+            await claimed.promise;
 
             // After the lease (timeout + 30 s) and backoff (<= 10 s), B recovers it.
-            const later = Date.now() + (5 * 60 * 1000);
+            const later = T0 + (5 * 60 * 1000);
 
             await b.processDueJobs({ now: new Date(later) });
             const result = await b.processDueJobs({ now: new Date(later + (60 * 1000)) });
@@ -322,22 +275,27 @@ describe('node-job-queue', ({ after, describe }) => {
     });
 
     describe('loop', ({ it }) => {
-        it('runs jobs enqueued after start without a nudge and stops cleanly', async () => {
+        it('returns from start() while the loop runs, and runs a job enqueued later on the next poll (PLUG-2)', async () => {
             const directory = await makeTempDir();
-            const ran = [];
-            const queue = makeQueue(directory, {
-                registry: new Map([ entry('one', async (_context, job) => ran.push(job.id)) ]),
+            const ran = deferred();
+            const { queue, timers } = makeQueue(directory, {
+                registry: new Map([ entry('one', async (_context, job) => ran.resolve(job.id)) ]),
             });
 
-            queue.start({ onUnexpectedError: () => {} });
+            assertEqual(undefined, queue.start({ onUnexpectedError: () => {} }));
 
+            const poll = await timers.next(POLL_INTERVAL_MS);
             const { id } = await queue.enqueue({}, 'one', null);
 
-            await waitFor(() => ran.length === 1);
+            assertEqual('pending', (await queue.get({}, id)).status);
+            poll.fire();
+
+            assertEqual(id, await ran.promise);
+
             await queue.stop();
 
-            assertEqual(id, ran[0]);
             assertEqual('completed', (await queue.get({}, id)).status);
+            assertEqual(0, timers.pending.length);
         });
 
         it('does not overlap passes', async () => {
@@ -345,12 +303,12 @@ describe('node-job-queue', ({ after, describe }) => {
             let active = 0;
             let peak = 0;
             let total = 0;
-            const queue = makeQueue(directory, {
-                overrides: { concurrency: 1 },
+            const { queue, timers } = makeQueue(directory, {
+                concurrency: 1,
                 registry: new Map([ entry('one', async () => {
                     active += 1;
                     peak = Math.max(peak, active);
-                    await sleep(5);
+                    await settlePromises();
                     active -= 1;
                     total += 1;
                 }) ]),
@@ -361,30 +319,40 @@ describe('node-job-queue', ({ after, describe }) => {
             }
 
             queue.start({ onUnexpectedError: () => {} });
-            await waitFor(() => total === 5);
+
+            // A second start() must not add a loop beside the first.
+            queue.start({ onUnexpectedError: () => {} });
+
+            // The loop sleeps once nothing is left to run.
+            await timers.next(POLL_INTERVAL_MS);
+            assertEqual(1, timers.pending.length);
+
             await queue.stop();
 
+            assertEqual(5, total);
             assertEqual(1, peak);
         });
 
         it('drains in-flight jobs on stop() and claims no more', async () => {
             const directory = await makeTempDir();
+            const claimed = deferred();
             const release = deferred();
             const started = [];
-            const queue = makeQueue(directory, {
-                overrides: { concurrency: 1 },
+            const { queue, timers } = makeQueue(directory, {
+                concurrency: 1,
                 registry: new Map([ entry('one', async (_context, job) => {
                     started.push(job.payload.n);
+                    claimed.resolve();
                     await release.promise;
                 }) ]),
             });
 
             // Distinct run_at values make the claim order deterministic.
-            const first = await queue.enqueue({}, 'one', { n: 1 }, { runAt: new Date(Date.now() - 2000) });
-            const second = await queue.enqueue({}, 'one', { n: 2 }, { runAt: new Date(Date.now() - 1000) });
+            const first = await queue.enqueue({}, 'one', { n: 1 }, { runAt: new Date(T0 - 2000) });
+            const second = await queue.enqueue({}, 'one', { n: 2 }, { runAt: new Date(T0 - 1000) });
 
             queue.start({ onUnexpectedError: () => {} });
-            await waitFor(() => started.length === 1);
+            await claimed.promise;
 
             const stopped = queue.stop();
             release.resolve();
@@ -393,32 +361,45 @@ describe('node-job-queue', ({ after, describe }) => {
             assertEqual('completed', (await queue.get({}, first.id)).status);
             assertEqual('pending', (await queue.get({}, second.id)).status);
             assertEqual(1, started.length);
+            assertEqual(0, timers.pending.length, 'the drain timer is cleared');
         });
 
         it('stops waiting for a stuck job after the drain timeout', async () => {
             const directory = await makeTempDir();
+            const claimed = deferred();
             const release = deferred();
-            const queue = makeQueue(directory, {
-                overrides: { drainTimeoutSeconds: 0.05 },
-                registry: new Map([ entry('one', () => release.promise) ]),
+            const { queue, timers } = makeQueue(directory, {
+                registry: new Map([ entry('one', () => {
+                    claimed.resolve();
+                    return release.promise;
+                }) ]),
             });
 
-            await queue.enqueue({}, 'one', null);
+            const { id } = await queue.enqueue({}, 'one', null);
             queue.start({ onUnexpectedError: () => {} });
-            await sleep(50);
+            await claimed.promise;
 
-            const began = Date.now();
-            await queue.stop();
+            let isStopped = false;
+            const stopped = queue.stop().then(() => {
+                isStopped = true;
+            });
 
-            assert(Date.now() - began < 1000);
+            await settlePromises();
+            assertEqual(false, isStopped);
+
+            (await timers.next(DRAIN_TIMEOUT_MS)).fire();
+            await stopped;
+
+            assertEqual('running', (await queue.get({}, id)).status);
 
             release.resolve();
+            await settlePromises();
         });
 
         it('reports an unexpected handler error, fails the job, and stops the loop', async () => {
             const directory = await makeTempDir();
-            const errors = [];
-            const queue = makeQueue(directory, {
+            const reported = deferred();
+            const { queue, timers } = makeQueue(directory, {
                 registry: new Map([ entry('one', async () => {
                     throw new TypeError('bug');
                 }) ]),
@@ -426,12 +407,43 @@ describe('node-job-queue', ({ after, describe }) => {
 
             const { id } = await queue.enqueue({}, 'one', null);
 
-            queue.start({ onUnexpectedError: (error) => errors.push(error) });
-            await waitFor(() => errors.length === 1);
+            queue.start({ onUnexpectedError: reported.resolve });
+
+            assertEqual('bug', (await reported.promise).message);
+
             await queue.stop();
 
-            assertEqual('bug', errors[0].message);
             assertEqual('failed', (await queue.get({}, id)).status);
+            assertEqual(0, timers.pending.length);
+        });
+
+        it('returns at once from stop() when the loop never ran', async () => {
+            const directory = await makeTempDir();
+            const { queue, timers } = makeQueue(directory);
+
+            await queue.stop();
+
+            assertEqual(0, timers.cleared.length, 'no drain timer was set');
+            assertEqual(false, await exists(path.join(directory, 'nested')), 'no database was opened');
+        });
+
+        it('starts no loop after stop(), and still records jobs', async () => {
+            const directory = await makeTempDir();
+            const { queue, timers } = makeQueue(directory, { registry: new Map([ entry('one', async () => {}) ]) });
+
+            await queue.enqueue({}, 'one', null);
+            await queue.stop();
+
+            queue.start({ onUnexpectedError: () => {} });
+            await settlePromises();
+
+            const { id } = await queue.enqueue({}, 'one', null);
+
+            assertEqual(0, timers.pending.length + timers.cleared.length);
+            assertEqual('pending', (await queue.get({}, id)).status);
+
+            // A second stop() has no loop to wait for either.
+            await queue.stop();
         });
     });
 });

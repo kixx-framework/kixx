@@ -1,6 +1,5 @@
 import { DurableObject } from 'cloudflare:workers';
 import JobQueueStoreCore from './job-queue-store-core.js';
-import defaultHost from './job-queue-host.js';
 
 
 /**
@@ -20,11 +19,11 @@ export default class JobQueueStore extends DurableObject {
      */
     constructor(ctx, env) {
         super(ctx, env);
-        this.#core = new JobQueueStoreCore({ ctx, env, host: defaultHost });
+        this.#core = new JobQueueStoreCore({ ctx, env });
     }
 
-    ping() {
-        return this.#core.ping();
+    wake() {
+        return this.#core.wake();
     }
 
     enqueue(name, payload, options) {

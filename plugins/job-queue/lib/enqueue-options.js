@@ -1,4 +1,4 @@
-import { assert, assertNonEmptyString, isUndefined } from '../assertions/mod.js';
+import { assert, assertNonEmptyString, isUndefined } from '../../../kixx/assertions/mod.js';
 
 
 /**

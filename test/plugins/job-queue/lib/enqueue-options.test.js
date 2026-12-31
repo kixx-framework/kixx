@@ -1,8 +1,8 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
 
-import { resolveEnqueue } from '../../../kixx/jobs/enqueue-options.js';
-import { validateJobRegistry } from '../../../kixx/jobs/job-registry.js';
+import { resolveEnqueue } from '../../../../plugins/job-queue/lib/enqueue-options.js';
+import { validateJobRegistry } from '../../../../plugins/job-queue/lib/job-registry.js';
 
 
 const NOW = new Date(Date.UTC(2026, 2, 10));

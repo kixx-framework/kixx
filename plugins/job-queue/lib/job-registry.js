@@ -4,7 +4,7 @@ import {
     assertFunction,
     assertNonEmptyString,
     isPlainObject,
-} from '../assertions/mod.js';
+} from '../../../kixx/assertions/mod.js';
 
 
 export const DEFAULT_MAX_ATTEMPTS = 5;

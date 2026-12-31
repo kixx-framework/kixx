@@ -1,8 +1,9 @@
-import JobStateStore from '../../../kixx/jobs/job-state-store.js';
-import JobRunner from '../../../kixx/jobs/job-runner.js';
-import { resolveEnqueue } from '../../../kixx/jobs/enqueue-options.js';
-import { assert } from '../../../kixx/assertions/mod.js';
+import JobStateStore from '../../../lib/job-state-store.js';
+import JobRunner from '../../../lib/job-runner.js';
+import { resolveEnqueue } from '../../../lib/enqueue-options.js';
+import { assert } from '../../../../../kixx/assertions/mod.js';
 import { createDurableObjectSqlExecutor } from './durable-object-sql-executor.js';
+import defaultHost from './job-queue-host.js';
 
 
 // When a pass ran nothing, never re-arm sooner than this, so a wake time that
@@ -34,11 +35,13 @@ export default class JobQueueStoreCore {
      * @param {Object} options
      * @param {Object} options.ctx - Durable Object state.
      * @param {Object} options.env - Worker environment bindings; passed to job contexts.
-     * @param {import('./job-queue-host.js').JobQueueHost} options.host
+     * @param {import('./job-queue-host.js').JobQueueHost} [options.host] - Defaults to the host the plugin fills at boot.
      * @param {function(): Date} [options.now] - Clock; injectable for tests.
+     * @param {function(function(): void, number): *} [options.setTimeout] - Defaults to the global.
+     * @param {function(*): void} [options.clearTimeout] - Defaults to the global.
      */
     constructor(options) {
-        const { ctx, env, host, now = () => new Date() } = options;
+        const { ctx, env, host = defaultHost, now = () => new Date() } = options;
 
         assert(host.registry, 'JobQueueStore requires the application to have installed a job registry');
         assert(host.config, 'JobQueueStore requires the job queue plugin to have been registered');
@@ -59,6 +62,8 @@ export default class JobQueueStoreCore {
             logger: host.logger,
             concurrency: host.config.concurrency,
             retention: host.config.retention,
+            setTimeout: options.setTimeout,
+            clearTimeout: options.clearTimeout,
         });
 
         // Requests must not observe a partially initialized schema or stale schedules.
@@ -77,7 +82,7 @@ export default class JobQueueStoreCore {
      * deploy's schedule changes are picked up without waiting for a job.
      * @returns {Promise<boolean>}
      */
-    async ping() {
+    async wake() {
         return true;
     }
 
@@ -152,7 +157,7 @@ export default class JobQueueStoreCore {
     }
 
     #createContext(job) {
-        const context = this.#host.createJobContext(this.#env, job);
+        const context = this.#host.createContext(this.#env, job);
         this.#host.directQueues.set(context, this);
         return context;
     }

@@ -2,17 +2,16 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 
-import JobStateStore from '../../../kixx/jobs/job-state-store.js';
-import JobRunner from '../../../kixx/jobs/job-runner.js';
-import { validateJobRegistry } from '../../../kixx/jobs/job-registry.js';
-import { resolveEnqueue } from '../../../kixx/jobs/enqueue-options.js';
+import JobStateStore from '../../../lib/job-state-store.js';
+import JobRunner from '../../../lib/job-runner.js';
+import { resolveEnqueue } from '../../../lib/enqueue-options.js';
 import { createSqliteExecutor } from './sqlite-executor.js';
 import {
     AssertionError,
     assert,
     assertFunction,
     assertNonEmptyString,
-} from '../../../kixx/assertions/mod.js';
+} from '../../../../../kixx/assertions/mod.js';
 
 
 // How long a write waits for another process's lock before SQLite raises
@@ -29,7 +28,7 @@ const BUSY_TIMEOUT_MS = 5000;
  * pass finds nothing the loop waits a fixed polling interval. There is no
  * enqueue nudge, so newly due work on an idle loop waits up to one interval.
  *
- * @implements {import('../../../kixx/jobs/job-queue-interface.js').JobQueueInterface}
+ * @implements {import('../../../lib/job-queue-interface.js').JobQueueInterface}
  */
 export default class JobQueue {
 
@@ -42,6 +41,9 @@ export default class JobQueue {
     #drainTimeoutMs;
     #retention;
     #createContext;
+    #now;
+    #setTimeout;
+    #clearTimeout;
 
     #database = null;
     #store = null;
@@ -63,9 +65,12 @@ export default class JobQueue {
      * @param {number} options.pollIntervalSeconds - Idle wait between passes.
      * @param {number} options.concurrency - Maximum jobs running at once.
      * @param {number} options.drainTimeoutSeconds - Longest stop() waits for in-flight jobs.
-     * @param {import('../../../kixx/jobs/job-state-store.js').JobRetention} options.retention
+     * @param {import('../../../lib/job-state-store.js').JobRetention} options.retention
      * @param {function(Object): Object} options.createContext - Builds a handler context from a claimed job.
      * @param {Object} [options.sqliteOptions] - Forwarded to the `DatabaseSync` constructor.
+     * @param {function(): Date} [options.now] - Clock. Defaults to the system clock.
+     * @param {function(function(): void, number): *} [options.setTimeout] - Defaults to the global.
+     * @param {function(*): void} [options.clearTimeout] - Defaults to the global.
      */
     constructor(options) {
         const {
@@ -78,6 +83,9 @@ export default class JobQueue {
             retention,
             createContext,
             sqliteOptions = {},
+            now = () => new Date(),
+            setTimeout: startTimer = (callback, ms) => globalThis.setTimeout(callback, ms),
+            clearTimeout: stopTimer = (timer) => globalThis.clearTimeout(timer),
         } = options ?? {};
 
         assert(logger, 'JobQueue requires a logger');
@@ -93,15 +101,19 @@ export default class JobQueue {
         this.#drainTimeoutMs = drainTimeoutSeconds * 1000;
         this.#retention = retention;
         this.#createContext = createContext;
+        this.#now = now;
+        this.#setTimeout = startTimer;
+        this.#clearTimeout = stopTimer;
     }
 
     /**
-     * Installs the job registry. Called once from `app.register()`.
-     * @param {Map} registry - Unvalidated application registry.
-     * @throws {AssertionError} When the registry is invalid.
+     * Installs the job registry. Called once, by the plugin's `initialize()`.
+     * @param {Map<string, import('../../../lib/job-registry.js').ResolvedJobEntry>} registry - Output of `validateJobRegistry()`.
      */
     setRegistry(registry) {
-        this.#registry = validateJobRegistry(registry);
+        assert(registry instanceof Map, 'JobQueue#setRegistry() registry must be a Map');
+
+        this.#registry = registry;
         this.#runner = null;
         this.#isReconciled = false;
     }
@@ -111,11 +123,11 @@ export default class JobQueue {
      * @param {Object} _context - Request or job context; unused by this adapter.
      * @param {string} name - Registered job name.
      * @param {*} payload - JSON-serializable payload.
-     * @param {import('../../../kixx/jobs/job-queue-interface.js').JobEnqueueOptions} [options]
-     * @returns {Promise<import('../../../kixx/jobs/job-queue-interface.js').JobEnqueueResult>}
+     * @param {import('../../../lib/job-queue-interface.js').JobEnqueueOptions} [options]
+     * @returns {Promise<import('../../../lib/job-queue-interface.js').JobEnqueueResult>}
      */
     async enqueue(_context, name, payload, options) {
-        const now = new Date();
+        const now = this.#now();
         const { entry, runAt, key } = resolveEnqueue(this.#registry, name, options, now);
 
         return this.#getStore().enqueue(now, {
@@ -136,7 +148,7 @@ export default class JobQueue {
     }
 
     async retry(_context, id) {
-        return this.#getStore().retry(new Date(), id);
+        return this.#getStore().retry(this.#now(), id);
     }
 
     async listSchedules(_context) {
@@ -145,7 +157,7 @@ export default class JobQueue {
 
     /**
      * Migrates, reconciles schedules, and starts the runner loop. A no-op when
-     * the queue is disabled or already started.
+     * the queue is disabled, already started, or stopped.
      * @param {Object} options
      * @param {function(Error): void} options.onUnexpectedError - Called once with the first unexpected job error;
      *   the loop has stopped by then. The caller owns the fatal-error policy.
@@ -154,6 +166,11 @@ export default class JobQueue {
         const { onUnexpectedError } = options ?? {};
 
         assertFunction(onUnexpectedError, 'JobQueue#start() options.onUnexpectedError');
+
+        // A shutdown that begins during startup can stop the queue first.
+        if (this.#isStopping) {
+            return;
+        }
 
         if (!this.#enabled) {
             this.#logger.info('Job queue is disabled; jobs are recorded but not run');
@@ -164,8 +181,7 @@ export default class JobQueue {
             return;
         }
 
-        this.#prepare(new Date());
-        this.#isStopping = false;
+        this.#prepare(this.#now());
         this.#loopPromise = this.#loop(onUnexpectedError);
         this.#logger.info('Job queue started', { concurrency: this.#concurrency });
     }
@@ -173,7 +189,8 @@ export default class JobQueue {
     /**
      * Stops claiming new jobs and waits for in-flight jobs, up to the drain
      * timeout. A job still running after that keeps its lease and is retried
-     * once the lease expires.
+     * once the lease expires. Returns at once when the loop never ran. The
+     * queue can't be started again, but still records and lists jobs.
      * @returns {Promise<void>}
      */
     async stop() {
@@ -188,14 +205,14 @@ export default class JobQueue {
 
         let timer;
         const timeout = new Promise((resolve) => {
-            timer = setTimeout(() => {
+            timer = this.#setTimeout(() => {
                 this.#logger.warn('Job queue drain timed out; in-flight jobs will be retried after their lease expires');
                 resolve();
             }, this.#drainTimeoutMs);
         });
 
         await Promise.race([ loopPromise, timeout ]);
-        clearTimeout(timer);
+        this.#clearTimeout(timer);
         this.#loopPromise = null;
     }
 
@@ -213,7 +230,7 @@ export default class JobQueue {
             return { ran: 0, unexpectedError: null };
         }
 
-        let clock;
+        let clock = this.#now;
 
         if (now instanceof Date) {
             clock = () => now;
@@ -221,7 +238,7 @@ export default class JobQueue {
             clock = now;
         }
 
-        this.#prepare(clock ? clock() : new Date());
+        this.#prepare(clock());
 
         return this.#getRunner().runDueJobs({
             now: clock,
@@ -276,14 +293,14 @@ export default class JobQueue {
     #sleep(ms) {
         return new Promise((resolve) => {
             const done = () => {
-                clearTimeout(this.#sleepTimer);
+                this.#clearTimeout(this.#sleepTimer);
                 this.#sleepTimer = null;
                 this.#wakeSleep = null;
                 resolve();
             };
 
             this.#wakeSleep = done;
-            this.#sleepTimer = setTimeout(done, ms);
+            this.#sleepTimer = this.#setTimeout(done, ms);
             this.#sleepTimer.unref();
         });
     }
@@ -333,6 +350,8 @@ export default class JobQueue {
                 logger: this.#logger,
                 concurrency: this.#concurrency,
                 retention: this.#retention,
+                setTimeout: this.#setTimeout,
+                clearTimeout: this.#clearTimeout,
             });
         }
 

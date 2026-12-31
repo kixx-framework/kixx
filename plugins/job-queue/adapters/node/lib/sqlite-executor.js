@@ -7,7 +7,7 @@
  * failing on a lock upgrade mid-transaction. The store never nests them.
  *
  * @param {import('node:sqlite').DatabaseSync} database - Open, prepared connection.
- * @returns {import('../../../kixx/jobs/job-state-store.js').SqlExecutor}
+ * @returns {import('../../../lib/job-state-store.js').SqlExecutor}
  */
 export function createSqliteExecutor(database) {
     return {

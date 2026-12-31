@@ -1,5 +1,5 @@
-import { OperationalError } from '../errors/mod.js';
-import { assert } from '../assertions/mod.js';
+import { OperationalError } from '../../../kixx/errors/mod.js';
+import { assert } from '../../../kixx/assertions/mod.js';
 
 
 const BASE_DELAY_MS = 10 * 1000;

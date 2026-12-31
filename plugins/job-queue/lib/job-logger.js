@@ -1,4 +1,4 @@
-import { isPlainObject } from '../assertions/mod.js';
+import { isPlainObject } from '../../../kixx/assertions/mod.js';
 
 
 /**

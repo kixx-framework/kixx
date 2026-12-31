@@ -1,6 +1,6 @@
 import { classifyError, nextRetryDelayMs } from './retry-policy.js';
 import { DEFAULT_TIMEOUT_SECONDS } from './job-registry.js';
-import { assert, assertFunction, isUndefined } from '../assertions/mod.js';
+import { assert, assertFunction, isUndefined } from '../../../kixx/assertions/mod.js';
 
 
 // Added to a job's timeout so a handler that aborts right at its timeout still
@@ -22,6 +22,8 @@ export default class JobRunner {
     #concurrency;
     #retention;
     #random;
+    #setTimeout;
+    #clearTimeout;
 
     /**
      * @param {Object} options
@@ -31,9 +33,21 @@ export default class JobRunner {
      * @param {number} options.concurrency - Maximum jobs running at once; a positive integer.
      * @param {import('./job-state-store.js').JobRetention} options.retention
      * @param {function(): number} [options.random=Math.random] - Backoff jitter source; injectable for tests.
+     * @param {function(function(): void, number): *} [options.setTimeout] - Starts a job's timeout. Defaults to the global.
+     * @param {function(*): void} [options.clearTimeout] - Clears it. Defaults to the global.
      */
     constructor(options) {
-        const { store, registry, logger, concurrency, retention, random = Math.random } = options ?? {};
+        const {
+            store,
+            registry,
+            logger,
+            concurrency,
+            retention,
+            random = Math.random,
+            // Wrapped, because a Worker's timers can't be called as methods of this object.
+            setTimeout: startTimer = (callback, ms) => globalThis.setTimeout(callback, ms),
+            clearTimeout: stopTimer = (timer) => globalThis.clearTimeout(timer),
+        } = options ?? {};
 
         assert(store, 'JobRunner requires a store');
         assert(registry instanceof Map, 'JobRunner requires a registry Map');
@@ -47,6 +61,8 @@ export default class JobRunner {
         this.#concurrency = concurrency;
         this.#retention = retention;
         this.#random = random;
+        this.#setTimeout = startTimer;
+        this.#clearTimeout = stopTimer;
     }
 
     /**
@@ -153,7 +169,7 @@ export default class JobRunner {
 
         // Abort is cooperative: the handler is still awaited, and if it
         // ignores the signal and outlives its lease the outcome is discarded.
-        const timer = setTimeout(() => {
+        const timer = this.#setTimeout(() => {
             controller.abort(new DOMException(`Job timed out after ${ entry.timeoutSeconds }s`, 'TimeoutError'));
         }, entry.timeoutSeconds * 1000);
 
@@ -172,7 +188,7 @@ export default class JobRunner {
         } catch (error) {
             return this.#recordFailure(claimed, error, now, logInfo);
         } finally {
-            clearTimeout(timer);
+            this.#clearTimeout(timer);
         }
 
         // The claim token guards the write: false means the lease expired or

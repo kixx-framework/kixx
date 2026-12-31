@@ -12,8 +12,8 @@ The Admin API provides operator-only JSON endpoints under one URL prefix:
   account, no roles, no permissions.
 - **Media** upload comes with the object-store plugin, and takes the deploy key
   too.
-- **Jobs** and the **admin invite** endpoint describe code that isn't a
-  plugin yet. Until the job queue and the admin plugin ship, a project doesn't
+- **Jobs** and the **admin invite** endpoint describe endpoints that no
+  plugin mounts yet, the job-queue plugin included, so a project doesn't
   serve them. Their sections are kept for reference.
 
 Examples in this document use `http://localhost:2026`, the default development

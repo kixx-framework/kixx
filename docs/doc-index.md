@@ -114,6 +114,18 @@ plugins/object-store/docs/files.md
 
 Uploads of any type at `/files/:fileId`, replaceable and unpublishable, only with the doc-store plugin installed: the public route, the transaction scripts and forms in `files-mod.js`, where records and content are kept, and the `FILES` config.
 
+### Job Queue Plugin
+
+plugins/job-queue/README.md
+
+The background job queue plugin: its one service (`JobQueue`), installing it with `kixx-dev add job-queue`, the rule that declared jobs never run without it, the `JOB_QUEUE` config, the loop on Node.js and Deno and the Durable Object on Cloudflare, how schedules start on Cloudflare, and its layout and tests.
+
+### Background Jobs
+
+plugins/job-queue/docs/jobs.md
+
+Writing background jobs: declaring one in a manifest, a job module's exports, handlers and at-least-once delivery, enqueueing now or later with a dedupe key, UTC cron schedules, errors and retries, operating the queue, and testing a handler. The contract is `plugins/job-queue/lib/job-queue-interface.js`.
+
 ### Data Migrations
 
 plugins/doc-store/docs/migrations.md
@@ -124,7 +136,7 @@ Migrations the app and plugins declare in their manifests and an operator runs o
 
 usage-docs/kixx-app/admin-api.md
 
-For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; the jobs and invite endpoints describe code that isn't a plugin yet.
+For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; the jobs and invite endpoints are ones no plugin mounts yet.
 
 ### Key/Value Store
 
@@ -183,12 +195,6 @@ Domain logic as one async function per user action: when not to write one, files
 reference-app/app/presentation/README.md
 
 HTTP and Hyperview integration: route patterns, handler and middleware execution order, response cache policy, reverse routing and target names, request handlers and error handling, `HyperviewPageHandler`, and the `RequestContext`, `ServerRequest`, and `ServerResponse` APIs. Covers HTML and API-only Forms, normalization helpers, CSRF helpers, recipes (page, form workflow, JSON:API endpoint, static assets), page context, and the `/admin` sidebar.
-
-### Background Jobs
-
-reference-app/app/jobs/README.md
-
-The durable job queue (port contract in `kixx/jobs/job-queue-interface.js`): registering jobs, handlers, enqueueing now, later, or on a UTC cron schedule, errors and retries, operating the queue (including the admin panel at `/admin/jobs`: inspect, retry, and Run now), and testing.
 
 ### Administrative Data API Resources
 

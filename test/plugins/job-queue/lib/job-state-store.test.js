@@ -5,8 +5,11 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import JobStateStore, { MAX_PAYLOAD_BYTES } from '../../../kixx/jobs/job-state-store.js';
-import { validateJobRegistry } from '../../../kixx/jobs/job-registry.js';
+import JobStateStore, { MAX_PAYLOAD_BYTES } from '../../../../plugins/job-queue/lib/job-state-store.js';
+import { createDurableObjectSqlExecutor } from '../../../../plugins/job-queue/adapters/cloudflare/lib/durable-object-sql-executor.js';
+import { createSqliteExecutor } from '../../../../plugins/job-queue/adapters/node/lib/sqlite-executor.js';
+import { createFakeDurableObjectStorage } from '../../../fakes/durable-object-storage.js';
+import { validateJobRegistry } from '../../../../plugins/job-queue/lib/job-registry.js';
 
 
 const LEASE_MS = 60 * 1000;
@@ -811,32 +814,9 @@ function makeLogger() {
     };
 }
 
-function makeExecutor(db) {
-    return {
-        all(statement, ...params) {
-            return db.prepare(statement).all(...params).map((row) => ({ ...row }));
-        },
-        run(statement, ...params) {
-            db.prepare(statement).run(...params);
-        },
-        transaction(fn) {
-            db.exec('BEGIN IMMEDIATE');
-
-            try {
-                const result = fn();
-                db.exec('COMMIT');
-                return result;
-            } catch (error) {
-                db.exec('ROLLBACK');
-                throw error;
-            }
-        },
-    };
-}
-
 function makeStore(options) {
     const { logs, logger } = makeLogger();
-    const sql = makeExecutor(new DatabaseSync(':memory:'));
+    const sql = createDurableObjectSqlExecutor(createFakeDurableObjectStorage());
     const store = new JobStateStore({ sql, logger, ...options });
 
     store.migrate();
@@ -855,7 +835,7 @@ function makeSharedStores() {
     }
 
     const [ first, second ] = dbs.map((db) => new JobStateStore({
-        sql: makeExecutor(db),
+        sql: createSqliteExecutor(db),
         logger: makeLogger().logger,
     }));
 

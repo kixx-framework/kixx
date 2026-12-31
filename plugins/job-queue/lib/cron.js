@@ -1,5 +1,5 @@
-import { ValidationError } from '../errors/mod.js';
-import { assertValidDate, isNonEmptyString } from '../assertions/mod.js';
+import { ValidationError } from '../../../kixx/errors/mod.js';
+import { assertValidDate, isNonEmptyString } from '../../../kixx/assertions/mod.js';
 
 
 // Days of search before giving up on an expression that never matches, such as

@@ -1,6 +1,3 @@
-import { validateJobRegistry } from '../../../kixx/jobs/job-registry.js';
-
-
 /**
  * Recurring no-op handler for adapter tests. Records each run so tests can
  * assert on execution without any real side effects.
@@ -12,8 +9,8 @@ export async function heartbeat(_context, job) {
 }
 
 /**
- * Builds a fresh, unvalidated recurring registry. Never registered by normal
- * application boot.
+ * Builds a fresh, unvalidated recurring registry. No application
+ * registers it.
  * @returns {Map<string, Object>}
  */
 export function createRecurringTestRegistry() {
@@ -25,11 +22,4 @@ export function createRecurringTestRegistry() {
             schedule: { cron: '*/15 * * * *' },
         } ],
     ]);
-}
-
-/**
- * @returns {Map<string, Object>} Validated, resolved recurring registry.
- */
-export function createValidatedRecurringTestRegistry() {
-    return validateJobRegistry(createRecurringTestRegistry());
 }
