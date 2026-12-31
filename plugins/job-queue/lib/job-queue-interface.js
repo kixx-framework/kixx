@@ -43,8 +43,9 @@
  * ## No read-after-enqueue ordering
  * Across processes and isolates there is no guarantee that a job enqueued by
  * one caller is visible to another's `get()`/`list()` in any particular order
- * relative to other writes. Node.js adapters poll at a fixed interval, so an
- * idle queue may take up to one polling interval to start a newly due job.
+ * relative to other writes. Node.js adapters poll at a fixed interval, so a
+ * queue with a free slot may take up to one polling interval to start a newly
+ * due job.
  *
  * ## Dedupe keys
  * A `key` is unique among ACTIVE (`pending` or `running`) jobs. Enqueueing with
@@ -71,6 +72,19 @@
  * Expected errors are recorded and retried with backoff unless
  * `error.retryable === false` (see `retry-policy.js`). An unexpected error
  * fails the job immediately and reaches the platform's fatal-error policy.
+ *
+ * A handler that fails because its signal aborted has timed out: the attempt is
+ * recorded as `JobTimeoutError` and retried. A handler that outlives its lease,
+ * the timeout plus 30 seconds, loses its slot and its claim: the job is retried
+ * even though the old run may continue, and its outcome is discarded.
+ *
+ * Errors of the database itself, such as a locked file, are not wrapped in an
+ * `OperationalError`. A caller that doesn't catch one sees an unexpected error.
+ *
+ * ## Page size
+ * On Cloudflare a page of `list()` crosses RPC, which carries at most 32 MiB. A
+ * page of 200 jobs with ASCII payloads at the 128 KB limit reaches 25.6 MiB, and
+ * other payloads can go over. Ask for smaller pages when payloads are large.
  *
  * ## Context pass-through
  * Every method receives an execution `context` as its first argument.
@@ -100,9 +114,9 @@
 
 /**
  * @typedef {Object} JobErrorRecord
- * @property {string} name - Error class name.
- * @property {string} message - Error message.
- * @property {string} [stack] - Stack trace when available.
+ * @property {string} name - Error class name, or `JobTimeoutError`. At most 200 characters.
+ * @property {string} message - Error message, cut to 2,000 characters.
+ * @property {string|null} stack - Stack trace when available, cut to 8,000 characters.
  * @property {boolean} expected - Whether the error was an expected error.
  */
 
@@ -165,7 +179,8 @@
  * @param {number} job.attempt - 1 on the first run.
  * @param {number} job.maxAttempts
  * @param {string|null} job.scheduledFor - ISO cron occurrence time, or `null` for a one-off job.
- * @param {AbortSignal} job.signal - Aborted at the job's timeout. Abort is cooperative.
+ * @param {AbortSignal} job.signal - Aborted at the job's timeout. Abort is cooperative:
+ *   pass the signal to long calls and let its error leave the handler.
  * @returns {Promise<void>}
  */
 

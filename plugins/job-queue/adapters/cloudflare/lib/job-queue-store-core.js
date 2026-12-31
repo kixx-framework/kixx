@@ -10,17 +10,26 @@ import defaultHost from './job-queue-host.js';
 // stays in the past cannot spin the alarm in a hot loop.
 const MIN_IDLE_REARM_MS = 1000;
 
+// While jobs run and a slot is free, how often a pass looks for new work.
+const REFILL_INTERVAL_MS = 1000;
+
+// How long to wait after a pass that failed, such as on a storage error.
+const FAILED_PASS_REARM_MS = 60 * 1000;
+
 
 /**
  * The behaviour of the JobQueueStore Durable Object, kept free of the
  * `cloudflare:workers` import so it can be tested with a fake `ctx`.
  *
  * The constructor migrates the schema, reconciles declared schedules, and
- * re-arms the alarm under `blockConcurrencyWhile`, so a deploy's registry
- * changes are picked up as soon as the object is instantiated.
+ * arms the alarm under `blockConcurrencyWhile`, so a deploy's registry
+ * changes are picked up as soon as the object is instantiated. When an alarm
+ * is already set, it may move that alarm earlier, never later.
  *
  * `alarm()` runs due jobs inside one invocation with a soft deadline, then
- * re-arms: immediately when work remains, otherwise at the next wake time.
+ * re-arms: immediately when work remains, otherwise at the next wake time. A
+ * pass that fails is tried again a minute later, so the chain of alarms, which
+ * nothing else restarts but a call to `wake()`, doesn't break.
  */
 export default class JobQueueStoreCore {
 
@@ -62,6 +71,7 @@ export default class JobQueueStoreCore {
             logger: host.logger,
             concurrency: host.config.concurrency,
             retention: host.config.retention,
+            refillIntervalMs: REFILL_INTERVAL_MS,
             setTimeout: options.setTimeout,
             clearTimeout: options.clearTimeout,
         });
@@ -71,18 +81,25 @@ export default class JobQueueStoreCore {
             this.#store.migrate();
 
             if (host.config.enabled) {
-                this.#store.reconcileSchedules(this.#now(), host.registry);
-                await this.#rearm(this.#now(), 0);
+                const now = this.#now();
+
+                this.#store.reconcileSchedules(now, host.registry);
+                await this.#armNoLaterThan(this.#nextAlarmTime(now, 0));
             }
         });
     }
 
     /**
-     * Instantiates the object. Called by the Worker once per isolate so a
-     * deploy's schedule changes are picked up without waiting for a job.
+     * Called by the Worker once per isolate. The call instantiates the object,
+     * so a deploy's schedule changes are picked up without waiting for a job.
+     * An object that is already alive sets an alarm if it has none.
      * @returns {Promise<boolean>}
      */
     async wake() {
+        if (this.#host.config.enabled && await this.#ctx.storage.getAlarm() === null) {
+            await this.#ctx.storage.setAlarm(this.#nextAlarmTime(this.#now(), 0));
+        }
+
         return true;
     }
 
@@ -99,7 +116,7 @@ export default class JobQueueStoreCore {
         });
 
         if (result.created) {
-            await this.#armNoLaterThan(runAt, now);
+            await this.#armNoLaterThan(Math.max(runAt.getTime(), now.getTime()));
         }
 
         return result;
@@ -117,7 +134,7 @@ export default class JobQueueStoreCore {
         const now = this.#now();
         const job = this.#store.retry(now, id);
 
-        await this.#armNoLaterThan(now, now);
+        await this.#armNoLaterThan(now.getTime());
         return job;
     }
 
@@ -132,7 +149,11 @@ export default class JobQueueStoreCore {
      * job is already failed terminally, and a rethrow would make the platform
      * retry the alarm, which cannot help. The alarm is re-armed first so the
      * remaining queue keeps draining.
+     *
+     * An error of the queue itself is logged, and the alarm is set for a minute
+     * later. The platform retries a failed alarm only six times, then never.
      * @returns {Promise<void>}
+     * @throws {Error} When the alarm can't be set, so that the platform retries.
      */
     async alarm() {
         const { config, logger } = this.#host;
@@ -143,16 +164,27 @@ export default class JobQueueStoreCore {
 
         const deadline = new Date(this.#now().getTime() + (config.softDeadlineSeconds * 1000));
 
-        const result = await this.#runner.runDueJobs({
-            now: this.#now,
-            deadline,
-            createContext: (job) => this.#createContext(job),
-        });
+        let alarmTime;
+        let unexpectedError = null;
 
-        await this.#rearm(this.#now(), result.ran);
+        try {
+            const result = await this.#runner.runDueJobs({
+                now: this.#now,
+                deadline,
+                createContext: (job) => this.#createContext(job),
+            });
 
-        if (result.unexpectedError) {
-            logger.error('Unexpected job error; the job queue stopped claiming for this invocation', null, result.unexpectedError);
+            unexpectedError = result.unexpectedError;
+            alarmTime = this.#nextAlarmTime(this.#now(), result.ran);
+        } catch (error) {
+            logger.error('Job queue pass failed; trying again in a minute', null, error);
+            alarmTime = this.#now().getTime() + FAILED_PASS_REARM_MS;
+        }
+
+        await this.#ctx.storage.setAlarm(alarmTime);
+
+        if (unexpectedError) {
+            logger.error('Unexpected job error; the job queue stopped claiming for this invocation', null, unexpectedError);
         }
     }
 
@@ -162,19 +194,18 @@ export default class JobQueueStoreCore {
         return context;
     }
 
-    async #rearm(now, ran) {
+    #nextAlarmTime(now, ran) {
         const wake = this.#store.nextWakeTime(now).getTime();
         const floor = now.getTime() + (ran > 0 ? 0 : MIN_IDLE_REARM_MS);
 
-        await this.#ctx.storage.setAlarm(Math.max(wake, floor));
+        return Math.max(wake, floor);
     }
 
-    async #armNoLaterThan(time, now) {
+    async #armNoLaterThan(target) {
         if (!this.#host.config.enabled) {
             return;
         }
 
-        const target = Math.max(time.getTime(), now.getTime());
         const current = await this.#ctx.storage.getAlarm();
 
         if (current === null || current > target) {

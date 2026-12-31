@@ -11,7 +11,11 @@ import { OperationalError, ValidationError } from '../../../../kixx/errors/mod.j
 
 const RETENTION = { completedMaxAgeDays: 7, failedMaxAgeDays: 30 };
 const T0 = Date.UTC(2026, 2, 10, 0, 0, 0);
+const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+// Unlike every job timeout and lease here, so a test can tell the timers apart.
+const REFILL_MS = 1234;
 
 
 describe('JobRunner', ({ describe }) => {
@@ -232,12 +236,91 @@ describe('JobRunner', ({ describe }) => {
             assertEqual('pending', h.store.get(slow.id).status);
             assertEqual('timed out', h.store.get(slow.id).lastError.message);
 
-            // A job that finishes normally clears its timer.
+            // A job that finishes normally clears its timers.
             h.enqueue('quick', null, 1);
             await h.run();
 
             assertEqual(0, h.timers.pending.length);
-            assertEqual(1, h.timers.cleared.length);
+            assert(h.timers.cleared.some(({ ms }) => ms === 60000));
+        });
+
+        it('retries a handler that obeys its signal, whichever way the abort reaches it (DATA-4)', async () => {
+            const cases = [
+                [ 'the reason', (reason) => reason ],
+                [ 'an AbortError', () => new DOMException('The operation was aborted', 'AbortError') ],
+                [ 'a TimeoutError', () => new DOMException('Too slow', 'TimeoutError') ],
+                [ 'an error caused by the reason', (reason) => new TypeError('fetch failed', { cause: reason }) ],
+                [ 'a cause five links deep', (reason) => nestCause(reason, 5) ],
+            ];
+
+            for (const [ label, toError ] of cases) {
+                const { h, id, thrown, result } = await runUntilTimeout(toError);
+                const job = h.store.get(id);
+
+                assertEqual(null, result.unexpectedError, label);
+                assertEqual('pending', job.status, label);
+                assertEqual('JobTimeoutError', job.lastError.name, label);
+                assertEqual('Job timed out after 2s', job.lastError.message, label);
+                assertEqual(true, job.lastError.expected, label);
+                assertEqual(thrown.stack ?? null, job.lastError.stack, label);
+                assert(h.logs.some((l) => l.level === 'warn' && l.message === 'Job attempt timed out; retry scheduled'), label);
+                assertEqual(false, h.logs.some((l) => l.level === 'error'), label);
+            }
+        });
+
+        it('fails with JobTimeoutError when attempts run out, without an unexpected error (DATA-4)', async () => {
+            const { h, id, result } = await runUntilTimeout((reason) => reason, { maxAttempts: 1 });
+            const job = h.store.get(id);
+
+            assertEqual(null, result.unexpectedError);
+            assertEqual('failed', job.status);
+            assertEqual('JobTimeoutError', job.lastError.name);
+            assert(h.logs.some((l) => l.level === 'warn' && l.message === 'Job timed out; attempts exhausted'));
+        });
+
+        it('still treats any other error after the timeout as unexpected', async () => {
+            const cases = [
+                () => new TypeError('bug while cleaning up'),
+                (reason) => nestCause(reason, 6),
+            ];
+
+            for (const toError of cases) {
+                const { h, id, thrown, result } = await runUntilTimeout(toError);
+
+                assertEqual(thrown, result.unexpectedError);
+                assertEqual('failed', h.store.get(id).status);
+                assertEqual(false, h.store.get(id).lastError.expected);
+            }
+        });
+
+        it('lets an expected error keep its name and its own retryable after the timeout', async () => {
+            const cases = [
+                [ 'pending', (cause) => new OperationalError('gave up', { cause }) ],
+                [ 'failed', (cause) => Object.assign(new OperationalError('gave up', { cause }), { retryable: false }) ],
+                [ 'failed', (cause) => new ValidationError('gave up', { cause }) ],
+                [ 'failed', (cause) => new ValidationError('gave up', { cause, name: 'AbortError' }) ],
+            ];
+
+            for (const [ status, toError ] of cases) {
+                const { h, id, thrown, result } = await runUntilTimeout(toError);
+
+                assertEqual(null, result.unexpectedError);
+                assertEqual(status, h.store.get(id).status);
+                assertEqual(thrown.name, h.store.get(id).lastError.name);
+                assertEqual('gave up', h.store.get(id).lastError.message);
+            }
+        });
+
+        it('treats a timeout of the handler\'s own, before the job\'s, as unexpected', async () => {
+            for (const name of [ 'TimeoutError', 'AbortError' ]) {
+                const error = new DOMException('The API took too long', name);
+                const h = makeHarness({ entries: [ { name: 'one', handler: failWith(error) } ] });
+                const { id } = h.enqueue('one');
+
+                assertEqual(error, (await h.run()).unexpectedError);
+                assertEqual('failed', h.store.get(id).status);
+                assertEqual(name, h.store.get(id).lastError.name);
+            }
         });
 
         it('sets each lease to the job timeout plus a margin', async () => {
@@ -257,6 +340,202 @@ describe('JobRunner', ({ describe }) => {
             await h.run();
 
             assertEqual(40000, leaseMs);
+        });
+    });
+
+    describe('rounds', ({ it }) => {
+        it('starts a job enqueued while a slow one runs within one refill interval (DATA-4)', async () => {
+            const slow = deferred();
+            const h = makeHarness({
+                concurrency: 2,
+                entries: [
+                    { name: 'slow', handler: () => slow.promise },
+                    { name: 'one', handler: async () => {} },
+                ],
+            });
+
+            h.enqueue('slow');
+            const running = h.run();
+            await settlePromises();
+
+            const { id } = h.enqueue('one');
+            h.timers.pending.find(({ ms }) => ms === REFILL_MS)?.fire();
+            await settlePromises();
+
+            assertEqual('completed', h.store.get(id).status);
+
+            slow.resolve();
+            await running;
+
+            assertEqual(0, h.timers.pending.length);
+        });
+
+        it('sets no refill timer while every slot is full, or once it may not claim', async () => {
+            const refills = (h) => h.timers.pending.filter(({ ms }) => ms === REFILL_MS).length;
+            const slow = deferred();
+            const entries = [ { name: 'slow', handler: () => slow.promise } ];
+
+            const full = makeHarness({ concurrency: 1, entries });
+            full.enqueue('slow');
+            const running = [ full.run() ];
+            await settlePromises();
+
+            assertEqual(0, refills(full), 'every slot is full');
+
+            let isStopping = false;
+            const stopping = makeHarness({ concurrency: 2, entries });
+            stopping.enqueue('slow');
+            running.push(stopping.run({ shouldStop: () => isStopping }));
+            const refill = await stopping.timers.next(REFILL_MS);
+
+            assertEqual(1, refills(stopping), 'a slot is free');
+
+            isStopping = true;
+            refill.fire();
+            await settlePromises();
+
+            assertEqual(0, refills(stopping), 'the pass is stopping');
+
+            const late = makeHarness({ concurrency: 2, entries });
+            late.enqueue('slow');
+            running.push(late.run({ deadline: new Date(T0 + 1000) }));
+            const lastRefill = await late.timers.next(REFILL_MS);
+
+            late.clock.advance(1000);
+            lastRefill.fire();
+            await settlePromises();
+
+            assertEqual(0, refills(late), 'the deadline has passed');
+
+            slow.resolve();
+            await Promise.all(running);
+
+            for (const h of [ full, stopping, late ]) {
+                assertEqual(0, h.timers.pending.length);
+            }
+        });
+
+        it('sets no timer when nothing is due', async () => {
+            const h = makeHarness({ entries: [ { name: 'one', handler: async () => {} } ] });
+
+            await h.run();
+
+            assertEqual(0, h.timers.pending.length + h.timers.cleared.length);
+        });
+
+        it('enqueues schedules and purges while work is always due (DATA-4)', async () => {
+            const RUNS = 20;
+            let runs = 0;
+            let runsBeforeSweep = null;
+            let runsBeforePurge = null;
+            const old = { id: null };
+
+            const h = makeHarness({
+                concurrency: 1,
+                entries: [
+                    {
+                        name: 'busy',
+                        timeoutSeconds: 600,
+                        handler: async () => {
+                            runs += 1;
+                            h.clock.advance(10 * MINUTE_MS);
+
+                            if (runsBeforePurge === null && h.store.get(old.id) === null) {
+                                runsBeforePurge = runs;
+                            }
+
+                            if (runs < RUNS) {
+                                h.store.enqueue(h.clock.now(), { name: 'busy', maxAttempts: 1 });
+                            }
+                        },
+                    },
+                    {
+                        name: 'sweep',
+                        schedule: { cron: '*/15 * * * *' },
+                        handler: async () => {
+                            runsBeforeSweep = runs > 0 ? runsBeforeSweep ?? runs : null;
+                        },
+                    },
+                    { name: 'old', handler: async () => {} },
+                ],
+            });
+
+            h.store.reconcileSchedules(new Date(T0), h.registry);
+            old.id = h.enqueue('old').id;
+            await h.run();
+
+            // Half an hour before the finished job is old enough to purge. This
+            // pass catches the schedule up, and purges, which opens the next
+            // purge an hour later.
+            h.clock.advance((7 * DAY_MS) - (30 * MINUTE_MS));
+            await h.run();
+            assert(h.store.get(old.id));
+
+            h.enqueue('busy');
+            await h.run();
+
+            assertEqual(RUNS, runs);
+            assert(runsBeforeSweep !== null && runsBeforeSweep < RUNS, `the schedule ran after ${ runsBeforeSweep } runs`);
+            assert(runsBeforePurge !== null && runsBeforePurge < RUNS, `the purge ran after ${ runsBeforePurge } runs`);
+        });
+
+        it('tries to purge at most once a minute during a pass, and once at its end', async () => {
+            let runs = 0;
+            let purges = 0;
+            const h = makeHarness({
+                concurrency: 1,
+                entries: [ {
+                    name: 'busy',
+                    handler: async () => {
+                        runs += 1;
+                        h.clock.advance(MINUTE_MS / 4);
+
+                        if (runs < 8) {
+                            h.enqueue('busy');
+                        }
+                    },
+                } ],
+            });
+
+            h.store.purgeExpired = () => {
+                purges += 1;
+            };
+
+            h.enqueue('busy');
+            await h.run();
+
+            // Two minutes of work: at 1:00, at 2:00, and at the end.
+            assertEqual(3, purges);
+        });
+
+        it('waits for running jobs before it throws a store error', async () => {
+            const slow = deferred();
+            const broken = new Error('disk full');
+            const h = makeHarness({ concurrency: 2, entries: [ { name: 'slow', handler: () => slow.promise } ] });
+            const { id } = h.enqueue('slow');
+
+            let error = null;
+            const running = h.run().catch((caught) => {
+                error = caught;
+            });
+
+            const refill = await h.timers.next(REFILL_MS);
+
+            h.store.materializeDueSchedules = () => {
+                throw broken;
+            };
+            refill.fire();
+            await settlePromises();
+
+            assertEqual(null, error);
+            assert(h.logs.some((l) => l.level === 'error' && l.error === broken));
+
+            slow.resolve();
+            await running;
+
+            assertEqual(broken, error);
+            assertEqual('completed', h.store.get(id).status);
+            assertEqual(0, h.timers.pending.length);
         });
     });
 
@@ -475,7 +754,7 @@ describe('JobRunner', ({ describe }) => {
             assertEqual('LeaseExpiredError', job.lastError.name);
         });
 
-        it('still returns an unexpected error whose outcome was discarded as stale', async () => {
+        it('logs, but does not return, an unexpected error thrown after the lease expired', async () => {
             const boom = new TypeError('boom');
             const h = makeHarness({
                 entries: [ {
@@ -490,9 +769,158 @@ describe('JobRunner', ({ describe }) => {
             const { id } = h.enqueue('one');
             const result = await h.run();
 
-            assertEqual(boom, result.unexpectedError);
+            assertEqual(null, result.unexpectedError);
             assertEqual('pending', h.store.get(id).status);
             assertEqual('LeaseExpiredError', h.store.get(id).lastError.name);
+            assert(h.logs.some((l) => l.level === 'error' && l.error === boom));
+        });
+
+        it('frees the slot of a handler that never settles when its lease expires, and tries again (DATA-4)', async () => {
+            const attempts = [];
+            const h = makeHarness({
+                concurrency: 1,
+                entries: [ {
+                    name: 'one',
+                    timeoutSeconds: 2,
+                    handler: (_context, job) => {
+                        attempts.push(job.attempt);
+                        return job.attempt === 1 ? new Promise(() => {}) : Promise.resolve();
+                    },
+                } ],
+            });
+
+            const { id } = h.enqueue('one');
+            const running = h.run();
+
+            await expireLease(h);
+            const result = await running;
+
+            assertEqual(0, result.ran);
+            assertEqual(null, result.unexpectedError);
+            assertEqual(0, h.timers.pending.length);
+            assertEqual('pending', h.store.get(id).status);
+            assertEqual('LeaseExpiredError', h.store.get(id).lastError.name);
+            assert(h.logs.some((l) => l.level === 'error' && l.message.startsWith('Job lease expired') && l.info.jobId === id));
+
+            // The retry backs off for 5 seconds.
+            h.clock.advance(5000);
+
+            assertEqual(1, (await h.run()).ran);
+            assertEqual('1,2', attempts.join(','));
+            assertEqual('completed', h.store.get(id).status);
+        });
+
+        it('never lets an abandoned handler touch a newer attempt or a later pass', async () => {
+            const lateOutcomes = [
+                [ (first) => first.resolve(), 'warn' ],
+                [ (first) => first.reject(new TypeError('late bug')), 'error' ],
+                [ (first) => first.reject(new OperationalError('late')), 'warn' ],
+                [ (first) => first.reject(new DOMException('late', 'AbortError')), 'warn' ],
+            ];
+
+            for (const [ settle, level ] of lateOutcomes) {
+                const first = deferred();
+                const second = deferred();
+                const h = makeHarness({
+                    concurrency: 1,
+                    entries: [ {
+                        name: 'one',
+                        timeoutSeconds: 2,
+                        handler: (_context, job) => (job.attempt === 1 ? first.promise : second.promise),
+                    } ],
+                });
+
+                const { id } = h.enqueue('one');
+                const firstPass = h.run();
+
+                await expireLease(h);
+                const firstResult = await firstPass;
+
+                h.clock.advance(5000);
+                const secondPass = h.run();
+                await settlePromises();
+
+                assertEqual(2, h.store.get(id).attempt);
+
+                // The late outcome writes nothing at all.
+                const { complete, failAttempt, failTerminal } = h.store;
+                let writes = 0;
+                const countWrite = () => {
+                    writes += 1;
+                    return false;
+                };
+
+                Object.assign(h.store, { complete: countWrite, failAttempt: countWrite, failTerminal: countWrite });
+
+                const logCount = h.logs.length;
+                settle(first);
+                await settlePromises();
+
+                assertEqual(0, writes);
+                Object.assign(h.store, { complete, failAttempt, failTerminal });
+
+                assertEqual('running', h.store.get(id).status);
+                assertEqual(1, h.logs.length - logCount);
+                assertEqual(level, h.logs.at(-1).level);
+                assert(h.logs.at(-1).message.includes('after its claim expired; outcome discarded'));
+                assertEqual(0, firstResult.ran);
+                assertEqual(null, firstResult.unexpectedError);
+
+                second.resolve();
+                const secondResult = await secondPass;
+
+                assertEqual(1, secondResult.ran);
+                assertEqual(null, secondResult.unexpectedError);
+                assertEqual('completed', h.store.get(id).status);
+            }
+        });
+    });
+
+    describe('close()', ({ it }) => {
+        it('ends the pass, clears its timers, and discards the outcome of a job that settles later', async () => {
+            const cases = [
+                (slow) => slow.resolve(),
+                (slow) => slow.reject(new TypeError('its store was closed')),
+            ];
+
+            for (const settle of cases) {
+                const slow = deferred();
+                const h = makeHarness({ concurrency: 2, entries: [ { name: 'slow', handler: () => slow.promise } ] });
+
+                h.enqueue('slow');
+                const running = h.run();
+                await h.timers.next(REFILL_MS);
+
+                h.runner.close();
+                breakStore(h.store);
+                const result = await running;
+
+                assertEqual(0, result.ran);
+                assertEqual(null, result.unexpectedError);
+                assertEqual(0, h.timers.pending.length);
+
+                settle(slow);
+                await settlePromises();
+
+                assertEqual(false, h.logs.some((l) => l.level === 'error'));
+                assertEqual('Job settled after the queue closed; outcome discarded', h.logs.at(-1).message);
+            }
+        });
+
+        it('writes nothing for a handler that settled just before', async () => {
+            const slow = deferred();
+            const h = makeHarness({ entries: [ { name: 'slow', handler: () => slow.promise } ] });
+
+            h.enqueue('slow');
+            const running = h.run();
+            await settlePromises();
+
+            slow.resolve();
+            h.runner.close();
+            breakStore(h.store);
+
+            assertEqual(null, (await running).unexpectedError);
+            assertEqual(false, h.logs.some((l) => l.level === 'error'));
         });
     });
 });
@@ -525,7 +953,7 @@ function makeHarness(options) {
         { description: `Runs ${ entry.name }`, ...entry },
     ])));
 
-    const runner = new JobRunner({ store, registry, logger, concurrency, retention: RETENTION, random, ...timers });
+    const runner = new JobRunner({ store, registry, logger, concurrency, retention: RETENTION, refillIntervalMs: REFILL_MS, random, ...timers });
 
     return {
         store,
@@ -549,6 +977,64 @@ function makeHarness(options) {
     };
 }
 
+// Runs one job, times it out, and has its handler reject with the error that
+// `toError` makes from the signal's reason.
+async function runUntilTimeout(toError, extra = {}) {
+    let thrown;
+    const h = makeHarness({
+        entries: [ {
+            name: 'slow',
+            timeoutSeconds: 2,
+            handler: (_context, job) => new Promise((_resolve, reject) => {
+                job.signal.addEventListener('abort', () => {
+                    thrown = toError(job.signal.reason);
+                    reject(thrown);
+                });
+            }),
+            ...extra,
+        } ],
+    });
+
+    const { id } = h.enqueue('slow');
+    const running = h.run();
+
+    (await h.timers.next(2000)).fire();
+
+    return { h, id, result: await running, thrown };
+}
+
+// An error with `reason` at the end of a chain of `depth` causes.
+function nestCause(reason, depth) {
+    let error = reason;
+
+    for (let i = 0; i < depth; i += 1) {
+        error = new Error(`link ${ i }`, { cause: error });
+    }
+
+    return error;
+}
+
+// Moves the clock and the timers past the lease of a job with a 2 s timeout.
+async function expireLease(h) {
+    await settlePromises();
+    h.clock.advance(2000);
+    h.timers.pending.find(({ ms }) => ms === 2000).fire();
+    h.clock.advance(30 * 1000);
+
+    const lease = h.timers.pending.find(({ ms }) => ms === 32 * 1000);
+    assert(lease, 'the lease has a timer');
+    lease.fire();
+}
+
+// Fails every use of the store, as a closed database does.
+function breakStore(store) {
+    for (const name of Object.getOwnPropertyNames(JobStateStore.prototype)) {
+        store[name] = () => {
+            throw new Error('database is not open');
+        };
+    }
+}
+
 function failWith(error) {
     return async () => {
         throw error;
@@ -558,8 +1044,9 @@ function failWith(error) {
 function deferred() {
     const result = {};
 
-    result.promise = new Promise((resolve) => {
+    result.promise = new Promise((resolve, reject) => {
         result.resolve = resolve;
+        result.reject = reject;
     });
 
     return result;

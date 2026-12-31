@@ -25,12 +25,12 @@ export function assertValidJobQueueConfig(env) {
 
     assert(isPlainObject(retention), 'job-queue plugin requires context.config.env.JOB_QUEUE.retention');
     assert(
-        Number.isFinite(retention.completedMaxAgeDays) && retention.completedMaxAgeDays > 0,
-        'job-queue plugin requires context.config.env.JOB_QUEUE.retention.completedMaxAgeDays to be a positive number',
+        Number.isInteger(retention.completedMaxAgeDays) && retention.completedMaxAgeDays > 0,
+        'job-queue plugin requires context.config.env.JOB_QUEUE.retention.completedMaxAgeDays to be a positive integer',
     );
     assert(
-        Number.isFinite(retention.failedMaxAgeDays) && retention.failedMaxAgeDays > 0,
-        'job-queue plugin requires context.config.env.JOB_QUEUE.retention.failedMaxAgeDays to be a positive number',
+        Number.isInteger(retention.failedMaxAgeDays) && retention.failedMaxAgeDays > 0,
+        'job-queue plugin requires context.config.env.JOB_QUEUE.retention.failedMaxAgeDays to be a positive integer',
     );
 
     return queueConfig;

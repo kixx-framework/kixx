@@ -7,7 +7,7 @@ import { validateJobRegistry } from '../../../../../../plugins/job-queue/lib/job
 import Logger from '../../../../../../kixx/logger/logger.js';
 import { OperationalError } from '../../../../../../kixx/errors/mod.js';
 import { createFakeDurableObjectState, fireFakeAlarm } from '../../../../../fakes/durable-object.js';
-import { createManualTimers } from '../../../helpers/manual-timers.js';
+import { createManualTimers, settlePromises } from '../../../helpers/manual-timers.js';
 import {
     heartbeatRuns,
     createRecurringTestRegistry,
@@ -34,8 +34,8 @@ function entry(name, handler, extra = {}) {
 
 // A core over the shared fake state. fireAlarm() fires its alarm when it is
 // due by the clock, and rethrows what alarm() threw.
-async function makeCore(host, { clock = { time: T0 } } = {}) {
-    const state = createFakeDurableObjectState();
+// Give it the state of an earlier core to restart that object.
+async function makeCore(host, { clock = { time: T0 }, state = createFakeDurableObjectState() } = {}) {
     const timers = createManualTimers();
 
     const core = new JobQueueStoreCore({
@@ -51,6 +51,8 @@ async function makeCore(host, { clock = { time: T0 } } = {}) {
 
     return {
         core,
+        state,
+        timers,
         storage: state.storage,
 
         async fireAlarm() {
@@ -62,6 +64,22 @@ async function makeCore(host, { clock = { time: T0 } } = {}) {
                 throw fired.error;
             }
         },
+    };
+}
+
+// Makes statements that contain `fragment` fail. Returns a function that undoes it.
+function breakSql(storage, fragment) {
+    const { exec } = storage.sql;
+
+    storage.sql.exec = (query, ...bindings) => {
+        if (query.includes(fragment)) {
+            throw new Error('storage is down');
+        }
+        return exec(query, ...bindings);
+    };
+
+    return () => {
+        storage.sql.exec = exec;
     };
 }
 
@@ -188,6 +206,179 @@ describe('JobQueueStoreCore', ({ it }) => {
         assertEqual('failed', (await core.get(id)).status);
         assert(await storage.getAlarm() !== null);
         assert(logged.some((l) => l.error?.message === 'bug'));
+    });
+
+    it('retries a job that times out, and logs no error (DATA-4)', async () => {
+        const errors = [];
+        const host = makeHost({ entries: [ entry('one', (_context, job) => new Promise((_resolve, reject) => {
+            job.signal.addEventListener('abort', () => reject(job.signal.reason));
+        }), { timeoutSeconds: 2 }) ] });
+
+        host.logger = { info() {}, warn() {}, error: (message) => errors.push(message) };
+
+        const { core, fireAlarm, timers } = await makeCore(host);
+        const { id } = await core.enqueue('one', null);
+        const fired = fireAlarm();
+
+        (await timers.next(2000)).fire();
+        await fired;
+
+        assertEqual('pending', (await core.get(id)).status);
+        assertEqual('JobTimeoutError', (await core.get(id)).lastError.name);
+        assertEqual('', errors.join('; '));
+    });
+
+    it('runs a job enqueued while a slow one runs, within one second (DATA-4)', async () => {
+        let finishSlow;
+        const slow = new Promise((resolve) => {
+            finishSlow = resolve;
+        });
+        const host = makeHost({ entries: [ entry('slow', () => slow), entry('one', async () => {}) ] });
+        const { core, fireAlarm, timers } = await makeCore(host);
+
+        await core.enqueue('slow', null);
+        const fired = fireAlarm();
+        await settlePromises();
+
+        const { id } = await core.enqueue('one', null);
+
+        timers.pending.find(({ ms }) => ms === 1000)?.fire();
+        await settlePromises();
+
+        assertEqual('completed', (await core.get(id)).status);
+
+        finishSlow();
+        await fired;
+
+        assertEqual(0, timers.pending.length);
+    });
+
+    it('ends the alarm when a handler outlives its lease, and tries the job again', async () => {
+        const clock = { time: T0 };
+        const host = makeHost({ entries: [ entry('one', (_context, job) => {
+            return job.attempt === 1 ? new Promise(() => {}) : Promise.resolve();
+        }, { timeoutSeconds: 2 }) ] });
+        const { core, storage, fireAlarm, timers } = await makeCore(host, { clock });
+        const { id } = await core.enqueue('one', null);
+        const fired = fireAlarm();
+
+        await settlePromises();
+
+        // The soft deadline has passed, so this pass can't start it again.
+        clock.time += 32 * 1000;
+        const lease = timers.pending.find(({ ms }) => ms === 32 * 1000);
+        assert(lease, 'the lease has a timer');
+        lease.fire();
+        await fired;
+
+        assertEqual(0, timers.pending.length);
+        assertEqual(clock.time + 1000, await storage.getAlarm());
+
+        // The next alarm takes the job back, and the one after its backoff runs it.
+        clock.time += 1000;
+        await fireAlarm();
+        clock.time = await storage.getAlarm();
+        await fireAlarm();
+
+        assertEqual('completed', (await core.get(id)).status);
+        assertEqual(2, (await core.get(id)).attempt);
+    });
+
+    it('records the outcome of an error with a 9 MB message and stack, cut short', async () => {
+        const huge = 'x'.repeat(9 * 1024 * 1024);
+        const host = makeHost({ entries: [ entry('one', async () => {
+            throw Object.assign(new Error(huge), { stack: huge });
+        }) ] });
+        const { core, fireAlarm } = await makeCore(host);
+        const { id } = await core.enqueue('one', null);
+
+        await fireAlarm();
+
+        const { status, lastError } = await core.get(id);
+
+        assertEqual('failed', status);
+        assertEqual(2000, lastError.message.length);
+        assertEqual(8000, lastError.stack.length);
+    });
+
+    it('logs a store error in alarm(), and leaves an alarm set for a minute later', async () => {
+        // The first statement of a pass, and one only the next wake time runs.
+        for (const fragment of [ 'SELECT name FROM job_schedules', 'MIN(run_at)' ]) {
+            const clock = { time: T0 };
+            const host = makeHost({ entries: [ entry('one', async () => {}) ] });
+            const errors = [];
+
+            host.logger = { info() {}, warn() {}, error: (_message, _info, error) => errors.push(error?.message) };
+
+            const { core, storage, fireAlarm } = await makeCore(host, { clock });
+            const { id } = await core.enqueue('one', null);
+            const repair = breakSql(storage, fragment);
+
+            await fireAlarm();
+
+            assertEqual('storage is down', errors.join('; '), fragment);
+            assertEqual(T0 + 60000, await storage.getAlarm(), fragment);
+
+            repair();
+            clock.time += 60000;
+            await fireAlarm();
+
+            assertEqual('completed', (await core.get(id)).status, fragment);
+        }
+    });
+
+    it('throws from alarm() when the next alarm can\'t be set, so that the platform retries', async () => {
+        const host = makeHost();
+        const { storage, core } = await makeCore(host);
+
+        breakSql(storage, 'SELECT name FROM job_schedules');
+        storage.setAlarm = async () => {
+            throw new Error('no alarm');
+        };
+
+        const error = await core.alarm().then(() => null, (caught) => caught);
+
+        assertEqual('no alarm', error?.message);
+    });
+
+    it('never moves an earlier alarm later at construction, but moves a later one earlier', async () => {
+        const host = makeHost();
+        host.registry = validateJobRegistry(createRecurringTestRegistry());
+
+        const { state, storage, fireAlarm } = await makeCore(host, { clock: { time: T0 + 1000 } });
+
+        // The purge is done, so what comes next is the schedule at 00:15.
+        assertEqual(T0 + 2000, await storage.getAlarm());
+        await storage.setAlarm(T0);
+        await fireAlarm();
+
+        const scheduled = Date.UTC(2026, 2, 10, 0, 15);
+        assertEqual(scheduled, await storage.getAlarm());
+
+        await storage.setAlarm(T0 + 5000);
+        await makeCore(host, { state });
+        assertEqual(T0 + 5000, await storage.getAlarm());
+
+        await storage.setAlarm(scheduled + 1);
+        await makeCore(host, { state });
+        assertEqual(scheduled, await storage.getAlarm());
+    });
+
+    it('revives a lost alarm on wake(), and leaves one that is set alone', async () => {
+        const { core, storage } = await makeCore(makeHost());
+
+        await storage.deleteAlarm();
+        assertEqual(true, await core.wake());
+        assertEqual(T0 + 1000, await storage.getAlarm());
+
+        await storage.setAlarm(T0 + 9999);
+        await core.wake();
+        assertEqual(T0 + 9999, await storage.getAlarm());
+
+        const disabled = await makeCore(makeHost({ enabled: false }));
+
+        await disabled.core.wake();
+        assertEqual(null, await disabled.storage.getAlarm());
     });
 
     it('registers a job context with the host so handlers reach this object directly', async () => {

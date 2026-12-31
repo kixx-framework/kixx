@@ -45,6 +45,12 @@ const PURGE_INTERVAL_MS = 60 * 60 * 1000;
 const PURGE_BATCH_SIZE = 500;
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
+// An error's text has no limit of its own, and an outcome whose row is too
+// large for the platform couldn't be recorded at all.
+const MAX_ERROR_NAME_LENGTH = 200;
+const MAX_ERROR_MESSAGE_LENGTH = 2000;
+const MAX_ERROR_STACK_LENGTH = 8000;
+
 const DEFAULT_LIST_LIMIT = 50;
 const MAX_LIST_LIMIT = 200;
 
@@ -773,9 +779,9 @@ function serializePayload(payload) {
 
 function serializeError(errorRecord) {
     return JSON.stringify({
-        name: errorRecord.name,
-        message: errorRecord.message,
-        stack: errorRecord.stack ?? null,
+        name: String(errorRecord.name).slice(0, MAX_ERROR_NAME_LENGTH),
+        message: String(errorRecord.message).slice(0, MAX_ERROR_MESSAGE_LENGTH),
+        stack: errorRecord.stack ? String(errorRecord.stack).slice(0, MAX_ERROR_STACK_LENGTH) : null,
         expected: Boolean(errorRecord.expected),
     });
 }

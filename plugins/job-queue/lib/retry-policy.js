@@ -5,25 +5,29 @@ import { assert } from '../../../kixx/assertions/mod.js';
 const BASE_DELAY_MS = 10 * 1000;
 const MAX_DELAY_MS = 60 * 60 * 1000;
 
+const TIMEOUT_ERROR_NAMES = [ 'AbortError', 'TimeoutError' ];
+const MAX_CAUSE_DEPTH = 5;
+
 
 /**
  * Decides what a failed handler attempt means for the job, following
  * `docs/server-error-handling.md`.
  *
- * - `'unexpected'`: not an expected error, so a bug. The job fails immediately
- *   without retry and the platform's fatal-error policy runs.
- * - `'retryable'`: an expected error worth retrying with backoff.
+ * - `'unexpected'`: neither expected nor a timeout, so a bug. The job fails
+ *   immediately without retry and the platform's fatal-error policy runs.
+ * - `'retryable'`: a timeout, or an expected error worth retrying with backoff.
  * - `'terminal'`: an expected error retrying cannot fix. The job fails.
  *
  * An explicit boolean `error.retryable` wins. Otherwise `OperationalError`
  * (I/O, integration, storage) is retryable and every other expected class
  * (validation, not found, conflict) is terminal.
  * @param {*} error - Whatever the handler threw.
+ * @param {AbortSignal} [signal] - The job's own signal, aborted at its timeout.
  * @returns {('retryable'|'terminal'|'unexpected')}
  */
-export function classifyError(error) {
+export function classifyError(error, signal) {
     if (error?.expected !== true) {
-        return 'unexpected';
+        return isJobTimeout(error, signal) ? 'retryable' : 'unexpected';
     }
 
     if (typeof error.retryable === 'boolean') {
@@ -31,6 +35,40 @@ export function classifyError(error) {
     }
 
     return error instanceof OperationalError ? 'retryable' : 'terminal';
+}
+
+/**
+ * Tells whether a handler failed because it obeyed the job's timeout: the
+ * signal has aborted, and the error is an abort or timeout error, or was
+ * caused by the signal's reason.
+ *
+ * Never true for an expected error, which keeps its own meaning, or for any
+ * other error thrown after the abort, which is a bug in the clean-up code.
+ * Before the abort, a `TimeoutError` comes from a limit the handler set itself.
+ * @param {*} error - Whatever the handler threw.
+ * @param {AbortSignal} [signal] - The job's own signal.
+ * @returns {boolean}
+ */
+export function isJobTimeout(error, signal) {
+    if (error?.expected === true || !signal?.aborted) {
+        return false;
+    }
+
+    if (error === signal.reason || TIMEOUT_ERROR_NAMES.includes(error?.name)) {
+        return true;
+    }
+
+    let cause = error?.cause;
+
+    for (let depth = 0; depth < MAX_CAUSE_DEPTH && cause; depth += 1) {
+        if (cause === signal.reason) {
+            return true;
+        }
+
+        cause = cause.cause;
+    }
+
+    return false;
 }
 
 /**

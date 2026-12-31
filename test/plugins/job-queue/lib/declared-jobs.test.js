@@ -70,7 +70,9 @@ describe('declared jobs', ({ it }) => {
             [ { description: 'Counts.' }, 'handler' ],
             [ { description: 'Counts.', handler, maxAttempts: 0 }, 'maxAttempts' ],
             [ { description: 'Counts.', handler, timeoutSeconds: 1.5 }, 'timeoutSeconds' ],
+            [ { description: 'Counts.', handler, timeoutSeconds: 601 }, 'timeoutSeconds' ],
             [ { description: 'Counts.', handler, schedule: { cron: 'daily' } }, 'cron' ],
+            [ { description: 'Counts.', handler, schedule: { cron: '0 0 31 2 *' } }, 'cron' ],
             [ { description: 'Counts.', handler, schedule: { cron: '0 3 * * *', timezone: 'CET' } }, 'timezone' ],
         ];
 

@@ -60,10 +60,12 @@ describe('job-queue Node.js adapter', ({ it }) => {
             [ 'path', '' ],
             [ 'pollIntervalSeconds', 0 ],
             [ 'drainTimeoutSeconds', -1 ],
+            [ 'drainTimeoutSeconds', 8.5 ],
+            [ 'retention.completedMaxAgeDays', { completedMaxAgeDays: 0.5, failedMaxAgeDays: 30 }, 'retention' ],
         ];
 
-        for (const [ name, value ] of cases) {
-            const error = catchError(() => register(makeContext('/nowhere', { [name]: value })));
+        for (const [ name, value, key = name ] of cases) {
+            const error = catchError(() => register(makeContext('/nowhere', { [key]: value })));
 
             assertMatches(`context.config.env.JOB_QUEUE.${ name }`, error?.message);
         }

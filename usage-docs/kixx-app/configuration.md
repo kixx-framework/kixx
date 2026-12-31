@@ -289,15 +289,16 @@ change. The app checks them at startup.
 | --- | --- | --- |
 | `enabled` | both | `false` records jobs but never runs them. Default: `true`. |
 | `path` | Node | SQLite file. Default: `data/job-queue.sqlite`. |
-| `pollIntervalSeconds` | Node | Idle wait between passes, so a new job can wait up to this long to start. Default: 1. |
+| `pollIntervalSeconds` | Node | How often the queue looks for new work when it is idle or has a free slot, so a new job can wait up to this long to start. Default: 1. |
 | `concurrency` | both | Maximum jobs running at once. Default: 4. |
-| `drainTimeoutSeconds` | Node | Longest shutdown waits for running jobs. Default: 8. Keep it below 10, the server's overall shutdown timeout. |
-| `softDeadlineSeconds` | Cloudflare | Stop claiming new jobs after this long in one alarm invocation, then re-arm. Default: 20. |
+| `drainTimeoutSeconds` | Node | Longest shutdown waits for running jobs. Default: 8, which is also the most: it must fit inside the server's 10-second shutdown limit. |
+| `softDeadlineSeconds` | Cloudflare | Stop claiming new jobs after this long in one alarm invocation, then re-arm. Default: 20. At most 120. |
 | `durableObject.bindingName` | Cloudflare | The binding of the `JobQueueStore` Durable Object class. Leave the default, `JOB_QUEUE_DURABLE_OBJECT`. |
-| `retention.completedMaxAgeDays`, `retention.failedMaxAgeDays` | both | Age-based purge of finished jobs. Defaults: 7 and 30. Active jobs are never purged. |
+| `retention.completedMaxAgeDays`, `retention.failedMaxAgeDays` | both | Age-based purge of finished jobs. Whole numbers of days. Defaults: 7 and 30. Active jobs are never purged. |
 
 On Cloudflare, jobs run inside a Durable Object alarm, and a job must finish
-within one alarm invocation. The default CPU budget is 30 seconds; for
+within one alarm invocation. A job's `timeoutSeconds` may be at most 600, on
+every platform. The default CPU budget is 30 seconds; for
 CPU-heavy jobs raise `WORKER_VERSION.limits.cpu_ms` (maximum 300000). See
 `plugins/job-queue/docs/jobs.md` in your project.
 

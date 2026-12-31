@@ -29,12 +29,12 @@ One config key, `JOB_QUEUE`. The plugin declares no secret. To change a setting,
 | --- | --- | --- | --- |
 | `enabled` | both | `true` | `false` records jobs but never runs them. |
 | `concurrency` | both | `4` | The most jobs that run at once. |
-| `retention.completedMaxAgeDays` | both | `7` | Completed jobs older than this are deleted. |
-| `retention.failedMaxAgeDays` | both | `30` | Failed jobs older than this are deleted. |
+| `retention.completedMaxAgeDays` | both | `7` | Completed jobs older than this are deleted. A whole number. |
+| `retention.failedMaxAgeDays` | both | `30` | Failed jobs older than this are deleted. A whole number. |
 | `path` | Node.js and Deno | `data/job-queue.sqlite` | The SQLite file. |
-| `pollIntervalSeconds` | Node.js and Deno | `1` | How long an idle queue waits before it looks for due jobs again. |
-| `drainTimeoutSeconds` | Node.js and Deno | `8` | The longest a shutdown waits for running jobs. Keep it below 10, the server's own shutdown limit. |
-| `softDeadlineSeconds` | Cloudflare | `20` | How long one alarm starts new jobs before it hands over to the next alarm. |
+| `pollIntervalSeconds` | Node.js and Deno | `1` | How long the queue waits before it looks for due jobs again, when it is idle or has a free slot. |
+| `drainTimeoutSeconds` | Node.js and Deno | `8` | The longest a shutdown waits for running jobs. At most 8, so that it fits inside the server's own 10-second shutdown limit. |
+| `softDeadlineSeconds` | Cloudflare | `20` | How long one alarm starts new jobs before it hands over to the next alarm. At most 120. |
 | `durableObject.bindingName` | Cloudflare | `JOB_QUEUE_DURABLE_OBJECT` | The binding of the `JobQueueStore` class. |
 
 Platforms
@@ -46,7 +46,7 @@ Platforms
 
 ### How schedules start on Cloudflare
 
-A deploy doesn't create the Durable Object, and a schedule can't start before it exists. So the plugin calls it once from each isolate, after the isolate's first request, without delaying the response (the `wake()` hook in `plugins/README.md`). The object then reads the declared schedules and sets its first alarm. From there it needs no more requests.
+A deploy doesn't create the Durable Object, and a schedule can't start before it exists. So the plugin calls it once from each isolate, after the isolate's first request, without delaying the response (the `wake()` hook in `plugins/README.md`). The object then reads the declared schedules and sets its first alarm. From there it needs no more requests. If it ever loses its alarm, the same call sets one again.
 
 **A site that gets no requests after a deploy never starts its schedules, and doesn't pick up changed ones.** Open any page once to start them.
 

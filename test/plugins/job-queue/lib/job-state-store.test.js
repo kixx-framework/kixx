@@ -301,6 +301,22 @@ describe('JobStateStore', ({ describe }) => {
             assertEqual(at(3).toISOString(), store.get(a.id).finishedAt);
         });
 
+        it('cuts the name, message, and stack of a recorded error', () => {
+            const { store } = makeStore();
+            const { id } = store.enqueue(at(0), { name: 'one', maxAttempts: 1 });
+            const { claimToken } = store.claimNext(at(0), { leaseMs: LEASE_MS });
+            const long = 'x'.repeat(10000);
+
+            store.failTerminal(at(1), id, claimToken, { name: long, message: long, stack: long, expected: false });
+
+            const { lastError } = store.get(id);
+
+            assertEqual(200, lastError.name.length);
+            assertEqual(2000, lastError.message.length);
+            assertEqual(8000, lastError.stack.length);
+            assertEqual(false, lastError.expected);
+        });
+
         it('ignores an outcome carrying the wrong token', () => {
             const { store } = makeStore();
             const { id } = store.enqueue(at(0), { name: 'one', maxAttempts: 5 });

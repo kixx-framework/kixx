@@ -38,7 +38,12 @@ describe('assertValidJobQueueConfig()', ({ it }) => {
             [ makeBlock({ concurrency: 1.5 }), 'JOB_QUEUE.concurrency' ],
             [ makeBlock({ retention: undefined }), 'JOB_QUEUE.retention' ],
             [ makeBlock({ retention: { completedMaxAgeDays: 0, failedMaxAgeDays: 30 } }), 'JOB_QUEUE.retention.completedMaxAgeDays' ],
+            [ makeBlock({ retention: { completedMaxAgeDays: 0.5, failedMaxAgeDays: 30 } }), 'JOB_QUEUE.retention.completedMaxAgeDays' ],
+            [ makeBlock({ retention: { completedMaxAgeDays: -1, failedMaxAgeDays: 30 } }), 'JOB_QUEUE.retention.completedMaxAgeDays' ],
             [ makeBlock({ retention: { completedMaxAgeDays: 7 } }), 'JOB_QUEUE.retention.failedMaxAgeDays' ],
+            [ makeBlock({ retention: { completedMaxAgeDays: 7, failedMaxAgeDays: 1.5 } }), 'JOB_QUEUE.retention.failedMaxAgeDays' ],
+            [ makeBlock({ retention: { completedMaxAgeDays: 7, failedMaxAgeDays: 0 } }), 'JOB_QUEUE.retention.failedMaxAgeDays' ],
+            [ makeBlock({ retention: { completedMaxAgeDays: 7, failedMaxAgeDays: -30 } }), 'JOB_QUEUE.retention.failedMaxAgeDays' ],
         ];
 
         for (const [ JOB_QUEUE, path ] of cases) {

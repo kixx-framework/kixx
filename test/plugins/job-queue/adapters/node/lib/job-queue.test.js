@@ -1,6 +1,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
+import { DatabaseSync } from 'node:sqlite';
 
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
@@ -66,10 +67,17 @@ function exists(filepath) {
 
 function deferred() {
     let resolve;
-    const promise = new Promise((r) => {
-        resolve = r;
+    let reject;
+    const promise = new Promise((onResolve, onReject) => {
+        resolve = onResolve;
+        reject = onReject;
     });
-    return { promise, resolve };
+    return { promise, resolve, reject };
+}
+
+function makeHugeError() {
+    const huge = 'x'.repeat(9 * 1024 * 1024);
+    return Object.assign(new Error(huge), { stack: huge });
 }
 
 
@@ -274,7 +282,137 @@ describe('job-queue Node.js JobQueue', ({ after, describe }) => {
         });
     });
 
+    describe('opening the database', ({ it }) => {
+        it('sets the busy timeout before it switches to WAL', async () => {
+            const { queue } = makeQueue(await makeTempDir());
+            const { exec } = DatabaseSync.prototype;
+            const statements = [];
+
+            DatabaseSync.prototype.exec = function recordExec(sql) {
+                statements.push(sql);
+                return exec.call(this, sql);
+            };
+
+            try {
+                await queue.list({});
+            } finally {
+                DatabaseSync.prototype.exec = exec;
+            }
+
+            assertEqual('PRAGMA busy_timeout = 5000', statements[0]);
+            assertEqual('PRAGMA journal_mode = WAL', statements[1]);
+        });
+    });
+
     describe('loop', ({ it }) => {
+        it('runs a job enqueued while a slow one runs, within one poll interval (DATA-4)', async () => {
+            const slow = deferred();
+            const started = deferred();
+            const { queue, timers } = makeQueue(await makeTempDir(), {
+                registry: new Map([
+                    entry('slow', () => {
+                        started.resolve();
+                        return slow.promise;
+                    }),
+                    entry('one', async () => {}),
+                ]),
+            });
+
+            await queue.enqueue({}, 'slow', null);
+            queue.start({ onUnexpectedError: () => {} });
+            await started.promise;
+
+            const { id } = await queue.enqueue({}, 'one', null);
+
+            timers.pending.find(({ ms }) => ms === POLL_INTERVAL_MS)?.fire();
+            await settlePromises();
+
+            assertEqual('completed', (await queue.get({}, id)).status);
+
+            slow.resolve();
+            await queue.stop();
+
+            assertEqual(0, timers.pending.length);
+        });
+
+        it('keeps running after a job times out (DATA-4)', async () => {
+            const reported = [];
+            const { queue, timers } = makeQueue(await makeTempDir(), {
+                registry: new Map([ entry('one', (_context, job) => new Promise((_resolve, reject) => {
+                    job.signal.addEventListener('abort', () => reject(job.signal.reason));
+                }), { timeoutSeconds: 2 }) ]),
+            });
+
+            const { id } = await queue.enqueue({}, 'one', null);
+            queue.start({ onUnexpectedError: (error) => reported.push(error) });
+
+            (await timers.next(2000)).fire();
+            await settlePromises();
+
+            assertEqual(0, reported.length);
+            assertEqual('pending', (await queue.get({}, id)).status);
+            assertEqual('JobTimeoutError', (await queue.get({}, id)).lastError.name);
+            assertEqual(1, timers.pending.length, 'the loop waits for its next pass');
+
+            await queue.stop();
+        });
+
+        it('records the outcome of an error with a 9 MB message and stack, cut short', async () => {
+            const reported = deferred();
+            const { queue } = makeQueue(await makeTempDir(), {
+                registry: new Map([ entry('one', async () => {
+                    throw makeHugeError();
+                }) ]),
+            });
+
+            const { id } = await queue.enqueue({}, 'one', null);
+            queue.start({ onUnexpectedError: reported.resolve });
+            await reported.promise;
+
+            const { status, lastError } = await queue.get({}, id);
+
+            assertEqual('failed', status);
+            assertEqual(2000, lastError.message.length);
+            assertEqual(8000, lastError.stack.length);
+        });
+
+        it('logs no failure and reports nothing when a job settles after the database is closed', async () => {
+            const settlers = [
+                (slow) => slow.resolve(),
+                (slow) => slow.reject(new TypeError('its store was closed')),
+            ];
+
+            for (const settle of settlers) {
+                const slow = deferred();
+                const started = deferred();
+                const reported = [];
+                const errors = [];
+                const { queue, timers } = makeQueue(await makeTempDir(), {
+                    logger: { debug() {}, info() {}, warn() {}, error: (message) => errors.push(message) },
+                    registry: new Map([ entry('slow', () => {
+                        started.resolve();
+                        return slow.promise;
+                    }) ]),
+                });
+
+                await queue.enqueue({}, 'slow', null);
+                queue.start({ onUnexpectedError: (error) => reported.push(error) });
+                await started.promise;
+
+                const stopped = queue.stop();
+                (await timers.next(DRAIN_TIMEOUT_MS)).fire();
+                await stopped;
+                queue.close();
+
+                settle(slow);
+                await settlePromises();
+
+                assertEqual('', errors.join('; '));
+                assertEqual(0, reported.length);
+                assertEqual(0, timers.pending.length);
+            }
+        });
+
         it('returns from start() while the loop runs, and runs a job enqueued later on the next poll (PLUG-2)', async () => {
             const directory = await makeTempDir();
             const ran = deferred();

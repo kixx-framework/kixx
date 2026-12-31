@@ -14,7 +14,9 @@ import {
 const DURABLE_OBJECT_NAME = 'default';
 
 // Errors thrown inside the Durable Object arrive over RPC as plain Errors, so
-// restore the application error classes callers expect by name.
+// restore the application error classes callers expect by name. A custom
+// `code` is lost: the restored error has its class's default. The store sets
+// none today, and callers must not rely on one added later.
 const RPC_ERROR_CLASSES = {
     ConflictError,
     NotFoundError,
@@ -95,7 +97,8 @@ export default class JobQueue {
 
     /**
      * Instantiates the Durable Object so schedule changes from a deploy are
-     * reconciled without waiting for the first job.
+     * reconciled without waiting for the first job. One that is already alive
+     * sets an alarm if it has none.
      * @param {Object} context - Request or background context.
      * @returns {Promise<boolean>}
      */

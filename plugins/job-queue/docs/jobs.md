@@ -34,13 +34,13 @@ List the job in `app/app.json`, or in a plugin's `plugin.json`, and run `kixx-de
 export const description = 'Expires an unused invite.'; // required; for operators
 
 export const maxAttempts = 5;                 // default 5
-export const timeoutSeconds = 60;             // default 60
+export const timeoutSeconds = 60;             // default 60, at most 600
 export const schedule = { cron: '0 3 * * *' }; // optional; UTC only
 
 export async function handler(context, job) {} // required
 ```
 
-Every job module is checked at boot. An invalid export, or one not listed here, fails the boot with a message that names the job and who declared it.
+Every job module is checked at boot. An invalid export, one not listed here, or a schedule that never occurs (`0 0 31 2 *`) fails the boot with a message that names the job and who declared it.
 
 ## Handlers
 
@@ -53,8 +53,8 @@ export async function handler(context, job) {}
 - Put business rules in Transaction Scripts. A handler may call a service directly when it owns the whole operation.
 - **Delivery is at least once. Handlers MUST be idempotent.** Guard side effects with `job.id` (the same on every attempt) and `job.attempt`. The queue can't prevent duplicate external effects.
 - There is no `cancel`. Check the current state again, and do nothing when the job is obsolete. A recurring run can compare `scheduledFor` (the time it was due) to now to see that it is late.
-- `signal` aborts at `timeoutSeconds`. Nothing stops the handler, so pass the signal to long calls. Catch the abort and throw an `OperationalError` to have the job retried: an abort error that leaves the handler counts as an unexpected error.
-- **A job must fit inside one Cloudflare invocation.** Split long work into chained jobs: enqueue the next from the handler.
+- `signal` aborts at `timeoutSeconds`. Nothing stops the handler, so pass the signal to long calls, and let the abort error leave the handler. See "Timeouts" below.
+- **A job must fit inside one Cloudflare invocation.** Split long work into chained jobs: enqueue the next from the handler. Once an alarm is past `JOB_QUEUE.softDeadlineSeconds`, no other job starts until its running jobs end, so one long job holds up the whole queue.
 
 ## Enqueueing
 
@@ -78,16 +78,27 @@ See `docs/server-error-handling.md` in the Kixx repository.
 
 - Expected error (`error.expected === true`): recorded, then retried with backoff if `error.retryable` is `true`, else the job fails. `retryable` defaults to `true` for `OperationalError` and `false` for other expected classes. It is a plain property, not a constructor option: `Object.assign(error, { retryable: false })`.
 - Unexpected error: the job fails without retry and is logged. A Node.js or Deno server then shuts down gracefully with exit code 1. The Durable Object stops starting jobs until its next alarm.
-- Backoff: exponential with full jitter from 10 s, capped at 1 h. A run that outlives its lease (`timeoutSeconds` + 30 s) counts as a failed attempt.
+- Backoff: exponential with full jitter from 10 s, capped at 1 h.
 - A recorded job whose name is no longer declared fails with `UnknownJob`.
+- `lastError` keeps the first 200 characters of an error's name, 2,000 of its message, and 8,000 of its stack.
+
+### Timeouts
+
+A timeout is a failed attempt, and is retried while attempts remain. It is recorded as `JobTimeoutError`, with the original stack. Once `signal` has aborted, a failure is a timeout when the error is the signal's reason, is named `AbortError` or `TimeoutError`, or has the reason among its causes.
+
+- An expected error keeps its own class and its own `retryable`. Wrap the abort in an `OperationalError` with `retryable` set to `false` to give up instead of trying again.
+- Any other error, such as a `TypeError` thrown while cleaning up, is still an unexpected error.
+- An `AbortError` or `TimeoutError` thrown *before* `signal` aborts is not a job timeout. It comes from a limit the handler set itself, such as `AbortSignal.timeout(5000)` on one request, and is an unexpected error. Catch it and throw an `OperationalError` to have the job retried.
+
+A handler that ignores the signal loses its lease 30 seconds after the timeout. That counts as a failed attempt too (`LeaseExpiredError`): the queue logs an error, gives the slot to other work, and tries the job again. The old handler may still be running then, and whatever it returns or throws is only logged.
 
 ## Operating
 
 - Finished jobs are deleted by age: completed after 7 days, failed after 30 (`JOB_QUEUE.retention`). Active jobs never are.
 - `JOB_QUEUE.enabled: false` records jobs without running them.
 - `JOB_QUEUE.concurrency` caps the jobs that run at once.
-- **Node.js and Deno:** an idle queue looks for due jobs every `JOB_QUEUE.pollIntervalSeconds`, so a new job can wait that long to start.
-- **Cloudflare:** each alarm stops starting jobs after `JOB_QUEUE.softDeadlineSeconds` and sets the next. For CPU-heavy jobs raise `WORKER_VERSION.limits.cpu_ms` in `cloudflare-config.jsonc` (30 s by default).
+- **Node.js and Deno:** the queue looks for due jobs every `JOB_QUEUE.pollIntervalSeconds`, also while other jobs run and a slot is free. A new job can wait that long to start.
+- **Cloudflare:** each alarm stops starting jobs after `JOB_QUEUE.softDeadlineSeconds` and sets the next. When the queue's storage fails, the error is logged and the next alarm comes a minute later. For CPU-heavy jobs raise `WORKER_VERSION.limits.cpu_ms` in `cloudflare-config.jsonc` (30 s by default).
 
 ## Testing
 

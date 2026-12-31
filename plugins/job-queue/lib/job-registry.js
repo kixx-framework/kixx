@@ -1,4 +1,4 @@
-import { parseCron } from './cron.js';
+import { nextOccurrence, parseCron } from './cron.js';
 import {
     assert,
     assertFunction,
@@ -10,6 +10,11 @@ import {
 export const DEFAULT_MAX_ATTEMPTS = 5;
 export const DEFAULT_TIMEOUT_SECONDS = 60;
 
+// Cloudflare stops an alarm after 15 minutes. The longest soft deadline (120 s),
+// a full timeout, and the lease margin (30 s) must fit. Checked on every
+// platform, so that a job that works on Node.js also fits on Cloudflare.
+export const MAX_TIMEOUT_SECONDS = 600;
+
 const JOB_NAME_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const ENTRY_FIELDS = [ 'name', 'description', 'handler', 'maxAttempts', 'timeoutSeconds', 'schedule' ];
 
@@ -20,7 +25,7 @@ const ENTRY_FIELDS = [ 'name', 'description', 'handler', 'maxAttempts', 'timeout
  * @property {string} description - What the job does, for operators.
  * @property {import('./job-queue-interface.js').JobHandler} handler
  * @property {number} [maxAttempts=5] - Positive integer.
- * @property {number} [timeoutSeconds=60] - Positive integer; the handler's abort signal fires after this.
+ * @property {number} [timeoutSeconds=60] - Positive integer, at most 600; the handler's abort signal fires after this.
  * @property {{cron: string}} [schedule] - Recurring schedule as a UTC 5-field cron expression.
  */
 
@@ -80,12 +85,23 @@ export function validateJobRegistry(registry) {
         assertNonEmptyString(entry.description, `validateJobRegistry() entry.description for "${ key }"`);
         assertFunction(entry.handler, `validateJobRegistry() entry.handler for "${ key }"`);
 
+        const timeoutSeconds = resolvePositiveInteger(
+            entry.timeoutSeconds,
+            DEFAULT_TIMEOUT_SECONDS,
+            `entry.timeoutSeconds for "${ key }"`,
+        );
+
+        assert(
+            timeoutSeconds <= MAX_TIMEOUT_SECONDS,
+            `validateJobRegistry() entry.timeoutSeconds for "${ key }" must be at most ${ MAX_TIMEOUT_SECONDS }`,
+        );
+
         resolved.set(key, Object.freeze({
             name: entry.name,
             description: entry.description,
             handler: entry.handler,
             maxAttempts: resolvePositiveInteger(entry.maxAttempts, DEFAULT_MAX_ATTEMPTS, `entry.maxAttempts for "${ key }"`),
-            timeoutSeconds: resolvePositiveInteger(entry.timeoutSeconds, DEFAULT_TIMEOUT_SECONDS, `entry.timeoutSeconds for "${ key }"`),
+            timeoutSeconds,
             schedule: resolveSchedule(entry.schedule, key),
         }));
     }
@@ -133,6 +149,10 @@ function resolveSchedule(schedule, key) {
 
     try {
         parsed = parseCron(schedule.cron);
+
+        // Throws for an expression that never occurs, such as "0 0 31 2 *". The
+        // search spans eight years, so any fixed start date gives the answer.
+        nextOccurrence(parsed, new Date(0));
     } catch (cause) {
         // A bad cron expression in the registry is a bug in the code that
         // declared it, so it surfaces as an assertion at boot.

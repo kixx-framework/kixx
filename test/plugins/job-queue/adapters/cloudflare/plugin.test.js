@@ -55,6 +55,8 @@ describe('job-queue Cloudflare adapter', ({ it }) => {
         const cases = [
             [ 'concurrency', { concurrency: 0 } ],
             [ 'softDeadlineSeconds', { softDeadlineSeconds: 0 } ],
+            [ 'softDeadlineSeconds', { softDeadlineSeconds: 121 } ],
+            [ 'retention.failedMaxAgeDays', { retention: { completedMaxAgeDays: 7, failedMaxAgeDays: 1.5 } } ],
             [ 'durableObject.bindingName', { durableObject: {} } ],
             // The v6 key isn't read.
             [ 'durableObject.bindingName', { durableObject: undefined, durableObjectBindingName: 'JOBS' } ],

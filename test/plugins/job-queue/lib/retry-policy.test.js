@@ -1,6 +1,6 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
-import { classifyError, nextRetryDelayMs } from '../../../../plugins/job-queue/lib/retry-policy.js';
+import { classifyError, isJobTimeout, nextRetryDelayMs } from '../../../../plugins/job-queue/lib/retry-policy.js';
 import {
     ConflictError,
     NotFoundError,
@@ -37,6 +37,39 @@ describe('retry-policy', ({ describe }) => {
             assertEqual('unexpected', classifyError(Object.assign(new Error('x'), { expected: 'true', retryable: true })));
             assertEqual('unexpected', classifyError(null));
             assertEqual('unexpected', classifyError('string thrown'));
+        });
+    });
+
+    describe('isJobTimeout()', ({ it }) => {
+        it('is false without a signal, or before it aborts', () => {
+            const error = new DOMException('late', 'TimeoutError');
+
+            assertEqual(false, isJobTimeout(error));
+            assertEqual(false, isJobTimeout(error, new AbortController().signal));
+        });
+
+        it('follows causes to a limit, and survives a cycle and a thrown non-Error', () => {
+            const controller = new AbortController();
+            const { signal } = controller;
+            const cycle = new Error('cycle');
+
+            controller.abort(new DOMException('late', 'TimeoutError'));
+            cycle.cause = cycle;
+
+            assertEqual(true, isJobTimeout(new Error('x', { cause: signal.reason }), signal));
+
+            for (const thrown of [ cycle, null, undefined, 'string thrown', { cause: 'text' } ]) {
+                assertEqual(false, isJobTimeout(thrown, signal));
+                assertEqual('unexpected', classifyError(thrown, signal));
+            }
+        });
+
+        it('is false for an expected error, which decides for itself', () => {
+            const signal = AbortSignal.abort();
+            const error = Object.assign(new OperationalError('gave up', { cause: signal.reason }), { retryable: false });
+
+            assertEqual(false, isJobTimeout(error, signal));
+            assertEqual('terminal', classifyError(error, signal));
         });
     });
 

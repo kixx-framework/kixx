@@ -8,6 +8,11 @@ import {
 } from '../../../../kixx/assertions/mod.js';
 
 
+// Together with the server's own 10-second shutdown limit, this leaves time to
+// close every service cleanly.
+const MAX_DRAIN_TIMEOUT_SECONDS = 8;
+
+
 // Opens no database: tools that never call start() boot the app too.
 export function register(context) {
     const { config, logger } = context;
@@ -26,8 +31,10 @@ export function register(context) {
         'job-queue node adapter requires context.config.env.JOB_QUEUE.pollIntervalSeconds to be a positive number',
     );
     assert(
-        Number.isFinite(queueConfig.drainTimeoutSeconds) && queueConfig.drainTimeoutSeconds > 0,
-        'job-queue node adapter requires context.config.env.JOB_QUEUE.drainTimeoutSeconds to be a positive number',
+        Number.isFinite(queueConfig.drainTimeoutSeconds)
+            && queueConfig.drainTimeoutSeconds > 0
+            && queueConfig.drainTimeoutSeconds <= MAX_DRAIN_TIMEOUT_SECONDS,
+        `job-queue node adapter requires context.config.env.JOB_QUEUE.drainTimeoutSeconds to be a positive number of at most ${ MAX_DRAIN_TIMEOUT_SECONDS }`,
     );
 
     const storePath = config.resolveFilepath(queueConfig.path);

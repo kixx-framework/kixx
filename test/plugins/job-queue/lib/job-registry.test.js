@@ -89,6 +89,29 @@ describe('job-registry', ({ describe }) => {
             }
         });
 
+        it('rejects a timeout too long for one Cloudflare alarm', () => {
+            const resolved = validateJobRegistry(registryOf(makeEntry('one', { timeoutSeconds: 600 })));
+
+            assertEqual(600, resolved.get('one').timeoutSeconds);
+            assertRejected(
+                () => validateJobRegistry(registryOf(makeEntry('one', { timeoutSeconds: 601 }))),
+                'entry.timeoutSeconds for "one" must be at most 600',
+            );
+        });
+
+        it('rejects a cron expression that never occurs, and accepts a rare one', () => {
+            for (const cron of [ '0 0 31 2 *', '0 0 31 4,6 *' ]) {
+                assertRejected(
+                    () => validateJobRegistry(registryOf(makeEntry('one', { schedule: { cron } }))),
+                    'entry.schedule.cron for "one" is invalid',
+                );
+            }
+
+            const resolved = validateJobRegistry(registryOf(makeEntry('one', { schedule: { cron: '0 0 29 2 *' } })));
+
+            assertEqual('0 0 29 2 *', resolved.get('one').schedule.cron);
+        });
+
         it('rejects a bad cron expression', () => {
             assertRejected(
                 () => validateJobRegistry(registryOf(makeEntry('one', { schedule: { cron: '61 * * * *' } }))),

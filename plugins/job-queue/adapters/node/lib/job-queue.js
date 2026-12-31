@@ -25,8 +25,9 @@ const BUSY_TIMEOUT_MS = 5000;
  * All queue semantics live in the shared JobStateStore and JobRunner; this
  * adapter supplies the SQLite file, the loop, and lifecycle. The loop runs one
  * pass at a time: a pass keeps filling slots while work is due, and when a
- * pass finds nothing the loop waits a fixed polling interval. There is no
- * enqueue nudge, so newly due work on an idle loop waits up to one interval.
+ * pass finds nothing the loop waits a fixed polling interval. A pass that waits
+ * for running jobs with a slot free looks for new work at the same interval.
+ * There is no enqueue nudge, so newly due work waits up to one interval.
  *
  * @implements {import('../../../lib/job-queue-interface.js').JobQueueInterface}
  */
@@ -62,7 +63,7 @@ export default class JobQueue {
      * @param {Object} options.logger
      * @param {string} options.path - Resolved SQLite file path.
      * @param {boolean} options.enabled - When false, jobs are recorded but never run.
-     * @param {number} options.pollIntervalSeconds - Idle wait between passes.
+     * @param {number} options.pollIntervalSeconds - Idle wait between passes, and how often a busy pass with a free slot looks for work.
      * @param {number} options.concurrency - Maximum jobs running at once.
      * @param {number} options.drainTimeoutSeconds - Longest stop() waits for in-flight jobs.
      * @param {import('../../../lib/job-state-store.js').JobRetention} options.retention
@@ -249,6 +250,7 @@ export default class JobQueue {
 
     /**
      * Closes the database. Idempotent. Call stop() first to drain in-flight jobs.
+     * The outcome of a job that still runs is discarded.
      */
     close() {
         if (this.#isClosed) {
@@ -258,6 +260,7 @@ export default class JobQueue {
         this.#isClosed = true;
         this.#isStopping = true;
         this.#wakeSleep?.();
+        this.#runner?.close();
         this.#database?.close();
         this.#database = null;
         this.#store = null;
@@ -284,7 +287,8 @@ export default class JobQueue {
             }
 
             // A pass that ran jobs may have made more work due (chained jobs).
-            if (result.ran === 0) {
+            // A stop during the pass had no sleep to wake.
+            if (result.ran === 0 && !this.#isStopping) {
                 await this.#sleep(this.#pollIntervalMs);
             }
         }
@@ -317,10 +321,11 @@ export default class JobQueue {
 
             this.#database = new DatabaseSync(this.#path, this.#sqliteOptions);
 
-            // WAL lets readers proceed during a write; the busy timeout makes a
-            // contended writer from another process retry rather than fail.
-            this.#database.exec('PRAGMA journal_mode = WAL');
+            // The busy timeout makes a contended write from another process wait
+            // rather than fail. It comes first, because switching to WAL takes a
+            // lock too. WAL lets readers proceed during a write.
             this.#database.exec(`PRAGMA busy_timeout = ${ BUSY_TIMEOUT_MS }`);
+            this.#database.exec('PRAGMA journal_mode = WAL');
 
             this.#store = new JobStateStore({
                 sql: createSqliteExecutor(this.#database),
@@ -350,6 +355,7 @@ export default class JobQueue {
                 logger: this.#logger,
                 concurrency: this.#concurrency,
                 retention: this.#retention,
+                refillIntervalMs: this.#pollIntervalMs,
                 setTimeout: this.#setTimeout,
                 clearTimeout: this.#clearTimeout,
             });
