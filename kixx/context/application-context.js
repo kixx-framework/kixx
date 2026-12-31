@@ -202,6 +202,32 @@ export default class ApplicationContext extends BaseContext {
     }
 
     /**
+     * Creates a context for work that no request started, such as a wake()
+     * hook or a background job.
+     *
+     * Like a request context it shares the application config, runtime,
+     * services, and collections, and carries the given environment. It has no
+     * request: `requestId` is undefined and `user` is null.
+     *
+     * @param {Object} env - Environment variables, secrets, and bindings for this work
+     * @param {Object} [options]
+     * @param {Logger} [options.logger] - Logger for this work. Defaults to the application's.
+     * @returns {RequestContext}
+     */
+    createBackgroundContext(env, options) {
+        const { logger = this.logger } = options ?? {};
+
+        return new RequestContext({
+            env,
+            config: this.config,
+            runtime: this.runtime,
+            services: this.#services,
+            collections: this.#collections,
+            logger,
+        });
+    }
+
+    /**
      * Creates the context a job handler runs with.
      *
      * Like a request context it shares the application config, runtime,

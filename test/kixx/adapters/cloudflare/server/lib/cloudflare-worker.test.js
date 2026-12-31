@@ -47,6 +47,7 @@ function makeWorker(options) {
         registry,
         app = {},
         wait,
+        now,
     } = options ?? {};
 
     const logEntries = [];
@@ -64,6 +65,7 @@ function makeWorker(options) {
         virtualHosts: makeVirtualHosts([ { pattern: '/test', targets: [ makeTarget(handler) ] } ]),
         app,
         wait,
+        now,
     });
 
     return { worker, logEntries };
@@ -265,6 +267,7 @@ describe('cloudflare worker', ({ describe }) => {
                 Object.assign({}, base, { registry: undefined }),
                 Object.assign({}, base, { registry: Object.assign({}, registry, { ServerRequest: undefined }) }),
                 Object.assign({}, base, { wait: 1000 }),
+                Object.assign({}, base, { now: 1000 }),
             ];
 
             for (const options of cases) {
@@ -410,6 +413,143 @@ describe('cloudflare worker', ({ describe }) => {
             controlledWait.finish();
 
             assertEqual(bug, await catchRejection(executionContext.promises[0]));
+        });
+
+        it('wakes plugins and the app after the response is built, with that request\'s environment', async () => {
+            const events = [];
+            const makeModule = (name) => ({
+                wake(context) {
+                    events.push(`${ name }:${ context.env.WHO }`);
+                    assertEqual(undefined, context.requestId);
+                    assertEqual(null, context.user);
+                    assertEqual('hello from development', context.config.env.GREETING.text);
+                    assertEqual('a store', context.getService('Store').name);
+                },
+            });
+
+            const { worker, logEntries } = makeWorker({
+                env: { WHO: 'module scope' },
+                wait: () => Promise.resolve(),
+                registry: { plugins: new Map([
+                    [ 'store:./plugin.js', {
+                        register(context) {
+                            context.registerService('Store', { name: 'a store' });
+                        },
+                    } ],
+                    [ 'visits:./plugin.js', makeModule('visits') ],
+                ]) },
+                app: makeModule('app'),
+                handler(_context, _request, response) {
+                    events.push('handler');
+                    return response.respondWithJSON(200, {});
+                },
+            });
+            const executionContext = makeExecutionContext();
+
+            const response = await fetchTest(worker, { WHO: 'this request' }, executionContext);
+
+            assertEqual(200, response.status);
+            assertEqual(1, executionContext.promises.length);
+
+            await executionContext.promises[0];
+
+            assertEqual('handler,visits:this request,app:this request', events.join(','));
+            assertEqual(0, logEntries.filter((entry) => entry.level === 'ERROR').length);
+
+            // Done for the life of the isolate.
+            await fetchTest(worker, {}, executionContext);
+
+            assertEqual(1, executionContext.promises.length);
+        });
+
+        it('hands back the response while a wake hook never settles', async () => {
+            const controlledWait = makeWait();
+            let woken = 0;
+            const { worker } = makeWorker({
+                wait: controlledWait.wait,
+                app: {
+                    wake() {
+                        woken += 1;
+                        return new Promise(() => {});
+                    },
+                },
+            });
+            const executionContext = makeExecutionContext();
+
+            assertEqual(200, (await fetchTest(worker, {}, executionContext)).status);
+
+            // The hook waits one turn, so its synchronous work holds up nothing.
+            assertEqual('0', controlledWait.calls.join(','));
+            assertEqual(0, woken);
+
+            controlledWait.finish();
+            await new Promise((resolve) => {
+                setTimeout(resolve, 0);
+            });
+
+            assertEqual(1, woken);
+            assertEqual(200, (await fetchTest(worker, {}, executionContext)).status);
+            assertEqual(1, executionContext.promises.length);
+        });
+
+        it('wakes plugins when the request failed', async () => {
+            let woken = 0;
+            const { worker } = makeWorker({
+                wait: () => Promise.resolve(),
+                app: {
+                    wake() {
+                        woken += 1;
+                    },
+                },
+                handler() {
+                    throw new TypeError('a bug');
+                },
+            });
+            const executionContext = makeExecutionContext();
+
+            assertEqual(500, (await fetchTest(worker, {}, executionContext)).status);
+
+            // The reported error, then the hooks.
+            assertEqual(2, executionContext.promises.length);
+            assertEqual('TypeError', (await catchRejection(executionContext.promises[0])).name);
+            await executionContext.promises[1];
+
+            assertEqual(1, woken);
+        });
+
+        it('tries a failed wake hook again after 60 seconds by its clock', async () => {
+            const clock = { now: 1000 };
+            let attempts = 0;
+            const { worker, logEntries } = makeWorker({
+                now: () => clock.now,
+                wait: () => Promise.resolve(),
+                registry: { plugins: new Map([ [ 'visits:./plugin.js', {
+                    wake() {
+                        attempts += 1;
+                        throw new Error('not yet');
+                    },
+                } ] ]) },
+            });
+            const executionContext = makeExecutionContext();
+
+            const request = async () => {
+                await fetchTest(worker, {}, executionContext);
+                await Promise.all(executionContext.promises);
+                return attempts;
+            };
+
+            assertEqual(1, await request());
+
+            clock.now += 59999;
+            assertEqual(1, await request());
+
+            clock.now += 1;
+            assertEqual(2, await request());
+
+            const errors = logEntries.filter((entry) => entry.message === 'error waking plugin');
+
+            assertEqual(2, errors.length);
+            assertEqual('visits:./plugin.js', errors[0].info.name);
         });
 
         it('answers the next request after an unexpected error', async () => {

@@ -367,6 +367,49 @@ describe('ApplicationContext', ({ describe }) => {
         });
     });
 
+    describe('createBackgroundContext', ({ it }) => {
+        it('shares config, runtime, and logger, and carries the given environment', () => {
+            const config = { name: 'background-app' };
+            const context = makeApplicationContext({ config, env: { APP_ONLY: 'yes' } });
+
+            const backgroundContext = context.createBackgroundContext({ WORK_ONLY: 'yes' });
+
+            assert(backgroundContext instanceof RequestContext, 'expected a RequestContext');
+            assertEqual(config, backgroundContext.config);
+            assertEqual(context.runtime, backgroundContext.runtime);
+            assertEqual(context.logger, backgroundContext.logger);
+            assertEqual('yes', backgroundContext.env.WORK_ONLY);
+            assertUndefined(backgroundContext.env.APP_ONLY);
+        });
+
+        it('uses the given logger', () => {
+            const logger = { name: 'work' };
+
+            const backgroundContext = makeApplicationContext().createBackgroundContext({}, { logger });
+
+            assertEqual(logger, backgroundContext.logger);
+        });
+
+        it('has no request or user', () => {
+            const backgroundContext = makeApplicationContext().createBackgroundContext({});
+
+            assertUndefined(backgroundContext.requestId);
+            assertEqual(null, backgroundContext.user);
+            assertEqual(0, backgroundContext.getAllHttpTargets().length);
+        });
+
+        it('shares the service and collection registries by reference', () => {
+            const context = makeApplicationContext();
+            const backgroundContext = context.createBackgroundContext({});
+
+            context.registerService('svc', { id: 1 });
+            context.registerCollection('app.User', { name: 'User' });
+
+            assertEqual(1, backgroundContext.getService('svc').id);
+            assertEqual('User', backgroundContext.getCollection('app.User').name);
+        });
+    });
+
     describe('createJobContext', ({ it }) => {
         const job = { id: 'job-1', name: 'expire-admin-invite' };
 

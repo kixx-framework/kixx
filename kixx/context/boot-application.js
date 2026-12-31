@@ -20,13 +20,14 @@ import {
  */
 
 /**
- * A lifecycle module. Every hook is optional and receives the
- * ApplicationContext as its first argument.
+ * A lifecycle module. Every hook is optional, and each but wake() receives
+ * the ApplicationContext as its first argument.
  * @typedef {Object} PluginModule
  * @property {Function} [register] - Constructs the adapter and registers it. Must not call context.getService().
  * @property {Function} [initialize] - Wires up dependencies between already-registered services.
  * @property {Function} [start] - Begins long-running work, such as a job loop. Also receives `{ onUnexpectedError }`, a function to call with an error the work can't recover from. May be async.
- * @property {Function} [stop] - Ends long-running work. Must be safe when start() never ran or failed. May be async.
+ * @property {Function} [stop] - Ends long-running work. Must be safe when start() never ran or failed. Requests may still be in flight. May be async.
+ * @property {Function} [wake] - Runs once per Cloudflare isolate, after a request's response is built. Receives a background RequestContext, not the ApplicationContext. Only a Cloudflare Worker calls it. Must be safe to run many times. May be async.
  */
 
 /**

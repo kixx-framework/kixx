@@ -140,7 +140,7 @@ The validator is `validatePluginManifest()` in `kixx/tooling/plugin-manifest.js`
 
 ## Lifecycle Modules
 
-A lifecycle module exports up to four functions. Each is optional.
+A lifecycle module exports up to five functions. Each is optional.
 
 ```js
 // Construct services and register them. Never call context.getService() here:
@@ -156,9 +156,12 @@ export async function start(context, options) { }
 
 // End that work. Must be safe when start() never ran, or failed.
 export async function stop(context) { }
+
+// Cloudflare only. Do what must happen once in each isolate.
+export async function wake(context) { }
 ```
 
-`context` is the `ApplicationContext`. `app/app.js` may export the same four.
+`context` is the `ApplicationContext`, except in `wake()`. `app/app.js` may export the same five.
 
 **Order.** Core's modules run first, then each plugin's, then the app's. A plugin runs after every plugin it depends on; ties are broken by name. Within one manifest: `lifecycle`, then lifecycle modules contributed through `whenInstalled`, then `adapters.<target>.lifecycle`.
 
@@ -167,10 +170,23 @@ export async function stop(context) { }
 **`start()` and `stop()` run on Node.js and Deno only.**
 
 - `start()` runs once the server is listening, in lifecycle order. A `start()` that throws shuts the server down with exit code 1. So does an error passed to `onUnexpectedError`.
-- `stop()` runs during shutdown, in reverse order: after the server has stopped taking requests, and before services are closed. A `stop()` that throws is logged and the rest still run. It runs whether or not `start()` did, and must finish within the server's 10-second shutdown timeout.
+- `stop()` runs as soon as a shutdown begins, in reverse order, while the server lets the requests in flight finish. A `stop()` that throws is logged and the rest still run. It runs whether or not `start()` did, and must finish within the server's 10-second shutdown timeout, which covers the requests too.
+- **A service must keep working after `stop()`, until its `close()`.** A request in flight may still use it.
 - A Cloudflare Worker calls neither. It has no process lifetime: an isolate starts and ends without notice.
 
-A service that holds a resource (a database handle) gets a `close()` method. `ApplicationContext#close()` calls it at shutdown, after every `stop()`.
+A service that holds a resource (a database handle) gets a `close()` method. `ApplicationContext#close()` calls it at shutdown, once every `stop()` and every request is done.
+
+**`wake()` runs on Cloudflare only.** It is for work each isolate must do once without delaying anyone, such as calling a Durable Object so that it sets its first alarm.
+
+- It runs after the isolate's first request, once the response is built, whether or not the request succeeded. It runs through `waitUntil()`, so it never delays the response, and the platform stops it 30 seconds after the response.
+- `context` is a background context: a `RequestContext` over that request's `env`, with every service and collection, and with no request id and no user.
+- A `wake()` that resolves never runs again in that isolate. One that throws, or that the platform cut off, is tried again by a later request, at most once a minute. A failure is logged with the module's name and affects no other module.
+- Every due hook runs at the same time, in no promised order.
+- **It must be safe to run many times.** There are many isolates, and each one runs it.
+- **It needs a request.** An isolate that gets none never runs it: not one that only runs a Durable Object's alarm, and none at all on a site with no visitors. A deploy doesn't run it either.
+- Node.js and Deno never call it. Use `start()` there.
+
+Code that needs a context outside a request, on any platform, gets one from `ApplicationContext#createBackgroundContext(env, { logger })`. `logger` defaults to the application's.
 
 ## Generated Files
 
@@ -570,9 +586,9 @@ Those are all the imports each may have. `cloudflare-config.generated.js` is wri
 
 The server logic lives in the two core modules, which take every platform service as an argument and are unit tested:
 
-- `startNodeServer()` parses the command line, reads the dotenv files and `node-config.jsonc`, boots, listens, runs the `start()` hooks, and shuts down on SIGTERM (drain) or SIGINT (at once). A drain lets each request in flight finish, answers it with `Connection: close`, and exits as soon as the last response is written; a 10-second timer forces the exit.
+- `startNodeServer()` parses the command line, reads the dotenv files and `node-config.jsonc`, boots, listens, runs the `start()` hooks, and shuts down on SIGTERM (drain) or SIGINT (at once). A drain lets each request in flight finish, answers it with `Connection: close`, and exits as soon as the last response is written and every `stop()` hook is done; a 10-second timer forces the exit.
 - `buildNodeApplication()` (`kixx/adapters/node/server/lib/build-node-application.js`) is the first half of `startNodeServer()`: everything up to and including the boot and, in development, installing the working tree's content. It takes the arguments and the process environment from its caller, opens no port, calls neither `start()` nor `stop()`, and registers no signal handler. `startNodeServer()` calls it and then listens. A command line tool calls it to use a booted application in its own process without serving it, then calls `stop()` and `appContext.close()` itself.
-- `createWorker()` boots when the module loads and returns `{ fetch }`. It builds each request's context from that request's environment.
+- `createWorker()` boots when the module loads and returns `{ fetch }`. It builds each request's context from that request's environment, and runs the `wake()` hooks after the isolate's first request.
 
 Unit tests never import an entry point. `test/fixtures/project/` holds a small project whose registries the unit suite boots on both targets.
 
