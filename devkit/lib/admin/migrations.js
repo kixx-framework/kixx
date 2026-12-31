@@ -7,9 +7,9 @@
  */
 
 import AdminApiError from './admin-api-error.js';
+import { capitalize, describeSite, translateAdminApiError } from './translate-admin-api-error.js';
 import formatTable from '../format-table.js';
-import { describeDeployKeySource } from '../environments/resolve-environment.js';
-import { DeployKeyRejectedError, ServerOverloadedError, ServerUnreachableError } from '../publishing/refusals.js';
+import { ServerUnreachableError } from '../publishing/refusals.js';
 import { wrapText } from '../text-wrap.js';
 import UsageError from '../usage-error.js';
 import { assert, isNonEmptyString, isPlainObject } from '../vendor/kixx-assert/mod.js';
@@ -18,7 +18,6 @@ import { assert, isNonEmptyString, isPlainObject } from '../vendor/kixx-assert/m
 const MIGRATION_ALREADY_APPLIED = 'MigrationAlreadyAppliedError';
 const MIGRATION_CURSOR_CONFLICT = 'MigrationCursorConflictError';
 const MIGRATION_CONCURRENCY = 'MigrationConcurrencyError';
-const TOO_MANY_FAILED_ATTEMPTS = 'TooManyFailedAttempts';
 const BAD_REQUEST = 'BAD_REQUEST_ERROR';
 
 // Not exported: nothing throws it, so it is never an `error.code`.
@@ -257,7 +256,7 @@ async function translateRunError(error, context) {
         );
     }
 
-    const common = translateCommonError(error, target);
+    const common = translateAdminApiError(error, target);
 
     if (common !== error) {
         return common;
@@ -315,51 +314,7 @@ function translateMigrationsError(error, target, options) {
         );
     }
 
-    return translateCommonError(error, target);
-}
-
-// The answers every Admin API request with the deploy key can meet. Returns
-// the error itself for any other.
-function translateCommonError(error, target) {
-    const { status, apiCode } = error;
-    const site = describeSite(target);
-    const keySource = target.deployKeySource
-        ? ` The key was read from ${ describeDeployKeySource(target.deployKeySource, target.environment) }.`
-        : '';
-
-    if (status === null) {
-        return new ServerUnreachableError(
-            `Could not reach ${ site }. Check that the app is running, and that `
-            + `app.environments.${ target.environment }.origin in .kixx/config.json is its site origin.`,
-            { cause: error },
-        );
-    }
-
-    if (status === 401) {
-        return new DeployKeyRejectedError(
-            `${ capitalize(site) } refused the deploy key.${ keySource } `
-            + 'The server\'s DEPLOY_KEY_HASH must be the hash of this key.',
-            { cause: error },
-        );
-    }
-
-    if (status === 429 && apiCode === TOO_MANY_FAILED_ATTEMPTS) {
-        return new UsageError(
-            `${ capitalize(site) } is refusing requests from this address, because too many had a wrong deploy key. `
-            + `Fix the key first.${ keySource } The server's DEPLOY_KEY_HASH must be the hash of this key. `
-            + `Then wait ${ describeWait(error.retryAfterSeconds) } and try again.`,
-            { cause: error },
-        );
-    }
-
-    if (status === 503) {
-        return new ServerOverloadedError(
-            `${ capitalize(site) } is overloaded and did not take the request. Try again later.`,
-            { cause: error },
-        );
-    }
-
-    return error;
+    return translateAdminApiError(error, target);
 }
 
 async function readLedgerEntry(client, id) {
@@ -384,24 +339,4 @@ function assertTarget(client, target, caller) {
         isNonEmptyString(target?.environment) && isNonEmptyString(target?.origin),
         `${ caller } requires a target with an environment and an origin`,
     );
-}
-
-function describeSite(target) {
-    return `the "${ target.environment }" environment at ${ target.origin }`;
-}
-
-function describeWait(seconds) {
-    if (!Number.isInteger(seconds) || seconds < 0) {
-        return 'a few minutes';
-    }
-
-    if (seconds < 120) {
-        return seconds === 1 ? '1 second' : `${ seconds } seconds`;
-    }
-
-    return `about ${ Math.ceil(seconds / 60) } minutes`;
-}
-
-function capitalize(text) {
-    return text.charAt(0).toUpperCase() + text.slice(1);
 }

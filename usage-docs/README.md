@@ -13,11 +13,13 @@ Kixx App
 - [Content](kixx-app/content.md) — where content lives, the checks it must
   pass before it becomes a Release, declaring a template helper, and
   collisions with plugin content.
+- [Media](kixx-app/media.md) — the site's images: using them in a page, what
+  can be uploaded, and sharing them between environments.
 - [Publishing API](kixx-app/publishing-api.md) — publish and roll back site
   content as immutable Releases assigned to builds. It is the HTTP API that
   [`kixx-dev publish`](kixx-dev/publish.md) and
   [`kixx-dev release`](kixx-dev/release.md) speak for you.
-- [Admin API](kixx-app/admin-api.md) — data migrations, background jobs,
+- [Admin API](kixx-app/admin-api.md) — data migrations, media upload, background jobs,
   and admin invites.
 - [Administrative Data API](kixx-app/admin-data-api.md) — version-checked
   direct access to registered application records.
@@ -70,7 +72,7 @@ Every command has `--help` and `--json`. See the
   `kixx-dev env create`, and `kixx-dev env list`.
 - [`kixx-dev cloudflare`](kixx-dev/cloudflare.md) — `kixx-dev cloudflare
   provision`: create or verify an environment's Worker, KV namespaces, D1
-  databases, secrets, workers.dev, and custom domain; the API token and its
+  databases, R2 buckets, secrets, workers.dev, and custom domain; the API token and its
   permissions, the account id, and everything it refuses.
 - [`kixx-dev secrets`](kixx-dev/secrets.md) — `kixx-dev secrets set` and
   `kixx-dev secrets rotate`: put one of your app's secrets on an
@@ -90,6 +92,9 @@ Every command has `--help` and `--json`. See the
   has been published and what the site is serving; and
   `kixx-dev release assign`: the emergency rollback, which Releases it can
   go back to, and how to make it last.
+- [`kixx-dev media`](kixx-dev/media.md) — `kixx-dev media upload`: send
+  images to an environment's site and get the path of each one; several
+  files, the dev server, and a file the site refuses.
 - [`kixx-dev admin`](kixx-dev/admin.md) — `kixx-dev admin migrations`: list
   the migrations an environment's app declares and run them one batch at a
   time with the deploy key; dry runs, `--force`, and what each refusal

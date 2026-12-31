@@ -90,6 +90,15 @@ export function createPortFactories({ resolveFilepath, createId }) {
             close() {},
         }),
 
+        // The app's own service and its files bucket, never the media bucket.
+        // The suite's keys are unique to each test, and their objects stay.
+        'object-store': (context) => () => ({
+            store: context.getService('ObjectStore'),
+            context,
+            bucket: 'files',
+            async afterWrite() {},
+        }),
+
         // Never a process stream: those carry the server's own logs.
         'logger-writer': () => () => {
             const chunks = [];

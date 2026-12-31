@@ -156,6 +156,7 @@ This is what lets a unit test hand the module a fake:
 - A module that needs the current time takes a clock: a function that returns milliseconds, with `() => Date.now()` as its default. Its test passes a clock it controls.
 - A module that writes output takes its sink. The logger writers do: `new LoggerWriter({ console })` on Cloudflare, and `new LoggerWriter({ stdout, stderr })` on Node.js. With no argument they write to the global console or the process streams, looked up on each write. Their tests pass a sink that records each line.
 - A module that needs D1 takes the D1 binding from `context.env`. Its test passes `createFakeD1Database()` from `test/fakes/d1-database.js`.
+- A module that needs R2 takes the bucket binding from `context.env`, and `FixedLengthStream` from its caller. Its test passes `createFakeR2Bucket()` and `FakeFixedLengthStream` from `test/fakes/r2-bucket.js`.
 - A class that runs inside a Durable Object takes the object's `ctx`. Its test passes `createFakeDurableObjectState()` (see "Thin Shells").
 
 A test that needs time to pass moves a clock. It never waits:
@@ -233,8 +234,9 @@ A fake stands in for a platform service in unit tests. Fakes live in `test/fakes
 | `test/fakes/durable-object-storage.js` | `createFakeDurableObjectStorage({ path })` | SQLite-backed Durable Object storage (`ctx.storage`), built on `node:sqlite`. |
 | `test/fakes/durable-object.js` | `createFakeDurableObjectState({ storage })` and `createFakeDurableObjectNamespace(createObject)` | A Durable Object's `ctx`, and a namespace binding whose stubs behave like RPC. |
 | `test/fakes/d1-database.js` | `createFakeD1Database()` | A D1 database binding, built on an in-memory `node:sqlite` database. `startInvocation()` resets its count toward D1's 1,000 queries per Worker invocation. |
+| `test/fakes/r2-bucket.js` | `createFakeR2Bucket({ now })` and the class `FakeFixedLengthStream` | An R2 bucket binding, and the `FixedLengthStream` a Worker wraps a stream in to store it. |
 
-Read a fake's header before you use it. It says what the fake models and what it doesn't. A fake for R2 arrives with its first user.
+Read a fake's header before you use it. It says what the fake models and what it doesn't.
 
 A fake doesn't script failures. To test how a client handles a retryable error, an overloaded object, or a call that never settles, write a small stub in the test file.
 
@@ -246,7 +248,7 @@ Add a fake for a new platform service as `test/fakes/<service>.js`, with `test/f
 - **Be at least as strict as the platform.** Where the documentation is silent or disagrees with itself, take the stricter reading. A fake never quietly accepts what the platform rejects.
 - **Leave out what you don't model.** A method that is missing already throws a `TypeError` when called. Don't write stubs that throw.
 - **Take a clock when time matters**, as an option such as `now`, so that no test waits.
-- **Export factory functions**, named `createFake…`.
+- **Export factory functions**, named `createFake…`. A fake of a constructor is a class named `Fake…`, since the code under test calls it with `new`.
 - **Test both sides of every limit** in the fake's own test file.
 - **Only test code imports a fake.** Nothing under `kixx/` or `test-app/probe/` does.
 
@@ -281,6 +283,7 @@ Every port has one, and both of its adapters run it:
 | Doc-store SQL database (`plugins/doc-store/lib/database/doc-store-database-interface.js`) | `test/plugins/doc-store/lib/database/doc-store-database-conformance.js` |
 | Key/value store | `test/kixx/key-value-store/key-value-store-conformance.js` |
 | Logger writer | `test/kixx/logger/logger-writer-conformance.js` |
+| Object store (`plugins/object-store/lib/object-store/object-store-interface.js`) | `test/plugins/object-store/lib/object-store/object-store-conformance.js` |
 | Server request | `test/kixx/http-router/server-request-conformance.js` |
 | Workspace storage (`plugins/studio/lib/workspace-storage-interface.js`) | `test/fakes/durable-object-storage-conformance.js` |
 
@@ -314,7 +317,7 @@ So a suite must also work where storage outlives the test and every call is a ne
 - Call the factory inside each `it`, never while registering tests. Each test runs in its own request, so tests share no state. The probe also lists tests with a factory that throws.
 - Build every key from a value unique to the test, such as `crypto.randomUUID()`, wherever storage persists.
 - Never wait for an expiry to pass.
-- Never write one key twice within a second, or read, delete, or rewrite a key just written, unless the factory's `afterWrite()` hook runs in between. Workers KV allows one write per second to a key. `afterWrite()` hides the difference between stores: over the KV fake it moves the clock on a second, over the Node.js adapter it does nothing, and over real KV it waits the second out. One exception: the content store suite uploads one hash twice on purpose, with no hook, because that adapter absorbs KV's write rate. The rule holds for every other suite.
+- Never write one key twice within a second, or read, delete, or rewrite a key just written, unless the factory's `afterWrite()` hook runs in between. Workers KV allows one write per second to a key. `afterWrite()` hides the difference between stores: over the KV fake it moves the clock on a second, over the Node.js adapter it does nothing, and over real KV it waits the second out. Two exceptions. The object store promises that a read sees the latest write, so its suite reads a key just written, and runs the hook only before it writes or deletes the key again. And the content store suite uploads one hash twice on purpose, with no hook, because that adapter absorbs KV's write rate.
 - Keep each test to a few storage calls, under about 20. A Worker limits the calls one request can make.
 - Never patch a global. Inside a live server that would change the server, for example by swallowing its logs.
 - Never put a secret in an assertion message.

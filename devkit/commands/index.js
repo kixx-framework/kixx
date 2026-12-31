@@ -13,6 +13,7 @@ import LocalCreateCommand from './local/create.js';
 import LocalDestroyCommand from './local/destroy.js';
 import LocalListCommand from './local/list.js';
 import LocalStartCommand from './local/start.js';
+import MediaUploadCommand from './media/upload.js';
 import NewCommand from './new.js';
 import PublishCommand from './publish.js';
 import ReleaseAssignCommand from './release/assign.js';
@@ -73,7 +74,7 @@ export default Object.freeze({
     'deploy': DeployCommand,
     'release list': ReleaseListCommand,
     'release assign': ReleaseAssignCommand,
-    'media upload': createPlaceholderCommand('Upload media to the site media bucket'),
+    'media upload': MediaUploadCommand,
 
     'env create': EnvCreateCommand,
     'env list': EnvListCommand,

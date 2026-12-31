@@ -301,6 +301,24 @@ describe('test helper: fake Cloudflare account', ({ it }) => {
         assertEqual(400, error.status);
     });
 
+    it('creates R2 buckets, reads one or null, and refuses a name in use', async () => {
+        const account = createFakeCloudflareAccount({ r2Buckets: [ 'a' ] });
+
+        assertEqual('a', (await account.getR2Bucket('a')).name);
+        assertEqual(null, await account.getR2Bucket('b'));
+
+        await account.createR2Bucket('b');
+
+        assertEqual('b', (await account.getR2Bucket('b')).name);
+
+        const error = await catchAsyncError(() => account.createR2Bucket('a'));
+
+        assertEqual('CloudflareApiError', error.name);
+        assertEqual(409, error.status);
+        assertEqual(10073, error.errors[0].code);
+        assertEqual('a,b', account.state.r2Buckets.join(','));
+    });
+
     it('enables workers.dev and reads the account subdomain', async () => {
         const account = createFakeCloudflareAccount({ scripts: { 'my-site': { versions: [ 'v1' ] } } });
 

@@ -23,6 +23,7 @@ function makeInstallation(extra) {
             { owner: 'kixx', className: 'ContentAddressableIndexStore', module: 'x.js', config: 'CONTENT_STORE.durableObject' },
             ...(extra?.durableObjects ?? []),
         ],
+        ...(extra?.r2Buckets ? { r2Buckets: extra.r2Buckets } : {}),
         ...(extra?.d1Databases ? { d1Databases: extra.d1Databases } : {}),
         targets: {
             cloudflare: {
@@ -522,6 +523,193 @@ describe('cloudflare/readCloudflareEnvironment()', ({ describe, it }) => {
 
             assertEqual(JSON.stringify([ { databaseId: 'staging-id', path: 'environments.staging.DOCUMENT_STORE.databaseId' } ]),
                 JSON.stringify(model.d1DatabaseIdsElsewhere));
+        });
+    });
+
+    it('reads no R2 bucket from an installation that has no r2Buckets', async () => {
+        const { model } = await read();
+
+        assertEqual(0, model.r2Buckets.length);
+    });
+
+    describe('R2 buckets', ({ it }) => {
+        const albums = (configDefaults) => makeInstallation({
+            r2Buckets: [ { owner: 'albums', configMap: 'ALBUMS.buckets', shared: [ 'media' ] } ],
+            configDefaults: configDefaults ?? {
+                ALBUMS: { buckets: { files: { bindingName: 'FILES_BUCKET' }, media: { bindingName: 'MEDIA_BUCKET' } } },
+            },
+        });
+
+        const makeBuckets = (changes) => ({
+            files: { bucketName: 'my-site-files' },
+            media: { bucketName: 'my-site-media' },
+            ...changes,
+        });
+
+        const withBuckets = (buckets) => withBlock((block) => {
+            block.ALBUMS = { buckets };
+        });
+
+        it('reads each member of the map, with its binding default and whether it is shared (CF-1)', async () => {
+            const { model } = await read({ installation: albums(), environments: withBuckets(makeBuckets()) });
+
+            assertEqual(JSON.stringify([
+                {
+                    owner: 'albums',
+                    config: 'ALBUMS.buckets.files',
+                    bucket: 'files',
+                    bindingName: 'FILES_BUCKET',
+                    bucketName: 'my-site-files',
+                    shared: false,
+                },
+                {
+                    owner: 'albums',
+                    config: 'ALBUMS.buckets.media',
+                    bucket: 'media',
+                    bindingName: 'MEDIA_BUCKET',
+                    bucketName: 'my-site-media',
+                    shared: true,
+                },
+            ]), JSON.stringify(model.r2Buckets));
+            assert(Object.isFrozen(model.r2Buckets[0]), 'deeply frozen');
+        });
+
+        it('reads a member only the environment declares, a dot in its name included (DATA-2)', async () => {
+            const { model } = await read({
+                installation: albums(),
+                environments: withBuckets(makeBuckets({
+                    'year.end': { bindingName: 'REPORTS_BUCKET', bucketName: 'my-site-reports' },
+                })),
+            });
+            const [ , , reports ] = model.r2Buckets;
+
+            assertEqual('year.end', reports.bucket);
+            assertEqual('REPORTS_BUCKET', reports.bindingName);
+            assertEqual('my-site-reports', reports.bucketName);
+            assertEqual(false, reports.shared);
+        });
+
+        it('reads no bucket when the config has no map', async () => {
+            const { model } = await read({ installation: albums({}) });
+
+            assertEqual(0, model.r2Buckets.length);
+        });
+
+        it('refuses each bad map, member, or name, naming the file, the path, and the member', async () => {
+            const D = 'environments.production.ALBUMS.buckets';
+            const cases = [
+                [ 'my-site-files', D, 'must be an object with one block' ],
+                [ makeBuckets({ files: 'FILES_BUCKET' }), `${ D }.files`, 'must be an object with a "bindingName"' ],
+                [ makeBuckets({ files: {} }), `${ D }.files.bucketName`, 'Add "bucketName"' ],
+                [ makeBuckets({ files: {} }), `${ D }.files.bucketName`, 'such as "my-site-files"' ],
+                [ makeBuckets({ files: { bucketName: 'replace-with-files-name' } }), `${ D }.files.bucketName`, 'must name the R2 bucket' ],
+                [ makeBuckets({ files: { bucketName: 'ab' } }), `${ D }.files.bucketName`, '3 to 63 lowercase letters' ],
+                [ makeBuckets({ files: { bucketName: 'a'.repeat(64) } }), `${ D }.files.bucketName`, '3 to 63 lowercase letters' ],
+                [ makeBuckets({ files: { bucketName: 'My-Files' } }), `${ D }.files.bucketName`, '3 to 63 lowercase letters' ],
+                [ makeBuckets({ files: { bucketName: 'my_files' } }), `${ D }.files.bucketName`, '3 to 63 lowercase letters' ],
+                [ makeBuckets({ files: { bucketName: '-files' } }), `${ D }.files.bucketName`, 'no hyphen first or last' ],
+                [ makeBuckets({ files: { bucketName: 'files-' } }), `${ D }.files.bucketName`, 'no hyphen first or last' ],
+                [ makeBuckets({ reports: { bucketName: 'my-site-reports' } }), `${ D }.reports`, 'bindingName' ],
+                [
+                    makeBuckets({ reports: { bucketName: 'my-site-reports', bindingName: 'not a name' } }),
+                    `${ D }.reports.bindingName`,
+                    'not a name',
+                ],
+                [
+                    makeBuckets({ reports: { bucketName: 'my-site-reports', bindingName: 'KEY_VALUE_STORE' } }),
+                    `${ D }.reports.bindingName`,
+                    'KEY_VALUE_STORE',
+                ],
+                [
+                    makeBuckets({ reports: { bucketName: 'my-site-files', bindingName: 'REPORTS_BUCKET' } }),
+                    `${ D }.reports.bucketName`,
+                    'which ALBUMS.buckets.files.bucketName also names',
+                ],
+            ];
+
+            for (const [ buckets, path, phrase ] of cases) {
+                // eslint-disable-next-line no-await-in-loop
+                const error = await catchRead({ installation: albums(), environments: withBuckets(buckets) });
+
+                assertEqual('UsageError', error?.name, phrase);
+                assertMatches(path, error.message);
+                assertMatches(phrase, error.message);
+                assertMatches(CONFIG_FILEPATH, error.message);
+            }
+        });
+
+        it('accepts names of 3 and of 63 characters', async () => {
+            for (const bucketName of [ 'a-1', 'a'.repeat(63) ]) {
+                // eslint-disable-next-line no-await-in-loop
+                const { model } = await read({
+                    installation: albums(),
+                    environments: withBuckets(makeBuckets({ files: { bucketName } })),
+                });
+
+                assertEqual(bucketName, model.r2Buckets[0].bucketName);
+            }
+        });
+
+        it('suggests a shared bucket\'s name from the app, not the Worker (CF-1)', async () => {
+            const block = makeEnvironmentBlock('my-site-staging');
+            block.ALBUMS = { buckets: { files: { bucketName: 'my-site-staging-files' } } };
+
+            const error = await catchRead({
+                installation: albums(),
+                environment: 'staging',
+                environments: { staging: block },
+                config: { app: { environments: { staging: { branch: 'staging' } } } },
+            });
+
+            assertMatches('environments.staging.ALBUMS.buckets.media.bucketName', error.message);
+            assertMatches('such as "my-site-media"', error.message);
+        });
+
+        it('refuses a name another environment records, but for a shared bucket (CF-1)', async () => {
+            const production = makeEnvironmentBlock();
+            const staging = makeEnvironmentBlock('my-site-staging');
+
+            production.ALBUMS = { buckets: makeBuckets() };
+            staging.ALBUMS = { buckets: makeBuckets({ files: { bucketName: 'my-site-staging-files' } }) };
+
+            const { model } = await read({ installation: albums(), environments: { production, staging } });
+
+            assertEqual('my-site-media', model.r2Buckets[1].bucketName);
+
+            staging.ALBUMS.buckets.files.bucketName = 'my-site-files';
+
+            const error = await catchRead({ installation: albums(), environments: { production, staging } });
+
+            assertEqual('UsageError', error?.name);
+            assertMatches('environments.production.ALBUMS.buckets.files.bucketName', error.message);
+            assertMatches('environments.staging.ALBUMS.buckets.files.bucketName also names', error.message);
+            assertMatches(CONFIG_FILEPATH, error.message);
+        });
+
+        it('refuses a shared bucket another environment records under another name (CF-1)', async () => {
+            const readWith = async (media) => {
+                const production = makeEnvironmentBlock();
+                const staging = makeEnvironmentBlock('my-site-staging');
+
+                production.ALBUMS = { buckets: makeBuckets() };
+                staging.ALBUMS = { buckets: { files: { bucketName: 'my-site-staging-files' }, media } };
+
+                return await catchRead({ installation: albums(), environments: { production, staging } });
+            };
+
+            const error = await readWith({ bucketName: 'acme-pictures' });
+
+            assertEqual('UsageError', error?.name);
+            assertMatches('environments.production.ALBUMS.buckets.media.bucketName', error.message);
+            assertMatches('"my-site-media"', error.message);
+            assertMatches('environments.staging.ALBUMS.buckets.media.bucketName', error.message);
+            assertMatches('"acme-pictures"', error.message);
+            assertMatches(CONFIG_FILEPATH, error.message);
+
+            for (const media of [ { bucketName: 'my-site-media' }, { bucketName: 'replace-with-media-name' }, {}, undefined ]) {
+                // eslint-disable-next-line no-await-in-loop
+                assertEqual(null, await readWith(media) ?? null, JSON.stringify(media));
+            }
         });
     });
 

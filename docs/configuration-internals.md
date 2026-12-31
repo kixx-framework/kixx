@@ -200,9 +200,10 @@ Paths are below `environments.<envName>` unless marked root.
 | `RATE_LIMIT.<KEY>.maxFailures`, `windowSeconds`, `cooldownSeconds` | yes | `<KEY>` is each of `ADMIN_LOGIN`, `ADMIN_SIGNUP`, `ADMIN_INVITE`; the key names are framework-owned. |
 | `DOCUMENT_STORE.path`, `KEY_VALUE_STORE.path` | yes | Both now have defaults in their manifests (core's, and the doc-store plugin's `data/document-store.sqlite`), so a project's config needn't name them. |
 | `JOB_QUEUE.enabled`, `path`, `pollIntervalSeconds`, `concurrency`, `drainTimeoutSeconds`, `retention.completedMaxAgeDays`, `retention.failedMaxAgeDays` | yes | |
-| `OBJECT_STORE.path` | yes | |
-| `OBJECT_STORE.buckets` | yes | Keyed by bucket name; each value rendered whole (`{}` or options such as `{ "directory": ... }`). |
-| `FILES.maxUploadBytes`, `FILES.bucket` | yes | |
+| `OBJECT_STORE.path` | yes | The object-store plugin's manifest defaults it to `data/object-store`. |
+| `OBJECT_STORE.buckets` | yes | Keyed by bucket name; each value rendered whole: `{}`, or `{ "path": ... }` for a bucket with a directory of its own. The plugin's manifest defaults `files` to `{}` and `media` to `{ "path": "data/media" }`. |
+| `MEDIA.maxUploadBytes`, `MEDIA.allowedTypes` | optional | The object-store plugin's manifest has a default for each. |
+| `FILES.maxUploadBytes`, `FILES.bucket` | optional | The object-store plugin's manifest has a default for each. |
 | `CONTENT_STORE.rootDirectory` | yes | Every environment, `development` included. |
 | `CONTENT_STORE.workingTree` | optional | Leave it out. In `development` the server renders the working tree by default; `true` outside `development` fails boot (core's `content-addressable-store/plugin.js`). |
 
@@ -228,8 +229,9 @@ Paths are below `environments.<envName>` unless marked root.
 | `DOCUMENT_STORE.databaseId` | optional | When absent, renders a hint to fill in the ID. The block is the doc-store plugin's, `{ bindingName, databaseName, databaseId }`. |
 | `KEY_VALUE_STORE.namespaceName` | yes | `type` `"kv_namespace"` and `bindingName` `"KEY_VALUE_STORE"` are framework-owned. |
 | `KEY_VALUE_STORE.namespaceId` | optional | As `databaseId`. |
-| `OBJECT_STORE.buckets.<bucketKey>.bucketName`, `.bindingName` | yes | `type` `"r2_bucket"` is framework-owned. Buckets are app choices, so binding names come from the context. |
-| `FILES.maxUploadBytes`, `FILES.bucket` | yes | |
+| `OBJECT_STORE.buckets.<bucketKey>.bucketName`, `.bindingName` | yes | `type` `"r2_bucket"` is framework-owned. The object-store plugin's manifest defaults the binding names of `files` (`FILES_BUCKET`) and `media` (`MEDIA_BUCKET`); a bucket the app adds names its own. |
+| `MEDIA.*` | optional | Same as Node.js. |
+| `FILES.*` | optional | Same as Node.js. |
 | `JOB_QUEUE.enabled`, `concurrency`, `softDeadlineSeconds`, `retention.completedMaxAgeDays`, `retention.failedMaxAgeDays` | yes | `durableObjectBindingName` `"JOB_QUEUE_DURABLE_OBJECT"` and `durableObjectClassName` `"JobQueueStore"` are framework-owned. |
 | `CONTENT_STORE.blobReadCacheTtlSeconds`, `indexCacheTtlSeconds`, `kvNamespaceName` | yes | `kvBindingName` `"CA_STORE_KV_STORE"`, `durableObjectBindingName` `"CA_STORE_DURABLE_OBJECT"`, `durableObjectClassName` `"ContentAddressableIndexStore"` are framework-owned. |
 | `CONTENT_STORE.kvNamespaceId` | optional | As `databaseId`. |

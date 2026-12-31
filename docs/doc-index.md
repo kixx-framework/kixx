@@ -16,7 +16,7 @@ JSDoc conventions for server-side JavaScript: supported tags, documenting the pu
 
 plugins/README.md
 
-What a plugin is and how it is wired in: the `plugin.json` manifest reference (also the schema of core's `kixx/plugin.json` and the app's `app/app.json`), lifecycle modules and their order (`register`, `initialize`, `start`, `stop`), the five generated files and how to regenerate them, routes and mounts, config defaults per target, declared secrets and the boot check, plugin content and its collisions with project content, declared template helpers, declared migrations and how they reach the app context, the deploy key check for operations endpoints, Cloudflare resources (KV namespaces, D1 databases) and Durable Object classes, installing and removing a plugin with `kixx-dev add` and `kixx-dev remove` (what each writes, and the rules that follow for a plugin author: dependencies, resource names from config paths, defaults, and Durable Object classes), contributing only when another plugin is installed, and thin entry points. Also the ports-and-adapters rules: the three roles, where Node.js and Cloudflare differences live, writing a contract, and checklists for adding a port or a platform.
+What a plugin is and how it is wired in: the `plugin.json` manifest reference (also the schema of core's `kixx/plugin.json` and the app's `app/app.json`), lifecycle modules and their order (`register`, `initialize`, `start`, `stop`), the five generated files and how to regenerate them, routes and mounts, config defaults per target, declared secrets and the boot check, plugin content and its collisions with project content, declared template helpers, declared migrations and how they reach the app context, the deploy key check for operations endpoints, Cloudflare resources (KV namespaces, D1 databases, maps of R2 buckets) and Durable Object classes, installing and removing a plugin with `kixx-dev add` and `kixx-dev remove` (what each writes, and the rules that follow for a plugin author: dependencies, resource names from config paths, defaults, and Durable Object classes), contributing only when another plugin is installed, and thin entry points. Also the ports-and-adapters rules: the three roles, where Node.js and Cloudflare differences live, writing a contract, and checklists for adding a port or a platform.
 
 ### Server Error Handling
 
@@ -46,7 +46,7 @@ The unit suite and the integration suite, and which one a test belongs in. Depen
 
 test-app/README.md
 
-Running the integration suite against a real target: the test app (the skeleton, core, the doc-store plugin, and the test-only `integration-probe` plugin with its two migrations), `run-local.js`, which builds and starts the test app on this machine and runs the suite against it, the runner's target options, its environment variables and the deploy key, timeouts and path selection, and who runs it. Covers the probe, which runs shared conformance suites inside a running server: its protocol, mounting it, and using `createProbeClient` and `describeProbeSuite` in an integration test.
+Running the integration suite against a real target: the test app (the skeleton, core, the doc-store and object-store plugins, and the test-only `integration-probe` plugin with its file routes and two migrations), `run-local.js`, which builds and starts the test app on this machine and runs the suite against it, the runner's target options, its environment variables and the deploy key, timeouts and path selection, and who runs it. Covers the probe, which runs shared conformance suites inside a running server: its protocol, mounting it, and using `createProbeClient` and `describeProbeSuite` in an integration test.
 
 ### Cross-Site Request Forgery Protection
 
@@ -90,6 +90,30 @@ plugins/doc-store/docs/collections.md
 
 The data source layer over doc-store: importing the bases from `mod.js`, backing stores, defining document store Collections and custom helpers, writes, reads, cursors, deletes, IDs and sort keys, secondary indexes, Records, table collections over SQL tables of your own (`BaseTableCollection`, `TableNotReadyError`), and the `DocStoreDatabase` SQL interface and its portable rules.
 
+### Object Store Plugin
+
+plugins/object-store/README.md
+
+The object store plugin: its one service (`ObjectStore`), installing it with `kixx-dev add object-store` and the bucket names that writes, the `OBJECT_STORE`, `MEDIA`, and `FILES` config, its two buckets (`files`, and `media`, which every environment shares on Cloudflare), its public entries `mod.js` and `files-mod.js`, and its layout and tests.
+
+### Object Store Guide
+
+plugins/object-store/docs/object-store.md
+
+Using the `ObjectStore` service: the five operations, keys, bodies, metadata, listing, errors, and limits; adding a bucket of the app's own on each target; where objects live on Node.js and Deno; and bucket names on Cloudflare.
+
+### Media Guide
+
+plugins/object-store/docs/media.md
+
+The site's images at `/media/<sha256>.<ext>`: `uploadMedia()`, the one function every upload goes through, and `getMediaLimits()`; the deploy-key upload endpoint; the five types and how each is recognized by its bytes; the refusals and their codes; the immutable response; and the `MEDIA` config.
+
+### Files Guide
+
+plugins/object-store/docs/files.md
+
+Uploads of any type at `/files/:fileId`, replaceable and unpublishable, only with the doc-store plugin installed: the public route, the transaction scripts and forms in `files-mod.js`, where records and content are kept, and the `FILES` config.
+
 ### Data Migrations
 
 plugins/doc-store/docs/migrations.md
@@ -100,7 +124,7 @@ Migrations the app and plugins declare in their manifests and an operator runs o
 
 usage-docs/kixx-app/admin-api.md
 
-For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) take the deploy key; the jobs and invite endpoints describe code that isn't a plugin yet.
+For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; the jobs and invite endpoints describe code that isn't a plugin yet.
 
 ### Key/Value Store
 

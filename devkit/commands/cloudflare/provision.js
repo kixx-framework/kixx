@@ -8,8 +8,8 @@ export default class CloudflareProvisionCommand {
 
     static description = `
         Create or verify everything an environment needs on Cloudflare: its
-        Worker, its KV namespaces and D1 databases, the deploy key hash and every required
-        secret, workers.dev, and the custom domain its site origin names.
+        Worker, its KV namespaces, D1 databases, and R2 buckets, the deploy
+        key hash and every required secret, workers.dev, and the custom domain its site origin names.
         Every check runs before the first change, it never deletes or
         replaces anything, and it is safe to run again
     `;

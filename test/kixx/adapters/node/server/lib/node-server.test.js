@@ -448,6 +448,176 @@ describe('node server', ({ describe }) => {
         });
     });
 
+    describe('response streams', ({ it }) => {
+        const hello = makeRoute('/hello', (_context, _request, response) => response.respond(200, null, 'hello'));
+
+        // Each makes a body that never ends, and calls onRelease() when it is
+        // let go. "stalled" has a read pending when the client leaves.
+        const endlessBodies = {
+            'a ReadableStream': (onRelease) => new ReadableStream({
+                pull(controller) {
+                    controller.enqueue(new Uint8Array(65536));
+                },
+                cancel: onRelease,
+            }),
+            'a stalled ReadableStream': (onRelease) => new ReadableStream({
+                start(controller) {
+                    controller.enqueue(new Uint8Array(10));
+                },
+                cancel: onRelease,
+            }),
+            'a Node.js stream': (onRelease) => new Readable({
+                read() {
+                    this.push(new Uint8Array(65536));
+                },
+                destroy(error, callback) {
+                    onRelease();
+                    callback(error);
+                },
+            }),
+            'a Node.js stream as a web stream': (onRelease) => Readable.toWeb(new Readable({
+                read() {
+                    this.push(new Uint8Array(65536));
+                },
+                destroy(error, callback) {
+                    onRelease();
+                    callback(error);
+                },
+            })),
+        };
+
+        // The server must take a client that leaves as routine.
+        async function assertStillServing({ origin, fakeProcess, logEntries }) {
+            const response = await fetch(`${ origin }/hello`);
+
+            assertEqual('hello', await response.text());
+            assertEqual(0, logEntries.filter(({ level }) => /error|warn/i.test(level)).length, 'nothing is logged');
+            assertEqual(0, fakeProcess.exitCodes.length);
+        }
+
+        for (const [ name, makeBody ] of Object.entries(endlessBodies)) {
+            it(`releases ${ name } when the client leaves early`, async () => {
+                const released = makeDeferred();
+
+                const route = makeRoute('/endless', (_context, _request, response) => {
+                    return response.respondWithStream(200, makeBody(released.resolve), { contentType: 'text/plain' });
+                });
+
+                await withTestServer({ routes: [ route, hello ] }, async (testServer) => {
+                    const request = http.get(`${ testServer.origin }/endless`, { agent: false });
+                    request.on('error', () => {});
+
+                    const [ response ] = await once(request, 'response');
+                    response.on('error', () => {});
+                    await once(response, 'data');
+                    request.destroy();
+
+                    await released.promise;
+                    await assertStillServing(testServer);
+                });
+            }, { timeout: 4000 });
+
+            it(`releases ${ name } when the client left before the handler answered`, async () => {
+                const entered = makeDeferred();
+                const answer = makeDeferred();
+                const released = makeDeferred();
+
+                const route = makeRoute('/late', async (_context, _request, response) => {
+                    entered.resolve();
+                    await answer.promise;
+                    return response.respondWithStream(200, makeBody(released.resolve), { contentType: 'text/plain' });
+                });
+
+                await withTestServer({ routes: [ route, hello ] }, async (testServer) => {
+                    const closed = makeDeferred();
+                    testServer.server.once('request', (_request, nodeResponse) => nodeResponse.once('close', closed.resolve));
+
+                    const request = http.get(`${ testServer.origin }/late`, { agent: false });
+                    request.on('error', () => {});
+
+                    await entered.promise;
+                    request.destroy();
+                    await closed.promise;
+                    answer.resolve();
+
+                    await released.promise;
+                    await assertStillServing(testServer);
+                });
+            }, { timeout: 4000 });
+
+            it(`releases ${ name } left as the body of a HEAD response`, async () => {
+                const released = makeDeferred();
+
+                const route = makeRoute('/endless', (_context, _request, response) => {
+                    return response.respondWithStream(200, makeBody(released.resolve), { contentType: 'text/plain' });
+                });
+
+                await withTestServer({ routes: [ route, hello ] }, async (testServer) => {
+                    const response = await fetch(`${ testServer.origin }/endless`, { method: 'HEAD' });
+
+                    assertEqual(200, response.status);
+                    assertEqual('', await response.text());
+
+                    await released.promise;
+                    await assertStillServing(testServer);
+                });
+            }, { timeout: 4000 });
+        }
+
+        it('logs a source that fails, ends the response, and keeps running', async () => {
+            const cause = new Error('the source failed');
+
+            const route = makeRoute('/failing', (_context, _request, response) => {
+                let count = 0;
+
+                return response.respondWithStream(200, new ReadableStream({
+                    pull(controller) {
+                        count += 1;
+                        if (count > 1) {
+                            controller.error(cause);
+                        } else {
+                            controller.enqueue(new Uint8Array(10));
+                        }
+                    },
+                }), { contentType: 'text/plain' });
+            });
+
+            await withTestServer({ routes: [ route, hello ] }, async ({ origin, fakeProcess, logEntries }) => {
+                const error = await catchRejection(fetch(`${ origin }/failing`).then((response) => response.text()));
+
+                assert(error, 'the client sees the response break off');
+
+                const [ entry ] = findLogEntries(logEntries, 'error streaming response body');
+
+                assertEqual(cause, entry.error);
+                assertEqual('hello', await (await fetch(`${ origin }/hello`)).text());
+                assertEqual(0, fakeProcess.exitCodes.length);
+            });
+        }, { timeout: 4000 });
+
+        it('logs a HEAD response\'s stream that can\'t be released, and keeps running', async () => {
+            const cause = new Error('the cancel failed');
+
+            const route = makeRoute('/stuck', (_context, _request, response) => {
+                return response.respondWithStream(200, new ReadableStream({
+                    cancel() {
+                        throw cause;
+                    },
+                }), { contentType: 'text/plain' });
+            });
+
+            await withTestServer({ routes: [ route, hello ] }, async ({ origin, fakeProcess, logEntries }) => {
+                await (await fetch(`${ origin }/stuck`, { method: 'HEAD' })).text();
+                assertEqual('hello', await (await fetch(`${ origin }/hello`)).text());
+
+                const [ entry ] = findLogEntries(logEntries, 'error releasing the body of a HEAD response');
+
+                assertEqual(cause, entry?.error);
+                assertEqual(0, fakeProcess.exitCodes.length);
+            });
+        }, { timeout: 4000 });
+    });
+
     describe('before the server listens', ({ it }) => {
         it('rejects when a declared secret is missing', async () => {
             const events = [];

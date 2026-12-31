@@ -122,6 +122,28 @@ describe('cloudflare/worker-bindings', ({ it }) => {
         assertEqual('', bindingNamesOfType(build({ model: withoutField }), 'd1').join(','));
     });
 
+    it('binds each R2 bucket by its name, and none for a model with no r2Buckets field', () => {
+        const model = makeCloudflareModel({
+            r2Buckets: [
+                { owner: 'albums', config: 'ALBUMS.buckets.files', bucket: 'files', bindingName: 'FILES_BUCKET', bucketName: 'my-site-files', shared: false },
+                { owner: 'albums', config: 'ALBUMS.buckets.media', bucket: 'media', bindingName: 'MEDIA_BUCKET', bucketName: 'my-site-media', shared: true },
+            ],
+        });
+        const { r2Buckets, ...withoutField } = model;
+        const buckets = build({ model }).filter(({ type }) => type === 'r2_bucket');
+
+        assertEqual(2, r2Buckets.length);
+        assertEqual(JSON.stringify([
+            { type: 'r2_bucket', name: 'FILES_BUCKET', bucket_name: 'my-site-files' },
+            { type: 'r2_bucket', name: 'MEDIA_BUCKET', bucket_name: 'my-site-media' },
+        ]), JSON.stringify(buckets));
+        assertEqual('', bindingNamesOfType(build({ model: withoutField }), 'r2_bucket').join(','));
+
+        const error = catchError(() => build({ model, envars: { FILES_BUCKET: 'x' } }));
+
+        assertMatches('also the binding name of ALBUMS.buckets.files.bindingName', error.message);
+    });
+
     it('refuses a D1 database with no recorded id, naming its path and provision', () => {
         const model = makeCloudflareModel({
             d1Databases: [ {

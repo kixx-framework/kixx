@@ -2,50 +2,9 @@ import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
 
 import ServerResponse from '../../../../../kixx/http-router/server-response.js';
-import {
-    getAdminFileDownload,
-    getPublicFile,
-} from '../../../../../app/presentation/request-handlers/files/file-content.js';
+import { getAdminFileDownload } from '../../../../../app/presentation/request-handlers/files/file-content.js';
 
-describe('file content handlers', ({ it }) => {
-    it('returns a non-cacheable 404 without reading bytes while unpublished', async () => {
-        const context = makeContext(makeFile({ isPublished: false }));
-        const response = new ServerResponse();
-
-        await getPublicFile(context, makeRequest(), response);
-
-        assertEqual(404, response.status);
-        assertEqual('no-store', response.headers.get('cache-control'));
-        assertEqual(0, context.contentReads);
-    });
-
-    it('returns a bodyless 304 only after observing published state', async () => {
-        const context = makeContext(makeFile());
-        const response = new ServerResponse();
-
-        await getPublicFile(context, makeRequest({ ifNoneMatch: 'W/"generation-2"' }), response);
-
-        assertEqual(304, response.status);
-        assertEqual(null, response.body);
-        assertEqual('public, no-cache', response.headers.get('cache-control'));
-        assertEqual(0, context.contentReads);
-    });
-
-    it('streams public bytes inline and ignores Range', async () => {
-        const context = makeContext(makeFile());
-        const response = new ServerResponse();
-
-        await getPublicFile(context, makeRequest({ range: 'bytes=0-1' }), response);
-
-        assertEqual(200, response.status);
-        assertEqual('6', response.headers.get('content-length'));
-        assertEqual('inline; filename="photo.png"; filename*=UTF-8\'\'photo.png',
-            response.headers.get('content-disposition'));
-        assertEqual(null, response.headers.get('accept-ranges'));
-        assertEqual(true, response.body instanceof ReadableStream);
-        assertEqual(false, context.wasCanceled());
-    });
-
+describe('admin file download handler', ({ it }) => {
     it('streams the body of a GET admin download', async () => {
         const context = makeContext(makeFile({ isPublished: false }));
         const response = new ServerResponse();

@@ -515,6 +515,44 @@ describe('cloudflare/cloudflare-api-client', ({ it }) => {
         assertEqual(1, serverError.calls.length, 'a write is never retried');
     });
 
+    it('reads an R2 bucket by name, null for a 404 and nothing else', async () => {
+        const found = makeRecordingFetch(() => envelope(true, { name: 'my-site-files', location: 'WNAM' }));
+
+        assertEqual('{"name":"my-site-files"}', JSON.stringify(await makeClient(found).getR2Bucket('my-site-files')));
+        assertEqual('GET', found.calls[0].init.method);
+        assertEqual(`${ ACCOUNT_BASE }/r2/buckets/my-site-files`, found.calls[0].url.href);
+
+        const respondWith = (status, code) => makeRecordingFetch(() => {
+            return jsonResponse(status, { success: false, errors: [ { code, message: 'from Cloudflare' } ] });
+        });
+
+        assertEqual(null, await makeClient(respondWith(404, 10006)).getR2Bucket('my-site-files'));
+
+        const error = await catchAsyncError(() => makeClient(respondWith(400, 10005)).getR2Bucket('my-site-files'));
+
+        assertEqual('CloudflareApiError', error?.name);
+        assertMatches('from Cloudflare', error.message);
+        assertMatches('requires a name', (await catchAsyncError(() => makeClient(found).getR2Bucket())).message);
+    });
+
+    it('creates an R2 bucket by name, once, with no location or jurisdiction', async () => {
+        const fetchMock = makeRecordingFetch(() => envelope(true, { name: 'my-site-files' }));
+        const client = makeClient(fetchMock);
+
+        assertEqual('{"name":"my-site-files"}', JSON.stringify(await client.createR2Bucket('my-site-files')));
+        assertEqual('POST', fetchMock.calls[0].init.method);
+        assertEqual(`${ ACCOUNT_BASE }/r2/buckets`, fetchMock.calls[0].url.href);
+        assertEqual('{"name":"my-site-files"}', fetchMock.calls[0].init.body);
+        assertEqual(undefined, fetchMock.calls[0].init.headers['cf-r2-jurisdiction']);
+        assertMatches('requires a name', (await catchAsyncError(() => client.createR2Bucket())).message);
+
+        const serverError = makeRecordingFetch(() => jsonResponse(500, { success: false, errors: [ { code: 1, message: 'boom' } ] }));
+        const error = await catchAsyncError(() => makeClient(serverError).createR2Bucket('my-site-files'));
+
+        assertMatches('boom', error.message);
+        assertEqual(1, serverError.calls.length, 'a write is never retried');
+    });
+
     it('follows Durable Object and DNS pages by total_pages', async () => {
         const pagedFetch = () => makeRecordingFetch((url) => {
             const page = Number(url.searchParams.get('page'));

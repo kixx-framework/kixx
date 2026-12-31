@@ -54,7 +54,7 @@ const FILES = {
 
 // The commands that are not built: nothing a command prints may send the
 // user to one.
-const PLACEHOLDER_NAMES = [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'media upload', 'admin invite', 'admin reset', 'admin jobs' ];
+const PLACEHOLDER_NAMES = [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'admin invite', 'admin reset', 'admin jobs' ];
 
 // A project with no plugins in a memory file system, with the generated
 // files and the lockfile `kixx-dev new` leaves, and a command over it.

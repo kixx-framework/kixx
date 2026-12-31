@@ -12,6 +12,7 @@ environment needs on Cloudflare, through the Cloudflare API:
 - the environment's Worker,
 - the KV namespaces core and your plugins declare,
 - the D1 databases your plugins declare, such as doc-store's,
+- the R2 buckets your plugins declare, and any you add to their config,
 - the deploy key hash and every required secret,
 - workers.dev, and
 - the custom domain your site origin names.
@@ -29,11 +30,14 @@ first deploy, the Worker answers every request with a placeholder (see
 - **An environment set up in your files** with
   [`kixx-dev env create`](env.md#kixx-dev-env-create). `production` is set up
   in every new project. The environment's block in `cloudflare-config.jsonc`
-  names its Worker, its KV namespaces, and its D1 databases.
+  names its Worker, its KV namespaces, its D1 databases, and its R2 buckets.
 - **A Cloudflare account with a workers.dev subdomain.** It is a public name
   for your whole account, so you choose it in the Cloudflare dashboard
   (Workers & Pages) before the first run.
 - **An API token** with the permissions [below](#the-api-token).
+- **R2 enabled on the account**, when an installed plugin declares an R2
+  bucket. Enable it in the Cloudflare dashboard before the first run. When it
+  isn't, provisioning stops and says so.
 - **Your account id.** See [Credentials](#credentials).
 - **For a custom domain**, the domain's zone in the same Cloudflare account,
   with its setup finished (the zone is active).
@@ -65,6 +69,8 @@ Create a token at <https://dash.cloudflare.com/profile/api-tokens> with:
 - Account / Workers KV Storage / Edit.
 - Account / D1 / Edit, when an installed plugin declares a D1 database
   (the doc-store plugin does). The API calls it "D1 Write".
+- Account / Workers R2 Storage / Edit, when an installed plugin declares an
+  R2 bucket. The API calls it "Workers R2 Storage Write".
 - For each zone a custom domain uses:
   - Zone / Workers Routes / Edit
   - Zone / Zone / Read
@@ -77,21 +83,21 @@ this list.
 ## What it does, in order
 
 1. **Checks your files.** The environment's block in
-   `cloudflare-config.jsonc`, the Worker's name, every KV and D1 block, every
-   binding name, the credentials, the secret names in
+   `cloudflare-config.jsonc`, the Worker's name, every KV, D1, and R2
+   block, every binding name, the credentials, the secret names in
    `example.env.secrets`, and the site origin. See
    [What it refuses](#what-it-refuses).
 2. **Reads your account.** The workers.dev subdomain, the Worker and its
    secret names, the KV namespaces, the D1 databases (only when a plugin
-   declares one), the Durable Object namespaces, and for a
-   custom domain its zone, the Worker attached to it, and its DNS records.
+   declares one), each R2 bucket your config names, the Durable Object
+   namespaces, and for a custom domain its zone, the Worker attached to it, and its DNS records.
 3. **Decides, and refuses what would fail.** Last, it reads the values of
    the required secrets the Worker lacks (see
    [Secrets](#secrets)). Nothing has been changed yet.
 4. **Saves a new deploy key**, only when it has to make one (see
    [The deploy key](#the-deploy-key)).
-5. **Makes the changes on Cloudflare:** the KV namespaces, the D1 databases, the Worker or its
-   secrets, workers.dev, then the custom domain.
+5. **Makes the changes on Cloudflare:** the KV namespaces, the D1 databases,
+   the R2 buckets, the Worker or its secrets, workers.dev, then the custom domain.
 6. **Writes your files:** the namespace and database ids (and `accountId`) into
    `cloudflare-config.jsonc`, and a workers.dev site origin into
    `.kixx/config.json`. Comments and every other character of
@@ -259,6 +265,73 @@ It refuses:
 A project whose plugins declare no D1 database makes no D1 request, so its
 token needs no D1 permission.
 
+## R2 buckets
+
+A plugin that keeps files declares a map of R2 buckets. Each member of the map
+is one bucket: `bindingName` is the name your Worker sees it under, and
+`bucketName` is its name in your account. For a plugin that declares a `files`
+bucket and a shared `media` bucket at `ALBUMS.buckets`:
+
+```jsonc
+"ALBUMS": {
+    "buckets": {
+        "files": { "bucketName": "my-site-files" },
+        "media": { "bucketName": "my-site-media" }
+    }
+}
+```
+
+[`kixx-dev add`](add.md#cloudflare-resource-names) and
+[`kixx-dev env create`](env.md#plugins) write each `bucketName`. The
+`bindingName` comes from the plugin's default.
+
+Provisioning asks Cloudflare for each bucket by its name. One that exists is
+used as it is and reported as verified; one that doesn't is created, in
+Cloudflare's default location and jurisdiction. A bucket has no id, so
+nothing is written to `cloudflare-config.jsonc`.
+[`kixx-dev deploy`](deploy.md) binds each bucket to the Worker under its
+`bindingName`.
+
+**A shared bucket.** Each environment has its own buckets, except one the
+plugin marks shared. That is one bucket for every environment, so every
+environment records the same name, which starts with your app's name rather
+than the Worker's. The first environment you provision creates it, and the
+others report it as verified. Provisioning's output says which bucket is
+shared. To use another name, change it in every environment.
+
+**A bucket of your own.** Add a member to the map, in each environment that
+needs it, with a `bindingName` and a `bucketName`:
+
+```jsonc
+"reports": {
+    "bindingName": "REPORTS_BUCKET",
+    "bucketName": "my-site-reports"
+}
+```
+
+It refuses:
+
+- a map, or a member of one, that isn't an object;
+- a member with no `bindingName`, which you must write for a bucket of your
+  own;
+- a member with no `bucketName`, or a `replace-with-` placeholder; the
+  message suggests a name;
+- a `bucketName` that isn't 3 to 63 lowercase letters, digits, and hyphens,
+  or that starts or ends with a hyphen;
+- two buckets with the same name, or a name another environment's block also
+  records, unless the bucket is shared;
+- a shared bucket that another environment's block records under a different
+  name.
+
+[`kixx-dev deploy`](deploy.md) refuses the same things.
+
+When Cloudflare refuses to create a bucket, the run stops with Cloudflare's
+own message. Run it again after fixing the cause: the buckets already made are
+reported as verified, and the rest are created.
+
+A project whose config names no R2 bucket makes no R2 request, so its token
+needs no R2 permission.
+
 ## Durable Objects
 
 Durable Object classes are created by Cloudflare when your code is first
@@ -269,7 +342,8 @@ verified (the Worker has it) or "created when the code is first deployed".
 
 It never deletes or renames anything, never replaces a Worker's code, never
 changes a secret that is set, and never touches another environment's
-Worker, namespaces, or databases.
+Worker, namespaces, databases, or buckets, except that a shared bucket belongs
+to every environment.
 
 ## After it runs
 
@@ -300,15 +374,15 @@ Every refusal happens before anything changes, and says what to fix:
   lowercase letters, digits, and hyphens;
 - a binding name that is reserved (`BUILD_ID`, `ENVIRONMENT`, `BRANCH`), malformed, or
   used twice;
-- the KV, D1, workers.dev, custom domain, and secret cases above;
+- the KV, D1, R2, workers.dev, custom domain, and secret cases above;
 - a `cloudflare-config.jsonc` it can't edit safely; it shows the members to
   add by hand.
 
 ## `--json`
 
 `--json` never prompts. Its `data` holds what was done to each item:
-`worker`, `kvNamespaces`, `d1Databases`, `durableObjects`, `secrets`, `workersDev`,
-`customDomain`, and `origin`, then `files`, `nextSteps`, and `warnings`. It
+`worker`, `kvNamespaces`, `d1Databases`, `r2Buckets`, `durableObjects`,
+`secrets`, `workersDev`, `customDomain`, and `origin`, then `files`, `nextSteps`, and `warnings`. It
 never holds the token, a deploy key, a hash, or a secret value.
 
 ```json

@@ -42,9 +42,27 @@ export function suggestResourceName(args) {
 }
 
 /**
- * The placeholder to write when the environment's Worker has no name yet:
+ * A name for an R2 bucket. Its suffix is the name of its member in the map
+ * of buckets, by the rule of `suggestResourceName()`. A bucket of one
+ * environment starts with the environment's Worker name. A shared bucket is
+ * one bucket for every environment, so it starts with the app's name.
+ * @param {Object} args
+ * @param {string} args.bucket - The bucket's member name, such as `media`
+ * @param {boolean} args.isShared - Whether the manifest marks it shared
+ * @param {*} args.workerName - The environment's `WORKER.name`
+ * @param {*} args.appName - The config file's top-level `name`
+ * @returns {string} The suffix alone when what it starts with has no name
+ */
+export function suggestBucketName(args) {
+    const { bucket, isShared, workerName, appName } = args;
+
+    return suggestResourceName({ workerName: isShared ? appName : workerName, configPath: bucket });
+}
+
+/**
+ * The placeholder to write when what the name starts with has no name yet:
  * `replace-with-<suffix>-name`.
- * @param {string} configPath - The resource block's dotted config path
+ * @param {string} configPath - The resource block's dotted config path, or a bucket's member name
  * @returns {string}
  */
 export function placeholderResourceName(configPath) {

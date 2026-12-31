@@ -179,9 +179,8 @@ Commands
   key on Cloudflare: save a new key in `.kixx/secrets.json` and set its hash
   on the Worker. The key is never printed.
 - `kixx-dev cloudflare provision -e <env>` — create or verify everything an
-  environment needs on Cloudflare: its Worker, its KV namespaces and D1
-  databases, the deploy
-  key hash and the required secrets, workers.dev, and the custom domain. It
+  environment needs on Cloudflare: its Worker, its KV namespaces, D1
+  databases, and R2 buckets, the deploy key hash and the required secrets, workers.dev, and the custom domain. It
   checks everything before its first change, and is safe to run again.
 - `kixx-dev secrets set -e <env> NAME` — add or replace one of the app's
   declared secrets on the environment's Worker. `kixx-dev secrets rotate`
@@ -202,6 +201,9 @@ Commands
 - `kixx-dev release assign <release-id> -e <env>` — emergency rollback:
   point the running site back at a Release it served before. It changes
   nothing in git.
+- `kixx-dev media upload -e <env> --file <path>` — upload images to an
+  environment's site and print the `/media/` path of each one. Repeat
+  `--file` for each file.
 - `kixx-dev admin migrations -e <env>` — list the migrations the
   environment's app and its plugins declare, with each one's status. With
   `--run <id>` it runs one batch of one, with `--dry-run` to preview it or
@@ -214,7 +216,6 @@ version, under their own heading. Each has `--help`, and running one exits
 - `upgrade`
 - `agents sync`
 - `local seed`, `local publish`
-- `media upload`
 - `admin invite`, `admin reset`, `admin jobs`
 
 The Kixx 6 command names (`kixx dev start`, the `app` commands, the

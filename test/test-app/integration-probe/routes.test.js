@@ -26,7 +26,7 @@ async function makeContext() {
 
     const portFactories = {};
 
-    for (const name of [ 'content-store', 'doc-store-database', 'doc-store-engine', 'key-value-store', 'logger-writer', 'server-request' ]) {
+    for (const name of [ 'content-store', 'doc-store-database', 'doc-store-engine', 'key-value-store', 'logger-writer', 'object-store', 'server-request' ]) {
         portFactories[name] = (requestContext) => {
             built.push(name);
 
@@ -117,13 +117,19 @@ describe('integration-probe: routes', ({ describe, it }) => {
         assertEqual('DeployKeyRequired', error.code);
     });
 
-    it('mounts the probe for GET and POST, a platform check for POST, and every other route for GET', () => {
+    it('mounts each route for its methods, and none that lists or reads files', () => {
         assertEqual(
-            '/environment,/hold,/key-value-keys,/platform-checks/:name,/probe,/unexpected-error',
+            '/environment,/files,/files/:fileId,/files/:fileId/publish,/files/:fileId/unpublish,/hold,/key-value-keys,/platform-checks/:name,/probe,/unexpected-error',
             routes.routes.map(({ pattern }) => pattern).sort().join(','),
         );
         assertEqual('GET,POST', findHandler('/probe').methods.join(','));
         assertEqual('POST', findHandler('/platform-checks/:name').methods.join(','));
+
+        // One File at a time, by its id. Nothing lists or deletes objects.
+        assertEqual('POST', findHandler('/files').methods.join(','));
+        assertEqual('PUT,DELETE', findHandler('/files/:fileId').route.targets.flatMap(({ methods }) => methods).join(','));
+        assertEqual('POST', findHandler('/files/:fileId/publish').methods.join(','));
+        assertEqual('POST', findHandler('/files/:fileId/unpublish').methods.join(','));
 
         for (const pattern of [ '/environment', '/hold', '/key-value-keys', '/unexpected-error' ]) {
             assertEqual('GET', findHandler(pattern).methods.join(','), pattern);
@@ -154,7 +160,7 @@ describe('integration-probe: routes', ({ describe, it }) => {
             assertEqual(0, namespace.calls.length);
         });
 
-        it('lists all eight suites', async () => {
+        it('lists all nine suites', async () => {
             const { context } = await makeContext();
             const names = [
                 'content-compiler',
@@ -164,6 +170,7 @@ describe('integration-probe: routes', ({ describe, it }) => {
                 'format-date',
                 'key-value-store',
                 'logger-writer',
+                'object-store',
                 'server-request',
             ];
 
@@ -202,6 +209,40 @@ describe('integration-probe: routes', ({ describe, it }) => {
 
             assertEqual('passed', result.body.status);
             assertEqual(0, built.length);
+        });
+    });
+
+    // The routes run whole, over both adapters, in
+    // test/skeleton/test-app.test.js.
+    describe('/files', ({ it }) => {
+        const { handler } = findHandler('/files');
+        const url = 'https://target.test/integration-probe/files?filename=pixel.png';
+
+        function makeUpload(headers) {
+            return new ServerRequest(new Request(url, { method: 'POST', headers, body: 'bytes' }));
+        }
+
+        it('refuses an upload with no Content-Length, or one that is no number, and stores nothing', async () => {
+            const { context } = await makeContext();
+
+            for (const headers of [ {}, { 'content-length': 'five' } ]) {
+                const error = await catchAsyncError(() => handler(context, makeUpload(headers), new ServerResponse()));
+
+                assertEqual(400, error.httpStatusCode);
+            }
+        });
+
+        it('refuses a file over the app\'s own limit, and stores nothing', async () => {
+            const { context } = await makeContext();
+
+            context.config.env = { FILES: { maxUploadBytes: 4 } };
+            context.getCollection = () => null;
+
+            const error = await catchAsyncError(() => {
+                return handler(context, makeUpload({ 'content-length': '5' }), new ServerResponse());
+            });
+
+            assertEqual(413, error.httpStatusCode);
         });
     });
 

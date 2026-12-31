@@ -34,6 +34,14 @@ const CONFIG = [
 const DOCUMENT_STORE = Object.freeze({ type: 'd1', owner: 'doc-store', config: 'DOCUMENT_STORE' });
 const NOTES_NAMESPACE = Object.freeze({ type: 'kv', owner: 'notes', config: 'NOTES.kvNamespace' });
 
+const BUCKETS = Object.freeze({
+    type: 'r2',
+    owner: 'object-store',
+    configMap: 'OBJECT_STORE.buckets',
+    shared: [ 'media' ],
+    members: [ 'files', 'media' ],
+});
+
 function plan(args) {
     return planResourceConfig({ text: CONFIG, filepath: FILEPATH, parseJsonc, resources: [ DOCUMENT_STORE ], ...args });
 }
@@ -237,6 +245,186 @@ describe('plugins/resource-config planResourceConfig()', ({ describe, it }) => {
 
         assertEqual(empty, result.text);
         assertEqual(0, result.changes.length);
+    });
+
+    // CF-1: each environment has its own resources, but for a shared bucket.
+    describe('a map of R2 buckets', ({ it }) => {
+        it('names each default member after the Worker, and a shared one after the app (PLUG-3, CF-1)', () => {
+            const { text, changes, warnings } = plan({ resources: [ BUCKETS ] });
+
+            assertEqual(
+                'production OBJECT_STORE.buckets.files.bucketName my-site-files\n'
+                + 'production OBJECT_STORE.buckets.media.bucketName my-site-media\n'
+                + 'staging OBJECT_STORE.buckets.files.bucketName my-site-staging-files\n'
+                + 'staging OBJECT_STORE.buckets.media.bucketName my-site-media',
+                describeChanges(changes),
+            );
+            assertEqual(0, warnings.length);
+
+            const expected = parseJsonc(CONFIG);
+
+            for (const [ name, files ] of [ [ 'production', 'my-site-files' ], [ 'staging', 'my-site-staging-files' ] ]) {
+                expected.environments[name].OBJECT_STORE = {
+                    buckets: { files: { bucketName: files }, media: { bucketName: 'my-site-media' } },
+                };
+            }
+
+            assertEqual(JSON.stringify(expected), JSON.stringify(parseJsonc(text)));
+            assertMatches('        // The staging site.\n', text);
+
+            const again = plan({ text, resources: [ BUCKETS ] });
+
+            assertEqual(text, again.text);
+            assertEqual(0, again.changes.length);
+        });
+
+        it('gives a shared bucket the name another environment records, and not a placeholder (CF-1)', () => {
+            const record = (bucketName) => withProduction([ `"OBJECT_STORE": { "buckets": { "media": { "bucketName": ${ JSON.stringify(bucketName) } } } },` ]);
+
+            for (const [ recorded, expected ] of [
+                [ 'acme-pictures', 'acme-pictures' ],
+                [ 'replace-with-media-name', 'my-site-media' ],
+                [ null, 'my-site-media' ],
+            ]) {
+                const { changes, warnings } = plan({ text: record(recorded), resources: [ BUCKETS ], environments: [ 'staging' ] });
+
+                assertEqual(
+                    'staging OBJECT_STORE.buckets.files.bucketName my-site-staging-files\n'
+                    + `staging OBJECT_STORE.buckets.media.bucketName ${ expected }`,
+                    describeChanges(changes),
+                );
+                assertEqual(0, warnings.length);
+            }
+
+            const noApp = plan({
+                text: record('acme-pictures').replace('    "name": "my-site",\n', ''),
+                resources: [ BUCKETS ],
+                environments: [ 'staging' ],
+            });
+
+            assertEqual('acme-pictures', noApp.changes[1].value);
+            assertEqual(0, noApp.warnings.length);
+        });
+
+        it('refuses to choose between two names recorded for a shared bucket, and only when one is to be written (CF-1)', () => {
+            const makeText = (preview) => {
+                const config = parseJsonc(CONFIG);
+                const makeBlock = (name, media) => ({
+                    WORKER: { name },
+                    OBJECT_STORE: { buckets: { files: { bucketName: `${ name }-files` }, media } },
+                });
+
+                config.environments.production = makeBlock('my-site', { bucketName: 'one-media' });
+                config.environments.staging = makeBlock('my-site-staging', { bucketName: 'other-media' });
+                config.environments.preview = makeBlock('my-site-preview', preview);
+
+                return JSON.stringify(config, null, 4);
+            };
+
+            const error = catchRefusal({ text: makeText({}), resources: [ BUCKETS ] });
+
+            assertEqual('UsageError', error?.name);
+            assertMatches(FILEPATH, error.message);
+            assertMatches('Nothing was written', error.message);
+            assertMatches('    environments.production.OBJECT_STORE.buckets.media.bucketName: "one-media"\n', error.message);
+            assertMatches('    environments.staging.OBJECT_STORE.buckets.media.bucketName: "other-media"\n', error.message);
+
+            const text = makeText({ bucketName: 'replace-with-media-name' });
+            const result = plan({ text, resources: [ BUCKETS ] });
+
+            assertEqual(text, result.text);
+            assertEqual(0, result.changes.length);
+        });
+
+        it('names a member only the environment\'s own block has, after the defaults, in that environment only (DATA-2)', () => {
+            const text = withProduction([ '"OBJECT_STORE": { "buckets": { "my.reports": { "bindingName": "REPORTS" }, "monthlyReports": {} } },' ]);
+            const { changes, text: edited } = plan({ text, resources: [ BUCKETS ] });
+
+            assertEqual(
+                'production OBJECT_STORE.buckets.files.bucketName my-site-files\n'
+                + 'production OBJECT_STORE.buckets.media.bucketName my-site-media\n'
+                + 'production OBJECT_STORE.buckets.my.reports.bucketName my-site-my-reports\n'
+                + 'production OBJECT_STORE.buckets.monthlyReports.bucketName my-site-monthly-reports\n'
+                + 'staging OBJECT_STORE.buckets.files.bucketName my-site-staging-files\n'
+                + 'staging OBJECT_STORE.buckets.media.bucketName my-site-media',
+                describeChanges(changes),
+            );
+            assertEqual(
+                JSON.stringify({ bindingName: 'REPORTS', bucketName: 'my-site-my-reports' }),
+                JSON.stringify(parseJsonc(edited).environments.production.OBJECT_STORE.buckets['my.reports']),
+            );
+        });
+
+        it('leaves an existing bucketName alone, whatever its value', () => {
+            const text = withProduction([ '"OBJECT_STORE": { "buckets": { "files": { "bucketName": null }, "media": { "bucketName": "replace-with-media-name" } } },' ]);
+            const result = plan({ text, resources: [ BUCKETS ], environments: [ 'production' ] });
+
+            assertEqual(text, result.text);
+            assertEqual(0, result.changes.length);
+        });
+
+        it('writes a placeholder and warns, naming the member, when the Worker or the app has no name', () => {
+            const noApp = plan({ text: CONFIG.replace('    "name": "my-site",\n', ''), resources: [ BUCKETS ], environments: [ 'staging' ] });
+
+            assertEqual(
+                'staging OBJECT_STORE.buckets.files.bucketName my-site-staging-files\n'
+                + 'staging OBJECT_STORE.buckets.media.bucketName replace-with-media-name',
+                describeChanges(noApp.changes),
+            );
+            assertEqual(1, noApp.warnings.length);
+            assertMatches('The file has no top-level "name", so environments.staging.OBJECT_STORE.buckets.media.bucketName', noApp.warnings[0]);
+
+            const noWorker = plan({
+                text: CONFIG.replace('            "WORKER": { "name": "my-site-staging" }\n', ''),
+                resources: [ BUCKETS ],
+                environments: [ 'staging' ],
+            });
+
+            assertEqual(
+                'staging OBJECT_STORE.buckets.files.bucketName replace-with-files-name\n'
+                + 'staging OBJECT_STORE.buckets.media.bucketName my-site-media',
+                describeChanges(noWorker.changes),
+            );
+            assertEqual(1, noWorker.warnings.length);
+            assertMatches('names no Worker, so environments.staging.OBJECT_STORE.buckets.files.bucketName', noWorker.warnings[0]);
+        });
+
+        it('refuses a member or a map that is not an object, with every member to set', () => {
+            const cases = [
+                [ '"OBJECT_STORE": { "buckets": { "reports": "REPORTS_BUCKET" } },', 'OBJECT_STORE.buckets.reports is not an object', 'reports.bucketName: "my-site-reports"' ],
+                [ '"OBJECT_STORE": { "buckets": [] },', 'OBJECT_STORE.buckets is not an object', 'media.bucketName: "my-site-media"' ],
+            ];
+
+            for (const [ line, problem, member ] of cases) {
+                const error = catchRefusal({ text: withProduction([ line ]), resources: [ BUCKETS ] });
+
+                assertEqual('UsageError', error?.name, problem);
+                assertMatches(`environments.production.${ problem }`, error.message);
+                assertMatches(`environments.production.OBJECT_STORE.buckets.${ member }`, error.message);
+                assertMatches('environments.staging.OBJECT_STORE.buckets.files.bucketName: "my-site-staging-files"', error.message);
+            }
+        });
+
+        it('says how to name each default member when the file can\'t be parsed', () => {
+            const error = catchRefusal({ text: '{', resources: [ BUCKETS ] });
+
+            assertMatches('environments.<environment>.OBJECT_STORE.buckets.files.bucketName: "<the environment\'s Worker name>-files"', error.message);
+            assertMatches('environments.<environment>.OBJECT_STORE.buckets.media.bucketName: "<the app\'s name>-media"', error.message);
+        });
+
+        it('is listed with the members of the plugins\' defaults, and not for a core that resolves none', () => {
+            const installation = {
+                r2Buckets: [
+                    { owner: 'object-store', configMap: 'OBJECT_STORE.buckets', shared: [ 'media' ] },
+                    { owner: 'albums', configMap: 'ALBUMS.buckets', shared: [] },
+                ],
+                targets: { cloudflare: { configDefaults: { OBJECT_STORE: { buckets: { files: {}, media: {} } } } } },
+            };
+
+            assertEqual(JSON.stringify([ BUCKETS ]), JSON.stringify(listPluginResources(installation, [ 'object-store' ])));
+            assertEqual('[]', JSON.stringify(listPluginResources(installation, [ 'albums' ])[0].members));
+            assertEqual('[]', JSON.stringify(listPluginResources({})));
+        });
     });
 
     describe('a file it can\'t edit safely', ({ it }) => {

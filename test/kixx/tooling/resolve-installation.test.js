@@ -375,6 +375,28 @@ describe('resolveInstallation', ({ describe }) => {
             assert(Object.isFrozen(installation.d1Databases[0]));
         });
 
+        it('lists the R2 bucket maps with their owners, in entry order (PLUG-1)', () => {
+            const buckets = (key, entry) => ({
+                config: { keys: [ key ], defaults: { cloudflare: { [key]: { buckets: { media: {} } } } } },
+                cloudflare: { r2Buckets: [ { configMap: `${ key }.buckets`, ...entry } ] },
+            });
+
+            const installation = resolve([
+                makePlugin('visits', buckets('VISITS')),
+                makePlugin('admin', buckets('ADMIN', { shared: [ 'media' ] })),
+            ]);
+
+            assertEqual(
+                JSON.stringify([
+                    { owner: 'admin', configMap: 'ADMIN.buckets', shared: [ 'media' ] },
+                    { owner: 'visits', configMap: 'VISITS.buckets', shared: [] },
+                ]),
+                JSON.stringify(installation.r2Buckets),
+            );
+
+            assert(Object.isFrozen(installation.r2Buckets[0].shared));
+        });
+
         it('lists the migrations of the plugins and the app with their owners, sorted by id', () => {
             const installation = resolve(
                 [
@@ -416,6 +438,7 @@ describe('resolveInstallation', ({ describe }) => {
             assertEqual(0, installation.templateHelpers.length);
             assertEqual(0, installation.migrations.length);
             assertEqual(0, installation.d1Databases.length);
+            assertEqual(0, installation.r2Buckets.length);
         });
     });
 

@@ -39,6 +39,9 @@ const DIRECTORY_PATH_PATTERN = /^\.\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+$/;
 // Names a block in the merged environment config, such as CONTENT_STORE.kvNamespace.
 const CONFIG_PATH_PATTERN = /^[A-Z][A-Z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*$/;
 
+// Names one member of a map of blocks: a config path segment below the first.
+const CONFIG_MEMBER_PATTERN = /^[A-Za-z][A-Za-z0-9_]*$/;
+
 const CORE_NAME = 'kixx';
 const RESERVED_PLUGIN_NAMES = [ CORE_NAME, 'app' ];
 
@@ -125,6 +128,13 @@ const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
  */
 
 /**
+ * A map of R2 buckets: one config block per bucket, keyed by the bucket's name.
+ * @typedef {Object} ManifestR2BucketMap
+ * @property {string} configMap - Config path of the map
+ * @property {string[]} shared - Names of the members that are one bucket for every environment
+ */
+
+/**
  * A validated plugin manifest. Every list and object is present, empty when
  * the manifest file left it out, so readers need no fallbacks.
  * @typedef {Object} PluginManifest
@@ -138,7 +148,7 @@ const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
  * @property {{ node: ManifestAdapter, cloudflare: ManifestAdapter }} adapters
  * @property {{ keys: string[], defaults: { all: Object, node: Object, cloudflare: Object } }} config
  * @property {ManifestSecret[]} secrets
- * @property {{ kvNamespaces: Array<{ config: string }>, d1Databases: Array<{ config: string }>, durableObjects: Array<{ className: string, module: string, config: string }> }} cloudflare
+ * @property {{ kvNamespaces: Array<{ config: string }>, d1Databases: Array<{ config: string }>, r2Buckets: ManifestR2BucketMap[], durableObjects: Array<{ className: string, module: string, config: string }> }} cloudflare
  * @property {ManifestRoute[]} routes
  * @property {ManifestContent} content
  * @property {string[]} templateHelpers - Names of the template helpers the plugin's code registers
@@ -260,7 +270,7 @@ function readPluginManifest(problems, manifest, options) {
         adapters: readAdapters(problems, manifest.adapters, isCore),
         config,
         secrets: readSecrets(problems, manifest.secrets),
-        cloudflare: readCloudflare(problems, manifest.cloudflare, config.keys),
+        cloudflare: readCloudflare(problems, manifest.cloudflare, config),
         routes: readRoutes(problems, manifest.routes, 'routes'),
         content: readContent(problems, manifest.content, 'content'),
         templateHelpers: readTemplateHelpers(problems, manifest.templateHelpers),
@@ -448,8 +458,10 @@ function readSecrets(problems, value) {
     });
 }
 
-function readCloudflare(problems, value, configKeys) {
-    const source = readOptionalObject(problems, value, 'cloudflare', [ 'kvNamespaces', 'd1Databases', 'durableObjects' ]);
+function readCloudflare(problems, value, config) {
+    const resourceKeys = [ 'kvNamespaces', 'd1Databases', 'r2Buckets', 'durableObjects' ];
+    const source = readOptionalObject(problems, value, 'cloudflare', resourceKeys);
+    const configKeys = config.keys;
     const configPaths = new Set();
     const classNames = new Set();
 
@@ -489,7 +501,55 @@ function readCloudflare(problems, value, configKeys) {
             };
         });
 
-    return { kvNamespaces, d1Databases, durableObjects };
+    // Read last, so every other resource's config path is known.
+    const r2Buckets = readR2Buckets(problems, source.r2Buckets, config, configPaths);
+
+    return { kvNamespaces, d1Databases, r2Buckets, durableObjects };
+}
+
+function readR2Buckets(problems, value, config, usedConfigPaths) {
+    const cloudflareDefaults = deepMerge({}, config.defaults.all, config.defaults.cloudflare);
+
+    return readObjectList(problems, value, 'cloudflare.r2Buckets', [ 'configMap', 'shared' ]).map((entry) => {
+        const { item, path } = entry;
+        const otherPaths = [ ...usedConfigPaths ];
+        const configMap = readConfigPath(problems, item.configMap, `${ path }.configMap`, config.keys, usedConfigPaths);
+        const shared = readStringList(problems, item.shared, `${ path }.shared`, CONFIG_MEMBER_PATTERN);
+
+        if (configMap !== null) {
+            // A block inside the map would also be read as a bucket, and a map
+            // inside a block as one of that block's values.
+            const overlap = otherPaths.find((other) => isInsidePath(other, configMap) || isInsidePath(configMap, other));
+
+            if (overlap) {
+                report(problems, `${ path }.configMap`, `${ describe(configMap) } overlaps the config path ${ describe(overlap) }`);
+            }
+
+            const members = getOwnAtPath(cloudflareDefaults, configMap);
+
+            for (const name of shared) {
+                if (!isPlainObject(members) || !Object.hasOwn(members, name)) {
+                    report(
+                        problems,
+                        `${ path }.shared[${ item.shared.indexOf(name) }]`,
+                        `${ describe(name) } must have a default at ${ configMap }.${ name } in config.defaults`,
+                    );
+                }
+            }
+        }
+
+        return { configMap, shared };
+    });
+}
+
+function isInsidePath(configPath, outerPath) {
+    return configPath.startsWith(`${ outerPath }.`);
+}
+
+function getOwnAtPath(object, configPath) {
+    return configPath.split('.').reduce((value, key) => {
+        return isPlainObject(value) && Object.hasOwn(value, key) ? value[key] : null;
+    }, object);
 }
 
 function readConfigPath(problems, value, path, configKeys, usedConfigPaths) {

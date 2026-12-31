@@ -10,6 +10,8 @@ The Admin API provides operator-only JSON endpoints under one URL prefix:
   [deploy key](#authentication-the-deploy-key), the same key as the
   [Publishing API](publishing-api.md). Nothing else is needed: no admin
   account, no roles, no permissions.
+- **Media** upload comes with the object-store plugin, and takes the deploy key
+  too.
 - **Jobs** and the **admin invite** endpoint describe code that isn't a
   plugin yet. Until the job queue and the admin plugin ship, a project doesn't
   serve them. Their sections are kept for reference.
@@ -23,6 +25,7 @@ server origin.
 | --- | --- | --- | --- |
 | `GET` | `/admin-api/v1/migrations` | Deploy key | List declared migrations and their durable status |
 | `POST` | `/admin-api/v1/migrations/:id/run` | Deploy key | Run one migration batch |
+| `POST` | `/admin-api/v1/media` | Deploy key | Upload an image to the site's media |
 | `GET` | `/admin-api/v1/jobs` | Admin HTTP Basic, `urn:kixx:list` on `urn:kixx:admin:jobs` | List queued, running, and finished jobs |
 | `GET` | `/admin-api/v1/jobs/:id` | Admin HTTP Basic, `urn:kixx:get` on `urn:kixx:admin:jobs` | Get one job |
 | `POST` | `/admin-api/v1/jobs/:id/retry` | Admin HTTP Basic, `urn:kixx:update` on `urn:kixx:admin:jobs` | Re-queue a failed job |
@@ -38,7 +41,8 @@ path returns `405 Method Not Allowed` with an `Allow` header.
 
 ### JSON:API media type
 
-Every `POST` body must use the JSON:API media type:
+Every `POST` body must use the JSON:API media type, except a media upload,
+whose body is the file itself:
 
 ```http
 Content-Type: application/vnd.api+json
@@ -102,7 +106,7 @@ Common failures:
 | Status | Code | Meaning |
 | --- | --- | --- |
 | `400` | `BAD_REQUEST_ERROR` | Invalid JSON, malformed JSON:API envelope, invalid query parameter, or invalid cursor |
-| `401` | `DeployKeyRequired` | The deploy key is missing, malformed, or wrong (migrations) |
+| `401` | `DeployKeyRequired` | The deploy key is missing, malformed, or wrong (migrations, media) |
 | `401` | `UNAUTHENTICATED_ERROR` | Required credentials are absent or malformed (jobs, invite) |
 | `401` | `InvalidCredentials` | Admin email or password was rejected (jobs) |
 | `403` | `FORBIDDEN_ERROR` | Authenticated admin lacks the required permission (jobs) |
@@ -111,15 +115,15 @@ Common failures:
 | `409` | `JsonApiResourceTypeMismatch` | Request resource type is wrong |
 | `415` | `UNSUPPORTED_MEDIA_TYPE_ERROR` | Request `Content-Type` is not JSON:API |
 | `422` | `VALIDATION_ERROR` | One or more attributes are invalid |
-| `429` | `TooManyFailedAttempts` | Too many wrong deploy keys from this IP (migrations) |
+| `429` | `TooManyFailedAttempts` | Too many wrong deploy keys from this IP (migrations, media) |
 
 Endpoint-specific errors are listed with their endpoints. Unexpected failures
 return a generic server error without internal details.
 
 ## Authentication: the deploy key
 
-The migrations endpoints take the app's deploy key as a bearer credential,
-exactly as the Publishing API does:
+The migrations and media endpoints take the app's deploy key as a bearer
+credential, exactly as the Publishing API does:
 
 ```http
 Authorization: Bearer kxdk_<64 hex characters>
@@ -127,8 +131,8 @@ Authorization: Bearer kxdk_<64 hex characters>
 
 The key is checked before the body is read. A missing, malformed, or wrong
 key returns `401` with code `DeployKeyRequired`; repeated failures from one IP
-return `429` with code `TooManyFailedAttempts`. A valid key grants every
-migrations endpoint. Making a key, storing its hash as `DEPLOY_KEY_HASH`, and
+return `429` with code `TooManyFailedAttempts`. A valid key grants all of
+these endpoints. Making a key, storing its hash as `DEPLOY_KEY_HASH`, and
 the failure limit are described in
 [the Publishing API](publishing-api.md#authentication-the-deploy-key).
 
@@ -136,7 +140,7 @@ the failure limit are described in
 every request is accepted, with or without a credential. Every other
 environment requires the hash, and boot fails without it.
 
-The ledger records who started a run as the deploy key actor: the first 12
+The migrations ledger records who started a run as the deploy key actor: the first 12
 characters of `DEPLOY_KEY_HASH`, or `development` when the key is open.
 
 ## List migrations
@@ -340,10 +344,77 @@ curl --header "Authorization: Bearer $DEPLOY_KEY" \
     http://localhost:2026/admin-api/v1/migrations/2026-12-20-create-visits/run
 ```
 
+## Upload media
+
+```http
+POST /admin-api/v1/media
+Content-Length: <bytes>
+```
+
+Stores one image as the site's media. Needs the object-store plugin. What media
+is, and how environments share it, is in [Media](media.md).
+[`kixx-dev media upload`](../kixx-dev/media.md) calls this endpoint for you.
+
+### Request
+
+The body is the file's raw bytes: no form, no JSON, and no file name.
+`Content-Length` is required. The server reads the type from the bytes and
+ignores `Content-Type`. By default it accepts JPEG, PNG, WebP, GIF, and AVIF
+images up to 10 MB; the app's [`MEDIA` config](media.md#settings) can change
+that.
+
+### Response
+
+`201 Created` when the image was stored, and `200 OK` when the site already had
+it. Both have the same body, so sending a file again is safe.
+
+```json
+{
+    "data": {
+        "type": "Media",
+        "id": "4a7d1ed414474e4033ac29ccb8653d9b0a1f7f2c0b5e2a7e6f3c9d8b1a2c3d4e.png",
+        "attributes": {
+            "path": "/media/4a7d1ed414474e4033ac29ccb8653d9b0a1f7f2c0b5e2a7e6f3c9d8b1a2c3d4e.png",
+            "contentType": "image/png",
+            "size": 48213
+        }
+    }
+}
+```
+
+| Attribute | Type | Meaning |
+| --- | --- | --- |
+| `path` | string | Where the site serves the image. Write this in your pages |
+| `contentType` | string | The type the server found in the bytes |
+| `size` | integer | The file's size in bytes |
+
+### Errors
+
+| Status | Code | Meaning |
+| --- | --- | --- |
+| `400` | `BAD_REQUEST_ERROR` | `Content-Length` is not a decimal integer |
+| `411` | `LengthRequired` | `Content-Length` is missing |
+| `413` | `MediaTooLarge` | The file is over `MEDIA.maxUploadBytes` |
+| `415` | `MediaTypeNotAllowed` | The bytes are not an image of an allowed type. SVG never is |
+
+Cloudflare refuses a request over your domain's plan limit before it reaches
+the app: also a `413`, but not a JSON:API document.
+
+There is no endpoint to list or delete media.
+
+### Example
+
+```bash
+curl --data-binary @photo.jpg \
+    --header "Authorization: Bearer $DEPLOY_KEY" \
+    --header "Content-Type: application/octet-stream" \
+    http://localhost:2026/admin-api/v1/media
+```
+
 ## Admin HTTP Basic authentication (jobs)
 
 The jobs endpoints use HTTP Basic credentials: an admin email address and
-password. The migrations endpoints don't; they take the deploy key.
+password. The migrations and media endpoints don't; they take the deploy key.
 
 ```http
 Authorization: Basic <base64(email:password)>

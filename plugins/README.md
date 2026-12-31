@@ -112,6 +112,7 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
 | `secrets` | Objects with `name`, `description` (one line), and `required`: `true` (the default), `false`, or `"outsideDevelopment"`. `BUILD_ID`, `ENVIRONMENT`, and `BRANCH` are reserved: the deploy sets them, so none is a secret name. See "Secrets". |
 | `cloudflare.kvNamespaces` | Objects with only `config`: a config path. See "Cloudflare Resources". |
 | `cloudflare.d1Databases` | Objects with only `config`: a config path. See "Cloudflare Resources". |
+| `cloudflare.r2Buckets` | Objects with `configMap` (a config path that names a map of blocks) and, optionally, `shared` (names from that map). See "Cloudflare Resources". |
 | `cloudflare.durableObjects` | Objects with `className`, `module` (a module path), and `config` (a config path). |
 | `routes` | Objects with `module` (a module path) and, to mount it, `mount` and `name`. `mount` starts with `/`. `name` is lowercase letters, digits, and hyphens. Give both or neither. See "Routes". |
 | `content` | `pagesDirectory`, `templatesDirectory`, and `staticAssetsDirectory`: at least one, each a directory path. Recorded in the registries as `contentRoots`, which the content compiler reads. See "Content". |
@@ -123,7 +124,7 @@ Three kinds of path appear:
 
 - **A module path** is relative to the manifest's directory, starts with `./`, ends in `.js`, and can't leave the directory: `./adapters/node/plugin.js`.
 - **A directory path** is the same without a file name: `./pages`.
-- **A config path** names a block in the environment config: a key from `config.keys`, then property names joined by dots (`VISITS.kvNamespace`). One manifest uses each config path once, across KV namespaces, D1 databases, and Durable Objects.
+- **A config path** names a block in the environment config: a key from `config.keys`, then property names joined by dots (`VISITS.kvNamespace`). One manifest uses each config path once, across KV namespaces, D1 databases, R2 buckets, and Durable Objects, and no other resource's path may sit inside a `configMap`, or a `configMap` inside another resource's path.
 
 **Core's manifest** (`kixx/plugin.json`) uses the same keys, with three differences. It has no `core`, `dependencies`, or `whenInstalled`. Each of its adapters must also name `loggerWriter` and `serverRequest`: a module path whose default export is the class. A plugin's manifest can't hold either.
 
@@ -403,21 +404,47 @@ In `development` with no `DEPLOY_KEY_HASH` set, the check is open: every request
 
 ## Cloudflare Resources
 
-A manifest declares each Cloudflare resource as a pointer to the config block that describes it:
+A manifest declares each Cloudflare resource as a pointer to the config that describes it. A `config` path names one block, which describes one resource. A `configMap` path names a map of blocks, which describes one resource per member:
 
 | Resource | Manifest entry | Config block |
 |---|---|---|
 | KV namespace | `{ "config": "VISITS.kvNamespace" }` | `{ bindingName, namespaceName, namespaceId }` |
 | D1 database | `{ "config": "VISITS.database" }` | `{ bindingName, databaseName, databaseId }` |
+| R2 buckets | `{ "configMap": "VISITS.buckets", "shared": [ "media" ] }` | For each bucket: `{ bindingName, bucketName }` |
 | Durable Object | `{ "className", "module", "config": "VISITS.durableObject" }` | `{ bindingName }` |
 
-The manifest's Cloudflare defaults give each block its `bindingName`. The project's `cloudflare-config.jsonc` supplies what has no default: the resource's own name and id. A Durable Object's class name and module come from the manifest, and its storage is always SQLite.
+The manifest's Cloudflare defaults give each block its `bindingName`. The project's `cloudflare-config.jsonc` supplies what has no default: the resource's own name and id. An R2 bucket has no id: Cloudflare addresses it by name. A Durable Object's class name and module come from the manifest, and its storage is always SQLite.
 
 Core's own resources follow the same model: `KEY_VALUE_STORE`, `CONTENT_STORE.kvNamespace`, and `CONTENT_STORE.durableObject`.
 
+**R2 buckets.** The members of a `configMap` are the ones in the manifest's Cloudflare defaults, plus any the project's config adds. So a developer adds a bucket of their own by adding a block to the map in `cloudflare-config.jsonc`, with its `bindingName` and `bucketName`, and edits no manifest.
+
+```json
+{
+    "config": {
+        "keys": [ "VISITS" ],
+        "defaults": {
+            "cloudflare": {
+                "VISITS": {
+                    "buckets": {
+                        "exports": { "bindingName": "VISITS_EXPORTS_BUCKET" },
+                        "media": { "bindingName": "VISITS_MEDIA_BUCKET" }
+                    }
+                }
+            }
+        }
+    },
+    "cloudflare": {
+        "r2Buckets": [ { "configMap": "VISITS.buckets", "shared": [ "media" ] } ]
+    }
+}
+```
+
+Each environment has a bucket of its own for a member, unless `shared` lists it. A shared member is one bucket for every environment, so it is named after the app and not after an environment's Worker. `shared` may name only members the manifest gives a default (in `config.defaults.all` or `config.defaults.cloudflare`), each once.
+
 **Durable Object classes.** The module's default export is the class. It is a thin shell: it imports `cloudflare:workers`, hands `ctx` and `env` to a plain class that holds the behavior, and delegates each method in one line (see "Thin Shells" in `test/README.md`). `cloudflare-durable-objects.generated.js` exports every declared class by its `className`, and the Cloudflare entry point re-exports that file. No other generated file imports a shell, so the Cloudflare registry loads in a unit test.
 
-Only KV namespaces, D1 databases, and Durable Object classes can be declared today. `kixx-dev cloudflare provision` creates or finds each KV namespace and D1 database by the name its block records and writes the id back, and `kixx-dev deploy` binds each one to the Worker under its `bindingName`.
+Only KV namespaces, D1 databases, R2 buckets, and Durable Object classes can be declared today. `kixx-dev cloudflare provision` creates or finds each KV namespace and D1 database by the name its block records and writes the id back, and `kixx-dev deploy` binds each one to the Worker under its `bindingName`. `provision` also creates each R2 bucket the account lacks, by its `bucketName`, and records nothing, since a bucket has no id; `deploy` binds it.
 
 ## Installing and Removing a Plugin
 
@@ -427,7 +454,7 @@ Only KV namespaces, D1 databases, and Durable Object classes can be declared tod
 
 1. Each plugin's files, byte for byte, to `plugins/<name>/`. Nothing is copied into the project's own `pages/`, `templates/`, or `static-assets/`.
 2. The generated files.
-3. In each environment of `cloudflare-config.jsonc`, the name of each KV namespace and D1 database the plugins declare (`namespaceName` or `databaseName`). Project config receives nothing else: no binding name, no id, and no other value. A project with no `cloudflare-config.jsonc` gets no config change.
+3. In each environment of `cloudflare-config.jsonc`, the name of each KV namespace, D1 database, and R2 bucket the plugins declare (`namespaceName`, `databaseName`, or `bucketName`). Project config receives nothing else: no binding name, no id, and no other value. A project with no `cloudflare-config.jsonc` gets no config change.
 4. Each plugin's version, and a digest of each of its files, in `kixx.lock.json`.
 
 Before the first write, the project's own Kixx validates the installation with the new manifests added, so a plugin the project's validator rejects is never copied.
@@ -437,7 +464,7 @@ Before the first write, the project's own Kixx validates the installation with t
 For a plugin author, that sets these rules:
 
 - **Dependencies are installed first.** `add` installs each plugin in `dependencies` that the project lacks, before the plugin that names it. A dependency `kixx-dev` doesn't carry must be in the project already.
-- **The config path decides a resource's name.** `add` and `kixx-dev env create` name a KV namespace or a D1 database `<the environment's Worker name>-<suffix>`, where the suffix is the block's config path in lowercase with a hyphen at each word boundary. For a Worker named `my-site`, `DOCUMENT_STORE` gives `my-site-document-store`, and `VISITS.kvNamespace` gives `my-site-visits-kv-namespace`. Choose the path with the name in mind. The developer may change the name before provisioning.
+- **The config path decides a resource's name.** `add` and `kixx-dev env create` name a KV namespace or a D1 database `<the environment's Worker name>-<suffix>`, where the suffix is the block's config path in lowercase with a hyphen at each word boundary. For a Worker named `my-site`, `DOCUMENT_STORE` gives `my-site-document-store`, and `VISITS.kvNamespace` gives `my-site-visits-kv-namespace`. Choose the path with the name in mind. An R2 bucket's suffix is its member name alone: `files` in any map gives `my-site-files`. A shared bucket starts with the app's name, the top-level `name` of `cloudflare-config.jsonc`, so it has one name in every environment. The developer may change the name before provisioning.
 - **Give every `bindingName` a default** in the manifest's Cloudflare defaults. `add` writes only a resource's name, and provisioning only its id.
 - **Give every other config value a default.** `add` writes no value that is not a resource name, so a value with no default stays unset until the developer adds it by hand.
 - **A Durable Object class can't be removed from a deployed Worker yet.** Cloudflare refuses an upload that drops a class it has storage for, so an environment that was deployed with the plugin can't be deployed again without it. `remove` warns when the plugin declares a class.
@@ -457,6 +484,15 @@ A `whenInstalled` block is merged into the plugin when the named plugin is insta
 ```
 
 Its lifecycle modules and routes are added after the plugin's own, and its `content` is one more content root. It is not a dependency: the plugin works without the other one. "Installed" means a directory under `plugins/` with a `plugin.json`.
+
+To keep that true:
+
+- **Nothing outside the block may import the other plugin.** A module the manifest names elsewhere, or `mod.js`, loads in every project, and an import of a plugin that isn't there fails the boot. `test/kixx/import-hygiene.test.js` checks it for the plugins in this repository.
+- **Give the feature its own public entry**, beside `mod.js`, for the same reason.
+- **Register in `initialize()` whatever needs the other plugin's services.** A `whenInstalled` name doesn't order lifecycle modules as a dependency does, so the other plugin's `register()` may run after yours.
+- **The block holds no config key and no Cloudflare resource.** Declare those at the top level. They exist whether or not the other plugin is installed.
+
+The object-store plugin is the example: Files, in `files-plugin.js`, `files-routes.js`, and `files-mod.js`, is there only with doc-store.
 
 ## Entry Points
 
@@ -591,6 +627,6 @@ Nothing in `app/`, `templates/`, or `pages/` should change. If a platform forces
 
 ## The Legacy Map
 
-Six v6 adapter packages are not plugins yet: the document store engine, the object store, and the job queue, each for Node.js and Cloudflare. They wait in `reference-app/plugins/`, listed by `reference-app/plugins/node.js` and `reference-app/plugins/cloudflare.js`. Nothing loads those two files.
+Two v6 adapter packages are not plugins yet: the job queue's, for Node.js and for Cloudflare. They wait in `reference-app/plugins/`, listed by `reference-app/plugins/node.js` and `reference-app/plugins/cloudflare.js`. Nothing loads those two files.
 
 When a package becomes a plugin with a manifest, delete its entry. Delete each file when it is empty.

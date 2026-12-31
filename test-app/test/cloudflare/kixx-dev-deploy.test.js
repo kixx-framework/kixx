@@ -2,9 +2,10 @@
  * Cloudflare only, and the operator's to run. The real `kixx-dev`, run as a
  * child process the way a developer runs it, deploys a throwaway environment
  * of a copy of the built test app to a real Cloudflare account: a first
- * deploy, a code deploy while a client polls the site and must never see a
- * 5xx, a content-only deploy, the refusals, and a deploy key rotation. Then
- * this file deletes everything the run made.
+ * deploy, an image uploaded and served as media, a code deploy while a client
+ * polls the site and must never see a 5xx, a content-only deploy, the
+ * refusals, and a deploy key rotation. Then this file deletes everything the
+ * run made for itself.
  *
  * It needs these variables, and fails at once naming them when one is
  * missing:
@@ -15,9 +16,16 @@
  *
  * Every resource it makes is named with the run id, and it touches no
  * other: the Worker `kixx-test-app-it-<run id>`, its two KV namespaces,
- * `kixx-test-app-it-<run id>-key-value-store` and `-content-store`, and its
- * D1 database, `kixx-test-app-it-<run id>-document-store`. A run that is
- * killed leaves them: delete them in the dashboard.
+ * `kixx-test-app-it-<run id>-key-value-store` and `-content-store`, its D1
+ * database, `kixx-test-app-it-<run id>-document-store`, and its R2 bucket,
+ * `kixx-test-app-it-<run id>-files`. A run that is killed leaves them: delete
+ * them in the dashboard.
+ *
+ * The one exception is the media bucket, `kixx-test-app-media`, which every
+ * environment of the test app shares. The run may create it, and uploads two
+ * fixture images to it, the same on every run. Never delete it. Nothing here
+ * writes to the run's own bucket: a bucket that holds an object can't be
+ * deleted.
  *
  * The project is a copy of the built test app, made a git repository whose
  * only remote is a bare repository in a temporary directory.
@@ -57,6 +65,7 @@ import { getRuntimeCommand } from '../../lib/server-process.js';
 import { describeOnTarget } from '../test-helpers/target.js';
 import { runCommand } from '../test-helpers/run-command.js';
 import { createCloudflareApi } from '../test-helpers/cloudflare-api.js';
+import { MEDIA_IMAGES, getMediaPath, isSameBytes } from '../test-helpers/media-fixtures.js';
 import { describeFailures, startBuildPoller, summarizePoll } from '../test-helpers/build-poller.js';
 import {
     copyBuild,
@@ -67,6 +76,7 @@ import {
 } from '../test-helpers/local-server.js';
 import { parseJsonc } from '../../../kixx/config/parse-jsonc.js';
 import {
+    SHARED_MEDIA_BUCKET_NAME,
     createKixxDevEnvironment,
     createKixxDevSession,
     createRunId,
@@ -84,6 +94,7 @@ const KIXX_DEV = fileURLToPath(new URL('../../../devkit/kixx-dev.js', import.met
 const TITLE = 'cloudflare: kixx-dev deploy';
 
 const API = '/publishing-api/v1';
+const MEDIA_API = '/admin-api/v1/media';
 const ENVIRONMENT_PATH = '/integration-probe/environment';
 
 // A run that asks Cloudflare gets most of a block's 10 seconds. Git gets
@@ -99,6 +110,10 @@ const WAIT_STEP_MS = 8000;
 // inside its 10 seconds.
 const SITE_WAIT_MS = 7000;
 const SITE_REQUEST_TIMEOUT_MS = 2000;
+
+// An upload is a read and a write of R2, and `kixx-dev media upload` starts a
+// process too. Each shares its block with one request for the image.
+const UPLOAD_TIMEOUT_MS = 6000;
 
 // How many steps wait for a run that bundles the Worker: a deploy (about 96
 // seconds; the run itself is killed at 120), and a dry run or a refusal
@@ -143,6 +158,7 @@ const {
     worker: WORKER,
     namespaceTitles: NAMESPACE_TITLES,
     databaseName: DATABASE_NAME,
+    bucketNames: BUCKET_NAMES,
 } = nameRunResources(RUN_ID);
 
 const REQUIRED_SECRET = 'INTEGRATION_TEST_DEPLOY_SECRET';
@@ -258,6 +274,12 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
         assertEqual(JSON.stringify({ databaseName: DATABASE_NAME }), JSON.stringify(block?.DOCUMENT_STORE));
 
+        // And object-store: the environment's own bucket, and the shared one.
+        assertEqual(
+            JSON.stringify({ buckets: { files: { bucketName: BUCKET_NAMES[0] }, media: { bucketName: SHARED_MEDIA_BUCKET_NAME } } }),
+            JSON.stringify(block?.OBJECT_STORE),
+        );
+
         await commitAll('Set up the environment');
         await push();
     });
@@ -280,6 +302,16 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         assertEqual(DURABLE_OBJECT_CLASSES, classNamesOf(data.durableObjects));
         assert(data.durableObjects.every(({ status }) => status === 'pending'), 'a Durable Object class is not pending');
         assertEqual(`${ DATABASE_NAME } created`, (data.d1Databases ?? []).map(({ databaseName, action }) => `${ databaseName } ${ action }`).join(', '));
+
+        const bucketActions = Object.fromEntries((data.r2Buckets ?? []).map(({ bucketName, action }) => [ bucketName, action ]));
+
+        assertEqual([ ...BUCKET_NAMES, SHARED_MEDIA_BUCKET_NAME ].sort().join(','), Object.keys(bucketActions).sort().join(','));
+        assertEqual('created', bucketActions[BUCKET_NAMES[0]]);
+        assert(
+            [ 'created', 'verified' ].includes(bucketActions[SHARED_MEDIA_BUCKET_NAME]),
+            `the shared media bucket was ${ bucketActions[SHARED_MEDIA_BUCKET_NAME] }`,
+        );
+
         assertEqual('set', data.secrets?.deployKeyHash);
         assertEqual('generated', data.secrets?.deployKeySource);
         assertMatches(new RegExp(`^https://${ WORKER }\\.[a-z0-9-]+\\.workers\\.dev$`), data.workersDev?.url);
@@ -393,6 +425,45 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
     });
 
     waitForSteadyBuild('the first build', () => facts.firstBuild);
+
+    // The two bindings: the Worker can use only a bucket the deploy bound.
+    // The image is a fixture, so the shared bucket holds the same object
+    // after every run.
+    step('the Worker stores an image in the media bucket and serves it (CF-2, DATA-3)', async () => {
+        const [ image ] = MEDIA_IMAGES;
+        const pathname = await getMediaPath(image);
+
+        const uploaded = await fetchWithKey(MEDIA_API, facts.deployKey, {
+            method: 'POST',
+            body: image.bytes,
+            timeoutMs: UPLOAD_TIMEOUT_MS,
+        });
+
+        assert([ 200, 201 ].includes(uploaded.status), `POST ${ MEDIA_API } answered ${ uploaded.status }`);
+        assertEqual(pathname, uploaded.body?.data?.attributes?.path);
+
+        await assertServesImage(pathname, image);
+    });
+
+    step('kixx-dev media upload sends an image to the site (CLI-5)', async () => {
+        const image = MEDIA_IMAGES[1];
+        const pathname = await getMediaPath(image);
+
+        // Outside the project, whose working tree must stay clean.
+        const file = path.join(gitDirectory, image.name);
+
+        await fsp.writeFile(file, image.bytes);
+
+        const run = await kixxDev([ 'media', 'upload', '-e', ENVIRONMENT, '--file', file ], { timeout: UPLOAD_TIMEOUT_MS });
+        const data = dataOf(run);
+
+        assertShowsNothingHidden(run);
+
+        assertEqual(`${ ENVIRONMENT } ${ facts.origin }`, `${ data.environment } ${ data.origin }`);
+        assertEqual(`${ file } ${ pathname }`, data.uploaded.map((uploaded) => `${ uploaded.file } ${ uploaded.path }`).join(', '));
+
+        await assertServesImage(pathname, image);
+    });
 
     // 5. A code deploy, while a client polls the site.
 
@@ -757,11 +828,18 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
     }
 
     // Deletes, through the API, what the run made: the Worker, the run's two
-    // KV namespaces, and its D1 database, each found by the run's own names,
-    // so a run that failed half way is cleaned up too. What can't be deleted is printed by
-    // name, and the block fails.
+    // KV namespaces, its D1 database, and its own R2 bucket, each found by the
+    // run's own names, so a run that failed half way is cleaned up too. What
+    // can't be deleted is printed by name, and the block fails. The shared
+    // media bucket stays.
     async function cleanUp() {
-        const leftBehind = (await deleteRunResources({ api, worker: WORKER, namespaceTitles: NAMESPACE_TITLES, databaseNames: [ DATABASE_NAME ] })).map(redact);
+        const leftBehind = (await deleteRunResources({
+            api,
+            worker: WORKER,
+            namespaceTitles: NAMESPACE_TITLES,
+            databaseNames: [ DATABASE_NAME ],
+            bucketNames: BUCKET_NAMES,
+        })).map(redact);
 
         for (const line of leftBehind) {
             say(`the clean-up left behind ${ line }: delete it in the Cloudflare dashboard`);
@@ -807,19 +885,34 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         }
     }
 
+    // The image at its public path, with the type and the bytes it was sent
+    // with.
+    async function assertServesImage(pathname, image) {
+        const response = await fetch(`${ facts.origin }${ pathname }`, { redirect: 'manual', signal: AbortSignal.timeout(SITE_REQUEST_TIMEOUT_MS) });
+        const bytes = new Uint8Array(await response.arrayBuffer());
+
+        assertEqual(200, response.status, `GET ${ pathname }`);
+        assertEqual(image.contentType, response.headers.get('content-type'));
+        assertEqual('public, max-age=31536000, immutable', response.headers.get('cache-control'));
+        assert(isSameBytes(image.bytes, bytes), `GET ${ pathname } served other bytes`);
+    }
+
     // A protected route, with a deploy key as a bearer token. An error from
-    // here names the path and nothing else.
-    async function fetchWithKey(pathname, deployKey) {
+    // here names the method and the path and nothing else.
+    async function fetchWithKey(pathname, deployKey, options = {}) {
+        const { method = 'GET', body: requestBody, timeoutMs = SITE_REQUEST_TIMEOUT_MS } = options;
         let response;
 
         try {
             response = await fetch(`${ facts.origin }${ pathname }`, {
+                method,
+                body: requestBody,
                 headers: { authorization: `Bearer ${ deployKey }`, accept: 'application/json' },
                 redirect: 'manual',
-                signal: AbortSignal.timeout(SITE_REQUEST_TIMEOUT_MS),
+                signal: AbortSignal.timeout(timeoutMs),
             });
         } catch {
-            throw new Error(`The request failed: GET ${ pathname }`);
+            throw new Error(`The request failed: ${ method } ${ pathname }`);
         }
 
         let body = null;

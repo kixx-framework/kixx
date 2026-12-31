@@ -26,11 +26,6 @@ import ContentAddressableIndexStoreCore from '../../../kixx/adapters/cloudflare/
 const REPOSITORY_DIRECTORY = fileURLToPath(new URL('../../../', import.meta.url));
 const MANIFEST_FILE = path.join(REPOSITORY_DIRECTORY, 'plugins/doc-store/plugin.json');
 
-const OWNER_DIRECTORIES = {
-    kixx: 'kixx',
-    'doc-store': 'plugins/doc-store',
-};
-
 class SilentLoggerWriter {
     write() {}
 }
@@ -39,14 +34,14 @@ async function readRepositoryInstallation() {
     return readInstallation({ fileSystem: createProjectFileSystem(REPOSITORY_DIRECTORY) });
 }
 
-// The lifecycle modules of core and doc-store for one target, in the order a
-// generated registry lists them.
+// The lifecycle modules of core and every first-party plugin for one target,
+// in the order a generated registry lists them.
 async function loadPlugins(installation, target) {
     const plugins = new Map();
 
     for (const { owner, module } of installation.targets[target].lifecycle) {
-        assert(Object.hasOwn(OWNER_DIRECTORIES, owner), `no other plugin is installed (${ owner })`);
-        const file = path.join(REPOSITORY_DIRECTORY, OWNER_DIRECTORIES[owner], module);
+        const ownerDirectory = owner === 'kixx' ? 'kixx' : `plugins/${ owner }`;
+        const file = path.join(REPOSITORY_DIRECTORY, ownerDirectory, module);
         plugins.set(`${ owner }:${ module }`, await import(pathToFileURL(file).href));
     }
 
@@ -111,7 +106,7 @@ describe('doc-store plugin', ({ describe }) => {
         it('resolves with core\'s manifest, with its D1 database and no secret', async () => {
             const installation = await readRepositoryInstallation();
 
-            assertEqual('kixx,doc-store', installation.entries.map(({ name }) => name).join(','));
+            assert(installation.entries.some(({ name }) => name === 'doc-store'));
             assertEqual(
                 JSON.stringify([ { owner: 'doc-store', config: 'DOCUMENT_STORE' } ]),
                 JSON.stringify(installation.d1Databases),

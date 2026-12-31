@@ -143,6 +143,7 @@ The Worker gets these bindings:
 | Each name in `.env.<environment>` | Its value, as plain text. The file is optional. |
 | Each KV namespace | The namespace id recorded in `cloudflare-config.jsonc`. |
 | Each D1 database | The database id recorded in `cloudflare-config.jsonc`, for each D1 database your plugins declare. |
+| Each R2 bucket | The bucket name recorded in `cloudflare-config.jsonc`, for each bucket your plugins declare or your config adds. `deploy` doesn't check that the bucket exists: `kixx-dev cloudflare provision` creates it. |
 | Each Durable Object class | The classes Kixx and your plugins declare. Cloudflare creates a class's storage the first time a deploy declares it. |
 | Each secret on the Worker | Carried over from the Worker's newest version, which is normally the one it serves. |
 
@@ -159,7 +160,7 @@ live by itself.
 
 **`.env.<environment>`** may not hold `BUILD_ID`. An `ENVIRONMENT` or
 `BRANCH` line in it is ignored. A name that is also a KV or Durable Object
-binding, a D1 binding, a declared secret, or a secret on the Worker is refused.
+binding, a D1 or R2 binding, a declared secret, or a secret on the Worker is refused.
 
 **The Worker's settings.** An optional `WORKER_VERSION` block under the
 environment in `cloudflare-config.jsonc` may set `compatibility_date`,
@@ -230,6 +231,9 @@ These exit `2`, each with a message that names the fix:
   `--build-id` that is not a build id, or that is the running build's.
 - The environment has no Worker yet, a KV namespace or D1 database has no recorded id, or
   the Worker lacks a required secret: run `kixx-dev cloudflare provision`.
+- An R2 bucket block in `cloudflare-config.jsonc` that
+  [`cloudflare provision` refuses](cloudflare.md#r2-buckets) too, such as a
+  shared bucket that two environments record under different names.
 - A name in `.env.<environment>` that can't be bound, or a `WORKER_VERSION`
   key that is not one of the six.
 - Cloudflare refused the token: the message says what the token needs.

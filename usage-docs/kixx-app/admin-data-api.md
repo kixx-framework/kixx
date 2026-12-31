@@ -17,9 +17,10 @@ The API is mounted at:
 
 Nothing is exposed by default. A Collection is reachable only when the
 application's code registers it as a resource, and only through the
-operations that registration declares. The shipped app registers one
-resource, [Files](#files). There is no automatic Collection
-enumeration and no wildcard grant to future Collections.
+operations that registration declares. Until this API ships as part of a
+plugin, no project serves it, and nothing registers [Files](#files), the one
+resource described here. There is no automatic Collection enumeration and no
+wildcard grant to future Collections.
 
 A request is allowed only when **both** hold:
 

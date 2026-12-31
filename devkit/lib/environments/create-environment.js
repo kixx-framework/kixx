@@ -13,6 +13,7 @@
 
 import path from 'node:path';
 
+import { CLOUDFLARE_CONFIG_FILE_NAME, NODE_CONFIG_FILE_NAME } from '../config-file-names.js';
 import defaultFileSystem from '../file-system.js';
 import { insertJsoncMember } from '../jsonc/edit-jsonc.js';
 import { FINGERPRINT_NOTE, formatStep } from '../next-steps.js';
@@ -34,8 +35,6 @@ import { DEFAULT_ENVIRONMENT, DEFAULT_ENVIRONMENT_BRANCH, DEPLOY_KEY_VARIABLE } 
 
 
 const SETTINGS_PATHNAME = '.kixx/config.json';
-const NODE_CONFIG_PATHNAME = 'node-config.jsonc';
-const CLOUDFLARE_CONFIG_PATHNAME = 'cloudflare-config.jsonc';
 const EXAMPLE_DOTENV_PATHNAME = 'example.env';
 
 // A workers.dev subdomain allows no more.
@@ -307,18 +306,18 @@ function createDifferingValueError({ name, key, flag, recorded, given, filepath 
 // The app refuses to boot an environment its config doesn't define, so each
 // config file gets a block for the new one.
 async function planNodeConfig(project) {
-    const filepath = path.join(project.projectDirectory, NODE_CONFIG_PATHNAME);
+    const filepath = path.join(project.projectDirectory, NODE_CONFIG_FILE_NAME);
     const text = await readTextFile(project.fileSystem, filepath);
 
     if (text === null) {
         throw new UsageError(
-            `The project has no ${ NODE_CONFIG_PATHNAME } (looked for ${ filepath }). The app's Node.js and Deno `
+            `The project has no ${ NODE_CONFIG_FILE_NAME } (looked for ${ filepath }). The app's Node.js and Deno `
             + 'server reads its environments from it. Restore the file and try again.',
         );
     }
 
     return planConfigEdit(project, {
-        pathname: NODE_CONFIG_PATHNAME,
+        pathname: NODE_CONFIG_FILE_NAME,
         filepath,
         text,
         renderBlock: () => '{}',
@@ -329,7 +328,7 @@ async function planNodeConfig(project) {
 // own Worker with its own resources.
 async function planCloudflareConfig(project) {
     const { projectDirectory, fileSystem, parseJsonc, tooling, name } = project;
-    const filepath = path.join(projectDirectory, CLOUDFLARE_CONFIG_PATHNAME);
+    const filepath = path.join(projectDirectory, CLOUDFLARE_CONFIG_FILE_NAME);
     const text = await readTextFile(fileSystem, filepath);
 
     if (text === null) {
@@ -362,7 +361,7 @@ async function planCloudflareConfig(project) {
         return CLOUDFLARE_ENVIRONMENT_BLOCK.replaceAll(WORKER_NAME_TOKEN, () => escaped);
     };
 
-    const plan = planConfigEdit(project, { pathname: CLOUDFLARE_CONFIG_PATHNAME, filepath, text, renderBlock });
+    const plan = planConfigEdit(project, { pathname: CLOUDFLARE_CONFIG_FILE_NAME, filepath, text, renderBlock });
 
     // An environment the file already has is left as it is, so nothing more
     // is read for it.

@@ -16,9 +16,14 @@ import { startLongRun } from './long-run.js';
 export const TOKEN_VARIABLE = 'INTEGRATION_TESTS_CLOUDFLARE_API_TOKEN';
 export const ACCOUNT_VARIABLE = 'INTEGRATION_TESTS_CLOUDFLARE_ACCOUNT_ID';
 
-// Every Worker and namespace a run makes starts with this, so what a killed
-// run left can be found and deleted by hand.
+// Every Worker, namespace, database, and bucket a run makes for itself starts
+// with this, so what a killed run left can be found and deleted by hand.
 export const THROWAWAY_WORKER_PREFIX = 'kixx-test-app-it-';
+
+// The media bucket every environment of the test app shares, a run's
+// throwaway one and the deployed test app among them. A run may create it,
+// and nothing ever deletes it: media is permanent.
+export const SHARED_MEDIA_BUCKET_NAME = 'kixx-test-app-media';
 
 const DEFAULT_TIMEOUT_MS = 4500;
 const LONG_RUN_TIMEOUT_MS = 120000;
@@ -39,10 +44,11 @@ export function createRunId() {
 }
 
 /**
- * The names of everything a run makes on Cloudflare.
+ * The names of everything a run makes on Cloudflare for itself, and may
+ * delete. The media bucket is not among them: see SHARED_MEDIA_BUCKET_NAME.
  *
  * @param {string} runId - From createRunId().
- * @returns {{ environment: string, worker: string, namespaceTitles: string[], databaseName: string }}
+ * @returns {{ environment: string, worker: string, namespaceTitles: string[], databaseName: string, bucketNames: string[] }}
  */
 export function nameRunResources(runId) {
     assert(isNonEmptyString(runId) && RUN_ID_PATTERN.test(runId), 'nameRunResources: runId must be 6 to 20 lowercase letters and digits');
@@ -55,6 +61,7 @@ export function nameRunResources(runId) {
         worker,
         namespaceTitles: Object.freeze([ `${ worker }-content-store`, `${ worker }-key-value-store` ]),
         databaseName: `${ worker }-document-store`,
+        bucketNames: Object.freeze([ `${ worker }-files` ]),
     });
 }
 
@@ -436,20 +443,34 @@ export function createKixxDevSession(options) {
 
 /**
  * Deletes, through the API, what a run made: its custom domain, its Worker,
- * its two KV namespaces, and its D1 database. Each is found by the run's own
- * names, so a run that failed half way is cleaned up too. It refuses a name
- * that isn't a throwaway run's.
+ * its two KV namespaces, its D1 database, and its R2 bucket. Each is found by
+ * the run's own names, so a run that failed half way is cleaned up too.
+ *
+ * It refuses a name that isn't a throwaway run's, before it deletes anything,
+ * and the shared media bucket's name outright. Give it the names
+ * nameRunResources() made, never those provision reported: the shared bucket
+ * is among them.
  *
  * @param {Object} options
  * @param {Object} options.api - From createCloudflareApi().
  * @param {string} options.worker - The run's Worker.
  * @param {string[]} options.namespaceTitles - The run's two namespaces.
  * @param {string[]} options.databaseNames - The run's D1 databases.
+ * @param {string[]} options.bucketNames - The run's R2 buckets. They must be empty: Cloudflare refuses to delete one that holds an object.
  * @param {string|null} [options.hostname] - The run's custom domain, if it attached one.
  * @returns {Promise<string[]>} What could not be deleted, each with why. Empty when all is gone. Pass each through redact().
  * @throws {AssertionError} When a name is not a throwaway run's. Nothing is deleted then.
  */
-export async function deleteRunResources({ api, worker, namespaceTitles, databaseNames, hostname = null }) {
+export async function deleteRunResources({ api, worker, namespaceTitles, databaseNames, bucketNames, hostname = null }) {
+    assert(Array.isArray(bucketNames), 'deleteRunResources: bucketNames must be an array');
+
+    // First and on its own, so it holds whatever the Worker, and no change to
+    // the rules after it can let this name through.
+    assert(
+        !bucketNames.includes(SHARED_MEDIA_BUCKET_NAME),
+        `deleteRunResources: ${ SHARED_MEDIA_BUCKET_NAME } is shared by every environment and is never deleted`,
+    );
+
     assert(
         isNonEmptyString(worker) && worker.startsWith(THROWAWAY_WORKER_PREFIX) && worker.length > THROWAWAY_WORKER_PREFIX.length,
         `deleteRunResources: the Worker's name must start with ${ THROWAWAY_WORKER_PREFIX }`,
@@ -461,6 +482,10 @@ export async function deleteRunResources({ api, worker, namespaceTitles, databas
     assert(
         Array.isArray(databaseNames) && databaseNames.every((name) => isNonEmptyString(name) && name.startsWith(`${ worker }-`)),
         'deleteRunResources: every database name must start with the Worker\'s name',
+    );
+    assert(
+        bucketNames.every((name) => isNonEmptyString(name) && name.startsWith(`${ worker }-`)),
+        'deleteRunResources: every bucket name must start with the Worker\'s name',
     );
     assert(hostname === null || isNonEmptyString(hostname), 'deleteRunResources: hostname must be a non-empty string or null');
 
@@ -501,6 +526,12 @@ export async function deleteRunResources({ api, worker, namespaceTitles, databas
                 await api.deleteD1Database(database.id);
             }
         });
+    }
+
+    // After the Worker, which binds them.
+    for (const name of bucketNames) {
+        // eslint-disable-next-line no-await-in-loop
+        await attempt(`the R2 bucket ${ name }`, () => api.deleteR2Bucket(name));
     }
 
     return leftBehind;

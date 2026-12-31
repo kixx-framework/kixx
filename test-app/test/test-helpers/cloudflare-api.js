@@ -2,7 +2,10 @@
 // against Cloudflare and for clear-cloudflare.js: it reads what a test
 // checks, deletes what a test made, and empties the test app's KV namespaces.
 // It deletes a D1 database only by the id a caller found by name, and the
-// callers look only for names a run made.
+// callers look only for names a run made. It deletes an R2 bucket by its name:
+// call deleteR2Bucket() only through deleteRunResources() (kixx-dev-session.js),
+// which refuses every name but a run's own. It never lists or deletes a
+// bucket's objects.
 // It is not a test file: the runner collects only `*.test.js`.
 //
 // It is apart from kixx-dev's own client on purpose: the test checks that
@@ -31,6 +34,8 @@
 //     GET    /accounts/{account_id}/d1/database?name=<name>&page=<n>&per_page=1000
 //     GET    /accounts/{account_id}/d1/database/{database_id}
 //     DELETE /accounts/{account_id}/d1/database/{database_id}
+//     GET    /accounts/{account_id}/r2/buckets/{bucket_name}
+//     DELETE /accounts/{account_id}/r2/buckets/{bucket_name}
 
 import { assert, isNonEmptyString } from 'kixx-assert';
 
@@ -349,6 +354,26 @@ export function createCloudflareApi(options) {
          */
         async deleteD1Database(databaseId) {
             return (await request('DELETE', `/d1/database/${ encodeSegment(databaseId) }`, { allowNotFound: true })) !== null;
+        },
+
+        /**
+         * @param {string} bucketName
+         * @returns {Promise<{ name: string }|null>} Null when the account has no such bucket
+         */
+        async getR2Bucket(bucketName) {
+            const envelope = await request('GET', `/r2/buckets/${ encodeSegment(bucketName) }`, { allowNotFound: true });
+
+            return envelope ? { name: envelope.result?.name } : null;
+        },
+
+        /**
+         * Deletes an R2 bucket. Cloudflare refuses one that holds an object.
+         * Call it only through deleteRunResources().
+         * @param {string} bucketName
+         * @returns {Promise<boolean>} False when there was no such bucket
+         */
+        async deleteR2Bucket(bucketName) {
+            return (await request('DELETE', `/r2/buckets/${ encodeSegment(bucketName) }`, { allowNotFound: true })) !== null;
         },
 
         /**

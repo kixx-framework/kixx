@@ -34,6 +34,7 @@ import {
 } from '../../lib/cloudflare/errors.js';
 
 import BundleError from '../../lib/bundler/bundle-error.js';
+import { MediaRejectedError } from '../../lib/media/upload-media.js';
 import { KixxVersionMismatchError, PluginFilesEditedError, PluginInUseError, PluginNotInstallableError } from '../../lib/plugins/errors.js';
 
 
@@ -81,7 +82,7 @@ describe('exit-codes', ({ describe }) => {
                 + '15 WorkingTreeDirty,16 CommitNotPushed,17 LiveCommitNotContained,18 CodeFingerprintMismatch,'
                 + '19 BuildCodeUnknown,20 BuildCodeMismatch,21 BuildNotFound,22 WorkerVersionNotDeployed,'
                 + '23 BundleFailed,24 DeployIncomplete,25 MigrationNotFound,26 MigrationConflict,27 MigrationFailed,'
-                + '28 KixxVersionMismatch,29 PluginNotInstallable,30 PluginInUse,31 PluginFilesEdited',
+                + '28 KixxVersionMismatch,29 PluginNotInstallable,30 PluginInUse,31 PluginFilesEdited,32 MediaRejected',
                 EXIT_CODES.map(({ code, name }) => `${ code } ${ name }`).join(','),
             );
         });
@@ -130,7 +131,7 @@ describe('exit-codes', ({ describe }) => {
                 + 'WorkingTreeDirty=15,CommitNotPushed=16,LiveCommitNotContained=17,CodeFingerprintMismatch=18,'
                 + 'BuildCodeUnknown=19,BuildCodeMismatch=20,BuildNotFound=21,WorkerVersionNotDeployed=22,'
                 + 'BundleFailed=23,DeployIncomplete=24,MigrationNotFound=25,MigrationConflict=26,MigrationFailed=27,'
-                + 'KixxVersionMismatch=28,PluginNotInstallable=29,PluginInUse=30,PluginFilesEdited=31',
+                + 'KixxVersionMismatch=28,PluginNotInstallable=29,PluginInUse=30,PluginFilesEdited=31,MediaRejected=32',
                 Object.entries(EXIT_CODE_BY_ERROR_CODE).map(([ name, code ]) => `${ name }=${ code }`).join(','),
             );
         });
@@ -422,6 +423,21 @@ describe('exit-codes', ({ describe }) => {
             assertEqual('PluginFilesEditedError', error.name);
             assertEqual('PluginFilesEdited', report.code);
             assertEqual(31, report.exitCode);
+            assert(error.data === data, 'its data');
+        });
+    });
+
+    // CLI-5, DATA-3: a site that refuses a file as media.
+    describe('the refusal of a media upload', ({ it }) => {
+        it('exits 32 for a MediaRejected error, which carries data', () => {
+            const data = { environment: 'production', origin: 'https://www.example.com', uploaded: [], rejected: [] };
+            const error = new MediaRejectedError('The site refused logo.svg.', data);
+            const report = describeError(error);
+
+            assert(error instanceof UsageError, 'a UsageError');
+            assertEqual('MediaRejectedError', error.name);
+            assertEqual('MediaRejected', report.code);
+            assertEqual(32, report.exitCode);
             assert(error.data === data, 'its data');
         });
     });

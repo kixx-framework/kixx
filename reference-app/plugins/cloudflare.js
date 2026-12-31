@@ -5,11 +5,9 @@
 // Delete an entry when its package becomes a plugin with a manifest, and
 // delete this file when the map is empty.
 import * as cloudflareJobQueue from './cloudflare-job-queue/plugin.js';
-import * as cloudflareObjectStore from './cloudflare-object-store/plugin.js';
 
 export const plugins = new Map([
     [ 'cloudflareJobQueue', cloudflareJobQueue ],
-    [ 'cloudflareObjectStore', cloudflareObjectStore ],
 ]);
 
 export const durableObjects = {

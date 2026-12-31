@@ -18,6 +18,7 @@ import serverRequestConformance from '../../test/kixx/http-router/server-request
 import formatDateGoldens from '../../test/kixx/hyperview/helpers/format-date-goldens.js';
 import keyValueStoreConformance from '../../test/kixx/key-value-store/key-value-store-conformance.js';
 import loggerWriterConformance from '../../test/kixx/logger/logger-writer-conformance.js';
+import objectStoreConformance from '../../test/plugins/object-store/lib/object-store/object-store-conformance.js';
 import { compileContent, createMemoryContentSource } from '../../kixx/content-compiler/mod.js';
 import formatDate from '../../kixx/hyperview/helpers/format-date.js';
 
@@ -35,6 +36,7 @@ export const PROBE_SUITES = Object.freeze({
     'format-date': formatDateGoldens,
     'key-value-store': keyValueStoreConformance,
     'logger-writer': loggerWriterConformance,
+    'object-store': objectStoreConformance,
     'server-request': serverRequestConformance,
 });
 
@@ -43,7 +45,7 @@ export const PROBE_SUITES = Object.freeze({
  * runtime and the code deployed there. Each takes the request's context and
  * returns the factory its suite calls.
  *
- * The six port suites have no entry. A port's factory builds that target's
+ * The seven port suites have no entry. A port's factory builds that target's
  * own adapter over that target's own bindings, so the app that mounts the
  * probe supplies it, beside these, as `createProbeHandler()`'s `factories`.
  * A suite with no factory on a target can be listed there but not run.

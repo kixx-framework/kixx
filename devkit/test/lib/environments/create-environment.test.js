@@ -726,6 +726,25 @@ describe('environments/create-environment createEnvironment()', ({ describe }) =
             assertEqual('my-site-notes-kv-namespace', production.NOTES.kvNamespace.namespaceName);
         });
 
+        it('names each R2 bucket, a shared one after the app, and leaves the other environments as they are (CF-1)', async () => {
+            const project = makeProject();
+
+            const tooling = makeTooling({
+                ...CORE_INSTALLATION,
+                r2Buckets: [ { owner: 'albums', configMap: 'ALBUMS.buckets', shared: [ 'media' ] } ],
+                targets: { cloudflare: { configDefaults: { ALBUMS: { buckets: { exports: {}, media: {} } } } } },
+            });
+
+            await create(project, { name: 'staging', tooling });
+
+            const { production, staging } = parseJsonc(readText(project, 'cloudflare-config.jsonc')).environments;
+
+            assertEqual(JSON.stringify({
+                buckets: { exports: { bucketName: 'my-site-staging-exports' }, media: { bucketName: 'my-site-media' } },
+            }), JSON.stringify(staging.ALBUMS));
+            assertEqual(JSON.stringify(parseJsonc(CLOUDFLARE_CONFIG).environments.production), JSON.stringify(production));
+        });
+
         it('leaves the other environments as they are', async () => {
             const project = makeProject();
 

@@ -42,6 +42,21 @@ const NOTES_MANIFEST = {
     migrations: [ { id: '2026-12-01-create-notes', module: './migrations/create-notes.js' } ],
 };
 
+// A map of R2 buckets, one of them shared by every environment.
+const ALBUMS_MANIFEST = {
+    name: 'albums',
+    version: '7.1.0',
+    config: {
+        keys: [ 'ALBUMS' ],
+        defaults: {
+            cloudflare: {
+                ALBUMS: { buckets: { exports: { bindingName: 'EXPORTS_BUCKET' }, media: { bindingName: 'MEDIA_BUCKET' } } },
+            },
+        },
+    },
+    cloudflare: { r2Buckets: [ { configMap: 'ALBUMS.buckets', shared: [ 'media' ] } ] },
+};
+
 const PAYLOAD_FILES = {
     '/payload/kixx/plugin.json': '{ "name": "kixx", "version": "7.1.0" }\n',
     '/payload/kixx/mod.js': 'export {};\n',
@@ -50,6 +65,7 @@ const PAYLOAD_FILES = {
     '/payload/plugins/notes/plugin.json': `${ JSON.stringify(NOTES_MANIFEST, null, 4) }\n`,
     '/payload/plugins/notes/lib/notes.js': 'export const notes = true;\n',
     '/payload/plugins/notes/static-assets/icon.png': ICON,
+    '/payload/plugins/albums/plugin.json': `${ JSON.stringify(ALBUMS_MANIFEST) }\n`,
     // A manifest key the project's validator doesn't know.
     '/payload/plugins/broken/plugin.json': '{ "name": "broken", "version": "7.1.0", "futureKey": true }\n',
     '/payload/plugins/orphan/plugin.json': '{ "name": "orphan", "version": "7.1.0", "dependencies": [ "nowhere" ] }\n',
@@ -308,6 +324,7 @@ describe('addPlugin', ({ describe, it }) => {
             assertEqual(JSON.stringify({
                 kvNamespaces: [ { owner: 'notes', config: 'NOTES.kvNamespace' } ],
                 d1Databases: [ { owner: 'doc-store', config: 'DOCUMENT_STORE' } ],
+                r2Buckets: [],
                 durableObjects: [ { owner: 'notes', className: 'NotesCounter', config: 'NOTES.durableObject' } ],
             }), JSON.stringify(result.cloudflare));
 
@@ -358,7 +375,7 @@ describe('addPlugin', ({ describe, it }) => {
         it('names no placeholder command as a next step', () => {
             const printed = [ ...result.nextSteps, ...result.warnings ].join('\n');
 
-            for (const name of [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'media upload', 'admin invite', 'admin reset', 'admin jobs' ]) {
+            for (const name of [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'admin invite', 'admin reset', 'admin jobs' ]) {
                 assertFalsy(printed.includes(`kixx-dev ${ name }`), `it names kixx-dev ${ name }`);
             }
         });
@@ -583,6 +600,63 @@ describe('addPlugin', ({ describe, it }) => {
         });
     });
 
+    // CF-1: each environment has its own resources, but for a shared bucket.
+    describe('a plugin with a map of R2 buckets', ({ before, it }) => {
+        let project;
+        let result;
+
+        before(async () => {
+            project = await makeProject();
+            result = await add(project, 'albums');
+        });
+
+        it('names each bucket in every environment, and a shared one the same in each (PLUG-3, CF-1)', () => {
+            assertEqual([
+                'production ALBUMS.buckets.exports.bucketName my-site-exports',
+                'production ALBUMS.buckets.media.bucketName my-site-media',
+                'staging ALBUMS.buckets.exports.bucketName my-site-staging-exports',
+                'staging ALBUMS.buckets.media.bucketName my-site-media',
+            ].join('\n'), result.config.map(({ environment, path, value }) => `${ environment } ${ path } ${ value }`).join('\n'));
+        });
+
+        it('lists the map it declares, and a step to provision each environment', () => {
+            assertEqual(
+                JSON.stringify([ { owner: 'albums', configMap: 'ALBUMS.buckets', shared: [ 'media' ] } ]),
+                JSON.stringify(result.cloudflare.r2Buckets),
+            );
+            assertEqual(
+                'Create the Cloudflare resources the albums plugin declares, in each environment:\n'
+                + '    kixx-dev cloudflare provision -e production\n'
+                + '    kixx-dev cloudflare provision -e staging',
+                result.nextSteps[0],
+            );
+        });
+
+        // DATA-2: buckets are declared in config.
+        it('names a bucket the developer added when it is run again, and nothing else', async () => {
+            const before = text(project.memory, 'cloudflare-config.jsonc');
+            const edited = before.replace(
+                '"buckets": {',
+                '"buckets": {\n                    // Monthly reports.\n                    "reports": { "bindingName": "REPORTS_BUCKET" },',
+            );
+
+            await project.memory.writeFile(CONFIG, edited);
+
+            const again = await add(project, 'albums');
+
+            assertEqual(JSON.stringify([ {
+                file: 'cloudflare-config.jsonc',
+                environment: 'production',
+                path: 'ALBUMS.buckets.reports.bucketName',
+                value: 'my-site-reports',
+            } ]), JSON.stringify(again.config));
+            assertEqual(
+                edited.replace('"REPORTS_BUCKET" }', '"REPORTS_BUCKET", "bucketName": "my-site-reports" }'),
+                text(project.memory, 'cloudflare-config.jsonc'),
+            );
+        });
+    });
+
     it('writes a placeholder name for an environment that names no Worker, with a step and a note', async () => {
         const project = await makeProject({
             [CONFIG]: CLOUDFLARE_CONFIG.replace('"WORKER": { "name": "my-site-staging" }', '"WORKER": {}'),
@@ -687,7 +761,7 @@ describe('addPlugin', ({ describe, it }) => {
             assertEqual('UsageError', error.code);
             assertEqual(2, describeError(error).exitCode);
             assertEqual(
-                'This kixx-dev has no plugin named "job-queue". It carries: broken, comments, doc-store, notes, orphan.',
+                'This kixx-dev has no plugin named "job-queue". It carries: albums, broken, comments, doc-store, notes, orphan.',
                 error.message,
             );
             assertFalsy(project.events.includes('read installation'));

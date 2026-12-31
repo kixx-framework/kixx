@@ -15,8 +15,8 @@
  *
  * Each resource is a step whose functions the pipeline calls directly; there
  * is no registry of steps. A failure after the first write leaves nothing a
- * re-run can't finish: a created namespace or database is adopted by its
- * name next time.
+ * re-run can't finish: a created namespace, database, or bucket is found
+ * by its name next time.
  * A failure after phase D saved a key says so: the next run finds the key
  * saved, and no longer tells anyone to copy it.
  * @module cloudflare/provision/provision-environment
@@ -28,11 +28,12 @@ import CloudflareAPIClient from '../cloudflare-api-client.js';
 import CloudflareApiError from '../cloudflare-api-error.js';
 import { readCloudflareEnvironment } from '../cloudflare-environment.js';
 import { toCloudflareAuthUsageError } from '../cloudflare-auth-guidance.js';
-import { CLOUDFLARE_CONFIG_FILE_NAME } from '../../cloudflare-config-loader.js';
+import { CLOUDFLARE_CONFIG_FILE_NAME } from '../../config-file-names.js';
 import { PROJECT_SECRETS_PATH, PROJECT_SETTINGS_PATH } from '../../environments/project-settings.js';
 import { editCloudflareConfig } from './cloudflare-config-edit.js';
 import { createKVNamespaces, decideKVNamespaces, listKVNamespaceIdChanges } from './kv-namespaces.js';
 import { createD1Databases, decideD1Databases, listD1DatabaseIdChanges } from './d1-databases.js';
+import { createR2Buckets, readR2Buckets } from './r2-buckets.js';
 import { reportDurableObjects } from './durable-objects.js';
 import { planWorker, readWorker, saveDeployKey, writeWorker } from './worker.js';
 import {
@@ -150,6 +151,7 @@ async function provision(args) {
     // Read only when the project declares a database: a project with none
     // needs no D1 permission on its token.
     const existingDatabases = model.d1Databases.length > 0 ? await client.listD1Databases() : [];
+    const r2Decisions = await readR2Buckets({ client, r2Buckets: model.r2Buckets });
     const durableObjectNamespaces = await client.listDurableObjectNamespaces();
 
     const customDomainFacts = recordedOrigin.kind === 'custom'
@@ -225,6 +227,7 @@ async function provision(args) {
     // E. Cloudflare writes.
     const kvNamespaces = await createKVNamespaces({ client, decisions: kvDecisions });
     const d1Databases = await createD1Databases({ client, decisions: d1Decisions });
+    const r2Buckets = await createR2Buckets({ client, decisions: r2Decisions });
     const workerResult = await writeWorker({ client, plan: workerPlan });
     await enableWorkersDev({ client, workerName, plan: workersDevPlan });
     const customDomain = await attachCustomDomain({ client, workerName, plan: customDomainPlan });
@@ -267,6 +270,7 @@ async function provision(args) {
         worker: workerResult.worker,
         kvNamespaces,
         d1Databases,
+        r2Buckets,
         durableObjects,
         secrets: secretsResult,
         workersDev: { url: workersDevPlan.url, action: workersDevPlan.action },

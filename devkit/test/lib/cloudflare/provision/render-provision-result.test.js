@@ -81,6 +81,17 @@ describe('cloudflare/provision/renderProvisionResult()', ({ it }) => {
         assertMatches(/KV namespace KEY_VALUE_STORE +my-site-kv +adopted\nD1 database DOCUMENT_STORE +my-site-document-store +created\n/, text);
     });
 
+    it('prints a row for each R2 bucket after the D1 databases, and says which is shared', () => {
+        const text = renderProvisionResult(makeResult({
+            r2Buckets: [
+                { bindingName: 'FILES_BUCKET', bucketName: 'my-site-files', shared: false, action: 'created' },
+                { bindingName: 'MEDIA_BUCKET', bucketName: 'my-site-media', shared: true, action: 'verified' },
+            ],
+        }));
+
+        assertMatches(/R2 bucket FILES_BUCKET +my-site-files +created\nR2 bucket MEDIA_BUCKET +my-site-media +verified, shared by every environment\n/, text);
+    });
+
     it('says when no file changed, and prints no next steps when there are none', () => {
         const text = renderProvisionResult(makeResult({ files: [], nextSteps: [], warnings: [], customDomain: null }));
 

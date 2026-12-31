@@ -147,18 +147,19 @@ function deriveName(targetDirectory) {
 }
 
 // The integration suite's test app: the skeleton, core, the theme, the
-// doc-store plugin, one test-only plugin that mounts the probe, and a second
-// page.
+// doc-store and object-store plugins, one test-only plugin that mounts the
+// probe, and a second page.
 const TEST_APP_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'test-app');
 const TEST_APP_PLUGIN_NAME = 'integration-probe';
 
 /**
  * Builds the integration suite's test app, named kixx-test-app, in
- * targetDirectory: a project with the doc-store plugin installed by the
- * project writer, as `kixx-dev add doc-store` installs it, the test-only
- * integration-probe plugin, the probe and the suites it runs, the test
- * app's own Cloudflare config, and its /about page. Everything else is
- * what `kixx-dev new` writes.
+ * targetDirectory: a project with the doc-store and object-store plugins
+ * installed by the project writer, as `kixx-dev add` installs them, the
+ * test-only integration-probe plugin, the probe and the suites it runs, the
+ * test app's own Cloudflare config, to which the writer adds the names of
+ * object-store's buckets, and its /about page. Everything else is what
+ * `kixx-dev new` writes.
  *
  * @param {string} targetDirectory - As for assembleProject()
  * @returns {Promise<string[]>} Every file written, as sorted POSIX paths relative to the target
@@ -168,9 +169,9 @@ export function assembleTestApp(targetDirectory) {
     return assembleProject({
         targetDirectory,
         name: 'kixx-test-app',
-        // From the payload, so the probe's imports of it are its installed
-        // files.
-        plugins: [ 'doc-store' ],
+        // From the payload, so the probe's imports of them are their
+        // installed files.
+        plugins: [ 'doc-store', 'object-store' ],
         overlays: [
             {
                 from: path.join(TEST_APP_DIRECTORY, TEST_APP_PLUGIN_NAME),

@@ -12,6 +12,7 @@ export const CONFIG_FILEPATH = '/work/my-site/cloudflare-config.jsonc';
  * @param {Object} [options.block] - Keys merged into the environment's block of the parsed config
  * @param {Array<Object>} [options.kvNamespaces] - Replaces the two of core
  * @param {Array<Object>} [options.d1Databases] - None by default, as for a project with no plugins
+ * @param {Array<Object>} [options.r2Buckets] - None by default, as for a project with no plugins
  * @param {Array<Object>} [options.durableObjects] - Added after core's one
  * @param {Object} [options.secretsManifest] - Replaces the manifest's three lists
  * @returns {Readonly<Object>}
@@ -37,6 +38,7 @@ export function makeCloudflareModel(options) {
             },
         ],
         d1Databases = [],
+        r2Buckets = [],
         durableObjects = [],
         secretsManifest = { required: [], optional: [ 'API_KEY' ], requiredOutsideDevelopment: [ 'DEPLOY_KEY_HASH' ] },
     } = options ?? {};
@@ -57,6 +59,7 @@ export function makeCloudflareModel(options) {
         kvNamespaceIdsElsewhere: [],
         d1Databases,
         d1DatabaseIdsElsewhere: [],
+        r2Buckets,
         durableObjects: [
             {
                 owner: 'kixx',

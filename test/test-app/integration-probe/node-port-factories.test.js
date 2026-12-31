@@ -8,24 +8,35 @@ import { assert, assertEqual, assertFalsy } from 'kixx-assert';
 import KeyValueStore from '../../../kixx/adapters/node/key-value-store/lib/key-value-store.js';
 import Logger from '../../../kixx/logger/logger.js';
 import DocumentStoreEngine from '../../../plugins/doc-store/adapters/node/lib/document-store-engine.js';
+import { register as registerObjectStore } from '../../../plugins/object-store/adapters/node/plugin.js';
 import DocStoreDatabase from '../../../plugins/doc-store/adapters/node/lib/doc-store-database.js';
 import { PROBE_SUITES } from '../../../test-app/probe/probe-suites.js';
 import { createPortFactories } from '../../../test-app/integration-probe/adapters/node/lib/port-factories.js';
 
 
-// The six port suites, run through the factories the test app's probe
+// What object-store's manifest gives a Node.js server by default.
+const OBJECT_STORE_CONFIG = {
+    path: 'data/object-store',
+    buckets: { files: {}, media: { path: 'data/media' } },
+};
+
+
+// The seven port suites, run through the factories the test app's probe
 // hands them on Node.js and Deno, over real SQLite in a temporary directory.
 describe('integration-probe: Node.js port factories', ({ before, after, describe, it }) => {
     let dataDirectory;
     let keyValueStore;
     let appEngine;
     let context;
+    let objectStore;
     let ids = 0;
+
+    const resolveFilepath = (relativePath) => path.join(dataDirectory, ...relativePath.split('/'));
 
     // The builders are called here as the probe calls them on a run request.
     // `context` is read when a factory runs, inside a test: it isn't set yet.
     const portFactories = createPortFactories({
-        resolveFilepath: (relativePath) => path.join(dataDirectory, ...relativePath.split('/')),
+        resolveFilepath,
         createId: () => `id-${ ids += 1 }`,
     });
 
@@ -48,6 +59,16 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
 
         const services = { KeyValueStore: keyValueStore, DocStoreDatabase: new DocStoreDatabase({ engine: appEngine }) };
 
+        // As object-store's Node.js adapter registers the app's service.
+        registerObjectStore({
+            logger,
+            config: { env: { OBJECT_STORE: OBJECT_STORE_CONFIG }, resolveFilepath },
+            registerService(name, service) {
+                services[name] = service;
+                objectStore = service;
+            },
+        });
+
         // As boot leaves the app's logger: it takes no new child, so a
         // factory can't hand it to a store it builds during a request.
         logger.finalize();
@@ -64,12 +85,13 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
     after(async () => {
         keyValueStore.close();
         appEngine.close();
+        objectStore.close();
         await fsp.rm(dataDirectory, { recursive: true, force: true });
     });
 
     it('has a factory builder for each port suite, and no other', () => {
         assertEqual(
-            'content-store,doc-store-database,doc-store-engine,key-value-store,logger-writer,server-request',
+            'content-store,doc-store-database,doc-store-engine,key-value-store,logger-writer,object-store,server-request',
             Object.keys(portFactories).sort().join(','),
         );
     });
@@ -83,7 +105,7 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
         assertEqual('', fs.readdirSync(dataDirectory).join(','));
     });
 
-    for (const name of [ 'key-value-store', 'content-store', 'doc-store-engine', 'doc-store-database', 'logger-writer', 'server-request' ]) {
+    for (const name of [ 'key-value-store', 'content-store', 'doc-store-engine', 'doc-store-database', 'logger-writer', 'object-store', 'server-request' ]) {
         describe(name, ({ describe }) => {
             PROBE_SUITES[name](describe, portFactories[name](lateContext));
         });
@@ -105,6 +127,14 @@ describe('integration-probe: Node.js port factories', ({ before, after, describe
 
             assert(names.length > 1, 'expected one database file per engine test');
             assertFalsy(names.some((name) => !/^id-\d+\.sqlite/.test(name)));
+        });
+
+        // The media bucket is never written to (SEC-5).
+        it('leaves the object store suite\'s objects in the files bucket, and touches no other', () => {
+            const directory = path.join(dataDirectory, 'data', 'object-store', 'files', 'conformance');
+
+            assert(fs.readdirSync(directory).length > 1, 'expected one directory per object store test');
+            assertFalsy(fs.existsSync(path.join(dataDirectory, 'data', 'media')));
         });
 
         it('leaves no table of the database suite in the app\'s database', () => {

@@ -18,6 +18,9 @@ export const CLOUDFLARE_TOKEN_PERMISSIONS = Object.freeze([
     'Account / Workers KV Storage / Edit',
     // "D1 Edit" in the dashboard is the API's "D1 Write" (developers.cloudflare.com, read 2026-12-18).
     'Account / D1 / Edit, when an installed plugin declares a D1 database',
+    // "Workers R2 Storage Edit" in the dashboard is the API's "Workers R2 Storage Write"
+    // (developers.cloudflare.com, read 2026-12-29).
+    'Account / Workers R2 Storage / Edit, when an installed plugin declares an R2 bucket',
     'Zone / Workers Routes / Edit, for each zone a custom domain uses',
     'Zone / Zone / Read, for each zone a custom domain uses',
     'Zone / DNS / Read, for each zone a custom domain uses',

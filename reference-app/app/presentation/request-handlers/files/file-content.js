@@ -1,47 +1,6 @@
 import { NotFoundError, OperationalError } from '../../../../kixx/errors/mod.js';
 import { getFile } from '../../../transaction-scripts/files/get-file.js';
-import {
-    getContentDisposition,
-    getFileEtag,
-    matchesIfNoneMatch,
-} from '../../lib/file-response.js';
-
-const READ_RETRY_LIMIT = 3;
-
-/** Serves published file bytes from the stable public pathname. */
-export async function getPublicFile(context, request, response) {
-    const fileId = request.pathnameParams.fileId;
-    let file = await getFile(context, fileId);
-
-    if (!file?.isPublished) {
-        return respondNotFound(response);
-    }
-
-    const etag = getFileEtag(file);
-    if (matchesIfNoneMatch(request.headers.get('if-none-match'), etag)) {
-        return respondFile(response, request, file, null, 304, false);
-    }
-
-    for (let attempt = 0; attempt <= READ_RETRY_LIMIT; attempt += 1) {
-        const object = await context.getCollection('FileContent').get(context, file.content.key);
-        if (object) {
-            return respondFile(response, request, file, object.body, 200, false);
-        }
-
-        const latest = await getFile(context, fileId);
-        if (!latest?.isPublished) {
-            return respondNotFound(response);
-        }
-        if (latest.content.key === file.content.key) {
-            break;
-        }
-        file = latest;
-    }
-
-    throw new OperationalError(`Published file content is unavailable for "${ fileId }"`, {
-        code: 'FileContentUnavailable',
-    });
-}
+import { getContentDisposition, getFileEtag } from '../../lib/file-response.js';
 
 /** Serves authenticated admin downloads as private attachments. */
 export async function getAdminFileDownload(context, request, response) {
@@ -73,11 +32,5 @@ function respondFile(response, request, file, body, status, forceAttachment) {
         contentType: file.content.contentType,
         contentLength: status === 304 ? undefined : file.content.length,
         headers,
-    });
-}
-
-function respondNotFound(response) {
-    return response.respondWithUtf8(404, 'Not Found', {
-        headers: { 'cache-control': 'no-store' },
     });
 }

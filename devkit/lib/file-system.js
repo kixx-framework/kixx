@@ -9,6 +9,7 @@ import path from 'node:path';
  * @typedef {Object} FileSystem
  * @property {(filepath: string) => Promise<string>} readFile - Reads UTF-8 source text.
  * @property {(filepath: string) => Promise<ArrayBuffer>} readBinaryFile - Reads exact file bytes.
+ * @property {(filepath: string) => Promise<void>} checkReadable - Opens a file for reading and closes it; rejects when it can't.
  * @property {(directory: string) => Promise<import('node:fs').Dirent[]>} readDirectory - Reads directory entries with type information.
  * @property {(filepath: string) => Promise<import('node:fs').Stats>} lstat - Reads metadata without following symbolic links.
  * @property {(filepath: string) => Promise<import('node:fs').Stats>} stat - Reads filesystem metadata.
@@ -27,6 +28,10 @@ const fileSystem = Object.freeze({
     async readBinaryFile(filepath) {
         const bytes = await fsp.readFile(filepath);
         return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+    },
+    async checkReadable(filepath) {
+        const handle = await fsp.open(filepath, 'r');
+        await handle.close();
     },
     async readDirectory(directory) {
         return fsp.readdir(directory, { withFileTypes: true });

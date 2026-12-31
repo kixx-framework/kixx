@@ -3,8 +3,8 @@
  * the payload this kixx-dev carries into a project.
  *
  * It copies each plugin to `plugins/<name>/`, rewrites the generated files
- * with the project's own generator, adds the name of each KV namespace and
- * D1 database the plugins declare to every environment of
+ * with the project's own generator, adds the name of each KV namespace,
+ * D1 database, and R2 bucket the plugins declare to every environment of
  * `cloudflare-config.jsonc`, and records the plugins in `kixx.lock.json`.
  *
  * Everything is read and planned first, and the project's own tooling
@@ -17,10 +17,11 @@
 
 import path from 'node:path';
 
-import { CLOUDFLARE_CONFIG_FILE_NAME } from '../cloudflare-config-loader.js';
+import { CLOUDFLARE_CONFIG_FILE_NAME } from '../config-file-names.js';
 import { isRecordedName } from '../cloudflare/resource-names.js';
 import { isProjectError, readValidationProblems } from '../exit-codes.js';
 import defaultFileSystem from '../file-system.js';
+import joinNames from '../join-names.js';
 import { LOCKFILE_NAME, readLockfile, serializeLockfile, setLockfilePlugin } from '../lockfile/lockfile.js';
 import { FINGERPRINT_NOTE, formatStep } from '../next-steps.js';
 import { readProjectVersion } from '../project/project-version.js';
@@ -48,7 +49,7 @@ const MANIFEST_FILE_NAME = 'plugin.json';
  * @property {Array<{ name: string, version: string, action: 'installed'|'unchanged', fileCount: number }>} plugins - The plugin and each plugin of the payload it depends on, dependencies first. `unchanged`: the project had it, and its files were not read.
  * @property {Array<{ path: string, action: 'created'|'updated'|'unchanged' }>} files - `cloudflare-config.jsonc` when the project has one, then the generated files, then `kixx.lock.json`
  * @property {Array<{ file: string, environment: string, path: string, value: string }>} config - Each resource name added to a config file
- * @property {{ kvNamespaces: Array<{ owner: string, config: string }>, d1Databases: Array<{ owner: string, config: string }>, durableObjects: Array<{ owner: string, className: string, config: string }> }} cloudflare - What those plugins declare on Cloudflare
+ * @property {{ kvNamespaces: Array<{ owner: string, config: string }>, d1Databases: Array<{ owner: string, config: string }>, r2Buckets: Array<{ owner: string, configMap: string, shared: string[] }>, durableObjects: Array<{ owner: string, className: string, config: string }> }} cloudflare - What those plugins declare on Cloudflare
  * @property {Array<{ owner: string, name: string, required: (boolean|'outsideDevelopment'), description: string }>} secrets - The secrets those plugins declare: names, never values
  * @property {Array<{ owner: string, id: string }>} migrations - The migrations those plugins declare
  * @property {string[]} nextSteps - What to do next. Each is an instruction that ends with a colon, then one or more lines to copy, indented four spaces.
@@ -271,8 +272,7 @@ async function planPlugin({ projectDirectory, payload, lockfile, fileSystem, clo
     return { name, version, action: 'installed', fileCount: files.length, files };
 }
 
-// The edit that names the plugins' KV namespaces and D1 databases in every
-// environment, or null for a project with no Cloudflare config.
+// The edit that names the plugins' resources in every environment, or null for a project with no Cloudflare config.
 async function planCloudflareConfig({ projectDirectory, fileSystem, parseJsonc, resources }) {
     const filepath = path.join(projectDirectory, CLOUDFLARE_CONFIG_FILE_NAME);
     const text = await readTextFileIfPresent(fileSystem, filepath);
@@ -298,12 +298,15 @@ async function planCloudflareConfig({ projectDirectory, fileSystem, parseJsonc, 
 function listDeclarations(installation, names) {
     const isOwned = ({ owner }) => names.includes(owner);
 
-    // A project whose core predates D1 databases and migrations resolves
-    // neither list.
+    // A project whose core predates D1 databases, R2 buckets, or migrations
+    // resolves no such list.
     return {
         cloudflare: {
             kvNamespaces: (installation.kvNamespaces ?? []).filter(isOwned).map(({ owner, config }) => ({ owner, config })),
             d1Databases: (installation.d1Databases ?? []).filter(isOwned).map(({ owner, config }) => ({ owner, config })),
+            r2Buckets: (installation.r2Buckets ?? []).filter(isOwned).map(({ owner, configMap, shared }) => {
+                return { owner, configMap, shared: [ ...shared ] };
+            }),
             durableObjects: (installation.durableObjects ?? []).filter(isOwned).map(({ owner, className, config }) => {
                 return { owner, className, config };
             }),
@@ -352,8 +355,8 @@ function describeProblems(cause, problems) {
 // Commands to copy. This module runs none of them.
 function listNextSteps({ plugin, isInstall, changed, config, declared }) {
     const steps = [];
-    const { kvNamespaces, d1Databases } = declared.cloudflare;
-    const resources = [ ...kvNamespaces, ...d1Databases ];
+    const { kvNamespaces, d1Databases, r2Buckets } = declared.cloudflare;
+    const resources = [ ...kvNamespaces, ...d1Databases, ...r2Buckets ];
 
     const placeholders = (config?.changes ?? []).filter(({ value }) => !isRecordedName(value));
 
@@ -444,10 +447,6 @@ function describeOwners(declarations, singular, plural) {
     return owners.length === 1
         ? `the ${ owners[0] } plugin ${ singular }`
         : `the ${ joinNames(owners) } plugins ${ plural }`;
-}
-
-function joinNames(names) {
-    return names.length < 3 ? names.join(' and ') : `${ names.slice(0, -1).join(', ') }, and ${ names.at(-1) }`;
 }
 
 function readManifestText(name, files) {

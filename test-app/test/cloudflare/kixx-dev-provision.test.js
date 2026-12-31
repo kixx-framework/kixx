@@ -3,10 +3,10 @@
  * developer runs it, provisions a throwaway environment of a copy of the
  * built test app on a real Cloudflare account; then this file checks through
  * the Cloudflare API that what it reported is what exists (the document
- * store's D1 database among it), runs it again to
- * see that nothing is made twice, has it set a secret on the existing
- * Worker, sets and rotates a secret with `kixx-dev secrets`, meets two
- * refusals, and deletes everything the run made.
+ * store's D1 database and the two R2 buckets among it), runs it again to see
+ * that nothing is made twice, has it set a secret on the existing Worker,
+ * sets and rotates a secret with `kixx-dev secrets`, meets two
+ * refusals, and deletes everything the run made for itself.
  *
  * It needs these variables, and fails at once naming them when one is
  * missing:
@@ -17,7 +17,10 @@
  *     INTEGRATION_TESTS_CLOUDFLARE_ZONE         optional: an active zone in the account,
  *                                               for the custom domain steps
  *
- * Every resource it makes is named with the run id, and it touches no other.
+ * Every resource it makes is named with the run id, and it touches no other,
+ * with one exception: the media bucket, `kixx-test-app-media`, which every
+ * environment of the test app shares. The first run on an account creates it,
+ * and nothing deletes it. This file writes no object to any bucket.
  * It deploys nothing: the Worker holds the placeholder the whole time.
  *
  * The steps run in order and each needs what the one before left. A step is
@@ -45,6 +48,7 @@ import { runCommand } from '../test-helpers/run-command.js';
 import { createCloudflareApi } from '../test-helpers/cloudflare-api.js';
 import { copyBuild, createServerEnvironment, removeDirectory, report } from '../test-helpers/local-server.js';
 import {
+    SHARED_MEDIA_BUCKET_NAME,
     createKixxDevEnvironment,
     createKixxDevSession,
     createRunId,
@@ -75,7 +79,11 @@ const {
     worker: WORKER,
     namespaceTitles: NAMESPACE_TITLES,
     databaseName: DATABASE_NAME,
+    bucketNames: BUCKET_NAMES,
 } = nameRunResources(RUN_ID);
+
+// As describeBucket() shows them: the run's own, and the one it shares.
+const BUCKETS = `files ${ BUCKET_NAMES[0] }, media ${ SHARED_MEDIA_BUCKET_NAME } shared`;
 
 const REQUIRED_SECRET = 'INTEGRATION_TEST_REQUIRED_SECRET';
 const LATER_SECRET = 'INTEGRATION_TEST_LATER_SECRET';
@@ -208,10 +216,17 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         // provision records the id.
         assertEqual(JSON.stringify({ databaseName: DATABASE_NAME }), JSON.stringify(block?.DOCUMENT_STORE));
 
+        // And object-store: one bucket is the environment's own, and media is
+        // the app's, under the same name in every environment (CF-1).
+        assertEqual(
+            JSON.stringify({ buckets: { files: { bucketName: BUCKET_NAMES[0] }, media: { bucketName: SHARED_MEDIA_BUCKET_NAME } } }),
+            JSON.stringify(block?.OBJECT_STORE),
+        );
+
         await writeSecretsFile(`${ REQUIRED_SECRET }=${ sentinels.required }\n`);
     });
 
-    step('provision creates the Worker, its namespaces and secrets, and workers.dev, and records what it made', async () => {
+    step('provision creates the Worker, its namespaces, database, buckets, and secrets, and workers.dev, and records what it made', async () => {
         provisionStarted = true;
 
         const run = await kixxDev([ 'cloudflare', 'provision', '-e', ENVIRONMENT ], { timeout: PROVISION_TIMEOUT_MS });
@@ -239,6 +254,21 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
             `DOCUMENT_STORE ${ DATABASE_NAME } created`,
             (data.d1Databases ?? []).map(({ config, databaseName, action }) => `${ config } ${ databaseName } ${ action }`).join(', '),
         );
+
+        // The run's own bucket is new. An earlier run, or the deployed test
+        // app, may have made the shared one already (CF-1).
+        const buckets = sortedBy(data.r2Buckets, 'bucket');
+
+        assertEqual(BUCKETS, buckets.map(describeBucket).join(', '));
+
+        const [ files, media ] = buckets;
+
+        assertEqual('created', files.action, 'the run\'s own bucket');
+        assert([ 'created', 'verified' ].includes(media.action), `the shared media bucket was ${ media.action }`);
+
+        facts.hasMediaBucket = true;
+
+        report(`[${ TITLE }] the shared media bucket was ${ media.action }`);
 
         assertEqual(DURABLE_OBJECT_CLASSES, sortedBy(data.durableObjects, 'className').map(({ className }) => className).join(','));
         assert(data.durableObjects.every(({ status }) => status === 'pending'), 'a Durable Object class is not pending');
@@ -315,6 +345,11 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
         assertEqual(DATABASE_NAME, database?.name, 'the name of the D1 database provision recorded');
 
+        for (const name of [ ...BUCKET_NAMES, SHARED_MEDIA_BUCKET_NAME ]) {
+            // eslint-disable-next-line no-await-in-loop
+            assertEqual(name, (await api.getR2Bucket(name))?.name, `the R2 bucket ${ name }`);
+        }
+
         assertEqual(true, await api.isOnWorkersDev(WORKER), 'the Worker is on workers.dev');
 
         if (hostname) {
@@ -338,6 +373,8 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         assertEqual('verified', data.worker.action);
         assertEqual('verified,verified', data.kvNamespaces.map(({ action }) => action).join(','));
         assertEqual(`${ facts.databaseId } verified`, data.d1Databases.map(({ databaseId, action }) => `${ databaseId } ${ action }`).join(','));
+        assertEqual(BUCKETS, sortedBy(data.r2Buckets, 'bucket').map(describeBucket).join(', '));
+        assertEqual('verified,verified', data.r2Buckets.map(({ action }) => action).join(','));
         assertEqual('verified', data.secrets.deployKeyHash);
         assertEqual(null, data.secrets.deployKeySource);
         assertEqual(0, data.secrets.set.length, 'secrets set');
@@ -461,17 +498,35 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
     });
 
     // Deletes, through the API, what the run made: the custom domain, the
-    // Worker, the run's two KV namespaces, and its D1 database. Each is found by the run's own
-    // names, so a run that failed half way is cleaned up too. What can't be
-    // deleted is printed by name, and the block fails.
+    // Worker, the run's two KV namespaces, its D1 database, and its own R2
+    // bucket. Each is found by the run's own names, so a run that failed half
+    // way is cleaned up too. What can't be deleted is printed by name, and the
+    // block fails. The shared media bucket must still be there afterwards.
     async function cleanUp() {
-        const leftBehind = (await deleteRunResources({ api, worker: WORKER, namespaceTitles: NAMESPACE_TITLES, databaseNames: [ DATABASE_NAME ], hostname })).map(redact);
+        const leftBehind = (await deleteRunResources({
+            api,
+            worker: WORKER,
+            namespaceTitles: NAMESPACE_TITLES,
+            databaseNames: [ DATABASE_NAME ],
+            bucketNames: BUCKET_NAMES,
+            hostname,
+        })).map(redact);
 
         for (const line of leftBehind) {
             report(`[${ TITLE }] the clean-up left behind ${ line }`);
         }
 
         assertEqual(0, leftBehind.length, 'what the clean-up could not delete (printed above)');
+
+        // CF-1, SEC-5. Not asked when provision never got as far as the
+        // bucket.
+        if (facts.hasMediaBucket) {
+            assertEqual(
+                SHARED_MEDIA_BUCKET_NAME,
+                (await api.getR2Bucket(SHARED_MEDIA_BUCKET_NAME))?.name,
+                'the shared media bucket after the clean-up',
+            );
+        }
     }
 
     // Adds secrets to the copy's app manifest.
@@ -536,6 +591,10 @@ function readZone(env) {
 
 function sortedBy(items, key) {
     return [ ...(items ?? []) ].sort((a, b) => String(a[key]).localeCompare(String(b[key])));
+}
+
+function describeBucket({ bucket, bucketName, shared }) {
+    return `${ bucket } ${ bucketName }${ shared ? ' shared' : '' }`;
 }
 
 function namespaceIdOf(data, config) {

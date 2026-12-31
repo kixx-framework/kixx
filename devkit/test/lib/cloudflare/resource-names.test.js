@@ -4,6 +4,7 @@ import {
     PLACEHOLDER_PREFIX,
     isRecordedName,
     placeholderResourceName,
+    suggestBucketName,
     suggestResourceName,
 } from '../../../lib/cloudflare/resource-names.js';
 
@@ -26,6 +27,24 @@ describe('cloudflare/resource-names', ({ describe }) => {
             assertEqual('document-store', suggestResourceName({ workerName: '', configPath: 'DOCUMENT_STORE' }));
             assertEqual('document-store', suggestResourceName({ workerName: 42, configPath: 'DOCUMENT_STORE' }));
             assertEqual('document-store', suggestResourceName({ workerName: 'replace-with-worker-name', configPath: 'DOCUMENT_STORE' }));
+        });
+    });
+
+    describe('suggestBucketName()', ({ it }) => {
+        const NAMES = { workerName: 'my-site-staging', appName: 'my-site' };
+
+        it('names a bucket after the environment\'s Worker, and a shared one after the app (CF-1)', () => {
+            assertEqual('my-site-staging-files', suggestBucketName({ ...NAMES, bucket: 'files', isShared: false }));
+            assertEqual('my-site-media', suggestBucketName({ ...NAMES, bucket: 'media', isShared: true }));
+        });
+
+        it('makes the suffix from the member name as it does from a config path', () => {
+            assertEqual('my-site-staging-monthly-reports', suggestBucketName({ ...NAMES, bucket: 'monthlyReports', isShared: false }));
+        });
+
+        it('gives the suffix alone when the name it starts with is not recorded', () => {
+            assertEqual('files', suggestBucketName({ appName: 'my-site', bucket: 'files', isShared: false }));
+            assertEqual('media', suggestBucketName({ workerName: 'my-site', bucket: 'media', isShared: true }));
         });
     });
 

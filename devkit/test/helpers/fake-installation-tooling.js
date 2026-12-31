@@ -221,6 +221,9 @@ function resolveInstallation(core, plugins) {
         },
         kvNamespaces: collect((manifest) => manifest.cloudflare?.kvNamespaces),
         d1Databases: collect((manifest) => manifest.cloudflare?.d1Databases),
+        r2Buckets: collect((manifest) => {
+            return manifest.cloudflare?.r2Buckets?.map(({ configMap, shared = [] }) => ({ configMap, shared }));
+        }),
         durableObjects: collect((manifest) => manifest.cloudflare?.durableObjects),
         secrets: collect((manifest) => manifest.secrets),
         migrations: collect((manifest) => manifest.migrations).sort((a, b) => (a.id < b.id ? -1 : 1)),

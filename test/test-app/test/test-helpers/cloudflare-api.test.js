@@ -204,6 +204,42 @@ describe('test-app/test/test-helpers/cloudflare-api.js', ({ it }) => {
         assertEqual(`${ BASE }/d1/database/db-1`, requests[0].url);
     });
 
+    it('getR2Bucket() asks for one bucket by name, and resolves null for a 404', async () => {
+        const { api, requests } = createApi([
+            { body: envelope({ name: 'my-bucket', creation_date: '2026-12-29T00:00:00.000Z' }) },
+            { status: 404, body: { success: false, errors: [ { code: 10006 } ] } },
+        ]);
+
+        assertEqual(JSON.stringify({ name: 'my-bucket' }), JSON.stringify(await api.getR2Bucket('my-bucket')));
+        assertEqual(null, await api.getR2Bucket('my-bucket'));
+
+        for (const { method, url } of requests) {
+            assertEqual(`GET ${ BASE }/r2/buckets/my-bucket`, `${ method } ${ url }`);
+        }
+    });
+
+    it('deleteR2Bucket() sends one DELETE to the bucket\'s path, resolves false for a 404, and is refused for one with objects', async () => {
+        const { api, requests } = createApi([
+            { body: envelope({}) },
+            { status: 404, body: { success: false, errors: [ { code: 10006 } ] } },
+            { status: 409, body: { success: false, errors: [ { code: 10008 } ] } },
+        ]);
+
+        assertEqual(true, await api.deleteR2Bucket('my-bucket'));
+        assertEqual(false, await api.deleteR2Bucket('my-bucket'));
+
+        const error = await catchRejection(api.deleteR2Bucket('my-bucket'));
+
+        assertMatches('DELETE /accounts/{account_id}/r2/buckets/my-bucket: HTTP 409 (Cloudflare error codes 10008)', error.message);
+        assertShowsNoCredential(error);
+
+        assertEqual(3, requests.length);
+
+        for (const { method, url } of requests) {
+            assertEqual(`DELETE ${ BASE }/r2/buckets/my-bucket`, `${ method } ${ url }`);
+        }
+    });
+
     it('listWorkerDomains() asks for the hostname and keeps only its domains', async () => {
         const { api, requests } = createApi([
             {
