@@ -75,8 +75,8 @@ describe('kixx-dev.js entry point', ({ it }) => {
 
     it('exits 4 for a command that is not available, with one envelope under --json', async () => {
         // A placeholder runs nothing, wherever it is run.
-        const text = await runEntryPoint([ 'admin', 'jobs', '-e', 'production' ]);
-        const json = await runEntryPoint([ 'admin', 'jobs', '-e', 'production', '--json' ]);
+        const text = await runEntryPoint([ 'admin', 'invite', '-e', 'production' ]);
+        const json = await runEntryPoint([ 'admin', 'invite', '-e', 'production', '--json' ]);
 
         assertEqual(4, text.code);
         assertEqual('', text.stdout);

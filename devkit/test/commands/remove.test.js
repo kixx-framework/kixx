@@ -93,7 +93,7 @@ const STORED_DATA_NOTE = 'Only the plugin\'s code was removed. What it stored is
 
 // The commands that are not built: nothing a command prints may send the
 // user to one.
-const PLACEHOLDER_NAMES = [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'admin invite', 'admin reset', 'admin jobs' ];
+const PLACEHOLDER_NAMES = [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'admin invite', 'admin reset' ];
 
 // A project in a memory file system with the notes plugin and the plugin it
 // depends on, as `kixx-dev add` leaves them, and a command over it.

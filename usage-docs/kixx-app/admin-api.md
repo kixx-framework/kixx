@@ -12,9 +12,9 @@ The Admin API provides operator-only JSON endpoints under one URL prefix:
   account, no roles, no permissions.
 - **Media** upload comes with the object-store plugin, and takes the deploy key
   too.
-- **Jobs** and the **admin invite** endpoint describe endpoints that no
-  plugin mounts yet, the job-queue plugin included, so a project doesn't
-  serve them. Their sections are kept for reference.
+- **Jobs** come with the job-queue plugin, and take the deploy key too.
+- The **admin invite** endpoint is one that no plugin mounts yet, so a
+  project doesn't serve it. Its section is kept for reference.
 
 Examples in this document use `http://localhost:2026`, the default development
 server origin.
@@ -26,10 +26,10 @@ server origin.
 | `GET` | `/admin-api/v1/migrations` | Deploy key | List declared migrations and their durable status |
 | `POST` | `/admin-api/v1/migrations/:id/run` | Deploy key | Run one migration batch |
 | `POST` | `/admin-api/v1/media` | Deploy key | Upload an image to the site's media |
-| `GET` | `/admin-api/v1/jobs` | Admin HTTP Basic, `urn:kixx:list` on `urn:kixx:admin:jobs` | List queued, running, and finished jobs |
-| `GET` | `/admin-api/v1/jobs/:id` | Admin HTTP Basic, `urn:kixx:get` on `urn:kixx:admin:jobs` | Get one job |
-| `POST` | `/admin-api/v1/jobs/:id/retry` | Admin HTTP Basic, `urn:kixx:update` on `urn:kixx:admin:jobs` | Re-queue a failed job |
-| `GET` | `/admin-api/v1/job-schedules` | Admin HTTP Basic, `urn:kixx:list` on `urn:kixx:admin:jobs` | List recurring job schedules |
+| `GET` | `/admin-api/v1/jobs` | Deploy key | List queued, running, and finished jobs |
+| `GET` | `/admin-api/v1/jobs/schedules` | Deploy key | List recurring job schedules |
+| `GET` | `/admin-api/v1/jobs/:id` | Deploy key | Get one job |
+| `POST` | `/admin-api/v1/jobs/:id/retry` | Deploy key | Re-queue a failed job |
 | `POST` | `/admin-api/v1/users/invite` | Invite bearer token | Redeem an invite and create an admin account |
 
 The list endpoints accept an optional trailing slash.
@@ -106,23 +106,21 @@ Common failures:
 | Status | Code | Meaning |
 | --- | --- | --- |
 | `400` | `BAD_REQUEST_ERROR` | Invalid JSON, malformed JSON:API envelope, invalid query parameter, or invalid cursor |
-| `401` | `DeployKeyRequired` | The deploy key is missing, malformed, or wrong (migrations, media) |
-| `401` | `UNAUTHENTICATED_ERROR` | Required credentials are absent or malformed (jobs, invite) |
-| `401` | `InvalidCredentials` | Admin email or password was rejected (jobs) |
-| `403` | `FORBIDDEN_ERROR` | Authenticated admin lacks the required permission (jobs) |
+| `401` | `DeployKeyRequired` | The deploy key is missing, malformed, or wrong (migrations, media, jobs) |
+| `401` | `UNAUTHENTICATED_ERROR` | Required credentials are absent or malformed (invite) |
 | `404` | `NOT_FOUND_ERROR` | A requested migration or job ID does not exist |
 | `405` | `METHOD_NOT_ALLOWED_ERROR` | Method is not allowed on the recognized path |
 | `409` | `JsonApiResourceTypeMismatch` | Request resource type is wrong |
 | `415` | `UNSUPPORTED_MEDIA_TYPE_ERROR` | Request `Content-Type` is not JSON:API |
 | `422` | `VALIDATION_ERROR` | One or more attributes are invalid |
-| `429` | `TooManyFailedAttempts` | Too many wrong deploy keys from this IP (migrations, media) |
+| `429` | `TooManyFailedAttempts` | Too many wrong deploy keys from this IP (migrations, media, jobs) |
 
 Endpoint-specific errors are listed with their endpoints. Unexpected failures
 return a generic server error without internal details.
 
 ## Authentication: the deploy key
 
-The migrations and media endpoints take the app's deploy key as a bearer
+The migrations, media, and jobs endpoints take the app's deploy key as a bearer
 credential, exactly as the Publishing API does:
 
 ```http
@@ -411,38 +409,13 @@ curl --data-binary @photo.jpg \
     http://localhost:2026/admin-api/v1/media
 ```
 
-## Admin HTTP Basic authentication (jobs)
-
-The jobs endpoints use HTTP Basic credentials: an admin email address and
-password. The migrations and media endpoints don't; they take the deploy key.
-
-```http
-Authorization: Basic <base64(email:password)>
-```
-
-The email is trimmed and case-insensitive. The first colon separates the
-email from the password, so passwords may contain colons. Missing, malformed, empty-username, and empty-password Basic
-credentials return `401`. An unknown email and an incorrect password return the
-same `InvalidCredentials` response to avoid account enumeration.
-
-Permissions come from the account's stored role IDs on every request:
-
-| Role | Jobs |
-| --- | --- |
-| `root-admin` | Yes |
-| `developer` | Yes |
-| `admin` | No |
-| `editor` | No |
-
-Unknown role IDs grant nothing.
-
-Basic-auth endpoints authenticate and authorize before checking the body. The
-invite endpoint checks, in order: media type, Bearer credential, JSON shape,
-invite state, account attributes.
-
 ## Jobs
 
-Inspect and recover background jobs.
+Inspect background jobs and retry failed ones. The job-queue plugin mounts
+these endpoints, and they take the
+[deploy key](#authentication-the-deploy-key).
+[`kixx-dev admin jobs`](../kixx-dev/admin.md#background-jobs) speaks this API
+for you. How to write a job is in the plugin's `docs/jobs.md`.
 
 How jobs behave:
 
@@ -452,7 +425,8 @@ How jobs behave:
   until `maxAttempts` is reached. Other expected errors fail the job at once.
   A boolean `retryable` on the error overrides either default. An unexpected
   error fails the job without retry.
-- A run that outlives its timeout plus 30 seconds counts as a failed attempt.
+- A run that times out, or outlives its timeout by 30 seconds, counts as a
+  failed attempt, and is retried while attempts remain.
 - A stored job whose name is no longer registered fails with `UnknownJob`.
 - Finished jobs are purged by age: completed after 7 days and failed after
   30 in the shipped config (`JOB_QUEUE.retention`). Active jobs are never
@@ -496,6 +470,7 @@ is treated as absent, and a repeated parameter returns `400`.
                 "lastError": {
                     "name": "OperationalError",
                     "message": "Upstream timed out",
+                    "stack": "OperationalError: Upstream timed out\n    at ...",
                     "expected": true
                 }
             }
@@ -515,7 +490,8 @@ is treated as absent, and a repeated parameter returns `400`.
 GET /admin-api/v1/jobs/:id
 ```
 
-Returns one `Job` resource. An unknown or purged ID returns `404`.
+Returns one `Job` resource. An unknown or purged ID returns `404`, and so does
+an ID that isn't a UUID.
 
 ### Retry a job
 
@@ -531,7 +507,7 @@ returns `409` with code `CONFLICT_ERROR` and is left unchanged.
 ### List job schedules
 
 ```http
-GET /admin-api/v1/job-schedules
+GET /admin-api/v1/jobs/schedules
 ```
 
 ```json
@@ -554,12 +530,12 @@ GET /admin-api/v1/job-schedules
 `cron` is a UTC 5-field expression. `lastEnqueuedAt` and `lastJobId` are
 `null` before the first occurrence.
 
-### Admin panel
+### Example
 
-The admin panel at `/admin/jobs` (Developers → Background Jobs) uses the
-same queue and permissions, with cookie sign-in and CSRF protection instead
-of HTTP Basic. It also lists registered jobs and adds Run now, which queues
-a registered job with a JSON payload. Run now has no API equivalent.
+```bash
+curl --header "Authorization: Bearer $DEPLOY_KEY" \
+    'http://localhost:2026/admin-api/v1/jobs?status=failed'
+```
 
 ## Accept an admin invite
 
@@ -569,8 +545,7 @@ Authorization: Bearer <invite-token>
 Content-Type: application/vnd.api+json
 ```
 
-The one-time invite token is the credential; Basic credentials are not
-accepted.
+The one-time invite token is the credential.
 
 ### Request
 

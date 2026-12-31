@@ -1,4 +1,5 @@
-import { JSON_API_CONTENT_TYPE, jsonApiResource } from '../../lib/json-api.js';
+import { JSON_API_CONTENT_TYPE } from '../../../../kixx/http-router/http-router.js';
+import { jsonApiResource } from '../../../../kixx/publishing-api/json-api.js';
 
 
 /**

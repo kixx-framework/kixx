@@ -5,6 +5,9 @@
     "description": "A durable background job queue with recurring schedules, on SQLite in the server process under Node.js and Deno and in a Durable Object on Cloudflare.",
     "services": [ "JobQueue" ],
     "lifecycle": [ "./plugin.js" ],
+    "routes": [
+        { "module": "./routes.js", "mount": "/admin-api/v1/jobs", "name": "admin-api-jobs" }
+    ],
     "adapters": {
         "node": { "lifecycle": [ "./adapters/node/plugin.js" ] },
         "cloudflare": { "lifecycle": [ "./adapters/cloudflare/plugin.js" ] }

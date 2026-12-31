@@ -54,6 +54,64 @@ describe('admin/admin-api-client', ({ it }) => {
         assertEqual(0, fetchMock.calls.length);
     });
 
+    it('lists a page of jobs, sending only supplied filters, and returns the cursor (CLI-5)', async () => {
+        const job = { type: 'Job', id: 'a', attributes: { name: 'x', status: 'failed' } };
+        const fetchMock = makeRecordingFetch(() => makeResponse(200, { data: [ job ], meta: { cursor: 'c-2' } }));
+        const client = makeClient(fetchMock);
+
+        const page = await client.listJobs({ status: 'failed', name: 'a&b=c d', limit: undefined });
+        await client.listJobs();
+
+        assertEqual(JSON.stringify({ jobs: [ { id: 'a', name: 'x', status: 'failed' } ], cursor: 'c-2' }), JSON.stringify(page));
+        assertEqual(`${ ORIGIN }/admin-api/v1/jobs?status=failed&name=a%26b%3Dc+d`, fetchMock.calls[0].url.href);
+        assertEqual('a&b=c d', fetchMock.calls[0].url.searchParams.get('name'));
+        assertEqual(`${ ORIGIN }/admin-api/v1/jobs`, fetchMock.calls[1].url.href);
+    });
+
+    it('has a null cursor when the answer names none', async () => {
+        for (const meta of [ undefined, {}, { cursor: null } ]) {
+            const client = makeClient(makeRecordingFetch(() => makeResponse(200, { data: [], meta })));
+
+            assertEqual(null, (await client.listJobs()).cursor);
+        }
+    });
+
+    it('reads one job, and lists the schedules, with the deploy key (CLI-5)', async () => {
+        const fetchMock = makeRecordingFetch((url) => {
+            const data = { type: 'x', id: 'a', attributes: { status: 'failed' } };
+            return makeResponse(200, { data: url.pathname.endsWith('/schedules') ? [ data ] : data });
+        });
+        const client = makeClient(fetchMock);
+
+        assertEqual('failed', (await client.getJob('a/b')).status);
+        assertEqual('a', (await client.listJobSchedules())[0].id);
+        assertEqual(`${ ORIGIN }/admin-api/v1/jobs/a%2Fb`, fetchMock.calls[0].url.href);
+        assertEqual(`${ ORIGIN }/admin-api/v1/jobs/schedules`, fetchMock.calls[1].url.href);
+        assertEqual(`Bearer ${ DEPLOY_KEY }`, fetchMock.calls[1].init.headers.authorization);
+    });
+
+    it('sends a job retry once after a 5xx or a network failure (CLI-5)', async () => {
+        const failures = [ () => makeResponse(500, {}), () => makeResponse(503, {}), () => Promise.reject(new TypeError('no answer')) ];
+
+        for (const fail of failures) {
+            const fetchMock = makeRecordingFetch(fail);
+            const error = await catchAsyncError(() => makeClient(fetchMock).retryJob('a'));
+
+            assertEqual('AdminApiError', error?.name);
+            assertEqual(1, fetchMock.calls.length);
+            assertEqual('POST', fetchMock.calls[0].init.method);
+            assertEqual(`${ ORIGIN }/admin-api/v1/jobs/a/retry`, fetchMock.calls[0].url.href);
+        }
+    });
+
+    it('redacts a deploy key the server sends back in a success', async () => {
+        const client = makeClient(makeRecordingFetch(() => makeResponse(200, {
+            data: { id: 'a', attributes: { payload: { note: `key ${ DEPLOY_KEY }` } } },
+        })));
+
+        assertEqual('key [redacted]', (await client.getJob('a')).payload.note);
+    });
+
     // CLI-5, DATA-3
     it('uploads media as raw bytes with the deploy key, and says whether it was created', async () => {
         const attributes = { path: '/media/abc.png', contentType: 'image/png', size: 3 };

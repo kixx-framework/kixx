@@ -118,7 +118,7 @@ Uploads of any type at `/files/:fileId`, replaceable and unpublishable, only wit
 
 plugins/job-queue/README.md
 
-The background job queue plugin: its one service (`JobQueue`), installing it with `kixx-dev add job-queue`, the rule that declared jobs never run without it, the `JOB_QUEUE` config, the loop on Node.js and Deno and the Durable Object on Cloudflare, how schedules start on Cloudflare, and its layout and tests.
+The background job queue plugin: its one service (`JobQueue`), installing it with `kixx-dev add job-queue`, the rule that declared jobs never run without it, the `JOB_QUEUE` config, the loop on Node.js and Deno and the Durable Object on Cloudflare, how schedules start on Cloudflare, operating it with `kixx-dev admin jobs` and the jobs endpoints, and its layout and tests.
 
 ### Background Jobs
 
@@ -136,7 +136,7 @@ Migrations the app and plugins declare in their manifests and an operator runs o
 
 usage-docs/kixx-app/admin-api.md
 
-For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; the jobs and invite endpoints are ones no plugin mounts yet.
+For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; so do the jobs endpoints, which list jobs and schedules, read one job, and retry a failed one. The invite endpoint is one no plugin mounts yet.
 
 ### Key/Value Store
 

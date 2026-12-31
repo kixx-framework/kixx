@@ -2,8 +2,8 @@
  * The one exit-code table of the CLI, and the mapping from a thrown error to
  * a row of it. Each number means one thing for every command.
  *
- * WARNING: also update the table in `commands/README.md`. A test compares the
- * two.
+ * WARNING: also update the tables in `commands/README.md` and in
+ * `usage-docs/kixx-dev/commands.md`. Tests compare the three.
  * @module exit-codes
  */
 
@@ -52,6 +52,8 @@ export const EXIT_CODES = Object.freeze([
     { code: 30, name: 'PluginInUse', meaning: 'Another installed plugin depends on the plugin, so it can\'t be removed.' },
     { code: 31, name: 'PluginFilesEdited', meaning: 'The plugin\'s files differ from kixx.lock.json, so removing it needs --force.' },
     { code: 32, name: 'MediaRejected', meaning: 'The site refused one or more files as media: too large, or not an allowed image type.' },
+    { code: 33, name: 'JobNotFound', meaning: 'The environment\'s queue holds no job with that id.' },
+    { code: 34, name: 'JobConflict', meaning: 'The job can\'t be retried: it is not failed, or an active job holds its key or its schedule.' },
 ].map((row) => Object.freeze(row)));
 
 const SUCCESS = 'Success';

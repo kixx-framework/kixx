@@ -1,4 +1,5 @@
-import { JSON_API_CONTENT_TYPE } from '../../lib/json-api.js';
+import { JSON_API_CONTENT_TYPE } from '../../../../kixx/http-router/http-router.js';
+import { readJobId } from './job-id.js';
 import { jobResource } from './job-resources.js';
 
 
@@ -10,9 +11,12 @@ import { jobResource } from './job-resources.js';
  * @param {import('../../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Incoming request.
  * @param {import('../../../../kixx/http-router/server-response.js').default} response - Current response state.
  * @returns {Promise<import('../../../../kixx/http-router/server-response.js').default>} The re-queued job.
+ * @throws {NotFoundError} When no job has the id, or it isn't a UUID.
+ * @throws {ConflictError} When the job can't be retried.
  */
 export async function retryJob(context, request, response) {
-    const job = await context.getService('JobQueue').retry(context, request.pathnameParams.id);
+    const id = readJobId(request);
+    const job = await context.getService('JobQueue').retry(context, id);
 
     return response.respondWithJSON(
         200,

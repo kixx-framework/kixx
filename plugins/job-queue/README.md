@@ -7,6 +7,8 @@ The job-queue plugin: a durable queue of background jobs, run as soon as possibl
 
 It registers one service, `JobQueue`, with five operations: `enqueue`, `get`, `list`, `retry`, and `listSchedules`. `docs/jobs.md` is the guide to declaring, writing, and enqueueing jobs.
 
+It also mounts the jobs endpoints of the Admin API at `/admin-api/v1/jobs`. See "Operating" below.
+
 App code reaches the queue with `context.getService('JobQueue')`. The plugin has no `mod.js`: a job module imports nothing from it.
 
 Installing
@@ -50,12 +52,27 @@ A deploy doesn't create the Durable Object, and a schedule can't start before it
 
 **A site that gets no requests after a deploy never starts its schedules, and doesn't pick up changed ones.** Open any page once to start them.
 
+Operating
+---------
+
+The holder of the app's deploy key can list jobs and schedules, read one job, and retry a failed one:
+
+```
+kixx-dev admin jobs -e production --status failed
+kixx-dev admin jobs -e production --show <id>
+kixx-dev admin jobs -e production --retry <id>
+kixx-dev admin jobs -e production --schedules
+```
+
+The command is in `usage-docs/kixx-dev/admin.md`, and the endpoints it calls are in `usage-docs/kixx-app/admin-api.md`. Every endpoint takes the deploy key, and nothing else. A job's payload and its last error, stack included, are in the answers.
+
 Layout
 ------
 
 ```
 plugins/job-queue/
 ├── plugin.json, plugin.js           the manifest; checks the declared jobs at boot
+├── routes.js                        the jobs endpoints, behind the deploy key
 ├── docs/jobs.md                     the guide to jobs
 ├── lib/                             what both platforms share
 │   ├── job-queue-interface.js       the contract every adapter meets
@@ -63,6 +80,7 @@ plugins/job-queue/
 │   ├── job-registry.js, cron.js     checks a job's settings and its schedule
 │   ├── job-state-store.js           the SQL schema, and every change of a job's state
 │   ├── job-runner.js                runs due jobs, with slots, timeouts, and retries
+│   ├── request-handlers/            what each endpoint does
 │   └── ...
 └── adapters/
     ├── node/                        the loop over node:sqlite
@@ -74,7 +92,7 @@ A Durable Object is built by the runtime, which gives it no logger, config, or j
 Tests
 -----
 
-The tests mirror this directory under `test/plugins/job-queue/`. One contract suite, `test/plugins/job-queue/lib/job-queue-conformance.js`, runs against both adapters. The tests move a clock and fire timers by hand, and never wait. `test/skeleton/job-queue-project.test.js` boots a project that has this plugin, with and without jobs.
+The tests mirror this directory under `test/plugins/job-queue/`. One contract suite, `test/plugins/job-queue/lib/job-queue-conformance.js`, runs against both adapters. The tests move a clock and fire timers by hand, and never wait. `test/skeleton/job-queue-project.test.js` boots a project that has this plugin, with and without jobs, and asks its endpoints for every answer.
 
 ```
 node run-tests.js test/plugins/job-queue

@@ -1,4 +1,4 @@
-import { JSON_API_CONTENT_TYPE } from '../../lib/json-api.js';
+import { JSON_API_CONTENT_TYPE } from '../../../../kixx/http-router/http-router.js';
 import { jobResource } from './job-resources.js';
 import { BadRequestError, ValidationError } from '../../../../kixx/errors/mod.js';
 

@@ -1,20 +1,18 @@
 import { describe } from 'kixx-test';
-import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import { assert, assertEqual } from 'kixx-assert';
 
-import {
-    listJobs,
-    getJob,
-    retryJob,
-    listJobSchedules,
-} from '../../../../../app/presentation/request-handlers/admin-api/mod.js';
+import { getJob } from '../../../../../plugins/job-queue/lib/request-handlers/get-job.js';
+import { listJobSchedules } from '../../../../../plugins/job-queue/lib/request-handlers/list-job-schedules.js';
+import { listJobs } from '../../../../../plugins/job-queue/lib/request-handlers/list-jobs.js';
+import { retryJob } from '../../../../../plugins/job-queue/lib/request-handlers/retry-job.js';
 import { ConflictError, NotFoundError, ValidationError } from '../../../../../kixx/errors/mod.js';
-import { deriveRolePermissions } from '../../../../../app/permissions/roles.js';
-import { evaluatePermissions } from '../../../../../kixx/permissions/permission-validation.js';
-import routes from '../../../../../routes/admin-api-v1.js';
 
+
+const ID = '0b9f6f0e-6d0f-4c35-9a53-5b1c1f6f0a11';
+const OTHER_ID = '7d3c2a44-1f0e-4b7e-8f57-2f6f7a1c9e02';
 
 const JOB = {
-    id: 'job-1',
+    id: ID,
     name: 'one',
     key: null,
     scheduleName: null,
@@ -46,7 +44,7 @@ function catchAsync(promise) {
 }
 
 
-describe('Admin API job handlers', ({ describe }) => {
+describe('job-queue request handlers', ({ describe }) => {
 
     describe('listJobs', ({ it }) => {
         it('passes validated filters and returns resources with the cursor', async () => {
@@ -68,7 +66,7 @@ describe('Admin API job handlers', ({ describe }) => {
             assertEqual('abc', received.cursor);
             assertEqual(200, result.status);
             assertEqual('Job', result.body.data[0].type);
-            assertEqual('job-1', result.body.data[0].id);
+            assertEqual(ID, result.body.data[0].id);
             assertEqual('one', result.body.data[0].attributes.name);
             assertEqual('next', result.body.meta.cursor);
             assertEqual('application/vnd.api+json', result.options.contentType);
@@ -96,15 +94,15 @@ describe('Admin API job handlers', ({ describe }) => {
 
     describe('getJob', ({ it }) => {
         it('returns the job', async () => {
-            const queue = { get: async (_context, id) => (id === 'job-1' ? JOB : null) };
-            const result = await getJob(makeContext(queue), { pathnameParams: { id: 'job-1' } }, makeResponse());
+            const queue = { get: async (_context, id) => (id === ID ? JOB : null) };
+            const result = await getJob(makeContext(queue), { pathnameParams: { id: ID } }, makeResponse());
 
-            assertEqual('job-1', result.body.data.id);
+            assertEqual(ID, result.body.data.id);
         });
 
         it('throws NotFoundError for a missing job', async () => {
             const queue = { get: async () => null };
-            const error = await catchAsync(getJob(makeContext(queue), { pathnameParams: { id: 'x' } }, makeResponse()));
+            const error = await catchAsync(getJob(makeContext(queue), { pathnameParams: { id: OTHER_ID } }, makeResponse()));
 
             assert(error instanceof NotFoundError);
         });
@@ -113,7 +111,7 @@ describe('Admin API job handlers', ({ describe }) => {
     describe('retryJob', ({ it }) => {
         it('returns the re-queued job', async () => {
             const queue = { retry: async (_context, id) => ({ ...JOB, id, status: 'pending', attempt: 0 }) };
-            const result = await retryJob(makeContext(queue), { pathnameParams: { id: 'job-1' } }, makeResponse());
+            const result = await retryJob(makeContext(queue), { pathnameParams: { id: ID } }, makeResponse());
 
             assertEqual('pending', result.body.data.attributes.status);
         });
@@ -123,9 +121,25 @@ describe('Admin API job handlers', ({ describe }) => {
                 const queue = { retry: async () => {
                     throw new ErrorClass('nope');
                 } };
-                const error = await catchAsync(retryJob(makeContext(queue), { pathnameParams: { id: 'x' } }, makeResponse()));
+                const error = await catchAsync(retryJob(makeContext(queue), { pathnameParams: { id: OTHER_ID } }, makeResponse()));
 
                 assert(error instanceof ErrorClass);
+            }
+        });
+    });
+
+    describe('an id that isn\'t a UUID', ({ it }) => {
+        it('is a 404 that never reaches the queue', async () => {
+            const context = { getService: () => {
+                throw new Error('the queue was asked');
+            } };
+
+            for (const id of [ 'job-1', 'schedules', 'a\u0000b', `${ ID }\n`, `${ ID }%00`, '' ]) {
+                for (const handler of [ getJob, retryJob ]) {
+                    const error = await catchAsync(handler(context, { pathnameParams: { id } }, makeResponse()));
+
+                    assertEqual(404, error.httpStatusCode, JSON.stringify(id));
+                }
             }
         });
     });
@@ -144,34 +158,6 @@ describe('Admin API job handlers', ({ describe }) => {
             assertEqual('JobSchedule', result.body.data[0].type);
             assertEqual('example-noop-heartbeat', result.body.data[0].id);
             assertEqual('2026-03-10T00:15:00.000Z', result.body.data[0].attributes.nextRunAt);
-        });
-    });
-
-    describe('routes and permissions', ({ it }) => {
-        it('declares the four job endpoints behind admin API authentication', () => {
-            const jobs = routes.find((route) => route.pattern === '/jobs');
-            const schedules = routes.find((route) => route.pattern === '/job-schedules{/}');
-
-            assertEqual(1, jobs.inboundMiddleware.length);
-            assertEqual(1, schedules.inboundMiddleware.length);
-            assertEqual('{/},/:id/retry,/:id', jobs.routes.map((route) => route.pattern).join(','));
-            assertEqual('GET', schedules.targets[0].methods[0]);
-            assertEqual('POST', jobs.routes[1].targets[0].methods[0]);
-        });
-
-        it('grants the developer role all job actions and denies unknown roles', () => {
-            const resource = 'urn:kixx:admin:jobs';
-
-            for (const action of [ 'urn:kixx:list', 'urn:kixx:get', 'urn:kixx:update' ]) {
-                assertEqual(true, evaluatePermissions(deriveRolePermissions([ 'developer' ]), { action, resource }));
-                assertEqual(false, evaluatePermissions(deriveRolePermissions([ 'unknown-role' ]), { action, resource }));
-            }
-        });
-
-        it('does not shadow the retry route with the id route', () => {
-            const jobs = routes.find((route) => route.pattern === '/jobs');
-
-            assertMatches('retry', jobs.routes[1].name);
         });
     });
 });

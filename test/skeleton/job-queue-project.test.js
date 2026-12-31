@@ -8,9 +8,11 @@ import { describe } from 'kixx-test';
 import { assertEqual, assertMatches } from 'kixx-assert';
 
 import { createFakeDurableObjectNamespace, fireFakeAlarm } from '../fakes/durable-object.js';
+import { settlePromises } from '../plugins/job-queue/helpers/manual-timers.js';
 import { assembleProject } from '../../tools/lib/assemble-project.js';
 import {
     BUILD_ID,
+    DEPLOY_KEY,
     DEPLOY_KEY_HASH,
     assembleAndLoad,
     bootOnCloudflare,
@@ -22,6 +24,9 @@ const HOUR_MS = 60 * 60 * 1000;
 
 // Each job tells the test it ran through a service only the application has.
 const HANDLER = `export async function handler(context, job) {
+    if (job.payload?.fail) {
+        throw Object.assign(new Error('nope'), { name: 'OperationalError', expected: true, retryable: false });
+    }
     context.logger.info('test job ran');
     context.getService('JobRecorder').record(job);
 }
@@ -138,6 +143,85 @@ function assertStampedLogs(logLines, jobs) {
         assertMatches('jobName', line);
         assertMatches(name, line);
     }
+}
+
+
+// Every answer of the jobs endpoints. `runDueJobs(id)` runs what is due,
+// that job included, and `tidy-pages` has a schedule. `count-visits` fails when its payload says so.
+async function assertJobsEndpoints({ fetchPath, queue, context, runDueJobs }) {
+    async function request(pathname, { method = 'GET', key = DEPLOY_KEY } = {}) {
+        const headers = key ? { authorization: `Bearer ${ key }` } : {};
+        const response = await fetchPath(`/admin-api/v1/jobs${ pathname }`, { method, headers });
+        const text = await response.text();
+
+        assertEqual(false, text.includes(DEPLOY_KEY));
+        return { status: response.status, allow: response.headers.get('allow'), ...JSON.parse(text) };
+    }
+
+    const failing = await queue.enqueue(context, 'count-visits', { fail: true }, { key: 'visits' });
+    const later = await queue.enqueue(context, 'tidy-pages', null, { delaySeconds: 3600 });
+    await runDueJobs(failing.id);
+
+    // The key is checked first, whatever the path names.
+    for (const [ pathname, method ] of [ [ '', 'GET' ], [ '/schedules', 'GET' ], [ `/${ later.id }`, 'GET' ], [ `/${ failing.id }/retry`, 'POST' ] ]) {
+        for (const key of [ null, 'kxdk_wrong' ]) {
+            const { status, errors } = await request(pathname, { method, key });
+
+            assertEqual('401 DeployKeyRequired', `${ status } ${ errors[0].code }`);
+        }
+    }
+
+    // The list, its filters, and its pages.
+    const list = await request('?name=tidy-pages&status=pending');
+    assertEqual(200, list.status);
+    assertEqual(true, list.data.some(({ id }) => id === later.id));
+    assertEqual(true, list.data.every(({ attributes }) => attributes.name === 'tidy-pages' && attributes.status === 'pending'));
+    assertEqual('Job', list.data[0].type);
+    assertEqual(null, list.meta.cursor);
+
+    const first = await request('?limit=1');
+    const second = await request(`/?limit=1&cursor=${ first.meta.cursor }`);
+    assertEqual(1, first.data.length);
+    assertEqual(1, second.data.length);
+    assertEqual(false, first.data[0].id === second.data[0].id);
+
+    for (const query of [ 'status=done', 'limit=0', 'limit=201', 'cursor=x', 'name=a&name=b' ]) {
+        assertEqual(400, (await request(`?${ query }`)).status, query);
+    }
+
+    // The schedules, which are never read as an id.
+    for (const pathname of [ '/schedules', '/schedules/' ]) {
+        const schedules = await request(pathname);
+
+        assertEqual(200, schedules.status);
+        assertEqual('JobSchedule tidy-pages', `${ schedules.data[0].type } ${ schedules.data[0].id }`);
+    }
+    assertEqual('405 GET', Object.values(await request('/schedules', { method: 'POST' })).slice(0, 2).join(' '));
+
+    // One job.
+    const job = await request(`/${ failing.id }`);
+    assertEqual(200, job.status);
+    assertEqual(failing.id, job.data.id);
+    assertEqual('failed', job.data.attributes.status);
+    assertEqual('OperationalError', job.data.attributes.lastError.name);
+
+    for (const id of [ crypto.randomUUID(), 'not-a-uuid', '%00', `${ failing.id }%0A` ]) {
+        assertEqual(404, (await request(`/${ id }`)).status, id);
+        assertEqual(404, (await request(`/${ id }/retry`, { method: 'POST' })).status, id);
+    }
+
+    // A retry. The job fails again, so the second one finds its key taken.
+    const pending = await request(`/${ later.id }/retry`, { method: 'POST' });
+    assertEqual('409 CONFLICT_ERROR', `${ pending.status } ${ pending.errors[0].code }`);
+
+    const retried = await request(`/${ failing.id }/retry`, { method: 'POST' });
+    assertEqual(200, retried.status);
+    assertEqual(failing.id, retried.data.id);
+    assertEqual(0, retried.data.attributes.attempt);
+
+    await runDueJobs(failing.id);
+    await queue.enqueue(context, 'count-visits', null, { key: 'visits', delaySeconds: 3600 });
+    assertEqual(409, (await request(`/${ failing.id }/retry`, { method: 'POST' })).status);
 }
 
 
@@ -263,5 +347,49 @@ describe('a project whose app and plugin declare jobs', ({ before, after, it }) 
         assertEqual('count-visits,tidy-pages', recorder.jobs.map(({ name }) => name).sort().join(','));
         assertEqual('completed', (await context.getService('JobQueue').get(context, id)).status);
         assertStampedLogs(worker.logLines, recorder.jobs);
+    }, { timeout: 10000 });
+
+    it('answers the jobs endpoints on the Node.js adapters (ADM-12)', async () => {
+        const { recorder, project: recording } = withRecorder(project);
+        const dataDirectory = path.join(project.temporaryDirectory, 'endpoints-data');
+        const app = await bootOnNode(recording, { env: { DATA_DIRECTORY: dataDirectory, DEPLOY_KEY_HASH } });
+
+        try {
+            const context = recorder.appContext;
+            const queue = context.getService('JobQueue');
+
+            await assertJobsEndpoints({
+                queue,
+                context,
+                fetchPath: (pathname, options) => fetch(`${ app.origin }${ pathname }`, options),
+                // The server's own loop may have the job already.
+                async runDueJobs(id) {
+                    while (![ 'completed', 'failed' ].includes((await queue.get(context, id)).status)) {
+                        await queue.processDueJobs();
+                        await settlePromises();
+                    }
+                },
+            });
+        } finally {
+            await app.close();
+        }
+    }, { timeout: 10000 });
+
+    it('answers the jobs endpoints as a Worker (ADM-12)', async () => {
+        const { recorder, project: recording } = withRecorder(project);
+        const { worker, objects, clock } = await bootWorker(recording);
+        const context = recorder.appContext.createRequestContext(worker.env);
+
+        await assertJobsEndpoints({
+            context,
+            queue: context.getService('JobQueue'),
+            fetchPath: (pathname, options) => worker.fetch(`${ worker.origin }${ pathname }`, options),
+            async runDueJobs() {
+                const [ { state, object } ] = objects;
+
+                clock.ms += 1000;
+                await fireFakeAlarm({ state, object, now: () => clock.ms });
+            },
+        });
     }, { timeout: 10000 });
 });

@@ -1,9 +1,9 @@
-import { jsonApiResource } from '../../lib/json-api.js';
+import { jsonApiResource } from '../../../../kixx/publishing-api/json-api.js';
 
 
 /**
  * Projects a queue job record as a JSON:API resource object.
- * @param {import('../../../../kixx/jobs/job-queue-interface.js').JobRecord} job
+ * @param {import('../job-queue-interface.js').JobRecord} job
  * @returns {Object} JSON:API resource object (the `data` member).
  */
 export function jobResource(job) {

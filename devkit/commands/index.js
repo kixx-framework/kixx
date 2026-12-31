@@ -1,4 +1,5 @@
 import AddCommand from './add.js';
+import AdminJobsCommand from './admin/jobs.js';
 import AdminMigrationsCommand from './admin/migrations.js';
 import CheckCommand from './check.js';
 import CloudflareProvisionCommand from './cloudflare/provision.js';
@@ -87,5 +88,5 @@ export default Object.freeze({
     'admin invite': createPlaceholderCommand('Invite an admin, with the deploy key'),
     'admin reset': createPlaceholderCommand('Reset an admin, with the deploy key'),
     'admin migrations': AdminMigrationsCommand,
-    'admin jobs': createPlaceholderCommand('Inspect background jobs, with the deploy key'),
+    'admin jobs': AdminJobsCommand,
 });

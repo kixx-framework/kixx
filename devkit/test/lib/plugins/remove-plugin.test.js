@@ -168,7 +168,7 @@ const STORED_DATA_NOTE = 'Only the plugin\'s code was removed. What it stored is
 
 // The commands that are not built: nothing a result holds may send the
 // user to one.
-const PLACEHOLDER_NAMES = [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'admin invite', 'admin reset', 'admin jobs' ];
+const PLACEHOLDER_NAMES = [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'admin invite', 'admin reset' ];
 
 // The memory file system, with each read of a file, each write, and each
 // deletion named in `events`, in order. A project file is named by its path

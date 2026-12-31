@@ -94,6 +94,8 @@ A handler that ignores the signal loses its lease 30 seconds after the timeout. 
 
 ## Operating
 
+- With the app's deploy key, `kixx-dev admin jobs -e <environment>` lists the jobs, newest first. `--status failed` lists the failed ones, `--show <id>` prints one with its last error, `--retry <id>` queues a failed job again from its first attempt, and `--schedules` lists the schedules with their next run. The same is at `/admin-api/v1/jobs` over HTTP.
+- A payload and an error's message and stack are shown to whoever holds the deploy key. Put no secret in them.
 - Finished jobs are deleted by age: completed after 7 days, failed after 30 (`JOB_QUEUE.retention`). Active jobs never are.
 - `JOB_QUEUE.enabled: false` records jobs without running them.
 - `JOB_QUEUE.concurrency` caps the jobs that run at once.

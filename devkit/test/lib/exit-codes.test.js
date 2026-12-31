@@ -82,7 +82,8 @@ describe('exit-codes', ({ describe }) => {
                 + '15 WorkingTreeDirty,16 CommitNotPushed,17 LiveCommitNotContained,18 CodeFingerprintMismatch,'
                 + '19 BuildCodeUnknown,20 BuildCodeMismatch,21 BuildNotFound,22 WorkerVersionNotDeployed,'
                 + '23 BundleFailed,24 DeployIncomplete,25 MigrationNotFound,26 MigrationConflict,27 MigrationFailed,'
-                + '28 KixxVersionMismatch,29 PluginNotInstallable,30 PluginInUse,31 PluginFilesEdited,32 MediaRejected',
+                + '28 KixxVersionMismatch,29 PluginNotInstallable,30 PluginInUse,31 PluginFilesEdited,32 MediaRejected,'
+                + '33 JobNotFound,34 JobConflict',
                 EXIT_CODES.map(({ code, name }) => `${ code } ${ name }`).join(','),
             );
         });
@@ -131,7 +132,8 @@ describe('exit-codes', ({ describe }) => {
                 + 'WorkingTreeDirty=15,CommitNotPushed=16,LiveCommitNotContained=17,CodeFingerprintMismatch=18,'
                 + 'BuildCodeUnknown=19,BuildCodeMismatch=20,BuildNotFound=21,WorkerVersionNotDeployed=22,'
                 + 'BundleFailed=23,DeployIncomplete=24,MigrationNotFound=25,MigrationConflict=26,MigrationFailed=27,'
-                + 'KixxVersionMismatch=28,PluginNotInstallable=29,PluginInUse=30,PluginFilesEdited=31,MediaRejected=32',
+                + 'KixxVersionMismatch=28,PluginNotInstallable=29,PluginInUse=30,PluginFilesEdited=31,MediaRejected=32,'
+                + 'JobNotFound=33,JobConflict=34',
                 Object.entries(EXIT_CODE_BY_ERROR_CODE).map(([ name, code ]) => `${ name }=${ code }`).join(','),
             );
         });

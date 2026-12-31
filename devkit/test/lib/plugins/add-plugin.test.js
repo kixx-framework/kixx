@@ -375,7 +375,7 @@ describe('addPlugin', ({ describe, it }) => {
         it('names no placeholder command as a next step', () => {
             const printed = [ ...result.nextSteps, ...result.warnings ].join('\n');
 
-            for (const name of [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'admin invite', 'admin reset', 'admin jobs' ]) {
+            for (const name of [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'admin invite', 'admin reset' ]) {
                 assertFalsy(printed.includes(`kixx-dev ${ name }`), `it names kixx-dev ${ name }`);
             }
         });

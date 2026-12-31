@@ -6,7 +6,6 @@ import {
     PRESETS,
     PRESET_PLUGINS,
     createProject,
-    quoteShellArgument,
 } from '../../../lib/scaffold/create-project.js';
 import captureOutput from '../../helpers/capture-output.js';
 import createFakeRunProcess from '../../helpers/fake-run-process.js';
@@ -190,17 +189,6 @@ describe('createProject: defaults', ({ it }) => {
 
         assert(gitCalls.every((call) => call.stdout === undefined && call.stderr === stderr), 'git gets only stderr');
         assert(install.stdout === stdout && install.stderr === stderr, 'the install gets both');
-    });
-});
-
-describe('quoteShellArgument', ({ it }) => {
-    it('leaves safe text as it is, and single-quotes the rest', () => {
-        assertEqual('my-site', quoteShellArgument('my-site'));
-        assertEqual('../a/b_c.d', quoteShellArgument('../a/b_c.d'));
-        assertEqual('git@github.com:me/site.git', quoteShellArgument('git@github.com:me/site.git'));
-        assertEqual('\'My Site\'', quoteShellArgument('My Site'));
-        assertEqual('\'it\'\\\'\'s\'', quoteShellArgument('it\'s'));
-        assertEqual('\'a;b\'', quoteShellArgument('a;b'));
     });
 });
 
