@@ -7,19 +7,28 @@ import JobQueueStoreCore from '../../../../../../plugins/job-queue/adapters/clou
 import { validateJobRegistry } from '../../../../../../plugins/job-queue/lib/job-registry.js';
 import Logger from '../../../../../../kixx/logger/logger.js';
 import { NotFoundError } from '../../../../../../kixx/errors/mod.js';
-import { createFakeDurableObjectNamespace } from '../../../../../fakes/durable-object.js';
+import { createFakeDurableObjectNamespace, fireFakeAlarm } from '../../../../../fakes/durable-object.js';
+import jobQueueConformance from '../../../lib/job-queue-conformance.js';
+import {
+    CONFORMANCE_JOBS,
+    createConformanceRegistry,
+    createTickingClock,
+    makeBusyQueue,
+} from '../../../helpers/conformance-queues.js';
+import { createManualTimers } from '../../../helpers/manual-timers.js';
 import { createRecurringTestRegistry } from '../../../helpers/example-noop-heartbeat.js';
 
 
 const T0 = Date.UTC(2026, 2, 10, 0, 0, 0);
 
-const now = () => new Date(T0);
+const standingClock = () => new Date(T0);
 
 
 // The service over a fake namespace whose stubs behave like RPC. `names` holds
 // each name a stub was asked for, and `objects` each object created.
-function makeService({ registry } = {}) {
+function makeService({ registry, now = standingClock } = {}) {
     const host = new JobQueueHost();
+    const timers = createManualTimers();
 
     host.logger = new Logger({ name: 'Test', level: 'NONE' });
     host.config = {
@@ -28,6 +37,7 @@ function makeService({ registry } = {}) {
         softDeadlineSeconds: 20,
         retention: { completedMaxAgeDays: 7, failedMaxAgeDays: 30 },
     };
+    host.createContext = (env, job) => ({ env, job });
 
     const service = new JobQueue({ host, bindingName: 'JOBS', now });
 
@@ -39,7 +49,15 @@ function makeService({ registry } = {}) {
     const objects = [];
 
     const namespace = createFakeDurableObjectNamespace((state) => {
-        const object = new JobQueueStoreCore({ ctx: state, env: {}, host, now });
+        const object = new JobQueueStoreCore({
+            ctx: state,
+            env: {},
+            host,
+            now,
+            setTimeout: timers.setTimeout,
+            clearTimeout: timers.clearTimeout,
+        });
+
         objects.push({ object, state });
         return object;
     });
@@ -58,12 +76,52 @@ function makeService({ registry } = {}) {
     return { host, service, names, objects, context };
 }
 
+// What the conformance suite asks for. The test fires the alarm.
+function makeConformanceSubject() {
+    const now = createTickingClock();
+    const { service, objects, context } = makeService({ registry: createConformanceRegistry(), now });
+
+    // An alarm that ran jobs is due again at once, until one finds nothing.
+    async function runDueJobs() {
+        const [ { object, state } ] = objects;
+        let fired;
+
+        do {
+            fired = await fireFakeAlarm({ state, object, now: () => now().getTime() });
+
+            if (fired?.error) {
+                throw fired.error;
+            }
+        } while (fired);
+    }
+
+    return { queue: service, context, jobs: CONFORMANCE_JOBS, settle: runDueJobs, runDueJobs };
+}
+
 function catchAsync(promise) {
     return promise.then(() => null, (error) => error);
 }
 
 
-describe('job-queue Cloudflare JobQueue', ({ it }) => {
+describe('job-queue Cloudflare JobQueue', ({ describe, it }) => {
+
+    describe('with a queue of its own', ({ describe }) => {
+        jobQueueConformance(describe, makeConformanceSubject);
+    });
+
+    describe('with a busy queue that already holds jobs', ({ describe }) => {
+        let shared;
+
+        jobQueueConformance(describe, () => {
+            shared ??= (async () => {
+                const subject = makeConformanceSubject();
+                return { ...subject, queue: await makeBusyQueue(subject.queue, subject.context, subject.runDueJobs) };
+            })();
+
+            return shared;
+        });
+    });
+
     it('resolves the stub from context.env on every call', async () => {
         const { service, names, context } = makeService();
 

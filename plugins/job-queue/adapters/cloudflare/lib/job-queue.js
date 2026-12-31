@@ -1,4 +1,5 @@
 import { resolveEnqueue } from '../../../lib/enqueue-options.js';
+import { serializePayload } from '../../../lib/job-state-store.js';
 import {
     assert,
     assertNonEmptyString,
@@ -73,7 +74,11 @@ export default class JobQueue {
         // Validate here so callers get AssertionErrors rather than RPC-flattened ones.
         const { runAt, key } = resolveEnqueue(this.#requireRegistry(), name, options, this.#now());
 
-        return this.#call(context, (queue) => queue.enqueue(name, payload, {
+        // RPC copies by structured clone, which refuses values JSON.stringify()
+        // accepts and keeps others that it wouldn't. Only JSON goes across.
+        const json = JSON.parse(serializePayload(payload));
+
+        return this.#call(context, (queue) => queue.enqueue(name, json, {
             runAt: runAt.toISOString(),
             key,
         }));

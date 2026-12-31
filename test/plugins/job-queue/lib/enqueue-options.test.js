@@ -43,5 +43,6 @@ describe('resolveEnqueue()', ({ it }) => {
         assertEqual('AssertionError', catchError(() => resolveEnqueue(
             registry, 'one', { runAt: NOW, delaySeconds: 1 }, NOW,
         )).name);
+        assertEqual('AssertionError', catchError(() => resolveEnqueue(registry, 'one', { key: '' }, NOW)).name);
     });
 });

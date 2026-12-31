@@ -758,7 +758,14 @@ function assertPositiveInteger(value, label) {
     assert(Number.isInteger(value) && value > 0, `${ label } must be a positive integer`);
 }
 
-function serializePayload(payload) {
+/**
+ * Turns a payload into the JSON text that is stored.
+ * @param {*} payload - `undefined` becomes `null`.
+ * @returns {string}
+ * @throws {AssertionError} When the payload has no JSON form.
+ * @throws {PayloadTooLargeError} When the text exceeds 128 KB in UTF-8.
+ */
+export function serializePayload(payload) {
     let text;
 
     try {

@@ -37,5 +37,9 @@ export function resolveEnqueue(registry, name, options, now) {
         runAtDate = new Date(now.getTime() + (delaySeconds * 1000));
     }
 
+    if (!isUndefined(key) && key !== null) {
+        assertNonEmptyString(key, 'JobQueue#enqueue() options.key');
+    }
+
     return { entry, runAt: runAtDate, key };
 }

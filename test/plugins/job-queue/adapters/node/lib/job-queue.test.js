@@ -9,7 +9,13 @@ import { assertEqual } from 'kixx-assert';
 import JobQueue from '../../../../../../plugins/job-queue/adapters/node/lib/job-queue.js';
 import { validateJobRegistry } from '../../../../../../plugins/job-queue/lib/job-registry.js';
 import Logger from '../../../../../../kixx/logger/logger.js';
-import { OperationalError } from '../../../../../../kixx/errors/mod.js';
+import jobQueueConformance from '../../../lib/job-queue-conformance.js';
+import {
+    CONFORMANCE_JOBS,
+    createConformanceRegistry,
+    createTickingClock,
+    makeBusyQueue,
+} from '../../../helpers/conformance-queues.js';
 import { createManualTimers, settlePromises } from '../../../helpers/manual-timers.js';
 import {
     heartbeatRuns,
@@ -38,7 +44,7 @@ function makeQueue(directory, { registry, ...overrides } = {}) {
 
     const queue = new JobQueue({
         logger: new Logger({ name: 'Test', level: 'NONE' }),
-        path: path.join(directory, 'nested', 'job_queue.sqlite'),
+        path: directory && path.join(directory, 'nested', 'job_queue.sqlite'),
         enabled: true,
         pollIntervalSeconds: POLL_INTERVAL_MS / 1000,
         concurrency: 2,
@@ -55,6 +61,24 @@ function makeQueue(directory, { registry, ...overrides } = {}) {
     queues.push(queue);
 
     return { queue, timers };
+}
+
+// What the conformance suite asks for. A pass stands in for the loop.
+async function makeConformanceSubject() {
+    const { queue } = makeQueue(null, {
+        path: ':memory:',
+        registry: createConformanceRegistry(),
+        now: createTickingClock(),
+    });
+
+    async function runDueJobs() {
+        await queue.processDueJobs();
+    }
+
+    // As start() does in a server, the first pass reads the schedules.
+    await runDueJobs();
+
+    return { queue, context: {}, jobs: CONFORMANCE_JOBS, settle: runDueJobs, runDueJobs };
 }
 
 function entry(name, handler, extra = {}) {
@@ -93,6 +117,23 @@ describe('job-queue Node.js JobQueue', ({ after, describe }) => {
         }
     });
 
+    describe('with a queue of its own', ({ describe }) => {
+        jobQueueConformance(describe, makeConformanceSubject);
+    });
+
+    describe('with a busy queue that already holds jobs', ({ describe }) => {
+        let shared;
+
+        jobQueueConformance(describe, () => {
+            shared ??= makeConformanceSubject().then(async (subject) => ({
+                ...subject,
+                queue: await makeBusyQueue(subject.queue, subject.context, subject.runDueJobs),
+            }));
+
+            return shared;
+        });
+    });
+
     describe('enqueue and processDueJobs()', ({ it }) => {
         it('runs an immediate job with its context and completes it', async () => {
             const directory = await makeTempDir();
@@ -127,28 +168,6 @@ describe('job-queue Node.js JobQueue', ({ after, describe }) => {
             assertEqual(0, (await queue.processDueJobs({ now: new Date(dueAt.getTime() - 1000) })).ran);
             assertEqual(1, (await queue.processDueJobs({ now: new Date(dueAt.getTime() + 1000) })).ran);
             assertEqual(1, ran.length);
-        });
-
-        it('rejects unknown names and conflicting timing options', async () => {
-            const directory = await makeTempDir();
-            const { queue } = makeQueue(directory, { registry: new Map([ entry('one', async () => {}) ]) });
-
-            let error = await queue.enqueue({}, 'missing', null).catch((e) => e);
-            assertEqual('AssertionError', error.name);
-
-            error = await queue.enqueue({}, 'one', null, { runAt: new Date(), delaySeconds: 1 }).catch((e) => e);
-            assertEqual('AssertionError', error.name);
-        });
-
-        it('dedupes on key while the job is active', async () => {
-            const directory = await makeTempDir();
-            const { queue } = makeQueue(directory, { registry: new Map([ entry('one', async () => {}) ]) });
-
-            const first = await queue.enqueue({}, 'one', null, { key: 'k' });
-            const second = await queue.enqueue({}, 'one', null, { key: 'k' });
-
-            assertEqual(false, second.created);
-            assertEqual(first.id, second.id);
         });
 
         it('runs a UTC cron occurrence once due and lists the schedule', async () => {
@@ -204,23 +223,6 @@ describe('job-queue Node.js JobQueue', ({ after, describe }) => {
             await queue.stop();
         });
 
-        it('retries a failed job through the retry method', async () => {
-            const directory = await makeTempDir();
-            const { queue } = makeQueue(directory, {
-                registry: new Map([ entry('one', async () => {
-                    throw new OperationalError('nope', { retryable: false });
-                }, { maxAttempts: 1 }) ]),
-            });
-
-            const { id } = await queue.enqueue({}, 'one', null);
-            await queue.processDueJobs();
-
-            assertEqual('failed', (await queue.get({}, id)).status);
-
-            const retried = await queue.retry({}, id);
-
-            assertEqual('pending', retried.status);
-        });
     });
 
     describe('sharing one database file', ({ it }) => {

@@ -281,6 +281,7 @@ Every port has one, and both of its adapters run it:
 | Content store | `test/kixx/content-addressable-store/content-store-conformance.js` |
 | Document store engine (`plugins/doc-store/lib/document-store/document-store-engine-interface.js`) | `test/plugins/doc-store/lib/document-store/document-store-engine-conformance.js` |
 | Doc-store SQL database (`plugins/doc-store/lib/database/doc-store-database-interface.js`) | `test/plugins/doc-store/lib/database/doc-store-database-conformance.js` |
+| Job queue (`plugins/job-queue/lib/job-queue-interface.js`) | `test/plugins/job-queue/lib/job-queue-conformance.js` |
 | Key/value store | `test/kixx/key-value-store/key-value-store-conformance.js` |
 | Logger writer | `test/kixx/logger/logger-writer-conformance.js` |
 | Object store (`plugins/object-store/lib/object-store/object-store-interface.js`) | `test/plugins/object-store/lib/object-store/object-store-conformance.js` |

@@ -129,7 +129,7 @@
  * @property {string} name - Registered job name.
  * @property {string|null} key - Dedupe key, or `null`.
  * @property {string|null} scheduleName - Owning schedule for a recurring occurrence, or `null`.
- * @property {*} payload - The JSON payload passed to `enqueue()`.
+ * @property {*} payload - The payload passed to `enqueue()`, as JSON gives it back: a `Date` is a string.
  * @property {JobStatus} status
  * @property {number} attempt - Attempts started so far.
  * @property {number} maxAttempts
@@ -191,10 +191,12 @@
  *
  * @property {function(Object, string, *, JobEnqueueOptions=): Promise<JobEnqueueResult>} enqueue
  *   Records a job for the registered `name`. The payload MUST be JSON
- *   serializable and at most 128 KB serialized. `runAt` and `delaySeconds` are
- *   mutually exclusive; omit both to run as soon as possible. An unknown name
- *   or a non-serializable payload is an assertion failure; an oversize payload
- *   rejects with `PayloadTooLargeError`.
+ *   serializable and at most 128 KB serialized. What is stored is what
+ *   `JSON.stringify()` makes of it, and `undefined` is stored as `null`.
+ *   `runAt` and `delaySeconds` are mutually exclusive; omit both to run as soon
+ *   as possible. An unknown name, an invalid option, or a non-serializable
+ *   payload is an assertion failure; an oversize payload rejects with
+ *   `PayloadTooLargeError`. A refused call records nothing.
  *
  * @property {function(Object, string): Promise<(JobRecord|null)>} get
  *   Resolves the job with the given id, or `null` when absent (including

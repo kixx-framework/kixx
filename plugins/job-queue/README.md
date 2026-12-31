@@ -74,7 +74,7 @@ A Durable Object is built by the runtime, which gives it no logger, config, or j
 Tests
 -----
 
-The tests mirror this directory under `test/plugins/job-queue/`. They move a clock and fire timers by hand, and never wait. `test/skeleton/job-queue-project.test.js` boots a project that has this plugin, with and without jobs.
+The tests mirror this directory under `test/plugins/job-queue/`. One contract suite, `test/plugins/job-queue/lib/job-queue-conformance.js`, runs against both adapters. The tests move a clock and fire timers by hand, and never wait. `test/skeleton/job-queue-project.test.js` boots a project that has this plugin, with and without jobs.
 
 ```
 node run-tests.js test/plugins/job-queue
