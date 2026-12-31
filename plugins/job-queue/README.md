@@ -50,7 +50,7 @@ Platforms
 
 A deploy doesn't create the Durable Object, and a schedule can't start before it exists. So the plugin calls it once from each isolate, after the isolate's first request, without delaying the response (the `wake()` hook in `plugins/README.md`). The object then reads the declared schedules and sets its first alarm. From there it needs no more requests. If it ever loses its alarm, the same call sets one again.
 
-**A site that gets no requests after a deploy never starts its schedules, and doesn't pick up changed ones.** Open any page once to start them.
+**A site that gets no requests after its first deploy with the plugin never starts its schedules.** Open any page once to start them. Do the same after a deploy that changes a schedule, so that the object reads the new one.
 
 Operating
 ---------
@@ -92,7 +92,7 @@ A Durable Object is built by the runtime, which gives it no logger, config, or j
 Tests
 -----
 
-The tests mirror this directory under `test/plugins/job-queue/`. One contract suite, `test/plugins/job-queue/lib/job-queue-conformance.js`, runs against both adapters. The tests move a clock and fire timers by hand, and never wait. `test/skeleton/job-queue-project.test.js` boots a project that has this plugin, with and without jobs, and asks its endpoints for every answer.
+The tests mirror this directory under `test/plugins/job-queue/`. One contract suite, `test/plugins/job-queue/lib/job-queue-conformance.js`, runs against both adapters. The tests move a clock and fire timers by hand, and never wait. `test/skeleton/job-queue-project.test.js` boots a project that has this plugin, with and without jobs, and asks its endpoints for every answer. The integration suite runs the contract suite, a delayed job, a timeout, a shutdown, and the endpoints on real platforms (`test-app/README.md`).
 
 ```
 node run-tests.js test/plugins/job-queue

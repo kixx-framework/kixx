@@ -42,7 +42,7 @@ node run-linter.js test-app        # lint the integration suite
 - The plugin guide is `plugins/README.md`: manifests, lifecycle modules, generated registries, entry points, and the ports-and-adapters rules.
 - Files named `*.generated.js` and `example.env.secrets` are generated from the plugin manifests. Never edit one. Change a manifest, then regenerate: `node tools/generate-registries.js test/fixtures/project --core ../../../kixx`. A test fails on drift. A real project regenerates with `kixx-dev generate`; the fixture can't, because its core lives outside it. A generated JavaScript file turns lint off for itself.
 - `node tools/build-project.js <directory>` builds a project with no plugins from the skeleton (`devkit/templates/project/`), core, and the 2027 Theme (`themes/2027/`), with the same writer `kixx-dev new` uses (`devkit/lib/scaffold/write-project.js`), and runs the generator. Build one under `tmp/` to try a change in a real project. It replaces a directory it built before and refuses any other directory that isn't empty.
-- `node tools/build-test-app.js` builds the integration suite's test app into `test-app/build/` (git-ignored): the skeleton, core, the doc-store and object-store plugins, installed by that writer from the payload, and the test-only plugin in `test-app/integration-probe/`. Building it runs nothing. Never edit, lint, or commit the build, or `test-app/deployed/`, the operator's copy of it.
+- `node tools/build-test-app.js` builds the integration suite's test app into `test-app/build/` (git-ignored): the skeleton, core, the doc-store, job-queue, and object-store plugins, installed by that writer from the payload, and the test-only plugin in `test-app/integration-probe/`. Building it runs nothing. Never edit, lint, or commit the build, or `test-app/deployed/`, the operator's copy of it.
 - `themes/` holds the starter themes; a theme's `pages/`, `templates/`, `static-assets/`, and `public/` are copied into new projects.
 - Every change must work on Node.js, Deno, and Cloudflare.
 - Vendored code (`kixx/vendor/`, `kixx/errors/`, `kixx/assertions/`, `devkit/lib/vendor/`) is never edited in place. It changes only by following `docs/vendored-code.md`.
@@ -107,7 +107,7 @@ Every kept devkit module's tests are in `devkit/test/`. What is left in `test-v6
 
 - When core's tooling entry or the Publishing API protocol changes, run `node devkit/run-tests.js devkit/test/conformance`.
 - When a command's behavior or options change, update its page in `usage-docs/kixx-dev/`. When a command is added or becomes available, also update `usage-docs/kixx-dev/commands.md`, the command list in `devkit/README.md`, and `devkit/test/commands/tree.test.js`.
-- The exit-code table is in three places that must agree: `devkit/lib/exit-codes.js`, `devkit/commands/README.md` (a test compares these two), and `usage-docs/kixx-dev/commands.md`.
+- The exit-code table is in three places that must agree: `devkit/lib/exit-codes.js`, `devkit/commands/README.md`, and `usage-docs/kixx-dev/commands.md`. Tests compare each of the two documents with the first.
 - A change needing a new Deno permission must update the install commands in `devkit/README.md` and `usage-docs/README.md`, and the `kixx-dev` task in `devkit/deno.json`.
 
 Commit Messages
