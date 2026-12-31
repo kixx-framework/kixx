@@ -39,6 +39,10 @@ const MAX_BUCKET_NAME_LENGTH = 63;
 const BUCKET_NAME_PATTERN = /^[a-z0-9][a-z0-9-]*[a-z0-9]$/;
 
 const WORKER_NAME_PATH = 'WORKER.name';
+const DELETED_CLASSES_PATH = 'WORKER.deletedDurableObjects';
+
+// A Durable Object class is a named export of the Worker's main module.
+const CLASS_NAME_PATTERN = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 
 /**
  * @typedef {Object} CloudflareKVNamespace
@@ -96,6 +100,8 @@ const WORKER_NAME_PATH = 'WORKER.name';
  * @property {CloudflareR2Bucket[]} r2Buckets - In manifest order, then each map's own; empty for a
  *     project whose core declares none
  * @property {CloudflareDurableObject[]} durableObjects - In manifest order
+ * @property {string[]} deletedDurableObjects - The classes this environment's `WORKER.deletedDurableObjects`
+ *     names, whose data the next deploy destroys. In the order of the file; empty without the key.
  * @property {{ required: string[], optional: string[], requiredOutsideDevelopment: string[] }} secretsManifest
  */
 
@@ -194,6 +200,12 @@ export async function readCloudflareEnvironment(args) {
         return { owner, className, config: configPath, bindingName };
     });
 
+    const deletedDurableObjects = readDeletedDurableObjects({
+        block: environments[name],
+        durableObjects,
+        problem,
+    });
+
     const secretsManifest = await readSecretsManifest({
         projectDirectory,
         parseSecretsManifest: tooling.tooling.parseSecretsManifest,
@@ -234,6 +246,7 @@ export async function readCloudflareEnvironment(args) {
         d1DatabaseIdsElsewhere,
         r2Buckets,
         durableObjects,
+        deletedDurableObjects,
         secretsManifest,
     });
 }
@@ -388,6 +401,41 @@ function readR2Buckets({ owner, configMap, shared, merged, appName, problem }) {
 
 // Only for the message: an example, never used as a name here. It is the
 // name `kixx-dev add` and `kixx-dev env create` write for the same block.
+// Read from the environment's own block, never from a manifest's defaults: only
+// the operator may say that a class's data is destroyed, for each environment.
+function readDeletedDurableObjects({ block, durableObjects, problem }) {
+    const classNames = readPath(block, DELETED_CLASSES_PATH);
+
+    if (classNames === undefined) {
+        return [];
+    }
+
+    if (!Array.isArray(classNames) || !classNames.every((className) => isString(className) && CLASS_NAME_PATTERN.test(className))) {
+        throw problem(DELETED_CLASSES_PATH, 'must be a list of Durable Object class names, such as [ "JobQueueStore" ].');
+    }
+
+    classNames.forEach((className, index) => {
+        if (classNames.indexOf(className) !== index) {
+            throw problem(DELETED_CLASSES_PATH, `names "${ className }" twice. Name each class once.`);
+        }
+
+        const declared = durableObjects.find((durableObject) => durableObject.className === className);
+
+        if (declared) {
+            throw problem(
+                DELETED_CLASSES_PATH,
+                `names "${ className }", which ${ declared.owner === 'kixx' ? 'Kixx itself' : `the ${ declared.owner } plugin` } `
+                + 'still declares. '
+                + (declared.owner === 'kixx'
+                    ? 'Take the name out of the list.'
+                    : `To keep the class, take the name out of the list. To delete it and its data, remove the plugin first, with "kixx-dev remove ${ declared.owner }".`),
+            );
+        }
+    });
+
+    return [ ...classNames ];
+}
+
 function suggestName(merged, configPath) {
     return suggestResourceName({ workerName: readPath(merged, WORKER_NAME_PATH), configPath });
 }

@@ -35,6 +35,7 @@ import { generateShortId } from '../crypto.js';
 import { readEnvFile } from '../env-file.js';
 import { requireOrigin, resolveDeployKey } from '../environments/resolve-environment.js';
 import defaultFileSystem from '../file-system.js';
+import joinNames from '../join-names.js';
 import { extendRefusal } from '../publishing/build-refusals.js';
 import { checkBuildId } from '../publishing/check-build-id.js';
 import { UnsupportedServerError } from '../publishing/negotiate-capabilities.js';
@@ -54,7 +55,7 @@ import { describeCloudflareAuthFailure, toCloudflareAuthUsageError } from './clo
 import { readCloudflareEnvironment } from './cloudflare-environment.js';
 import { CloudflareUnreachableError, DeployIncompleteError } from './errors.js';
 import { writeGeneratedConfig } from './generated-config.js';
-import { reportDurableObjects } from './provision/durable-objects.js';
+import { reportDeletedDurableObjects, reportDurableObjects } from './provision/durable-objects.js';
 import { buildWorkerBindings } from './worker-bindings.js';
 import { packageWorkerModules } from './worker-modules.js';
 import { readDeploymentAfterWrite, readServedWorker } from './worker-secrets.js';
@@ -104,9 +105,10 @@ const ROLLBACK_NOTE = `${ NOTHING_CHANGED_NOTE } To deploy anyway, run this agai
  * @property {string|null} forceReason - The reason recorded with the override, else null
  * @property {import('../publishing/run-publish.js').PublishResult|null} publish - The publish, or its dry run; null
  *     on a dry run that could not ask the running build
- * @property {null|{versionId: ?string, deployed: ?boolean, readBackFailed: boolean, moduleCount: number, sizeBytes: number, compatibilityDate: string, plainText: string[], durableObjects: Array<{className: string, bindingName: string, status: 'present'|'created'|'pending'}>}} upload
+ * @property {null|{versionId: ?string, deployed: ?boolean, readBackFailed: boolean, moduleCount: number, sizeBytes: number, compatibilityDate: string, plainText: string[], durableObjects: Array<{className: string, bindingName: string, status: 'present'|'created'|'pending'}>, deletedDurableObjects: Array<{className: string, status: 'pending'|'deleted'|'absent'}>}} upload
  *     The upload; null for `content`. On a dry run it is the plan: `versionId` is null, `deployed` is false, and a
- *     class the upload would create is `pending`. `versionId` and `deployed` are null when the read after the
+ *     class the upload would create or delete is `pending`. A class marked deleted that the Worker didn't have is
+ *     `absent`. `versionId` and `deployed` are null when the read after the
  *     upload failed.
  * @property {{inherited: string[], extra: string[]}} secrets - The names of the secrets the upload carries over,
  *     and those among them the project doesn't declare. Never a value.
@@ -341,9 +343,12 @@ async function deployPreparedCommit(args) {
         secretNames: served.secretNames,
     });
 
-    const durableObjects = reportDurableObjects({
-        durableObjects: model.durableObjects,
-        namespaces: await cloudflare.listDurableObjectNamespaces(),
+    const namespaces = await cloudflare.listDurableObjectNamespaces();
+    const durableObjects = reportDurableObjects({ durableObjects: model.durableObjects, namespaces, workerName });
+
+    const deletedDurableObjects = reportDeletedDurableObjects({
+        deletedDurableObjects: model.deletedDurableObjects,
+        namespaces,
         workerName,
     });
 
@@ -414,7 +419,7 @@ async function deployPreparedCommit(args) {
         }
 
         if (mode !== 'content') {
-            result.upload = describeUpload({ upload, durableObjects, uploaded });
+            result.upload = describeUpload({ upload, durableObjects, deletedDurableObjects, uploaded });
         }
 
         return deepFreeze(result);
@@ -450,6 +455,20 @@ async function deployPreparedCommit(args) {
     // run stops inside the publish step, before its first write.
     if (mode === 'content') {
         return finish(await publishPreparedCommit({ ...publishArgs, client, connection, buildId: null }));
+    }
+
+    const classesToDelete = deletedDurableObjects
+        .filter(({ status }) => status === 'pending')
+        .map(({ className }) => className);
+
+    // Said before the first write, while the run can still be stopped.
+    if (classesToDelete.length > 0) {
+        onProgress(
+            `The upload ${ dryRun ? 'would' : 'will' } permanently delete the Durable Object `
+            + `${ classesToDelete.length === 1 ? 'class' : 'classes' } ${ joinNames(classesToDelete) } of the ${ workerName } `
+            + `Worker, and everything ${ classesToDelete.length === 1 ? 'it' : 'they' } stored: environments.${ environment.name }`
+            + '.WORKER.deletedDurableObjects in cloudflare-config.jsonc says so. This can\'t be undone.',
+        );
     }
 
     // 9. `code`: the content first, so the new build finds it.
@@ -893,8 +912,11 @@ function describeUploadFailure(error, details) {
     if (error.hasErrorCode(EXPORTS_NOT_RECONCILED)) {
         return new UsageError(
             `Cloudflare refused the upload: the Durable Object classes this project declares can't be reconciled `
-            + `with the ones the ${ workerName } Worker has (${ said }). kixx-dev can't rename or remove a Durable `
-            + `Object class yet. ${ untouched }`,
+            + `with the ones the ${ workerName } Worker has (${ said }). A class that is no longer in your code, because `
+            + 'you removed its plugin, stays on the Worker until you retire it: add its name to the list '
+            + `environments.${ environment.name }.WORKER.deletedDurableObjects in cloudflare-config.jsonc, commit, and `
+            + 'deploy again. That permanently deletes the class and everything it stored. Or add the plugin back to '
+            + `keep them. kixx-dev can't rename a class. ${ untouched }`,
             { cause: error },
         );
     }
@@ -920,7 +942,7 @@ function quoteCloudflare(error) {
     return details.length > 0 ? `Cloudflare error ${ details.join('; ') }` : `HTTP status ${ error.status }`;
 }
 
-function describeUpload({ upload, durableObjects, uploaded }) {
+function describeUpload({ upload, durableObjects, deletedDurableObjects, uploaded }) {
     const { summary } = upload;
 
     return {
@@ -935,6 +957,10 @@ function describeUpload({ upload, durableObjects, uploaded }) {
             className,
             bindingName,
             status: status === 'pending' && uploaded ? 'created' : status,
+        })),
+        deletedDurableObjects: deletedDurableObjects.map(({ className, status }) => ({
+            className,
+            status: status === 'pending' && uploaded ? 'deleted' : status,
         })),
     };
 }

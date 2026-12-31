@@ -35,7 +35,9 @@
  * - An upload with an `exports` map creates a SQLite Durable Object namespace
  *   for each class the script has none for, named `<script>_<class>`, and is
  *   refused with error 100402 when the script has a namespace whose class the
- *   map leaves out. An upload with no `exports` map touches no namespace.
+ *   map leaves out. An entry with `state: 'deleted'` removes the script's
+ *   namespace for that class, and is accepted when there is none. An upload
+ *   with no `exports` map touches no namespace.
  * - A refused upload changes nothing, and doesn't create the script.
  * - A version read (`getScriptVersion()`) answers `resources.bindings` with
  *   the `text` of each `plain_text` binding and no `text` for a secret, and
@@ -335,7 +337,15 @@ export default function createFakeCloudflareAccount(options) {
 
             const script = state.scripts.get(name);
 
+            state.durableObjectNamespaces = state.durableObjectNamespaces.filter((namespace) => {
+                return namespace.script !== name || metadata.exports?.[namespace.class]?.state !== 'deleted';
+            });
+
             for (const className of exportedClasses) {
+                if (metadata.exports[className].state === 'deleted') {
+                    continue;
+                }
+
                 const has = state.durableObjectNamespaces.some((namespace) => {
                     return namespace.script === name && namespace.class === className;
                 });

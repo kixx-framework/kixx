@@ -4,6 +4,7 @@ import runDeploy from '../../../lib/cloudflare/run-deploy.js';
 import { GENERATED_CONFIG_FILE_NAME } from '../../../lib/cloudflare/generated-config.js';
 import { CLOUDFLARE_CONFIG_TEXT, CLOUDFLARE_TOOLING } from '../../helpers/cloudflare-project.js';
 import {
+    CONFIG_TEXT,
     DEPLOY_KEY,
     FINGERPRINT,
     HEAD,
@@ -376,6 +377,71 @@ describe('cloudflare/run-deploy', ({ describe }) => {
             assertEqual(false, result.forced);
             assertEqual(null, result.forceReason);
             assertEqual(undefined, scenario.site.state.assignments[0].assignment.force);
+        });
+    });
+
+    describe('a class the environment marks deleted', ({ it }) => {
+        const configText = CONFIG_TEXT.replace(
+            '"WORKER": { "name": "my-site" }',
+            '"WORKER": { "name": "my-site", "deletedDurableObjects": [ "JobQueueStore" ] }',
+        );
+        const durableObjectNamespaces = [ 'ContentAddressableIndexStore', 'JobQueueStore' ].map((className, index) => ({
+            id: `do-${ index }`,
+            class: className,
+            name: `my-site_${ className }`,
+            script: 'my-site',
+            use_sqlite: true,
+        }));
+        const classesOf = ({ account }) => account.state.durableObjectNamespaces.map((namespace) => namespace.class).join(',');
+        const WARNING = 'permanently delete the Durable Object class JobQueueStore of the my-site Worker, and everything it stored';
+
+        it('is deleted with everything it stored, and reported as absent by the next deploy (CF-2)', async () => {
+            const scenario = makeDeployScenario({ configText, account: { durableObjectNamespaces } });
+
+            const first = await runDeploy(scenario.args);
+
+            assertEqual('[{"className":"JobQueueStore","status":"deleted"}]', JSON.stringify(first.upload.deletedDurableObjects));
+            assertEqual('ContentAddressableIndexStore', first.upload.durableObjects.map(({ className }) => className).join(','));
+            assertEqual('ContentAddressableIndexStore', classesOf(scenario));
+
+            // Said before the first write.
+            const warned = scenario.progress.findIndex((message) => message.includes(`will ${ WARNING }`));
+            const uploading = scenario.progress.findIndex((message) => message.startsWith('Uploading'));
+
+            assert(warned !== -1 && warned < uploading, 'the warning comes before the upload');
+
+            const said = scenario.progress.length;
+            const second = await runDeploy({ ...scenario.args, buildId: 'build-again' });
+
+            assertEqual('[{"className":"JobQueueStore","status":"absent"}]', JSON.stringify(second.upload.deletedDurableObjects));
+            assertEqual('ContentAddressableIndexStore', classesOf(scenario));
+            assertEqual(false, scenario.progress.slice(said).some((message) => message.includes('permanently delete')));
+        });
+
+        it('is only announced by a dry run', async () => {
+            const scenario = makeDeployScenario({ configText, account: { durableObjectNamespaces }, args: { dryRun: true } });
+
+            const result = await runDeploy(scenario.args);
+
+            assertEqual('[{"className":"JobQueueStore","status":"pending"}]', JSON.stringify(result.upload.deletedDurableObjects));
+            assert(scenario.progress.some((message) => message.includes(`would ${ WARNING }`)));
+            assertEqual(0, scenario.writes().length);
+            assertEqual('ContentAddressableIndexStore,JobQueueStore', classesOf(scenario));
+        });
+
+        it('stops the deploy with Cloudflare\'s 100402 while no entry names it', async () => {
+            const scenario = makeDeployScenario({ account: { durableObjectNamespaces } });
+            let error = null;
+
+            try {
+                await runDeploy(scenario.args);
+            } catch (caught) {
+                error = caught;
+            }
+
+            assertMatches('environments.production.WORKER.deletedDurableObjects', error?.message);
+            assertMatches('permanently deletes the class and everything it stored', error.message);
+            assertEqual('ContentAddressableIndexStore,JobQueueStore', classesOf(scenario));
         });
     });
 

@@ -17,6 +17,15 @@ describe('cloudflare/durable-object-exports', ({ it }) => {
         );
     });
 
+    it('marks a retired class deleted, after the live ones', () => {
+        const live = [ { owner: 'kixx', className: 'IndexStore', config: 'CONTENT_STORE.durableObject', bindingName: 'A' } ];
+
+        assertEqual(
+            '{"IndexStore":{"type":"durable-object","storage":"sqlite"},"JobQueueStore":{"type":"durable-object","state":"deleted"}}',
+            JSON.stringify(buildDurableObjectExports(live, [ 'JobQueueStore' ])),
+        );
+    });
+
     it('is an empty map for no classes', () => {
         assertEqual('{}', JSON.stringify(buildDurableObjectExports([])));
     });

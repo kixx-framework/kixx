@@ -119,14 +119,21 @@ It also can't see your own code. Code in `app/` that imports from
 migration in `app/app.json` that uses the plugin. Change them before you
 commit.
 
-**A Durable Object class can't be removed from a deployed environment.**
-Cloudflare refuses an upload that drops a class it has storage for. When
-the plugin declared a class, an environment that was deployed with the
-plugin can't be deployed again without it:
-[`kixx-dev deploy`](deploy.md#when-a-deploy-is-refused) stops with
-Cloudflare's error `100402`. This version of `kixx-dev` can't declare a
-class deleted. `remove` warns you when this applies; the doc-store plugin
-declares no class.
+**A Durable Object class stays on each environment that was deployed with
+the plugin, with everything it stored.** Cloudflare refuses an upload that
+drops such a class, so [`kixx-dev deploy`](deploy.md#when-a-deploy-is-refused)
+stops with Cloudflare's error `100402`. When the plugin declared a class,
+`remove` names your environments and prints the member to add to the
+`WORKER` block of each one that had the plugin:
+
+```
+    "deletedDurableObjects": [ "JobQueueStore" ]
+```
+
+**The next deploy then permanently deletes the class and its data there.**
+`remove` never writes the entry for you. See
+[Retiring a Durable Object class](deploy.md#retiring-a-durable-object-class),
+also for installing the plugin again.
 
 The last note is about the code fingerprint. The commit changes your
 project's code, so a running environment refuses content-only publishes

@@ -46,7 +46,8 @@ export const MANIFEST = [
     '',
 ].join('\n');
 
-const CONFIG_TEXT = CLOUDFLARE_CONFIG_TEXT
+/** `cloudflare-config.jsonc` with every id recorded, as provisioning leaves it. */
+export const CONFIG_TEXT = CLOUDFLARE_CONFIG_TEXT
     .replace('replace-with-key-value-namespace-id', 'kv-key-value-id')
     .replace('replace-with-content-namespace-id', 'kv-content-id');
 

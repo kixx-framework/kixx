@@ -258,6 +258,13 @@ describe('remove', ({ describe, it }) => {
                     '    git add node-registry.generated.js routes.generated.js example.env.secrets kixx.lock.json',
                     '    git commit -m "Remove the notes plugin"',
                     '',
+                    wrapText(
+                        'For each environment that was deployed with the plugin (yours: production and staging), add this member to its '
+                        + '"WORKER" block in cloudflare-config.jsonc, and commit. The next deploy there then permanently '
+                        + 'deletes the Durable Object class NotesCounter, and everything it stored:',
+                    ),
+                    '    "deletedDurableObjects": [ "NotesCounter" ]',
+                    '',
                     wrapText(`Note: ${ STORED_DATA_NOTE }`),
                     '',
                     'Note: The plugin\'s secret stays where you set it: in each',
@@ -267,11 +274,12 @@ describe('remove', ({ describe, it }) => {
                     'Note: App code that imports from plugins/notes/, and a migration in app/app.json',
                     'that uses it, fails until you change it.',
                     '',
-                    'Note: The plugin declared the Durable Object class NotesCounter. Cloudflare',
-                    'refuses an upload that drops a class it has storage for, so an environment that',
-                    'was deployed with the plugin can\'t be deployed again without it: "kixx-dev',
-                    'deploy" stops with Cloudflare\'s error 100402. This version of kixx-dev can\'t',
-                    'declare a class deleted.',
+                    wrapText(
+                        'Note: The plugin declared the Durable Object class NotesCounter. Cloudflare refuses an upload that '
+                        + 'drops a class it has storage for, so "kixx-dev deploy" stops with Cloudflare\'s error 100402 for '
+                        + 'an environment that was deployed with the plugin, until its config marks the class deleted. An '
+                        + 'environment that never had the plugin needs no entry.',
+                    ),
                     '',
                     wrapText(`Note: ${ FINGERPRINT_NOTE }`),
                     '',
@@ -288,7 +296,7 @@ describe('remove', ({ describe, it }) => {
             assertEqual('7.2.0', data.version);
             assertEqual(false, data.forced);
             assertEqual(2, data.removedFiles);
-            assertEqual(1, data.nextSteps.length);
+            assertEqual(2, data.nextSteps.length);
             assertEqual(5, data.warnings.length);
 
             // The environment that records nothing is in the data, though

@@ -151,7 +151,7 @@ export function buildWorkerUpload(args) {
     }
 
     metadata.bindings = bindings;
-    metadata.exports = buildDurableObjectExports(model.durableObjects);
+    metadata.exports = buildDurableObjectExports(model.durableObjects, model.deletedDurableObjects);
     metadata.annotations = buildAnnotations({ buildId, commit });
 
     const encoder = new TextEncoder();

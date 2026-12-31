@@ -713,6 +713,70 @@ describe('cloudflare/readCloudflareEnvironment()', ({ describe, it }) => {
         });
     });
 
+    describe('WORKER.deletedDurableObjects', ({ it }) => {
+        const blocks = (deletedDurableObjects) => withBlock((block) => {
+            block.WORKER.deletedDurableObjects = deletedDurableObjects;
+        });
+
+        it('lists the classes the environment marks deleted, and none without the key', async () => {
+            const staging = makeEnvironmentBlock('my-site-staging');
+            const environments = { ...blocks([ 'JobQueueStore', 'Counter' ]), staging };
+
+            assertEqual('JobQueueStore,Counter', (await read({ environments })).model.deletedDurableObjects.join(','));
+
+            // An entry in one environment has no effect on another.
+            const config = { app: { environments: { staging: { branch: 'staging' } } } };
+
+            assertEqual(0, (await read({ environments, environment: 'staging', config })).model.deletedDurableObjects.length);
+        });
+
+        it('never takes the list from a manifest\'s defaults', async () => {
+            const installation = makeInstallation({ configDefaults: { WORKER: { deletedDurableObjects: [ 'Counter' ] } } });
+
+            assertEqual(0, (await read({ installation })).model.deletedDurableObjects.length);
+        });
+
+        it('refuses anything but a list of class names, each once', async () => {
+            const cases = [
+                [ 'JobQueueStore', 'must be a list of Durable Object class names' ],
+                [ null, 'must be a list of Durable Object class names' ],
+                [ { JobQueueStore: true }, 'must be a list of Durable Object class names' ],
+                [ [ 7 ], 'must be a list of Durable Object class names' ],
+                [ [ '' ], 'must be a list of Durable Object class names' ],
+                [ [ 'job-queue' ], 'must be a list of Durable Object class names' ],
+                [ [ 'Counter', 'Counter' ], 'names "Counter" twice' ],
+            ];
+
+            for (const [ value, reason ] of cases) {
+                // eslint-disable-next-line no-await-in-loop
+                const error = await catchRead({ environments: blocks(value) });
+
+                assertEqual('UsageError', error?.name, JSON.stringify(value));
+                assertMatches(`environments.production.WORKER.deletedDurableObjects in ${ CONFIG_FILEPATH } ${ reason }`, error.message);
+            }
+        });
+
+        it('refuses a class that an installed manifest still declares, and names who declares it', async () => {
+            const installation = makeInstallation({
+                durableObjects: [ { owner: 'job-queue', className: 'JobQueueStore', module: 'x.js', config: 'JOB_QUEUE.durableObject' } ],
+                configDefaults: { JOB_QUEUE: { durableObject: { bindingName: 'JOB_QUEUE_DURABLE_OBJECT' } } },
+            });
+
+            const plugin = await catchRead({ installation, environments: blocks([ 'JobQueueStore' ]) });
+            const core = await catchRead({ environments: blocks([ 'ContentAddressableIndexStore' ]) });
+
+            assertEqual('UsageError', plugin?.name);
+            assertMatches('environments.production.WORKER.deletedDurableObjects', plugin.message);
+            assertMatches('names "JobQueueStore", which the job-queue plugin still declares', plugin.message);
+            assertMatches('take the name out of the list', plugin.message);
+            assertMatches('"kixx-dev remove job-queue"', plugin.message);
+
+            assertEqual('UsageError', core?.name);
+            assertMatches('which Kixx itself still declares', core.message);
+            assertNotMatches('kixx-dev remove', core.message);
+        });
+    });
+
     it('never puts the token in the model\'s errors', async () => {
         const error = await catchRead({ environments: withBlock((block) => {
             block.WORKER.name = 'BAD';

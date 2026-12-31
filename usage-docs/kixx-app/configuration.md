@@ -593,7 +593,9 @@ was rolled back: see
 
 `cloudflare-config.jsonc` also carries CLI-only blocks per environment:
 
-- `WORKER` — the Worker's name.
+- `WORKER` — the Worker's name, and optionally `deletedDurableObjects`: the
+  Durable Object classes the next deploy permanently deletes. See
+  [Retiring a Durable Object class](../kixx-dev/deploy.md#retiring-a-durable-object-class).
 - `WORKER_VERSION` — optional. Exactly `compatibility_date`,
   `compatibility_flags`, `limits`, `placement`, `cache_options`, and
   `observability`, sent to Cloudflare as you wrote them. Any other key is

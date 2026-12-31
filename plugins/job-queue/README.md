@@ -18,7 +18,7 @@ kixx-dev add job-queue
 
 It copies the plugin into your project's `plugins/job-queue/`, rewrites the generated files, and records the plugin in `kixx.lock.json`. It changes no config file: every setting has a default. See `usage-docs/kixx-dev/add.md`.
 
-`kixx-dev remove job-queue` takes the plugin's code out again. Recorded jobs stay where they are. See `usage-docs/kixx-dev/remove.md`.
+`kixx-dev remove job-queue` takes the plugin's code out again. Recorded jobs stay where they are. On Cloudflare, each environment that was deployed with the plugin needs one entry in its config before it can be deployed again, and that entry deletes the jobs: `remove` prints it. See `usage-docs/kixx-dev/remove.md`.
 
 Configuration
 -------------
