@@ -1,5 +1,5 @@
-import { assert, assertNonEmptyString, isString } from '../../kixx/assertions/mod.js';
-import deepFreeze from '../../kixx/utils/deep-freeze.js';
+import { assert, assertArray, assertNonEmptyString, isString } from '../../../../kixx/assertions/mod.js';
+import deepFreeze from '../../../../kixx/utils/deep-freeze.js';
 
 
 const EDITOR_CATEGORY = 'editor';
@@ -8,9 +8,9 @@ const EDITOR_ACTIONS = new Set([ 'urn:kixx:get', 'urn:kixx:create' ]);
 
 // The Build resource is the one place a publishing-capable role may update
 // rather than only get/create: it moves an existing, already-published
-// pointer and can never create new content. Scoping the extra action to this exact resource (not a wildcard) keeps
-// Editor from gaining general update authority over the rest of the
-// publishing domain.
+// pointer and can never create new content. Scoping the extra action to this
+// exact resource (not a wildcard) keeps Editor from gaining general update
+// authority over the rest of the publishing domain.
 const PUBLISHING_BUILD_RESOURCE = 'urn:kixx:publishing:builds';
 const EDITOR_BUILD_ACTIONS = new Set([ 'urn:kixx:get', 'urn:kixx:update' ]);
 const FILE_RESOURCE = 'urn:kixx:publishing:files';
@@ -28,159 +28,119 @@ export const ROLE_ROOT_ADMIN = 'root-admin';
 /** @type {string} */
 export const ROLE_EDITOR = 'editor';
 
-// Actions are bare verb URNs and resources carry every bit of specificity. A
-// resource naming a whole collection is distinct from one ending in ':*'.
+// Most capable first. A role's grants are not here: every installed manifest
+// declares some under `permissions`, this plugin's own included.
 const ROLE_DEFINITIONS = deepFreeze([
-    {
-        id: ROLE_ROOT_ADMIN,
-        name: 'Root Admin',
-        categories: [],
-        permissions: [
-            { action: '*', resource: '*' },
-        ],
-    },
-    {
-        id: 'developer',
-        name: 'Developer',
-        categories: [ 'admin' ],
-        permissions: [
-            { action: 'urn:kixx:grant-role', resource: 'urn:kixx:admin:role:*' },
-            { action: '*', resource: 'urn:kixx:admin:user-invites' },
-            {
-                action: [ 'urn:kixx:get', 'urn:kixx:create' ],
-                resource: 'urn:kixx:publishing:*',
-            },
-            {
-                action: [ 'urn:kixx:get', 'urn:kixx:update' ],
-                resource: PUBLISHING_BUILD_RESOURCE,
-            },
-            { action: Array.from(FILE_ACTIONS), resource: FILE_RESOURCE },
-            { action: '*', resource: 'urn:kixx:admin:api-tokens:*' },
-            { action: '*', resource: 'urn:kixx:admin:migrations' },
-            { action: '*', resource: 'urn:kixx:admin:jobs' },
-        ],
-    },
-    {
-        id: 'admin',
-        name: 'Admin',
-        categories: [ 'admin' ],
-        permissions: [
-            { action: 'urn:kixx:grant-role', resource: 'urn:kixx:admin:role:*' },
-            { action: '*', resource: 'urn:kixx:admin:user-invites' },
-            {
-                action: [ 'urn:kixx:get', 'urn:kixx:create' ],
-                resource: 'urn:kixx:publishing:*',
-            },
-            {
-                action: [ 'urn:kixx:get', 'urn:kixx:update' ],
-                resource: PUBLISHING_BUILD_RESOURCE,
-            },
-            { action: Array.from(FILE_ACTIONS), resource: FILE_RESOURCE },
-        ],
-    },
-    {
-        id: ROLE_EDITOR,
-        name: 'Editor',
-        categories: [ 'admin', EDITOR_CATEGORY ],
-        permissions: [
-            {
-                action: [ 'urn:kixx:get', 'urn:kixx:create' ],
-                resource: 'urn:kixx:publishing:*',
-            },
-            {
-                action: [ 'urn:kixx:get', 'urn:kixx:update' ],
-                resource: PUBLISHING_BUILD_RESOURCE,
-            },
-            { action: Array.from(FILE_ACTIONS), resource: FILE_RESOURCE },
-        ],
-    },
+    { id: ROLE_ROOT_ADMIN, name: 'Root Admin', categories: [] },
+    { id: 'developer', name: 'Developer', categories: [ 'admin' ] },
+    { id: 'admin', name: 'Admin', categories: [ 'admin' ] },
+    { id: ROLE_EDITOR, name: 'Editor', categories: [ 'admin', EDITOR_CATEGORY ] },
 ]);
 
-assertRoleDefinitions(ROLE_DEFINITIONS);
-
-const ROLE_REGISTRY = new Map(ROLE_DEFINITIONS.map((role) => [ role.id, role ]));
-
 
 /**
- * Derives grants for role ids, skipping ids the registry does not recognize.
- * @param {string[]} roleIds - Role ids held by a principal.
- * @returns {Object[]} Fresh grants without effect fields.
+ * The roles a principal may hold, and what each one grants. Registered as the
+ * `AdminRoles` service.
  */
-export function deriveRolePermissions(roleIds) {
-    if (!Array.isArray(roleIds)) {
-        return [];
+export class AdminRoles {
+
+    // Role definitions by id, each with its merged `permissions`.
+    #roles;
+
+    /**
+     * @param {Map<string, Object>} roles - Role definitions by id, each with its `permissions`
+     */
+    constructor(roles) {
+        this.#roles = roles;
     }
 
-    const permissions = [];
-
-    for (const id of roleIds) {
-        const role = ROLE_REGISTRY.get(id);
-
-        if (!role) {
-            continue;
+    /**
+     * Derives grants for role ids, skipping ids the registry does not recognize.
+     * @param {string[]} roleIds - Role ids held by a principal.
+     * @returns {Object[]} Fresh grants without effect fields.
+     */
+    derivePermissions(roleIds) {
+        if (!Array.isArray(roleIds)) {
+            return [];
         }
 
-        for (const grant of role.permissions) {
-            permissions.push(cloneGrant(grant));
+        const permissions = [];
+
+        for (const id of roleIds) {
+            const role = this.#roles.get(id);
+
+            if (!role) {
+                continue;
+            }
+
+            for (const grant of role.permissions) {
+                permissions.push(cloneGrant(grant));
+            }
         }
+
+        return permissions;
     }
 
-    return permissions;
+    /**
+     * Reports whether an id belongs to a registered role in a category.
+     * @param {string} id - Candidate role id.
+     * @param {string} category - Required attachment category.
+     * @returns {boolean} True when the role exists and carries the category.
+     */
+    isRoleId(id, category) {
+        assertNonEmptyString(category, 'isRoleId: category');
+
+        const role = this.#roles.get(id);
+        return Boolean(role) && role.categories.includes(category);
+    }
+
+    /**
+     * Lists roles attachable in a category, most capable first.
+     * @param {string} category - Required attachment category.
+     * @returns {Object[]} Fresh objects exposing each role's id and display name.
+     */
+    listAttachableRoles(category) {
+        assertNonEmptyString(category, 'listAttachableRoles: category');
+
+        return Array.from(this.#roles.values())
+            .filter((role) => role.categories.includes(category))
+            .map((role) => ({ id: role.id, name: role.name }));
+    }
 }
 
 /**
- * Reports whether an id belongs to a registered role in a category.
- * @param {string} id - Candidate role id.
- * @param {string} category - Required attachment category.
- * @returns {boolean} True when the role exists and carries the category.
+ * Builds the AdminRoles service from the grants the manifests declare.
+ * @param {import('../../../../kixx/context/application-context.js').DeclaredPermission[]} declaredPermissions - `context.permissions`
+ * @returns {AdminRoles}
+ * @throws {AssertionError} When an entry names an unknown role, or grants an
+ *   editor role something outside the publishing domain; the message names the
+ *   entry's owner and role
  */
-export function isRoleId(id, category) {
-    assertNonEmptyString(category, 'isRoleId: category');
+export function buildAdminRoles(declaredPermissions) {
+    assertArray(declaredPermissions, 'buildAdminRoles: declaredPermissions');
 
-    const role = ROLE_REGISTRY.get(id);
-    return Boolean(role) && role.categories.includes(category);
-}
+    const roles = new Map(ROLE_DEFINITIONS.map((role) => [ role.id, { ...role, permissions: [] } ]));
 
-/**
- * Lists roles attachable in a category, most capable first.
- * @param {string} category - Required attachment category.
- * @returns {Object[]} Fresh objects exposing each role's id and display name.
- */
-export function listAttachableRoles(category) {
-    assertNonEmptyString(category, 'listAttachableRoles: category');
+    for (const { owner, role: roleId, grants } of declaredPermissions) {
+        const role = roles.get(roleId);
 
-    return ROLE_DEFINITIONS
-        .filter((role) => role.categories.includes(category))
-        .map((role) => ({ id: role.id, name: role.name }));
-}
-
-function assertRoleDefinitions(roles) {
-    const ids = new Set();
-
-    for (const role of roles) {
-        assert(!ids.has(role.id), `Role id '${ role.id }' must be unique`);
-        ids.add(role.id);
-
-        assert(Array.isArray(role.categories), `Role '${ role.id }' categories must be an array`);
-
-        if (role.id === ROLE_ROOT_ADMIN) {
-            assert(role.categories.length === 0, `'${ ROLE_ROOT_ADMIN }' must not carry a category`);
-        } else {
-            assert(role.categories.length > 0, `Role '${ role.id }' categories must not be empty`);
-        }
-
-        for (const grant of role.permissions) {
-            assert(!Object.hasOwn(grant, 'effect'), `Role '${ role.id }' grants must not declare an effect`);
-        }
+        assert(
+            role,
+            `The permissions declared by ${ owner } name the role "${ roleId }", which is not one of: ${ Array.from(roles.keys()).join(', ') }`,
+        );
 
         if (role.categories.includes(EDITOR_CATEGORY)) {
-            assertPublishingGrants(role);
+            assertPublishingGrants(owner, roleId, grants);
         }
+
+        role.permissions.push(...grants);
     }
+
+    return new AdminRoles(roles);
 }
 
-function assertPublishingGrants(role) {
-    for (const grant of role.permissions) {
+function assertPublishingGrants(owner, roleId, grants) {
+    for (const grant of grants) {
         const actions = Array.isArray(grant.action) ? grant.action : [ grant.action ];
         // Only the exact Build resource may carry the update action; every
         // other publishing grant stays within get/create so Editor never
@@ -195,7 +155,7 @@ function assertPublishingGrants(role) {
 
         assert(
             actionsArePublishing && isString(grant.resource) && grant.resource.startsWith(PUBLISHING_URN_PREFIX),
-            `Editor role '${ role.id }' grants must stay within the publishing URN domain`,
+            `The permissions declared by ${ owner } for the editor role "${ roleId }" must stay within the publishing URN domain`,
         );
     }
 }

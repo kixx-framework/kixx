@@ -1,6 +1,6 @@
 /**
- * Route-attached authorization gate for the admin panel, admin API, and
- * publishing API.
+ * Route-attached authorization gate for routes that act for a signed-in
+ * admin user or an admin API principal.
  *
  * Every decision is validated when the gate is built — at route-module load
  * time — so a misconfigured route fails the import instead of throwing on the
@@ -12,7 +12,7 @@
  * gate with no user is a route wiring bug and crashes.
  *
  * @module authorize
- * @see import('../../../kixx/permissions/permission-validation.js').requirePermission for the evaluated decision and thrown error.
+ * @see import('../permissions/permission-validation.js').requirePermission for the evaluated decision and thrown error.
  */
 
 import {
@@ -20,8 +20,8 @@ import {
     assertNonEmptyString,
     isPlainObject,
     isUndefined,
-} from '../../../kixx/assertions/mod.js';
-import { requirePermission } from '../../../kixx/permissions/permission-validation.js';
+} from '../../../../kixx/assertions/mod.js';
+import { requirePermission } from '../permissions/permission-validation.js';
 
 
 /**

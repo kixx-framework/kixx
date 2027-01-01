@@ -26,6 +26,12 @@ import ContentAddressableIndexStoreCore from '../../../kixx/adapters/cloudflare/
 const REPOSITORY_DIRECTORY = fileURLToPath(new URL('../../../', import.meta.url));
 const MANIFEST_FILE = path.join(REPOSITORY_DIRECTORY, 'plugins/doc-store/plugin.json');
 
+// What the other first-party plugins and core require outside development.
+const BOOT_SECRETS = {
+    DEPLOY_KEY_HASH: 'a'.repeat(64),
+    CSRF_TOKEN_SIGNING_SECRET: 'a-csrf-secret-for-this-test',
+};
+
 class SilentLoggerWriter {
     write() {}
 }
@@ -142,7 +148,7 @@ describe('doc-store plugin', ({ describe }) => {
 
             const migrate = async () => ({ done: true, cursor: null, stats: {} });
             const { appContext } = bootApplication({
-                env: { DEPLOY_KEY_HASH: 'a'.repeat(64) },
+                env: { ...BOOT_SECRETS },
                 config,
                 LoggerWriter: SilentLoggerWriter,
                 plugins: await loadPlugins(installation, 'node'),
@@ -191,7 +197,7 @@ describe('doc-store plugin', ({ describe }) => {
                 },
                 batch: (statements) => d1.batch(statements),
             };
-            const env = Object.assign(makeCloudflareEnv(binding), { DEPLOY_KEY_HASH: 'b'.repeat(64) });
+            const env = Object.assign(makeCloudflareEnv(binding), BOOT_SECRETS);
 
             try {
                 const { appContext } = bootApplication({

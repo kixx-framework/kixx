@@ -4,8 +4,8 @@ import {
     isPlainObject,
     isString,
     isUndefined,
-} from '../assertions/mod.js';
-import { ForbiddenError } from '../errors/mod.js';
+} from '../../../../kixx/assertions/mod.js';
+import { ForbiddenError } from '../../../../kixx/errors/mod.js';
 
 
 const WILDCARD = '*';

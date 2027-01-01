@@ -5,7 +5,7 @@ import {
     doesPatternMatch,
     evaluatePermissions,
     requirePermission,
-} from '../../../kixx/permissions/permission-validation.js';
+} from '../../../../../plugins/admin/lib/permissions/permission-validation.js';
 
 
 describe('permission validation', ({ describe }) => {

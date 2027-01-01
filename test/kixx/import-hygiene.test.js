@@ -127,9 +127,7 @@ const APPROVED_CORE_ADDITIONS = {
 };
 
 // Modules still in core that a later section removes.
-const LEAVING_CORE = {
-    'permissions': 'S29',
-};
+const LEAVING_CORE = {};
 
 // Imports from the rest of core into a module in LEAVING_CORE, as
 // `{ from, to, removedBy }` with core-relative paths.

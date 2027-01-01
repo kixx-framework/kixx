@@ -1,7 +1,7 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
 
-import authorize from '../../../../app/presentation/middleware/authorize.js';
+import authorize from '../../../../../plugins/admin/lib/middleware/authorize.js';
 
 
 const READ_ARTICLES = {
@@ -155,6 +155,14 @@ describe('authorize middleware', ({ describe }) => {
             assert(error, 'expected the gate to throw');
             assertEqual('AssertionError', error.name);
             assertMatches(/user must be a plain object/, error.message);
+        });
+
+        it('exposes its decisions, frozen', () => {
+            const { decisions } = authorize([ READ_ARTICLES, WRITE_ARTICLES ]);
+
+            assertEqual(JSON.stringify([ READ_ARTICLES, WRITE_ARTICLES ]), JSON.stringify(decisions));
+            assert(Object.isFrozen(decisions));
+            assert(decisions.every(Object.isFrozen));
         });
 
         it('ignores mutation of the caller decision list after construction', () => {

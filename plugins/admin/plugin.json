@@ -1,0 +1,84 @@
+{
+    "name": "admin",
+    "version": "7.0.0-alpha.2",
+    "core": "7.0.0",
+    "description": "Administrators for a Kixx site: their roles and permissions, and the protection of admin forms against cross-site request forgery.",
+    "dependencies": [ "doc-store" ],
+    "services": [ "CsrfTokenSigner", "AdminRoles" ],
+    "lifecycle": [ "./plugin.js" ],
+    "config": {
+        "keys": [ "ADMIN" ],
+        "defaults": {
+            "all": {
+                "ADMIN": {
+                    "passwordHashing": { "iterations": 50000 },
+                    "rateLimits": {
+                        "login": { "maxFailures": 5, "windowSeconds": 900, "cooldownSeconds": 900 },
+                        "signup": { "maxFailures": 10, "windowSeconds": 900, "cooldownSeconds": 900 },
+                        "invite": { "maxFailures": 3, "windowSeconds": 900, "cooldownSeconds": 3600 }
+                    }
+                }
+            }
+        }
+    },
+    "secrets": [
+        {
+            "name": "CSRF_TOKEN_SIGNING_SECRET",
+            "required": "outsideDevelopment",
+            "description": "Signs the anti-forgery token in every admin form. Rotating it invalidates every open form."
+        },
+        {
+            "name": "ADMIN_BOOTSTRAP_TOKEN",
+            "required": false,
+            "description": "Works once as an invite for the first administrator."
+        }
+    ],
+    "permissions": [
+        {
+            "role": "root-admin",
+            "grants": [
+                { "action": "*", "resource": "*" }
+            ]
+        },
+        {
+            "role": "developer",
+            "grants": [
+                { "action": "urn:kixx:grant-role", "resource": "urn:kixx:admin:role:*" },
+                { "action": "*", "resource": "urn:kixx:admin:user-invites" },
+                { "action": [ "urn:kixx:get", "urn:kixx:create" ], "resource": "urn:kixx:publishing:*" },
+                { "action": [ "urn:kixx:get", "urn:kixx:update" ], "resource": "urn:kixx:publishing:builds" },
+                {
+                    "action": [ "urn:kixx:get", "urn:kixx:list", "urn:kixx:create", "urn:kixx:update", "urn:kixx:delete" ],
+                    "resource": "urn:kixx:publishing:files"
+                },
+                { "action": "*", "resource": "urn:kixx:admin:api-tokens:*" },
+                { "action": "*", "resource": "urn:kixx:admin:migrations" },
+                { "action": "*", "resource": "urn:kixx:admin:jobs" }
+            ]
+        },
+        {
+            "role": "admin",
+            "grants": [
+                { "action": "urn:kixx:grant-role", "resource": "urn:kixx:admin:role:*" },
+                { "action": "*", "resource": "urn:kixx:admin:user-invites" },
+                { "action": [ "urn:kixx:get", "urn:kixx:create" ], "resource": "urn:kixx:publishing:*" },
+                { "action": [ "urn:kixx:get", "urn:kixx:update" ], "resource": "urn:kixx:publishing:builds" },
+                {
+                    "action": [ "urn:kixx:get", "urn:kixx:list", "urn:kixx:create", "urn:kixx:update", "urn:kixx:delete" ],
+                    "resource": "urn:kixx:publishing:files"
+                }
+            ]
+        },
+        {
+            "role": "editor",
+            "grants": [
+                { "action": [ "urn:kixx:get", "urn:kixx:create" ], "resource": "urn:kixx:publishing:*" },
+                { "action": [ "urn:kixx:get", "urn:kixx:update" ], "resource": "urn:kixx:publishing:builds" },
+                {
+                    "action": [ "urn:kixx:get", "urn:kixx:list", "urn:kixx:create", "urn:kixx:update", "urn:kixx:delete" ],
+                    "resource": "urn:kixx:publishing:files"
+                }
+            ]
+        }
+    ]
+}
