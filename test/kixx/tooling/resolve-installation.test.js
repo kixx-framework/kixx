@@ -751,6 +751,35 @@ describe('resolveInstallation', ({ describe }) => {
             ]);
         });
 
+        it('reports another plugin\'s top-level route under the admin panel\'s mount', () => {
+            for (const mount of [ '/admin/visits', '/Admin/visits', '/ADMIN', '/admin{/visits}', '/admin/' ]) {
+                const visits = makePlugin('visits', { routes: [ { module: './routes.js', mount, name: 'visits' } ] });
+                const caught = catchError(() => resolve([ makeHost('admin'), visits ]));
+
+                assertProblems(caught, [
+                    `route mount "${ mount }" of visits is under the admin panel's "/admin", outside its sign-in check: declare the route in adminPanel.routes`,
+                ]);
+
+                // With no panel there is no check to be outside of.
+                assertEqual(1, resolve([ visits ]).routes.length);
+            }
+        });
+
+        it('allows a mount beside the panel\'s, and the host\'s own under it', () => {
+            const host = makePlugin('admin', {
+                routes: [ { module: './sign-in.js', mount: '/admin/sign-in', name: 'sign-in' } ],
+                adminPanel: { shell: { module: './shell.js', mount: '/admin', name: 'admin-panel' } },
+            });
+            const visits = makePlugin('visits', {
+                routes: [
+                    { module: './a.js', mount: '/admin-api/v1/visits', name: 'visits-api' },
+                    { module: './b.js', mount: '/visits/admin', name: 'visits' },
+                ],
+            });
+
+            assertEqual(3, resolve([ host, visits ]).routes.length);
+        });
+
         it('lets a panel route and a top-level route share a mount and a name', () => {
             const installation = resolve([
                 makeHost('admin'),

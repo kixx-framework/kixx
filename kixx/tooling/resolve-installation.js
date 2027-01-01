@@ -98,7 +98,8 @@ const APP_OWNER = 'app';
  * that needs another core version, and a service, config key, secret, Durable
  * Object class, route mount, route name, migration id, or job name that is
  * declared twice. The admin panel's routes are checked among themselves, and
- * its shell, which one plugin may declare, with the other routes.
+ * its shell, which one plugin may declare, with the other routes. No other
+ * owner's top-level route may be mounted under the shell.
  *
  * @param {Object} options
  * @param {PluginManifest} options.core - Core's manifest, as validatePluginManifest() returned it
@@ -172,6 +173,8 @@ export function resolveInstallation(options) {
     reportShared(problems, 'admin panel route name', 'is used by', mountedPanelRoutes.map(toClaim('name')));
     reportShared(problems, 'migration id', 'is declared by', installation.migrations.map(toClaim('id')));
     reportShared(problems, 'job name', 'is declared by', installation.jobs.map(toClaim('name')));
+
+    reportMountsInPanel(problems, installation.routes.filter(hasMount), shells);
 
     if (shells.length > 1) {
         problems.push(`the admin panel shell is declared by ${ joinNames(shells.map(({ owner }) => owner)) }`);
@@ -468,6 +471,26 @@ function reportShared(problems, label, verb, claims) {
             : joinNames(distinctOwners);
 
         problems.push(`${ label } "${ value }" ${ verb } ${ who }`);
+    }
+}
+
+// A top-level route under the panel's mount is outside its sign-in check. The
+// host may have one, such as its own sign-in page. An equal mount is reported
+// as shared.
+function reportMountsInPanel(problems, routes, shells) {
+    for (const shell of shells) {
+        // Routes match without regard to case, and a mount can be a pattern,
+        // so "/Admin/visits" and "/admin{/visits}" are under "/admin" too.
+        const prefix = shell.mount.toLowerCase().replace(/\/$/, '');
+
+        for (const { owner, mount } of routes) {
+            const path = mount.toLowerCase();
+            const isUnder = path === prefix || path.startsWith(`${ prefix }/`) || path.startsWith(`${ prefix }{`);
+
+            if (owner !== shell.owner && mount !== shell.mount && isUnder) {
+                problems.push(`route mount "${ mount }" of ${ owner } is under the admin panel's "${ shell.mount }", outside its sign-in check: declare the route in adminPanel.routes`);
+            }
+        }
     }
 }
 

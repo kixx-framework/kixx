@@ -145,7 +145,7 @@ Three kinds of path appear:
 
 **The app manifest** (`app/app.json`) holds only `secrets`, `templateHelpers`, `migrations`, `jobs`, `permissions`, and `adminPanel` (without `shell`). Its module paths are relative to `app/`. A project without the file declares none.
 
-**Across manifests**, the generator rejects: a dependency that isn't installed, a dependency cycle, a plugin whose `core` is newer than core or of another major version, and a service, config key, secret, Durable Object class, route mount, route name, migration id, or job name declared twice. It reports every such problem in one error.
+**Across manifests**, the generator rejects: a dependency that isn't installed, a dependency cycle, a plugin whose `core` is newer than core or of another major version, and a service, config key, secret, Durable Object class, route mount, route name, migration id, or job name declared twice. It also rejects a plugin's top-level route mounted under another plugin's admin panel. It reports every such problem in one error.
 
 The validator is `validatePluginManifest()` in `kixx/tooling/plugin-manifest.js`. A new manifest key goes into the validator, the resolver (`kixx/tooling/resolve-installation.js`), and this guide in one change.
 
@@ -621,7 +621,7 @@ A `whenInstalled` block is merged into the plugin when the named plugin is insta
 }
 ```
 
-Here the block holds the content of a page in the admin panel. The page's route and link are under `adminPanel`, which needs no block: the generator leaves panel routes out of a project with no panel (see "Admin Panel"). A block may also hold `routes`, for a route outside the panel. Never mount one under the panel's path: it would be outside its sign-in check.
+Here the block holds the content of a page in the admin panel. The page's route and link are under `adminPanel`, which needs no block: the generator leaves panel routes out of a project with no panel (see "Admin Panel"). A block may also hold `routes`, for a route outside the panel. The generator rejects one mounted under the panel's path: it would be outside its sign-in check.
 
 The block's lifecycle modules and routes are added after the plugin's own, and its `content` is one more content root. It is not a dependency: the plugin works without the other one. "Installed" means a directory under `plugins/` with a `plugin.json`.
 
