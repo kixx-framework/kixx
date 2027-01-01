@@ -15,9 +15,8 @@
     public display text only; they are a separate register, never extra rungs on
     the fixed scale.
 
-    The starter uses size and weight for hierarchy. Projects may revise fonts,
-    scale, tracking, and color roles while keeping semantic heading structure
-    and legibility. Keep the Typography style guide aligned with these rules.
+    Size and weight make the hierarchy. Keep the Typography page of the style
+    guide aligned with these rules.
 ----------------------------------------------------------------------------- */
 
 /* Structural headings. */
@@ -125,8 +124,7 @@ kbd {
     background: var(--color-surface-sunken);
 }
 
-/* Starter blockquote treatment: a left rule and muted text. Projects may
-   replace this visual treatment while preserving the quotation's semantics. */
+/* A block quotation: a left rule and muted text. */
 blockquote {
     margin: 0;
     padding-left: var(--space-sm);

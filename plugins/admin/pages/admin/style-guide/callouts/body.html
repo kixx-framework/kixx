@@ -4,9 +4,9 @@
 </header>
 
 <div class="doc-prose">
-    <p class="type-body-lg">A callout lifts one message out of the surrounding copy &mdash; a note, caution, or error. The starter uses a sunken surface, hairline box, heavier left marker, and optional icon. Replace these visual devices in the owning callout rules as needed; preserve readable messages, explicit tone words, and appropriate announcements.</p>
+    <p class="type-body-lg">A callout lifts one message out of the surrounding copy &mdash; a note, caution, or error. It has a sunken surface, a hairline box, a heavier left marker, and an optional icon.</p>
 
-    <p>It&rsquo;s the first real consumer of the <a href="/admin/style-guide/colors">status colors</a>. The tone rides the left marker and the icon &mdash; graphical elements, which clear WCAG&rsquo;s 3:1 non-text threshold &mdash; while the message stays <code>--color-ink</code>. That&rsquo;s deliberate: it&rsquo;s why the warning tone resolves to a deep amber on light surfaces rather than the brand yellow, which is too light to read as a thin mark on paper.</p>
+    <p>It uses the <a href="/admin/style-guide/colors">status colors</a>. The tone rides the left marker and the icon &mdash; graphical elements, which clear WCAG&rsquo;s 3:1 non-text threshold &mdash; while the message stays <code>--color-ink</code>. That&rsquo;s deliberate: it&rsquo;s why the warning tone resolves to a deep amber on light surfaces: a yellow is too light to read as a thin mark on paper.</p>
 
     <p><strong>When to use:</strong> to surface a single, scannable message tied to its context. For a transient confirmation that auto-dismisses, reach for a toast instead; for page-blocking decisions, a dialog. A callout is a <em>note on the page</em>, not an interruption of it &mdash; and a page stacked with callouts has none.</p>
 </div>
@@ -118,7 +118,7 @@
         <p class="guideline__label">Don&rsquo;t</p>
         <ul>
             <li>Stack callouts down the page &mdash; competing alarms read as none at all.</li>
-            <li>Apply tone colors to text or surfaces without checking the resulting contrast; the starter tones are intended for markers.</li>
+            <li>Apply tone colors to text or surfaces without checking the resulting contrast; the tones are made for markers.</li>
             <li>Use error tone for ordinary emphasis; reserve red for things that are actually broken.</li>
             <li>Reach past the tone modifiers to a raw <code>--palette-*</code> or an <code>hsl()</code> literal.</li>
         </ul>

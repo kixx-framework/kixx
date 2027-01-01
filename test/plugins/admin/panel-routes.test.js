@@ -281,6 +281,27 @@ describe('Admin panel routes', ({ describe: group }) => {
             }, { ...WITH_BOOTSTRAP, siteRoutes: SITE_ROUTES });
         });
 
+        it('serves every page of the style guide to any signed-in user, and to nobody else', async () => {
+            await useAdminSite(async (site) => {
+                const editor = await signInAs(site, 'editor');
+                const { html } = await editor.get('/admin/style-guide');
+                const pathnames = Array.from(html.matchAll(/href="(\/admin\/style-guide[^"]*)">/g), ([ , pathname ]) => pathname);
+                const pages = new Set(pathnames);
+
+                assertEqual(13, pages.size);
+
+                for (const pathname of pages) {
+                    const page = await editor.get(pathname);
+
+                    assertEqual(200, page.status, pathname);
+                    assertMatches(`<a class="admin-nav__link" aria-current="page" href="${ pathname }">`, page.html);
+                    assertMatches('editor@example.com', page.html);
+
+                    assertEqual(303, (await site.send(pathname)).status, pathname);
+                }
+            });
+        });
+
         // Routes match a pathname as it was sent, so these reach the project's
         // catch-all. Hyperview has no page at one of them.
         it('is not served by a catch-all at a path with an empty segment, signed in or not', async () => {

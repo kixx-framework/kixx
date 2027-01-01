@@ -508,6 +508,8 @@ One installed plugin can host an admin panel: a mount with its own sign-in check
 
 Core checks this shape and carries the links, through the generated registries, to `context.adminPanel.navigation`. The hosting plugin defines the groups and decides who sees a link.
 
+For the admin plugin's panel, `plugins/admin/docs/admin-panel.md` shows a whole page: its route, its template, its styles, and its script.
+
 ## Deploy Key
 
 The deploy key authorizes operations: publishing, and any endpoint a plugin adds for migrations, jobs, or recovery. It is `kxdk_` and 64 lowercase hex characters. The server holds only its SHA-256, as `DEPLOY_KEY_HASH`, and a client sends the key as `Authorization: Bearer <key>`. A valid key grants everything behind the check: there are no scopes.

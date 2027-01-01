@@ -1,9 +1,9 @@
 /* -----------------------------------------------------------------------------
-    Design tokens — blank-canvas defaults
+    Design tokens
 
-    Neutral defaults for a starter site: a system sans-serif stack, a small
-    radius, hairline rules. Change the palette and type tokens first when
-    adopting a house style; components read tokens, not literals.
+    The Admin Panel's own values: a system sans-serif stack, a small radius,
+    hairline rules. The site has its own tokens, which never reach the panel.
+    Components read tokens, not literals.
 
     This file is the whole token vocabulary. Check here for an existing token
     before adding a new one, and read the section comment for the family you are
@@ -24,16 +24,14 @@
       --measure-*        Reading and form column caps
       --space-3xs … --space-2xl
                          Vertical spacing scale; consumed by .flow and every gap
-      --font-*           Font stacks; --font-body / --font-display are the
-                         override points for a downstream site
+      --font-*           Font stacks; text and headings read --font-body and
+                         --font-display
       --text-*           Type scale; fixed rem steps
       --leading-*        Line heights; role-dependent, not size-dependent
       --weight-*         Font weights
 
-    The starter has no letter-spacing family; reset.css sets zero tracking on
-    headings and buttons for its system sans. A project's typefaces may need
-    tracking for legibility. Add --tracking-* roles when needed, apply them in
-    the owning rules, and document their uses in the Typography style guide.
+    There is no letter-spacing family; reset.css sets zero tracking on headings
+    and buttons, which suits the system sans.
 ----------------------------------------------------------------------------- */
 
 :root {
@@ -76,7 +74,7 @@
     --palette-line-light: hsl(30 8% 74%);
     --palette-line-dark: hsl(220 8% 28%);
 
-    /* Starter signal colors. Projects may add brand and decorative roles.
+    /* Signal colors.
        Link resolves close to the classic web blue on light, a brighter cyan-
        blue on dark. Status and selection tokens carry light + dark values so
        the mark holds contrast on either ground. */
@@ -107,8 +105,7 @@
     --color-rule: light-dark(var(--palette-line-light), var(--palette-line-dark));
     --color-rule-strong: var(--color-ink);
 
-    /* The starter's link accent. Add separate semantic roles when a project's
-       design needs other accents or decorative colors. */
+    /* The one accent: links, and information. */
     --color-ink-link: light-dark(var(--palette-link-light), var(--palette-link-dark));
     /* Focus is the link blue too — a cool signal that clears 3:1 (WCAG 1.4.11)
        on either ground and never reads as a status color. */
@@ -189,8 +186,7 @@
         step never belongs on --text-*, whatever page needs it; oversized display
         type belongs on the --display-* register below.
 
-        The starter uses size and weight for hierarchy; projects may revise the
-        typefaces and role values.
+        Size and weight make the hierarchy.
 
         Role mapping:
           --text-h1        32px page title (one per screen)

@@ -27,6 +27,31 @@ const PAGES = [
     { pathname: '/users/admin/new', baseTemplateId: 'admin-login.html', title: 'New Account | Admin' },
 ];
 
+// The style guide's pages under its introduction, in the order of its menu.
+const STYLE_GUIDE_SECTIONS = [
+    [ 'aesthetic', 'Aesthetic' ],
+    [ 'typography', 'Typography' ],
+    [ 'colors', 'Colors' ],
+    [ 'layout', 'Layout' ],
+    [ 'buttons', 'Buttons' ],
+    [ 'cards', 'Cards' ],
+    [ 'forms', 'Forms' ],
+    [ 'text-fields', 'Text Fields' ],
+    [ 'copy-fields', 'Copy Fields' ],
+    [ 'multi-line-text-areas', 'Multi-Line Text Areas' ],
+    [ 'callouts', 'Callouts' ],
+    [ 'table-lists', 'Table Lists' ],
+];
+
+const STYLE_GUIDE_PAGES = [
+    { pathname: '/admin/style-guide', label: 'Introduction' },
+    ...STYLE_GUIDE_SECTIONS.map(([ id, label ]) => ({ pathname: `/admin/style-guide/${ id }`, label })),
+];
+
+for (const { pathname, label } of STYLE_GUIDE_PAGES) {
+    PAGES.push({ pathname, baseTemplateId: 'admin.html', title: `${ label } | Style Guide` });
+}
+
 const LAYOUT_TAG = '<div class="admin-layout with-sidebar">';
 
 const STYLE_GUIDE_ITEM = {
@@ -171,7 +196,7 @@ describe('plugins/admin content', ({ describe: group }) => {
             const css = decoder.decode(bundle.payload);
 
             assertFalsy(css.includes('@import'));
-            assertEqual(8, bundle.sourceFiles.length);
+            assertEqual(9, bundle.sourceFiles.length);
 
             // One rule of each library, in the order of the cascade.
             const positions = [
@@ -182,10 +207,68 @@ describe('plugins/admin content', ({ describe: group }) => {
                 '.callout',
                 '.field__input',
                 '.admin-layout',
+                '.doc-prose',
             ].map((text) => css.indexOf(text));
 
             assertFalsy(positions.includes(-1));
             assertEqual(positions.toSorted((a, b) => a - b).join(), positions.join());
+        });
+
+        it('describes the panel in the style guide, and nothing outside the plugin', () => {
+            const paths = Object.keys(adminFiles).filter((path) => {
+                return path.startsWith('plugins/admin/pages/admin/style-guide/')
+                    || path.endsWith('/style-guide-wrapper.html')
+                    || path.endsWith('/admin-style-guide.css');
+            });
+
+            // 13 pages, each with a template, its data, and a body, and nine
+            // with styles of their own; the wrapper; and the stylesheet.
+            assertEqual((13 * 3) + 9 + 2, paths.length);
+
+            const FORBIDDEN = [
+                'reference-app',
+                'themes/2027',
+                '/stylesheets/stylesheet.css',
+                'docs/',
+                'lib/kixx',
+                // How the v6 guide named the project's theme.
+                'starter',
+                'your project',
+                'downstream',
+                'public page',
+            ];
+
+            for (const path of paths) {
+                // The panel's own directory has the theme's as its ending.
+                const text = decoder.decode(adminFiles[path]).toLowerCase();
+
+                for (const name of FORBIDDEN) {
+                    assertFalsy(text.includes(name), `${ path } names ${ name }`);
+                }
+            }
+        });
+
+        it('styles every block the style guide uses', () => {
+            const guide = Object.entries(adminFiles).filter(([ path ]) => path.startsWith('plugins/admin/pages/admin/style-guide/'));
+            const styles = Object.entries(adminFiles)
+                .filter(([ path ]) => path.endsWith('.css'))
+                .map(([ , bytes ]) => decoder.decode(bytes))
+                .join('\n');
+            const unstyled = new Set();
+
+            for (const [ , bytes ] of guide.filter(([ path ]) => path.endsWith('.html'))) {
+                for (const [ , names ] of decoder.decode(bytes).matchAll(/ class="([^"]+)"/g)) {
+                    for (const name of names.split(/\s+/)) {
+                        // Some blocks have rules only for their elements.
+                        if (!new RegExp(`\\.${ escapeForRegExp(name) }(?![a-z0-9]|-(?!-))`).test(styles)) {
+                            unstyled.add(name);
+                        }
+                    }
+                }
+            }
+
+            // Two names mark a part of a page, and have never had a rule.
+            assertEqual('anatomy,states', Array.from(unstyled).sort().join());
         });
 
         it('has a behavior in its script for every hook in its templates', () => {
@@ -344,6 +427,25 @@ describe('plugins/admin content', ({ describe: group }) => {
 
             assert(nav.includes('<p class="admin-nav__title">Style guide</p>'));
             assertFalsy(nav.includes('User Invites'));
+        });
+
+        it('lists all 13 pages in the style guide\'s menu, and marks the one it is on', async () => {
+            for (const { pathname } of STYLE_GUIDE_PAGES) {
+                // eslint-disable-next-line no-await-in-loop
+                const html = await renderer.render(pathname, 'admin.html');
+                const nav = html.slice(html.indexOf('<nav'), html.indexOf('</nav>'));
+                const links = Array.from(
+                    nav.matchAll(/<a class="admin-nav__link"( aria-current="page")? href="([^"]+)">([^<]+)</g),
+                    ([ , current, href, label ]) => ({ current: Boolean(current), pathname: href, label }),
+                ).slice(2);
+
+                assertEqual(
+                    JSON.stringify(STYLE_GUIDE_PAGES),
+                    JSON.stringify(links.map((link) => ({ pathname: link.pathname, label: link.label }))),
+                );
+                assertEqual(pathname, links.filter(({ current }) => current).map((link) => link.pathname).join());
+                assertEqual(2, listChildTags(html, LAYOUT_TAG).length, pathname);
+            }
         });
 
         it('shows who is signed in, with a protected form to sign out', async () => {

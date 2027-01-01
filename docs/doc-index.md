@@ -138,6 +138,12 @@ plugins/admin/README.md
 
 The admin plugin: installing it with `kixx-dev add admin` (which installs doc-store too), signing up, in, and out, making the first administrator, what is rate limited and by which address, its two secrets and the development fallback for `CSRF_TOKEN_SIGNING_SECRET`, the `ADMIN` config, the four roles and how any manifest adds grants to one, the Admin Panel at `/admin` (the dashboard, the invites page and its permissions, and the navigation built from every manifest's `adminPanel` key), its services (`CsrfTokenSigner`, `AdminRoles`, `AdminNavigation`), its four collections and the store each is in, the pages, templates, and assets it ships, and its public entry `mod.js` (`authorize`, `requirePermission`, `evaluatePermissions`).
 
+### Adding a Page to the Admin Panel
+
+plugins/admin/docs/admin-panel.md
+
+For a plugin author, or an app, that adds a page to the Admin Panel: the `adminPanel` and `permissions` manifest keys with a worked example, the route module and why `authorize` belongs on it, where the page's content goes, the base template and the partial a page may use, its styles and its own script, what the page's template sees, the four navigation groups, and a checklist.
+
 ### Data Migrations
 
 plugins/doc-store/docs/migrations.md
@@ -220,8 +226,8 @@ reference-app/templates/README.md
 
 Kixx Mustache-style templates as rendered by Hyperview: the Hyperview context, expressions and name resolution, sections, falsiness, delimiters, whitespace, built-in helpers, Hyperview helpers (`assetUrl`, `formatDate`, `markup`, `truncate`), HTML escaping, partials, custom helpers, and errors.
 
-### Style Guide (Live Design System)
+### Admin Panel Style Guide
 
-reference-app/pages/admin/style-guide/
+plugins/admin/pages/admin/style-guide/
 
-The live design system, served at `/admin/style-guide` (admin sign-in required); each subdirectory is one page whose content is in `body.html`. Start with `aesthetic/`. Foundation pages (`typography/`, `colors/`, `layout/`) and component pages (`buttons/`, `callouts/`, `cards/`, `forms/`, `text-fields/`, `multi-line-text-areas/`, `copy-fields/`, `table-lists/`) document markup, variants, and usage rules. Read the relevant pages before writing or reviewing markup or CSS, and add a page (plus a link in `plugins/admin/templates/partials/admin/nav.html`) when creating a shared component.
+The Admin Panel's UI reference, served at `/admin/style-guide` (admin sign-in required); it describes the panel's own stylesheet, not the site's theme. Each subdirectory is one page whose content is in `body.html`. Start with `aesthetic/`. Foundation pages (`typography/`, `colors/`, `layout/`) and component pages (`buttons/`, `callouts/`, `cards/`, `forms/`, `text-fields/`, `multi-line-text-areas/`, `copy-fields/`, `table-lists/`) document markup, variants, and usage rules. Read the relevant pages before writing or reviewing a panel page, and add a page (plus a link in `plugins/admin/templates/partials/admin/nav.html`) when creating a shared component.

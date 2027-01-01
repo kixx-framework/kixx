@@ -62,8 +62,7 @@ body:has(> .admin-layout) {
     --cluster-justify: space-between;
 }
 
-/* A plain text link standing in for a brand mark — swap in a logo or custom
-   lettering in a downstream site. */
+/* The panel's name, a plain text link to its start page. */
 .admin-header__title {
     font-size: var(--text-h3);
     font-weight: var(--weight-semibold);

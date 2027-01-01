@@ -83,16 +83,17 @@ export async function readThemeContent() {
 /**
  * Compiles content with the plugin installed, and core's template helpers.
  * @param {Object<string, (string|Uint8Array)>} files
+ * @param {Object[]} [otherContentRoots] - Content directories of other installed plugins
  * @returns {Promise<Object>} What compileContent() resolves
  */
-export function compileFiles(files) {
+export function compileFiles(files, otherContentRoots = []) {
     const coreManifest = JSON.parse(
         fs.readFileSync(new URL('../../../../kixx/plugin.json', import.meta.url), 'utf8'),
     );
 
     return compileContent({
         source: createMemoryContentSource(files),
-        pluginContentRoots: [ getAdminContentRoot() ],
+        pluginContentRoots: [ getAdminContentRoot(), ...otherContentRoots ],
         templateHelpers: coreManifest.templateHelpers,
     });
 }
@@ -100,8 +101,13 @@ export function compileFiles(files) {
 // Compiled once: no test changes it.
 let compiledSiteContent = null;
 
-async function compileSiteContent() {
-    const compilation = await compileFiles({ ...await readThemeContent(), ...await readAdminContent() });
+async function compileSiteContent(added) {
+    const compilation = await compileFiles({
+        ...await readThemeContent(),
+        ...await readAdminContent(),
+        ...added?.files ?? {},
+    }, added?.contentRoots);
+
     return createCompiledContent(compilation);
 }
 
@@ -109,6 +115,8 @@ async function compileSiteContent() {
  * Serves the plugin's content beside the theme's.
  * @param {Object} [options]
  * @param {Logger} [options.logger] - Logger of the service and its store; logs nothing by default
+ * @param {{ files: Object<string, string>, contentRoots: Object[] }} [options.addedContent] - Content of
+ *   another installed plugin, or of the project: files by path from the project's root
  * @returns {Promise<{ service: HyperviewService, supplyContent: function(Object): void, render: function(string, string, Object): Promise<string>, readContext: function(string, string): Promise<Object> }>}
  *   `service` is the service itself, `supplyContent(context)` lets it render for another context,
  *   `render(pathname, baseTemplateId, props)` resolves a whole page's HTML, and
@@ -118,7 +126,7 @@ export async function createContentRenderer(options) {
     const logger = options?.logger ?? new Logger({ name: 'Test', level: 'NONE' });
 
     compiledSiteContent ??= compileSiteContent();
-    const content = await compiledSiteContent;
+    const content = await (options?.addedContent ? compileSiteContent(options.addedContent) : compiledSiteContent);
 
     const context = { logger };
 

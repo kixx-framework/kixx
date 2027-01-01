@@ -1,53 +1,30 @@
 <header class="admin-content-section__header">
     <h2>Typography</h2>
-    <p>The starter&rsquo;s type roles and scale, ready to adapt to your project.</p>
+    <p>The panel&rsquo;s type roles and scale.</p>
 </header>
 
 <div class="doc-prose">
-    <p class="type-body-lg">The starter uses a single <strong>system sans-serif stack</strong> for body text, headings, and UI copy, with hierarchy set by <strong>scale and weight</strong>. These are starting choices. Adapt the typefaces and roles to your project while keeping semantic structure, legibility, and text enlargement intact.</p>
+    <p class="type-body-lg">The panel uses a single <strong>system sans-serif stack</strong> for body text, headings, and UI copy, with hierarchy set by <strong>scale and weight</strong>.</p>
 
-    <h3 class="type-h3">The shipped font choices</h3>
-    <p>The starter downloads <strong>zero text font files</strong>. It uses the operating system&rsquo;s UI face through <code>--font-sans</code>, referenced by <code>--font-body</code> and <code>--font-display</code>. <code>--font-mono</code> serves code, keyboard notation, and copy-field values. A project may load web fonts and revise these tokens in <code>design-tokens.css</code>. Define font loading in shared CSS, keep usable fallbacks, and update the examples here.</p>
-
-    <h3 class="type-h3">Tracking follows the typeface</h3>
-    <p>The starter has no <code>--tracking-*</code> tokens. Its zero letter spacing suits the shipped system sans; it does not prohibit tracking. A condensed gothic set in capitals may need extra spacing for legibility. Add a small reusable family when the chosen typefaces and roles need it &mdash; for example, four values if the design has four distinct uses. Document the purpose of each value rather than copying a scale without a use for it.</p>
-    <p>Apply tracking in the owning typography or component rules, accounting for the explicit <code>letter-spacing: 0</code> on headings and buttons in <code>reset.css</code>. Test the actual and fallback fonts, wrapping, and enlarged text. Tracking tokens alone do not change the rendered type.</p>
+    <h3 class="type-h3">The typefaces</h3>
+    <p>The panel downloads <strong>no font files</strong>. It uses the operating system&rsquo;s UI face through <code>--font-sans</code>, referenced by <code>--font-body</code> and <code>--font-display</code>. <code>--font-mono</code> serves code, keyboard notation, and copy-field values.</p>
+    <p>Letter spacing is zero, which suits a system sans. <code>reset.css</code> sets it on headings and buttons, and there are no tracking tokens.</p>
 
     <h3 class="type-h3">Roles</h3>
-    <p>The starter provides four role families. Their values and font assignments can change with the project:</p>
+    <p>There are three role families:</p>
     <ul>
         <li><strong>Structural headings</strong> &mdash; <code>h1</code>&ndash;<code>h4</code>, semibold and progressively larger.</li>
-        <li><strong>Display</strong> &mdash; <code>.type-display-lg</code> through <code>.type-display-sm</code>, bounded fluid type for public mastheads, band headlines, and ledes.</li>
         <li><strong>Reading &amp; UI text</strong> &mdash; from <code>.type-body-lg</code> down to <code>.type-caption</code>.</li>
         <li><strong>Code</strong> &mdash; the monospace face on a faint sunken ground, for inline tokens like <code>--text-h1</code>.</li>
     </ul>
 
-    <h3 class="type-h3">Typeface sizing by surface</h3>
-    <p>The starter's admin and public pages share a system sans-serif family, with sizing chosen for different jobs. Admin screens use the fixed <code>rem</code> scale documented below because headings label sections inside dense tools. Public pages may also reach for the <code>--display-*</code> register, where oversized text is part of the composition. A project may revise both.</p>
-    <p>For admin pages, keep typography on the shared fixed <code>rem</code> roles:</p>
+    <h3 class="type-h3">A fixed scale</h3>
+    <p>Headings in the panel label sections inside dense tools, so every size is a fixed <code>rem</code> value:</p>
     <ul>
         <li><strong>Predictable density.</strong> A section title is the same size every time, so dense screens and data tables stay stable instead of breathing with the viewport.</li>
         <li><strong>Zoom &amp; accessibility.</strong> Fixed <code>rem</code> scales cleanly with browser zoom; <code>vw</code>-based fluid type partially ignores it, working against WCAG 1.4.4 (Resize Text).</li>
         <li><strong>Simplicity.</strong> If a heading is ever too large on mobile, add one discrete breakpoint step &mdash; never continuous scaling.</li>
     </ul>
-    <p>On public pages, body copy, navigation, form text, and ordinary section headings still use the fixed roles. Reserve fluid sizing for display text &mdash; a masthead, a band headline, an oversized motif, a lede. Two rules govern it, and neither one is about which file the CSS lives in:</p>
-    <ul>
-        <li><strong>Keep the ladders separate.</strong> A viewport-coupled step never joins the <code>--text-*</code> scale. Display sizing uses the <code>--display-*</code> register, or its own bounded value.</li>
-        <li><strong>Keep it bounded.</strong> Every fluid size needs a <code>rem</code> floor, a <code>rem</code> ceiling, and a <code>rem</code> term in the preferred value.</li>
-    </ul>
-    <p>Where the rule goes is the ordinary question the resolution order in the Frontend Development Guide already answers: a display treatment that recurs across public pages is reusable and belongs in <code>typography.css</code>; one that belongs to a single page belongs in that page&rsquo;s <code>page_stylesheet</code>. The home page masthead is the second case &mdash; a fixed demo document with proportions no other page wants.</p>
-
-    <h4 class="type-h4">Keep fluid type zoom-safe</h4>
-    <p>A <code>clamp()</code> whose preferred value is bare <code>vw</code> ignores browser zoom, which regresses WCAG 1.4.4. Give the minimum and maximum <code>rem</code> values, and make the preferred value carry a <code>rem</code> term so zoom still scales the text while <code>vw</code> only adds viewport response on top:</p>
-</div>
-
-<pre class="code-block"><code>/* Zoom-safe: rem floor, rem ceiling, rem term in the middle. */
-font-size: clamp(2.75rem, calc(2.125rem + 1.8vw), 3.75rem);
-
-/* Not zoom-safe: a bare vw preferred value. */
-font-size: clamp(2rem, 6vw, 3rem);</code></pre>
-
-<div class="doc-prose">
 
     <div class="callout">
         <span class="callout__icon" aria-hidden="true">*</span>
@@ -59,7 +36,7 @@ font-size: clamp(2rem, 6vw, 3rem);</code></pre>
 </div>
 
 <h3 class="type-h3 doc-section-heading">The scale</h3>
-<p class="doc-lede">Each specimen shows a live starter role with its class, size, weight, and line-height. Update these descriptions when changing tokens. Samples use <code>.type-*</code> utilities so they don&rsquo;t disturb the page&rsquo;s heading outline.</p>
+<p class="doc-lede">Each specimen shows a live role with its class, size, weight, and line-height. Samples use <code>.type-*</code> utilities so they don&rsquo;t disturb the page&rsquo;s heading outline.</p>
 
 <div class="specimen-list">
     <article class="card card--flush specimen">
@@ -103,39 +80,6 @@ font-size: clamp(2rem, 6vw, 3rem);</code></pre>
             <div><dt>Weight</dt><dd>600 &middot; Semibold</dd></div>
             <div><dt>Line-height</dt><dd>1.25</dd></div>
             <div class="specimen__use"><dt>Use for</dt><dd>Minor headings and form field-group labels.</dd></div>
-        </dl>
-    </article>
-
-    <article class="card card--flush specimen">
-        <div class="specimen__sample"><p class="type-display-lg">Built to last</p></div>
-        <dl class="specimen__meta grid-auto">
-            <div><dt>Class</dt><dd>.type-display-lg</dd></div>
-            <div><dt>Size</dt><dd>2.5&ndash;4rem &middot; 40&ndash;64px, fluid</dd></div>
-            <div><dt>Weight</dt><dd>600 &middot; Semibold</dd></div>
-            <div><dt>Line-height</dt><dd>1.15</dd></div>
-            <div class="specimen__use"><dt>Use for</dt><dd>A public masthead or hero title &mdash; one per page. Not on admin screens.</dd></div>
-        </dl>
-    </article>
-
-    <article class="card card--flush specimen">
-        <div class="specimen__sample"><p class="type-display-md">What we make</p></div>
-        <dl class="specimen__meta grid-auto">
-            <div><dt>Class</dt><dd>.type-display-md</dd></div>
-            <div><dt>Size</dt><dd>1.75&ndash;2.5rem &middot; 28&ndash;40px, fluid</dd></div>
-            <div><dt>Weight</dt><dd>600 &middot; Semibold</dd></div>
-            <div><dt>Line-height</dt><dd>1.15</dd></div>
-            <div class="specimen__use"><dt>Use for</dt><dd>The headline opening a public band or section, where the type carries the composition.</dd></div>
-        </dl>
-    </article>
-
-    <article class="card card--flush specimen">
-        <div class="specimen__sample"><p class="type-display-sm">A short standfirst sets up the section below without competing with the headline above it.</p></div>
-        <dl class="specimen__meta grid-auto">
-            <div><dt>Class</dt><dd>.type-display-sm</dd></div>
-            <div><dt>Size</dt><dd>1.125&ndash;1.5rem &middot; 18&ndash;24px, fluid</dd></div>
-            <div><dt>Weight</dt><dd>400 &middot; muted</dd></div>
-            <div><dt>Line-height</dt><dd>1.5</dd></div>
-            <div class="specimen__use"><dt>Use for</dt><dd>The lede under a display heading. Regular weight keeps it subordinate.</dd></div>
         </dl>
     </article>
 
@@ -200,7 +144,7 @@ font-size: clamp(2rem, 6vw, 3rem);</code></pre>
 <div class="doc-prose">
     <p>Run <code>node run-tests.js</code> to execute the suite; press <kbd>Tab</kbd> to move focus, or <kbd>Ctrl</kbd>+<kbd>C</kbd> to copy a selection.</p>
     <blockquote>
-        <p>The starter sets a block quotation off with a left rule in <code>--color-rule-strong</code>. Its visual treatment can change with the project while the quotation retains its semantic markup.</p>
+        <p>A block quotation is set off with a left rule in <code>--color-rule-strong</code>, and needs no class.</p>
     </blockquote>
 </div>
 
@@ -213,18 +157,14 @@ font-size: clamp(2rem, 6vw, 3rem);</code></pre>
             <li>Establish a consistent hierarchy through type roles; keep it readable without relying on color alone.</li>
             <li>Let paragraphs breathe: <code>.type-body-lg</code> at 1.65 for anything people actually read.</li>
             <li>Keep a single <code>h1</code> per screen as the page title.</li>
-            <li>Reach for a <code>.type-display-*</code> role when public display type recurs; keep a one-page treatment in that page&rsquo;s stylesheet.</li>
-            <li>Keep admin screens on the fixed <code>.type-*</code> roles, whatever the public pages do.</li>
         </ul>
     </div>
     <div class="card card--accent-primary guideline guideline--dont flow">
         <p class="guideline__label">Don&rsquo;t</p>
         <ul>
-            <li>Treat system fonts or zero tracking as requirements of the framework.</li>
             <li>Pick a heading level for its size &mdash; choose the level for structure, then restyle with a <code>.type-*</code> class.</li>
-            <li>Scatter reusable font sizes across components; revise or extend the shared <code>--text-*</code> roles and document them here.</li>
-            <li>Add a viewport-coupled step to the <code>--text-*</code> scale, or use fluid type in admin panels and shared components.</li>
-            <li>Give a <code>clamp()</code> a bare <code>vw</code> preferred value &mdash; it ignores browser zoom.</li>
+            <li>Set a font size of your own; use the shared <code>--text-*</code> roles.</li>
+            <li>Size text by the viewport. It ignores browser zoom.</li>
         </ul>
     </div>
 </div>

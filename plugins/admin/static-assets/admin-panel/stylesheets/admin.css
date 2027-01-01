@@ -3,8 +3,8 @@
 
     The panel's whole look. Everything it imports is the plugin's own, so a
     change to the site's public styles never reaches the panel. Keep imports
-    ordered from low-level foundations to higher-level components, with the
-    panel's shell last.
+    ordered from low-level foundations to higher-level components, then the
+    panel's shell, and the style guide's own examples last.
 ----------------------------------------------------------------------------- */
 
 @import "/admin-panel/stylesheets/lib/design-tokens.css";
@@ -14,3 +14,4 @@
 @import "/admin-panel/stylesheets/lib/components.css";
 @import "/admin-panel/stylesheets/lib/forms.css";
 @import "/admin-panel/stylesheets/lib/admin-shell.css";
+@import "/admin-panel/stylesheets/lib/admin-style-guide.css";

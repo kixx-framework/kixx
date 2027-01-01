@@ -4,19 +4,19 @@
 </header>
 
 <div class="doc-prose">
-    <p class="type-body-lg">Buttons trigger actions. The starter places body type inside a small-radius, 1px box and communicates states with fill inversion and border changes. Adapt the type, shape, and state treatments in the owning button rules while preserving clear labels, focus, and usable targets.</p>
+    <p class="type-body-lg">Buttons trigger actions. A button is body type inside a small-radius, 1px box. Its states show as a flip of the fill or a change of the border.</p>
 
     <p><strong>When to use:</strong> a <code>&lt;button&gt;</code> performs an action (save, delete, open a dialog); a <em>link</em> navigates somewhere. If pressing it changes the URL, it&rsquo;s a link &mdash; you can style it <code>.button</code>, but keep the <code>&lt;a&gt;</code> element. Keep a single primary action per view.</p>
 </div>
 
 <h3 class="type-h3 doc-section-heading">Anatomy</h3>
-<p class="doc-lede">The starter uses a consistent box and fill-based emphasis. The examples below document that starting treatment.</p>
+<p class="doc-lede">Every button has the same box. The fill sets its emphasis.</p>
 <div class="anatomy flow">
     <div class="demo-stage">
         <button class="button button--primary" type="button">Save changes</button>
     </div>
     <ol class="parts-list flow">
-        <li><strong>Label</strong> &mdash; a clear verb, in medium-weight body type by default. Casing and tracking should suit the project's chosen typeface.</li>
+        <li><strong>Label</strong> &mdash; a clear verb, in medium-weight body type and sentence case.</li>
         <li><strong>Box</strong> &mdash; a 1px solid edge (<code>--button-border-width</code>) with a small radius (<code>--control-radius</code>).</li>
         <li><strong>Fill</strong> &mdash; the page surface for the default button; solid ink for the one primary action.</li>
         <li><strong>Target</strong> &mdash; a <code>2.5rem</code> minimum height and width for a comfortable, consistent target.</li>
@@ -25,7 +25,7 @@
 </div>
 
 <h3 class="type-h3 doc-section-heading">Variants</h3>
-<p class="doc-lede">Four shipped variants plus a size modifier. Extend them when the project needs another role. <code>.button--small</code> is for compact controls such as the header actions and table row actions.</p>
+<p class="doc-lede">Four variants plus a size modifier. <code>.button--small</code> is for compact controls such as the header actions and table row actions.</p>
 <div class="example-grid grid-auto">
     <div class="card card--flush example">
         <div class="example__preview"><button class="button" type="button">Cancel</button></div>
@@ -54,7 +54,7 @@
 </div>
 
 <h3 class="type-h3 doc-section-heading">States</h3>
-<p class="doc-lede">Hover, focus (press <kbd>Tab</kbd>), and click the live buttons to see each state. The starter uses inversions and border shifts with a brief color transition.</p>
+<p class="doc-lede">Hover, focus (press <kbd>Tab</kbd>), and click the live buttons to see each state. The color changes take 150ms, and nothing moves.</p>
 <div class="states flow">
     <div class="demo-stage">
         <button class="button button--primary" type="button">Primary</button>
@@ -111,7 +111,7 @@
         <ul>
             <li>Keep one primary button per view; make everything else the default outline.</li>
             <li>Lead the label with a verb &mdash; &ldquo;Save changes,&rdquo; &ldquo;Delete,&rdquo; &ldquo;Invite.&rdquo;</li>
-            <li>Keep emphasis and sizing consistent across the project's button roles.</li>
+            <li>Give the same action the same emphasis and size on every page.</li>
             <li>Reserve <code>.button--danger</code> for actions that destroy something.</li>
             <li>Use <code>.button--secondary</code> for pagination and repeated actions, so they recede behind the view&rsquo;s primary action.</li>
             <li>Use <code>.button--small</code> in dense places &mdash; the header and <a href="/admin/style-guide/table-lists">table list</a> rows.</li>

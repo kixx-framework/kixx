@@ -11,7 +11,7 @@
 }
 
 /* Each chip paints the live token it documents through the .swatch__chip
-   --swatch hook, so the color shown is always what the theme currently
+   --swatch hook, so the color shown is always what the color scheme currently
    resolves to. One modifier per token keeps the value out of the markup. */
 
 /* Reference palette — neutrals (light end). */
@@ -42,7 +42,7 @@
 .swatch__chip--palette-highlight-light { --swatch: var(--palette-highlight-light); }
 .swatch__chip--palette-highlight-dark { --swatch: var(--palette-highlight-dark); }
 
-/* Semantic tokens — resolve live, so they reflect the current theme. */
+/* Semantic tokens — resolve live, so they reflect the current color scheme. */
 .swatch__chip--color-bg { --swatch: var(--color-bg); }
 .swatch__chip--color-surface-sunken { --swatch: var(--color-surface-sunken); }
 .swatch__chip--color-ink { --swatch: var(--color-ink); }

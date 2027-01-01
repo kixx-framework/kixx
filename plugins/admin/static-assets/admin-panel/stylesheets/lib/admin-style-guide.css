@@ -2,7 +2,7 @@
     Admin style-guide demo & documentation
 
     Everything here styles the admin reference guide only: specimens, prose,
-    layout demos, and do/don't cards. Reusable theme components live in
+    layout demos, and do/don't cards. Reusable components live in
     components.css; this file owns the guide-only demo chrome.
 ----------------------------------------------------------------------------- */
 
@@ -188,7 +188,7 @@
 /* -----------------------------------------------------------------------------
     Color swatches — a token reference. Each swatch is a flush card: a chip
     painted with the live token over a name + usage strip, so the value shown is
-    always what the theme currently resolves to.
+    always what the color scheme currently resolves to.
 ----------------------------------------------------------------------------- */
 .swatch__chip {
     height: 3.5rem;

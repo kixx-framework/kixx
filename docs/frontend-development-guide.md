@@ -73,20 +73,20 @@ Never name a file of the theme in the plugin's content. `test/plugins/admin/cont
 
 `pages/page.{json,html,css}` renders a CSS Zen Garden document. Its markup is fixed by that exercise, so `pages/page.css` styles it with structural element selectors and bespoke grid/flex rules instead of the project's layout primitives. Read it as a demonstration that the token system can carry an arbitrary design — **not** as a model for new pages. It is meant to be replaced when a fork establishes its own home page.
 
-For the conventions a real page follows, read the style guide pages under `pages/admin/style-guide/` and the shared stylesheets in `static-assets/stylesheets/lib/`.
+For the conventions a real page follows, read the shared stylesheets in `static-assets/stylesheets/lib/`.
 
 ## Follow the Style Guide
 
-Before writing or reviewing any frontend markup or CSS, check the live style guide at `/admin/style-guide`. It is the design reference and a set of working examples built from the project's own primitives and components:
+Before writing or reviewing a page of the Admin Panel, check its live style guide at `/admin/style-guide`. It is the panel's design reference, and a set of working examples built from the panel's own primitives and components. Its pages are in `plugins/admin/pages/admin/style-guide/`:
 
-- Start with `pages/admin/style-guide/aesthetic/body.html` — the tone and design philosophy behind every other section, and specifically what is a *structural rule you keep* versus a *default you are expected to change*.
+- Start with `aesthetic/body.html` — the structural rules, the visual choices, and the accessibility floor behind every other section.
 - Foundations: `typography/`, `colors/`.
 - Layout: `layout/`.
 - Components: `buttons/`, `cards/`, `forms/`, `text-fields/`, `copy-fields/`, `multi-line-text-areas/`, `callouts/`, `table-lists/`.
 
-- **It is the source of truth for the current design** — color use, type roles, spacing rhythm, component anatomy, state treatment — and its choices are revisable when establishing a new aesthetic.
-- **Its shell and navigation examples are admin-only.** Public pages borrow the shared tokens, type roles, layout primitives, and components, not admin chrome.
-- **Keep it current.** A component added to `components.css` without a style-guide example is a component the next agent will not find.
+- **It is the source of truth for the panel's design** — color use, type roles, spacing rhythm, component anatomy, state treatment.
+- **It doesn't document the theme.** The theme's stylesheets began as the same files, so a public page has the same primitives and components today, but the two are edited apart. For a public page, the comments in `static-assets/stylesheets/lib/` are the reference.
+- **Keep it current.** A component added to the panel's `components.css` without a style-guide example is a component the next agent will not find.
 
 ## Never Use Inline Styles
 
@@ -225,7 +225,7 @@ Two rules govern every other stylesheet:
 - **A component rule reads a semantic `--color-*` token** — never a raw `--palette-*` token, and never a literal color.
 - **References flow one direction only**: component token → semantic token → reference palette token.
 
-The Colors page of the style guide documents the color contract in full.
+For the Admin Panel, the Colors page of its style guide documents the same contract in full.
 
 ## Color Scheme and Theming
 
@@ -257,13 +257,13 @@ A theme-conditional rule that is *not* a color is the one case that needs more. 
 
 A project may use one fixed scheme, follow system preference without a toggle, or implement its own scheme model. Keep color roles and the one-way token references even when `light-dark()` is no longer needed.
 
-Change the machinery together: semantic tokens and `color-scheme` declarations in `design-tokens.css`, scheme-dependent rules in `reset.css`, the pre-paint script in `templates/partials/common-site-meta.html`, toggle markup in templates, and the `theme-toggle` behavior in `static-assets/javascript/site.js`. Remove unused attribute selectors, storage-key wiring, and toggle specimens when removing switching. Update this guide and the Colors page to describe the result. For a fixed scheme, declare the appropriate `color-scheme` so native controls match; an old stored preference must not override that choice.
+Change the machinery together: semantic tokens and `color-scheme` declarations in `design-tokens.css`, scheme-dependent rules in `reset.css`, the pre-paint script in `templates/partials/common-site-meta.html`, toggle markup in templates, and the `theme-toggle` behavior in `static-assets/javascript/site.js`. Remove unused attribute selectors, storage-key wiring, and toggle specimens when removing switching. Update this guide to describe the result. For a fixed scheme, declare the appropriate `color-scheme` so native controls match; an old stored preference must not override that choice.
 
 ## Typography
 
-The type system is documented in the style guide at `/admin/style-guide/typography`: Read the style guide page before sizing text.
+The type roles are documented in `typography.css` and `design-tokens.css`: read their comments before sizing text. For a panel page, read `/admin/style-guide/typography`.
 
-System fonts, the current scale, and zero tracking are starter choices. A project may load web fonts and change `--font-body`, `--font-display`, `--text-*`, `--display-*`, `--leading-*`, and `--weight-*` in the shared stylesheets. Keep role names meaningful and update the specimens when their values change.
+System fonts, the current scale, and zero tracking are starter choices. A project may load web fonts and change `--font-body`, `--font-display`, `--text-*`, `--display-*`, `--leading-*`, and `--weight-*` in the shared stylesheets. Keep role names meaningful.
 
 Type sizing uses two separate ladders, and the separation is a rule rather than a starter choice. `--text-*` is the fixed `rem` scale every surface depends on; never add a viewport-coupled step to it. `--display-*` is the bounded fluid register for oversized public type, and every one of its steps keeps a `rem` floor, a `rem` ceiling, and a `rem` term in the preferred value so browser zoom still scales the text (WCAG 1.4.4). Admin screens stay on the fixed roles.
 
@@ -293,9 +293,9 @@ Page structure is layout primitives → blocks → elements, in that order of re
 | A value changes on one instance, structure stays the same | A scoped CSS custom property override, set on that instance |
 | A variant of an existing block | A modifier class (`.block--modifier`) in the block's file |
 | A reusable declaration block with no parts | A utility class in `layout.css` or `typography.css` |
-| A new reusable component with parts | A new block in `components.css` or `forms.css`, plus a style-guide page |
+| A new reusable component with parts | A new block in `components.css` or `forms.css`; in the admin plugin, plus a style-guide page |
 | Admin shell structure (header, nav, content sections) | The admin plugin's `admin-shell.css` |
-| Style-guide specimen or documentation chrome | `admin-style-guide.css` |
+| Style-guide specimen or documentation chrome | The admin plugin's `admin-style-guide.css` |
 | Oversized public display type (masthead, band headline, lede) | A `.type-display-*` role from the `--display-*` register in `typography.css`; a bounded, zoom-safe `clamp()` in the page's `page_stylesheet` if it belongs to one page |
 | Styling that belongs to exactly one page | The page's `page_stylesheet` include |
 | A new color or size is needed | Check existing tokens first (`design-tokens.css`); add a token only if nothing fits |

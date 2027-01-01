@@ -98,6 +98,7 @@ export function describeLogged(value) {
  *   and `bodies` (each response's body)
  * @param {Object} [options] - Options of useAdmin()
  * @param {Object[]} [options.panelRoutes] - Panel routes another manifest adds
+ * @param {Object} [options.addedContent] - Content another plugin adds, as createContentRenderer() takes it
  * @param {Object[]} [options.siteRoutes] - Routes the project puts after the plugins', such as a catch-all
  * @returns {Promise<void>}
  */
@@ -112,7 +113,7 @@ export async function useAdminSite(fn, options) {
         writer: { write: (...args) => entries.push(args) },
     });
 
-    const { service, supplyContent } = await createContentRenderer({ logger });
+    const { service, supplyContent } = await createContentRenderer({ logger, addedContent: options?.addedContent });
     const router = new HttpRouter([ {
         name: 'site',
         hostname: '*',

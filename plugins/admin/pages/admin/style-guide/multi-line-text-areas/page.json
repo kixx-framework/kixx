@@ -1,7 +1,7 @@
 {
     "template": "page.html",
     "subpage": {
-        "title": "Text Areas"
+        "title": "Multi-Line Text Areas"
     },
     "includes": {
         "body": { "filename": "body.html" },

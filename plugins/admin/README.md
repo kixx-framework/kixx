@@ -44,6 +44,7 @@ The Admin Panel
 | Request | What it does |
 | --- | --- |
 | `GET /admin` | The dashboard: a card for each page the user may open |
+| `GET /admin/style-guide` and under it | The panel's UI reference, 13 pages |
 | `GET /admin/invites` | Lists invites, newest first. Needs `urn:kixx:list` on `urn:kixx:admin:user-invites` |
 | `POST /admin/invites` | Creates an invite. Needs `urn:kixx:create` |
 | `POST /admin/invites/revoke` | Revokes one. Needs `urn:kixx:revoke` |
@@ -55,7 +56,7 @@ The Admin Panel
 - An item's `group` is one of `content`, `reference`, `access`, and `developers`. The app doesn't boot when one names another group. The message names the manifest's owner.
 - A published page under `/admin` needs no route, but any signed-in user may open it. Give a page that is not for everyone a route of its own.
 
-To add a page, see "Admin Panel" in the plugin guide, `plugins/README.md`.
+To add a page, read `docs/admin-panel.md`. The panel's UI reference is its style guide, at `/admin/style-guide` for any signed-in user.
 
 Content
 -------
