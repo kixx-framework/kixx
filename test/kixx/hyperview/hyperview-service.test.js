@@ -755,6 +755,53 @@ describe('HyperviewService', ({ describe }) => {
         });
     });
 
+    describe('renderPage() pathnames', ({ it }) => {
+        const SPEC = makeDefaultSpec();
+        SPEC.pages['/blog/post'] = SPEC.pages['/'];
+
+        async function render(pathname, allowJsonResponse) {
+            const { service } = makeSubject(SPEC, { serviceOptions: { allowJsonResponse } });
+
+            try {
+                const result = await service.renderPage(CONTEXT, {
+                    ...makeFullPageOptions(),
+                    props: {},
+                    url: new URL(`https://www.example.com${ pathname }`),
+                });
+                return result.type;
+            } catch (error) {
+                assertEqual(true, error.expected);
+                return error.name;
+            }
+        }
+
+        it('has no page at a pathname with an empty segment, with JSON responses on or off', async () => {
+            const pathnames = [
+                '//', '///', '//blog/post', '///blog/post', '/blog//post', '/blog/post//',
+                '/blog/post//index.json', '//blog/post.json', '/blog//post.json', '//index.json',
+            ];
+
+            for (const allowJsonResponse of [ true, false ]) {
+                for (const pathname of pathnames) {
+                    // eslint-disable-next-line no-await-in-loop
+                    assertEqual('NotFoundError', await render(pathname, allowJsonResponse), pathname);
+                }
+            }
+        });
+
+        it('has the page at its pathname, with or without one trailing slash', async () => {
+            for (const pathname of [ '/', '/blog/post', '/blog/post/', '/Blog/Post/', '/blog/post?next=//x' ]) {
+                // eslint-disable-next-line no-await-in-loop
+                assertEqual('hypertext', await render(pathname, true), pathname);
+            }
+
+            for (const pathname of [ '/index.json', '/blog/post.json', '/blog/post/index.json' ]) {
+                // eslint-disable-next-line no-await-in-loop
+                assertEqual('page-context', await render(pathname, true), pathname);
+            }
+        });
+    });
+
     describe('renderPage() JSON response', ({ it }) => {
 
         it('returns the assembled page context for a ".json" pathname', async () => {

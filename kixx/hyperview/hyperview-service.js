@@ -566,7 +566,7 @@ export default class HyperviewService {
      * @param {Object} options - Render inputs independent of HTTP request and response objects
      * @param {URL} options.url - Requested URL used to select the page and default cache identity
      * @param {Object} options.props - Plain runtime template props merged over published page metadata
-     * @param {string} [options.pathname] - Canonical page identifier; defaults to the normalized URL pathname
+     * @param {string} [options.pathname] - Canonical page identifier; defaults to the URL pathname, in lower case and without one trailing slash
      * @param {string} [options.baseTemplateId] - Canonical base template identifier required for full-page rendering
      * @param {string} [options.partial] - Canonical page-partial identifier to render instead of the page and base templates
      * @param {boolean} [options.skipBaseRender=false] - Render the page template without its base template
@@ -578,7 +578,8 @@ export default class HyperviewService {
      * @param {number} [options.pageCacheExpirationSeconds] - Expiration passed to enabled page-cache writes; defaults to the constructor value
      * @param {boolean} [options.allowJsonResponse] - Serve assembled page context for explicit JSON requests and treat `.json` as a representation suffix; defaults to the constructor value
      * @returns {Promise<{type: 'hypertext', hypertext: string}|{type: 'page-context', pageContext: Object}>} Rendered representation, without HTTP response state
-     * @throws {NotFoundError} When no page exists for the resolved pathname, or the page has no partial named options.partial
+     * @throws {NotFoundError} When no page exists for the resolved pathname, the URL pathname that names
+     *   the page has an empty segment (a repeated slash), or the page has no partial named options.partial
      * @throws {BadRequestError} When options.partial is not a valid partial name
      * @throws {AssertionError} When the page cache is asked for and the service has no key-value store
      * @throws {OperationalError} With code `ContentProblems` and HTTP status 500 when the content supplied
@@ -646,7 +647,12 @@ export default class HyperviewService {
             // The URL is external input. Unsupported content-store characters
             // mean no page can exist at this pathname; they are not an internal
             // rendering-contract failure.
-            if (!this.#contentAddressableStore.isValidPathname(pathname)) {
+            //
+            // An empty segment names no page either, although normalizing
+            // folds it. Routes match the pathname as it was sent, so a page at
+            // "//admin" would be served by a route other than the one "/admin"
+            // is protected by.
+            if (url.pathname.includes('//') || !this.#contentAddressableStore.isValidPathname(pathname)) {
                 throw new NotFoundError(`No page found for URL "${ url.href }"`, {
                     url: url.href,
                     pathname,

@@ -58,6 +58,8 @@ edit shows on the next request with no restart.
   `HyperviewPageHandler` from `kixx/hyperview/hyperview-page-handler.js`. A
   catch-all route with both renders any page, so a new page needs no route
   and no code deploy.
+- **A page answers at its path**, with or without one trailing slash. A path
+  with a repeated slash, such as `/blog//post`, is a 404.
 
 The switch is `CONTENT_STORE.workingTree`; see "Working-tree content in
 development" in [Configuration](configuration.md).
