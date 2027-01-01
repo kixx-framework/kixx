@@ -1,6 +1,6 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
-import NewAdminUserForm from '../../../../../app/presentation/forms/admin-users/new-admin-user-form.js';
+import NewAdminUserForm from '../../../../../plugins/admin/lib/forms/new-admin-user-form.js';
 
 
 function passwordFieldErrors(password) {

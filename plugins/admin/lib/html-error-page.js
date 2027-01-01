@@ -1,6 +1,6 @@
 import { assert, assertNonEmptyString, isNonEmptyString, isNumberNotNaN, isPlainObject } from '../../../kixx/assertions/mod.js';
+import respondWithHyperviewPage from '../../../kixx/hyperview/respond-with-hyperview-page.js';
 import isJsonPathRequest from './is-json-path-request.js';
-import respondWithHyperviewPage from './respond-with-hyperview-page.js';
 
 
 const UNEXPECTED_ERROR_PAGE = {

@@ -2,13 +2,16 @@
 //
 // Builds a request context the way boot does, with the plugin's own hooks: the
 // real collections over the document store on the D1 fake, and over the
-// key/value store on the Workers KV fake.
+// key/value store on the Workers KV fake. Or over the Node.js stores, each in
+// memory, for a test of what the stores themselves do.
 
 import ApplicationContext from '../../../../kixx/context/application-context.js';
 import Logger from '../../../../kixx/logger/logger.js';
 import KeyValueStore from '../../../../kixx/adapters/cloudflare/key-value-store/lib/key-value-store.js';
+import NodeKeyValueStore from '../../../../kixx/adapters/node/key-value-store/lib/key-value-store.js';
 import DocumentStore from '../../../../plugins/doc-store/lib/document-store/document-store.js';
 import DocumentStoreEngine from '../../../../plugins/doc-store/adapters/cloudflare/lib/document-store-engine.js';
+import NodeDocumentStoreEngine from '../../../../plugins/doc-store/adapters/node/lib/document-store-engine.js';
 import * as adminPlugin from '../../../../plugins/admin/plugin.js';
 import { createFakeD1Database } from '../../../fakes/d1-database.js';
 import { createFakeKVNamespace } from '../../../fakes/workers-kv.js';
@@ -39,20 +42,24 @@ export const MALFORMED_IDS = [
 
 /**
  * Runs a test with a request context whose collections the plugin registered.
- * @param {function(Object, { advance: function(number): void }): Promise<void>} fn - Takes the
- *   context, and a clock that moves the key/value store's time by a number of seconds
+ * @param {function(Object, { advance: function(number): void }, { appContext: Object, env: Object }): Promise<void>} fn - Takes the
+ *   context, a clock that moves the key/value store's time by a number of seconds, and what makes another context
  * @param {Object} [options]
  * @param {Object} [options.env] - Environment variables beside the signing secret
+ * @param {Object} [options.rateLimits] - ADMIN.rateLimits policies to use instead of the manifest's
+ * @param {Logger} [options.logger] - Logs nothing by default
+ * @param {boolean} [options.useNodeStores] - Use the Node.js stores, whose time the clock doesn't move
  * @returns {Promise<void>}
  */
 export async function useAdmin(fn, options) {
     const manifest = readAdminManifest();
     const adminConfig = manifest.config.defaults.all.ADMIN;
-    const logger = new Logger({ name: 'Test', level: 'NONE' });
+    const logger = options?.logger ?? new Logger({ name: 'Test', level: 'NONE' });
     const d1 = createFakeD1Database();
     let offsetMs = 0;
 
     adminConfig.passwordHashing.iterations = TEST_ITERATIONS;
+    Object.assign(adminConfig.rateLimits, options?.rateLimits);
 
     const env = {
         CSRF_TOKEN_SIGNING_SECRET: 'a-secret-for-tests',
@@ -72,11 +79,18 @@ export async function useAdmin(fn, options) {
         permissions: manifest.permissions.map((entry) => ({ owner: 'admin', ...entry })),
     });
 
+    const engine = options?.useNodeStores
+        ? new NodeDocumentStoreEngine({ logger, path: ':memory:' })
+        : new DocumentStoreEngine({ logger });
+    const keyValueStore = options?.useNodeStores
+        ? new NodeKeyValueStore({ logger, path: ':memory:' })
+        : new KeyValueStore();
+
     const documentStore = new DocumentStore({ logger });
-    documentStore.initialize({ engine: new DocumentStoreEngine({ logger }) });
+    documentStore.initialize({ engine });
 
     appContext.registerService('DocumentStore', documentStore);
-    appContext.registerService('KeyValueStore', new KeyValueStore());
+    appContext.registerService('KeyValueStore', keyValueStore);
 
     adminPlugin.register(appContext);
     adminPlugin.initialize(appContext);
@@ -88,9 +102,11 @@ export async function useAdmin(fn, options) {
     };
 
     try {
-        await fn(appContext.createRequestContext(env), clock);
+        await fn(appContext.createRequestContext(env), clock, { appContext, env });
     } finally {
         d1.close();
+        engine.close?.();
+        keyValueStore.close?.();
     }
 }
 

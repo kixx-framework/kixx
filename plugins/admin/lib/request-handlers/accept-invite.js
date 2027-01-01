@@ -1,14 +1,14 @@
 import { isNonEmptyString } from '../../../../kixx/assertions/mod.js';
 import { ForbiddenError, UnauthenticatedError } from '../../../../kixx/errors/mod.js';
-import NewAdminUserForm from '../../forms/admin-users/new-admin-user-form.js';
+import { JSON_API_CONTENT_TYPE } from '../../../../kixx/http-router/http-router.js';
 import {
-    JSON_API_CONTENT_TYPE,
     assertJsonApiContentType,
     jsonApiResource,
     parseJsonApiResource,
-} from '../../lib/json-api.js';
-import { createAdminUserAccount } from '../../../transaction-scripts/admin-users/create-admin-user-account.js';
-import { resolveAdminInvite } from '../../../transaction-scripts/admin-invites/resolve-admin-invite.js';
+} from '../../../../kixx/publishing-api/json-api.js';
+import NewAdminUserForm from '../forms/new-admin-user-form.js';
+import { createAdminUserAccount } from '../transaction-scripts/admin-users/create-admin-user-account.js';
+import { resolveAdminInvite } from '../transaction-scripts/admin-invites/resolve-admin-invite.js';
 
 
 const INVALID_INVITE_MESSAGE = 'This invite link is invalid, expired, or already used.';
@@ -20,6 +20,10 @@ const INVALID_INVITE_CODE = 'InvalidInvite';
  *
  * This route is unauthenticated: the invite bearer token is the credential, and
  * it is single-use, so a successful call cannot be replayed.
+ *
+ * The route has no rate limit. An invite's token is 256 random bits, so guessing
+ * one is not practical, and neither is guessing ADMIN_BOOTSTRAP_TOKEN when it is
+ * a long random value.
  *
  * @param {import('../../../../kixx/context/request-context.js').default} context - Active request context.
  * @param {import('../../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Incoming request.

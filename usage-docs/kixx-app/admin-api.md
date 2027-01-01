@@ -13,8 +13,8 @@ The Admin API provides operator-only JSON endpoints under one URL prefix:
 - **Media** upload comes with the object-store plugin, and takes the deploy key
   too.
 - **Jobs** come with the job-queue plugin, and take the deploy key too.
-- The **admin invite** endpoint is one that no plugin mounts yet, so a
-  project doesn't serve it. Its section is kept for reference.
+- The **admin invite** endpoint comes with the admin plugin. The invite's token
+  is its credential; it doesn't take the deploy key.
 
 Examples in this document use `http://localhost:2026`, the default development
 server origin.
@@ -545,7 +545,9 @@ Authorization: Bearer <invite-token>
 Content-Type: application/vnd.api+json
 ```
 
-The one-time invite token is the credential.
+Creates an administrator's account. Needs the admin plugin. The one-time invite
+token is the credential. The endpoint has no rate limit, so make
+`ADMIN_BOOTSTRAP_TOKEN` a long random value.
 
 ### Request
 

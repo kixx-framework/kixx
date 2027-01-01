@@ -1,5 +1,6 @@
 import { isNonEmptyString } from '../../../kixx/assertions/mod.js';
-import { ADMIN_SESSION_TTL_SECONDS } from '../../lib/admin-session.js';
+import { isSecureRequest } from '../../../kixx/forms/csrf.js';
+import { ADMIN_SESSION_TTL_SECONDS } from './admin-session.js';
 
 export const ADMIN_SESSION_COOKIE_NAME = 'kixx_admin_session';
 

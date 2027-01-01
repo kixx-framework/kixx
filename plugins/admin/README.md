@@ -1,7 +1,7 @@
 Admin
 =====
 
-The admin plugin: the administrators of a Kixx site, what each may do, and the Admin Panel. It is being built. Today it holds the roles and permissions, the stored users, sessions, invites, and rate limits with the workflows over them, the signer that protects admin forms against cross-site request forgery, and the panel's templates, styles, and script with its first pages. No route serves them yet, and it has no endpoints.
+The admin plugin: the administrators of a Kixx site, what each may do, and the Admin Panel. It is being built. An administrator can sign up from an invite, sign in, and sign out, and a command line client can accept an invite. Nothing serves the panel itself, `/admin`, yet, and a sign-in needs it: it ends with a redirect there.
 
 It depends on the doc-store plugin, and registers two services:
 
@@ -20,6 +20,22 @@ kixx-dev add admin
 It copies the plugin, and doc-store when your project doesn't have it, into your project's `plugins/`, rewrites the generated files, and records both in `kixx.lock.json`. See `usage-docs/kixx-dev/add.md`.
 
 A project made by 7.0.0-alpha.2 can't add this plugin yet: its core doesn't know the `permissions` manifest key, and refuses the manifest.
+
+Signing In
+----------
+
+| Request | What it does |
+| --- | --- |
+| `GET`, `POST /login/admin/new` | The sign-in form |
+| `GET`, `POST /users/admin/new?invite=<token>` | The sign-up form. It needs an invite that still works |
+| `POST /logout/admin` | Ends the session |
+| `POST /admin-api/v1/users/invite` | Accepts an invite over JSON:API, with the token as the bearer. See `usage-docs/kixx-app/admin-api.md` |
+
+- To make the first administrator, set `ADMIN_BOOTSTRAP_TOKEN` and open `/users/admin/new?invite=<its value>`. It works once.
+- An invite works once, for 72 hours, and can be revoked. A session lasts 3 days, in a cookie that scripts can't read and that is sent only over HTTPS when the site uses it.
+- Every form is protected against cross-site request forgery. A sign-in or sign-up with a missing or expired token is a 403. A sign-out with one changes nothing and goes to the sign-in page, which has a fresh sign-out form.
+- Failed sign-ins are counted by client address, and by address and email together. Failed sign-ups and invites that match nothing are counted by address. The accept-invite endpoint has no limit.
+- The client address comes from Cloudflare, or from the connection on Node.js and Deno. Behind a proxy on Node.js or Deno, set `TRUST_PROXY`, or every client shares the proxy's address and its limits. The proxy must replace the `X-Forwarded-For` header, not add to it: the first address in it is the one that counts.
 
 Content
 -------
@@ -55,11 +71,9 @@ One config key, `ADMIN`. To change a setting, put it in an environment's section
 | `passwordHashing.iterations` | `50000` | The PBKDF2 iterations a new password hash uses. |
 | `rateLimits.login` | `5`, `900`, `900` | Failed sign-ins. |
 | `rateLimits.signup` | `10`, `900`, `900` | Failed sign-ups. |
-| `rateLimits.invite` | `3`, `900`, `3600` | Invites that don't work. |
+| `rateLimits.invite` | `3`, `900`, `3600` | Invite tokens that match no invite. |
 
 Each rate limit has three settings, in the order the table lists their defaults: `maxFailures`, how many failures lock a client out; `windowSeconds`, how long after the last failure the count is forgotten; and `cooldownSeconds`, how long a lockout lasts.
-
-Sign-in and sign-up come later, and so does the use of the rate limits.
 
 Roles and Permissions
 ---------------------

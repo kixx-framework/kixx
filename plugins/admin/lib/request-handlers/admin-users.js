@@ -1,22 +1,18 @@
-import NewAdminUserForm from '../../forms/admin-users/new-admin-user-form.js';
-import AdminUserLoginForm from '../../forms/admin-users/admin-user-login-form.js';
-import { createAdminUser } from '../../../transaction-scripts/admin-users/create-admin-user.js';
-import { resolveAdminInvite } from '../../../transaction-scripts/admin-invites/resolve-admin-invite.js';
-import { authenticateAdminCredentials } from '../../../transaction-scripts/admin-users/authenticate-admin-credentials.js';
-import { authenticateAdminSession } from '../../../transaction-scripts/admin-users/authenticate-admin-session.js';
-import { endAdminSession } from '../../../transaction-scripts/admin-users/end-admin-session.js';
-import {
-    ADMIN_SESSION_COOKIE_NAME,
-    clearAdminSessionCookie,
-    setAdminSessionCookie,
-} from '../../lib/admin-session-cookie.js';
+import { isNonEmptyString } from '../../../../kixx/assertions/mod.js';
 import {
     INVALID_CSRF_TOKEN_CODE,
     clearCsrfToken,
     getCsrfFormContext,
     getCsrfToken,
     validateCsrfFormData,
-} from '../../lib/csrf.js';
+} from '../../../../kixx/forms/csrf.js';
+import {
+    ADMIN_SESSION_COOKIE_NAME,
+    clearAdminSessionCookie,
+    setAdminSessionCookie,
+} from '../admin-session-cookie.js';
+import AdminUserLoginForm from '../forms/admin-user-login-form.js';
+import NewAdminUserForm from '../forms/new-admin-user-form.js';
 import {
     checkInviteThrottle,
     checkLoginThrottle,
@@ -27,8 +23,12 @@ import {
     recordLoginFailure,
     recordSignupFailure,
     throttleMessage,
-} from '../../lib/rate-limit.js';
-import { isNonEmptyString } from '../../../../kixx/assertions/mod.js';
+} from '../rate-limit.js';
+import { resolveAdminInvite } from '../transaction-scripts/admin-invites/resolve-admin-invite.js';
+import { authenticateAdminCredentials } from '../transaction-scripts/admin-users/authenticate-admin-credentials.js';
+import { authenticateAdminSession } from '../transaction-scripts/admin-users/authenticate-admin-session.js';
+import { createAdminUser } from '../transaction-scripts/admin-users/create-admin-user.js';
+import { endAdminSession } from '../transaction-scripts/admin-users/end-admin-session.js';
 
 
 const SESSION_CREATE_FAILED = 'session_create_failed';

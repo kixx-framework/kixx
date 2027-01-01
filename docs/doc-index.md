@@ -136,7 +136,7 @@ Writing background jobs: declaring one in a manifest, a job module's exports, ha
 
 plugins/admin/README.md
 
-The admin plugin: installing it with `kixx-dev add admin` (which installs doc-store too), its two secrets and the development fallback for `CSRF_TOKEN_SIGNING_SECRET`, the `ADMIN` config, the four roles and how any manifest adds grants to one, its services (`CsrfTokenSigner`, `AdminRoles`), its four collections and the store each is in, the pages, templates, and assets it ships, and its public entry `mod.js` (`authorize`, `requirePermission`, `evaluatePermissions`).
+The admin plugin: installing it with `kixx-dev add admin` (which installs doc-store too), signing up, in, and out, making the first administrator, what is rate limited and by which address, its two secrets and the development fallback for `CSRF_TOKEN_SIGNING_SECRET`, the `ADMIN` config, the four roles and how any manifest adds grants to one, its services (`CsrfTokenSigner`, `AdminRoles`), its four collections and the store each is in, the pages, templates, and assets it ships, and its public entry `mod.js` (`authorize`, `requirePermission`, `evaluatePermissions`).
 
 ### Data Migrations
 
@@ -148,7 +148,7 @@ Migrations the app and plugins declare in their manifests and an operator runs o
 
 usage-docs/kixx-app/admin-api.md
 
-For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; so do the jobs endpoints, which list jobs and schedules, read one job, and retry a failed one. The invite endpoint is one no plugin mounts yet.
+For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; so do the jobs endpoints, which list jobs and schedules, read one job, and retry a failed one. The admin plugin's invite endpoint takes the invite's token.
 
 ### Key/Value Store
 

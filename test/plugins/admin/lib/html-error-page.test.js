@@ -1,7 +1,7 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
 
-import { renderHtmlErrorPage } from '../../../../app/presentation/lib/html-error-page.js';
+import { renderHtmlErrorPage } from '../../../../plugins/admin/lib/html-error-page.js';
 import ServerResponse from '../../../../kixx/http-router/server-response.js';
 import { ServiceUnavailableError } from '../../../../kixx/errors/mod.js';
 

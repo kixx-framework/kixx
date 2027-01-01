@@ -1,24 +1,16 @@
 import { sha256Hex } from '../../../kixx/utils/crypto.js';
-import { isNonEmptyString, isPlainObject } from '../../../kixx/assertions/mod.js';
+import { isNonEmptyString } from '../../../kixx/assertions/mod.js';
 
-
-/**
- * In-code fallback policies, used when `config.env.RATE_LIMIT` (or one of its
- * blocks) is absent. These mirror the seeded defaults from the config so the
- * controls stay active even on a misconfigured deployment. The ADMIN_INVITE policy is
- * deliberately the strictest because invite tokens are high-entropy and guessing
- * them should get far less runway than mistyping a password.
- * @type {Object<string, import('../../collections/rate-limit-collection.js').RateLimitPolicy>}
- */
-const DEFAULT_POLICIES = Object.freeze({
-    ADMIN_LOGIN: { maxFailures: 5, windowSeconds: 900, cooldownSeconds: 900 },
-    ADMIN_SIGNUP: { maxFailures: 10, windowSeconds: 900, cooldownSeconds: 900 },
-    ADMIN_INVITE: { maxFailures: 3, windowSeconds: 900, cooldownSeconds: 3600 },
-});
 
 // A null client IP (no determinable address) collapses into one shared bucket
 // rather than throwing; throttling an "unknown" bucket is safer than skipping it.
 const UNKNOWN_IP = 'unknown';
+
+// Behind a proxy the address can be whatever a client put in a header, and the
+// store refuses a long key, or one with a control character, with an unexpected
+// error. The longest IPv6 address is 45 characters; the rest leaves room for a
+// zone or a port.
+const IP_PATTERN = /^[\x21-\x7e]{1,100}$/;
 
 
 /**
@@ -32,7 +24,7 @@ const UNKNOWN_IP = 'unknown';
  * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
  * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
  * @param {string} email - Submitted email address; the account scope is skipped when absent.
- * @returns {Promise<import('../../collections/rate-limit-collection.js').RateLimitState>} The more-restrictive state across both scopes.
+ * @returns {Promise<import('./collections/rate-limit-collection.js').RateLimitState>} The more-restrictive state across both scopes.
  */
 export async function checkLoginThrottle(context, request, email) {
     const rateLimits = context.getCollection('RateLimit');
@@ -46,11 +38,11 @@ export async function checkLoginThrottle(context, request, email) {
  * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
  * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
  * @param {string} email - Submitted email address; the account scope is skipped when absent.
- * @returns {Promise<import('../../collections/rate-limit-collection.js').RateLimitState>} The more-restrictive state after recording.
+ * @returns {Promise<import('./collections/rate-limit-collection.js').RateLimitState>} The more-restrictive state after recording.
  */
 export async function recordLoginFailure(context, request, email) {
     const rateLimits = context.getCollection('RateLimit');
-    const policy = getPolicy(context, 'ADMIN_LOGIN');
+    const policy = getPolicy(context, 'login');
     const scopes = await loginScopes(request, email);
     const states = await Promise.all(scopes.map((scope) => rateLimits.recordFailure(context, scope, policy)));
     return mergeStates(states);
@@ -80,7 +72,7 @@ export async function clearLoginThrottle(context, request, email) {
  *
  * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
  * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
- * @returns {Promise<import('../../collections/rate-limit-collection.js').RateLimitState>} The more-restrictive state across both scopes.
+ * @returns {Promise<import('./collections/rate-limit-collection.js').RateLimitState>} The more-restrictive state across both scopes.
  */
 export async function checkSignupSubmissionThrottle(context, request) {
     const rateLimits = context.getCollection('RateLimit');
@@ -95,11 +87,11 @@ export async function checkSignupSubmissionThrottle(context, request) {
  * Records one failed signup submission against the per-IP signup scope.
  * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
  * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
- * @returns {Promise<import('../../collections/rate-limit-collection.js').RateLimitState>} Throttle state after recording.
+ * @returns {Promise<import('./collections/rate-limit-collection.js').RateLimitState>} Throttle state after recording.
  */
 export async function recordSignupFailure(context, request) {
     const rateLimits = context.getCollection('RateLimit');
-    return await rateLimits.recordFailure(context, signupScope(request), getPolicy(context, 'ADMIN_SIGNUP'));
+    return await rateLimits.recordFailure(context, signupScope(request), getPolicy(context, 'signup'));
 }
 
 /**
@@ -117,7 +109,7 @@ export async function clearSignupThrottle(context, request) {
  * Checks whether invite-token guessing from this IP is throttled.
  * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
  * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
- * @returns {Promise<import('../../collections/rate-limit-collection.js').RateLimitState>} Current throttle state.
+ * @returns {Promise<import('./collections/rate-limit-collection.js').RateLimitState>} Current throttle state.
  */
 export async function checkInviteThrottle(context, request) {
     const rateLimits = context.getCollection('RateLimit');
@@ -132,11 +124,11 @@ export async function checkInviteThrottle(context, request) {
  *
  * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
  * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
- * @returns {Promise<import('../../collections/rate-limit-collection.js').RateLimitState>} Throttle state after recording.
+ * @returns {Promise<import('./collections/rate-limit-collection.js').RateLimitState>} Throttle state after recording.
  */
 export async function recordInviteGuess(context, request) {
     const rateLimits = context.getCollection('RateLimit');
-    return await rateLimits.recordFailure(context, inviteScope(request), getPolicy(context, 'ADMIN_INVITE'));
+    return await rateLimits.recordFailure(context, inviteScope(request), getPolicy(context, 'invite'));
 }
 
 /**
@@ -150,19 +142,14 @@ export function throttleMessage(retryAfterSeconds) {
     return `Too many attempts. Please try again in ${ minutes } ${ unit }.`;
 }
 
-// Resolves the policy for a surface from config, falling back per-field to the
-// in-code defaults so a partial or missing RATE_LIMIT block cannot disable a
-// control or produce an invalid policy.
-function getPolicy(context, key) {
-    const configured = context.config?.env?.RATE_LIMIT?.[key];
-    if (!isPlainObject(configured)) {
-        return DEFAULT_POLICIES[key];
-    }
-    return Object.assign({}, DEFAULT_POLICIES[key], configured);
+// The config is checked at boot, and the manifest gives every policy a default.
+function getPolicy(context, name) {
+    return context.config.env.ADMIN.rateLimits[name];
 }
 
 function clientIp(request) {
-    return isNonEmptyString(request.ip) ? request.ip : UNKNOWN_IP;
+    const { ip } = request;
+    return isNonEmptyString(ip) && IP_PATTERN.test(ip) ? ip : UNKNOWN_IP;
 }
 
 async function loginScopes(request, email) {

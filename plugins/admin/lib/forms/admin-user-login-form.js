@@ -1,11 +1,11 @@
 import { isString } from '../../../../kixx/assertions/mod.js';
 import { ValidationError } from '../../../../kixx/errors/mod.js';
-import BaseForm from '../base-form.js';
+import BaseForm from '../../../../kixx/forms/base-form.js';
 import {
     normalizeSecretStringAttribute,
     normalizeLowerCaseStringAttribute,
     validateEmailAddressField,
-} from '../utils.js';
+} from '../../../../kixx/forms/form-fields.js';
 
 
 /**

@@ -97,16 +97,29 @@ export function compileFiles(files) {
     });
 }
 
+// Compiled once: no test changes it.
+let compiledSiteContent = null;
+
+async function compileSiteContent() {
+    const compilation = await compileFiles({ ...await readThemeContent(), ...await readAdminContent() });
+    return createCompiledContent(compilation);
+}
+
 /**
  * Serves the plugin's content beside the theme's.
- * @returns {Promise<{ render: function(string, string, Object): Promise<string>, readContext: function(string, string): Promise<Object> }>}
+ * @param {Object} [options]
+ * @param {Logger} [options.logger] - Logger of the service and its store; logs nothing by default
+ * @returns {Promise<{ service: HyperviewService, supplyContent: function(Object): void, render: function(string, string, Object): Promise<string>, readContext: function(string, string): Promise<Object> }>}
+ *   `service` is the service itself, `supplyContent(context)` lets it render for another context,
  *   `render(pathname, baseTemplateId, props)` resolves a whole page's HTML, and
  *   `readContext(pathname, baseTemplateId)` the data its templates see
  */
-export async function createContentRenderer() {
-    const compilation = await compileFiles({ ...await readThemeContent(), ...await readAdminContent() });
-    const content = await createCompiledContent(compilation);
-    const logger = new Logger({ name: 'Test', level: 'NONE' });
+export async function createContentRenderer(options) {
+    const logger = options?.logger ?? new Logger({ name: 'Test', level: 'NONE' });
+
+    compiledSiteContent ??= compileSiteContent();
+    const content = await compiledSiteContent;
+
     const context = { logger };
 
     const store = new ContentAddressableStore();
@@ -117,6 +130,8 @@ export async function createContentRenderer() {
     service.initialize({ contentAddressableStore: store });
 
     return {
+        service,
+        supplyContent: (requestContext) => store.supplyContent(requestContext, content),
         async render(pathname, baseTemplateId, props) {
             const { hypertext } = await service.renderPage(context, {
                 url: new URL(pathname, 'https://www.example.com'),

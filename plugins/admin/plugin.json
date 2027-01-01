@@ -2,10 +2,14 @@
     "name": "admin",
     "version": "7.0.0-alpha.2",
     "core": "7.0.0",
-    "description": "Administrators for a Kixx site: their roles and permissions, and the protection of admin forms against cross-site request forgery.",
+    "description": "Administrators for a Kixx site: invites, sign-in, and sessions, their roles and permissions, and the protection of admin forms against cross-site request forgery.",
     "dependencies": [ "doc-store" ],
     "services": [ "CsrfTokenSigner", "AdminRoles" ],
     "lifecycle": [ "./plugin.js" ],
+    "routes": [
+        { "module": "./routes/auth.js" },
+        { "module": "./routes/users-api.js", "mount": "/admin-api/v1/users", "name": "admin-api-users" }
+    ],
     "content": {
         "pagesDirectory": "./pages",
         "templatesDirectory": "./templates",

@@ -1,16 +1,16 @@
-import * as AdminAPI from '../app/presentation/request-handlers/admin-api/mod.js';
+import { acceptAdminInvite } from '../lib/request-handlers/accept-invite.js';
 
 
 export default [
     {
-        pattern: '/users/invite{/}',
+        pattern: '/invite{/}',
         name: 'accept-invite',
         targets: [
             {
                 name: 'post',
                 methods: [ 'POST' ],
                 requestHandlers: [
-                    AdminAPI.acceptAdminInvite,
+                    acceptAdminInvite,
                 ],
             },
         ],

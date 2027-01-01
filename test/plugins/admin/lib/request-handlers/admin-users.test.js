@@ -6,12 +6,15 @@ import {
     postAdminLogout,
     postAdminUserLoginForm,
     postNewAdminUserForm,
-} from '../../../../../app/presentation/request-handlers/admin-panel/admin-users.js';
+} from '../../../../../plugins/admin/lib/request-handlers/admin-users.js';
 
 
 const VALID_EMAIL = 'admin@example.com';
 const VALID_PASSWORD = 'a sufficiently long password';
 const VALID_INVITE = 'valid-invite';
+
+// Only an id in this form reaches the store.
+const SESSION_ID = 'a1'.repeat(32);
 
 
 describe('Admin users request handlers', ({ it }) => {
@@ -19,7 +22,7 @@ describe('Admin users request handlers', ({ it }) => {
         const response = makeResponse();
         const context = makeContext({ adminSession: makeAdminSession() });
         const request = makeRequest(null, {
-            adminSessionId: 'valid-session',
+            adminSessionId: SESSION_ID,
             url: 'https://example.com/users/admin/new?invite=abc',
         });
 
@@ -38,7 +41,7 @@ describe('Admin users request handlers', ({ it }) => {
     it('offers authenticated signup POST a logout without reading the body', async () => {
         const response = makeResponse();
         const context = makeContext({ adminSession: makeAdminSession() });
-        const request = makeRequest(makeValidSignupFields(), { adminSessionId: 'valid-session' });
+        const request = makeRequest(makeValidSignupFields(), { adminSessionId: SESSION_ID });
 
         await postNewAdminUserForm(context, request, response, () => {});
 
@@ -52,7 +55,7 @@ describe('Admin users request handlers', ({ it }) => {
     it('offers an authenticated login GET the admin panel or an account switch', async () => {
         const response = makeResponse();
         const context = makeContext({ adminSession: makeAdminSession() });
-        const request = makeRequest(null, { adminSessionId: 'valid-session' });
+        const request = makeRequest(null, { adminSessionId: SESSION_ID });
 
         await getAdminUserLoginForm(context, request, response);
 
@@ -82,7 +85,7 @@ describe('Admin users request handlers', ({ it }) => {
     it('renders the login GET without clearing an invalid session cookie', async () => {
         const response = makeResponse();
         const context = makeContext();
-        const request = makeRequest(null, { adminSessionId: 'invalid-session' });
+        const request = makeRequest(null, { adminSessionId: SESSION_ID });
 
         await getAdminUserLoginForm(context, request, response, () => {});
 
@@ -94,7 +97,7 @@ describe('Admin users request handlers', ({ it }) => {
         const unexpected = new Error('session storage unavailable');
         const response = makeResponse();
         const context = makeContext({ adminSessionError: unexpected });
-        const request = makeRequest(null, { adminSessionId: 'unknown-session' });
+        const request = makeRequest(null, { adminSessionId: SESSION_ID });
 
         const caught = await catchAsyncError(() => {
             return getAdminUserLoginForm(context, request, response, () => {});
@@ -109,7 +112,7 @@ describe('Admin users request handlers', ({ it }) => {
     it('redirects an authenticated login POST before processing it', async () => {
         const response = makeResponse();
         const context = makeContext({ adminSession: makeAdminSession() });
-        const request = makeRequest(null, { adminSessionId: 'valid-session' });
+        const request = makeRequest(null, { adminSessionId: SESSION_ID });
         let skipCallCount = 0;
 
         await postAdminUserLoginForm(context, request, response, () => {
@@ -133,7 +136,7 @@ describe('Admin users request handlers', ({ it }) => {
         const request = makeRequest({
             email_address: 'not-an-email',
             password: VALID_PASSWORD,
-        }, { adminSessionId: 'invalid-session' });
+        }, { adminSessionId: SESSION_ID });
 
         await postAdminUserLoginForm(context, request, response, () => {});
 
@@ -146,7 +149,7 @@ describe('Admin users request handlers', ({ it }) => {
         const unexpected = new Error('session storage unavailable');
         const response = makeResponse();
         const context = makeContext({ adminSessionError: unexpected });
-        const request = makeRequest(null, { adminSessionId: 'unknown-session' });
+        const request = makeRequest(null, { adminSessionId: SESSION_ID });
 
         const caught = await catchAsyncError(() => {
             return postAdminUserLoginForm(context, request, response, () => {});
@@ -286,11 +289,11 @@ describe('Admin users request handlers', ({ it }) => {
     it('logs out by deleting the session and clearing its cookies', async () => {
         const response = makeResponse();
         const context = makeContext({ adminSession: makeAdminSession() });
-        const request = makeRequest({}, { adminSessionId: 'valid-session' });
+        const request = makeRequest({}, { adminSessionId: SESSION_ID });
 
         await postAdminLogout(context, request, response);
 
-        assertEqual('valid-session', context.calls.deletedSessionIds.join(','));
+        assertEqual(SESSION_ID, context.calls.deletedSessionIds.join(','));
         assertEqual('kixx_admin_session,kixx_csrf_session', response.cookies.join(','));
         assertEqual(303, response.redirect.status);
         assertEqual('/form', response.redirect.location);
@@ -299,11 +302,11 @@ describe('Admin users request handlers', ({ it }) => {
     it('redirects logout to a same-origin return path', async () => {
         const response = makeResponse();
         const context = makeContext({ adminSession: makeAdminSession() });
-        const request = makeRequest({ return_to: '/users/admin/new?invite=abc' }, { adminSessionId: 'valid-session' });
+        const request = makeRequest({ return_to: '/users/admin/new?invite=abc' }, { adminSessionId: SESSION_ID });
 
         await postAdminLogout(context, request, response);
 
-        assertEqual('valid-session', context.calls.deletedSessionIds.join(','));
+        assertEqual(SESSION_ID, context.calls.deletedSessionIds.join(','));
         assertEqual(303, response.redirect.status);
         assertEqual('/users/admin/new?invite=abc', response.redirect.location);
     });
@@ -312,7 +315,7 @@ describe('Admin users request handlers', ({ it }) => {
         for (const returnTo of [ '//evil.example', '/\\evil.example', 'https://evil.example', 'relative' ]) {
             const response = makeResponse();
             const context = makeContext({ adminSession: makeAdminSession() });
-            const request = makeRequest({ return_to: returnTo }, { adminSessionId: 'valid-session' });
+            const request = makeRequest({ return_to: returnTo }, { adminSessionId: SESSION_ID });
 
             await postAdminLogout(context, request, response);
 
@@ -336,7 +339,7 @@ describe('Admin users request handlers', ({ it }) => {
     it('does not log out when logout CSRF validation fails', async () => {
         const response = makeResponse();
         const context = makeContext({ adminSession: makeAdminSession(), csrfValid: false });
-        const request = makeRequest({}, { adminSessionId: 'valid-session' });
+        const request = makeRequest({}, { adminSessionId: SESSION_ID });
 
         await postAdminLogout(context, request, response);
 
@@ -350,7 +353,7 @@ describe('Admin users request handlers', ({ it }) => {
         const unexpected = new Error('session storage unavailable');
         const response = makeResponse();
         const context = makeContext({ deleteSessionError: unexpected });
-        const request = makeRequest({}, { adminSessionId: 'valid-session' });
+        const request = makeRequest({}, { adminSessionId: SESSION_ID });
 
         const caught = await catchAsyncError(() => postAdminLogout(context, request, response));
 
@@ -510,7 +513,10 @@ function makeContext(options) {
         requestId: 'request-id',
         config: {
             env: {
-                SECRET_ENCRYPTION: { PBKDF2_ITERATIONS: 1 },
+                ADMIN: {
+                    passwordHashing: { iterations: 1 },
+                    rateLimits: { login: {}, signup: {}, invite: {} },
+                },
             },
         },
         logger: { warn() {} },
