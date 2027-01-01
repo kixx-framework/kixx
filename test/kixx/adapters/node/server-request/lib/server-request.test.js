@@ -239,6 +239,15 @@ describe('Node ServerRequest', ({ describe }) => {
             assertEqual(400, error.httpStatusCode);
         });
 
+        it('throws a BadRequestError for a method the Web Request refuses, with a body or without', () => {
+            for (const options of [ {}, { body: 'x' } ]) {
+                const error = catchError(() => makeServerRequest({ method: 'TRACE', ...options }));
+
+                assertEqual('BadRequestError', error?.name);
+                assertEqual('TypeError', error.cause.name);
+            }
+        });
+
         it('honors X-Forwarded-Proto for the scheme', () => {
             const request = makeServerRequest({ url: '/', headers: { 'x-forwarded-proto': 'https' } });
 

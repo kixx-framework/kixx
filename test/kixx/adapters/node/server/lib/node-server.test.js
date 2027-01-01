@@ -436,6 +436,29 @@ describe('node server', ({ describe }) => {
             assertEqual(0, testServer.fakeProcess.exitCodes.length);
         });
 
+        it('keeps running after a request the Web Request constructor refuses', async () => {
+            const trace = await sendRawRequest(
+                testServer.port,
+                'TRACE /hello HTTP/1.1\r\nHost: localhost\r\nContent-Length: 1\r\nConnection: close\r\n\r\nx',
+            );
+
+            assertMatches(/^HTTP\/1\.1 400 /, trace);
+
+            // Deno accepts a URL with a username and Node.js doesn't. Either
+            // answer will do.
+            const credentials = await sendRawRequest(
+                testServer.port,
+                'GET http://name:word@localhost/hello HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n',
+            );
+
+            assertMatches(/^HTTP\/1\.1 (201|400) /, credentials);
+
+            const next = await fetch(`${ testServer.origin }/hello`);
+
+            assertEqual('hello', await next.text());
+            assertEqual(0, testServer.fakeProcess.exitCodes.length);
+        });
+
         it('logs the address it listens on', () => {
             const [ entry ] = findLogEntries(testServer.logEntries, 'node.js server running');
 
