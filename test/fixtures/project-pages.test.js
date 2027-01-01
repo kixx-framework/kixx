@@ -267,7 +267,7 @@ describe('fixture project: pages', ({ describe }) => {
 
             reportedBuild = { status: response.status, body: await response.json() };
             aboutAfterPublish = await fetchText(`${ booted.origin }/about`);
-        });
+        }, { timeout: 10000 });
 
         after(async () => {
             await booted.close();
@@ -362,7 +362,7 @@ describe('fixture project: pages', ({ describe }) => {
             // A request that does use the key/value store, to show the
             // record works.
             await fetchText(`${ booted.origin }/visits`);
-        });
+        }, { timeout: 10000 });
 
         after(async () => {
             await booted.close();
