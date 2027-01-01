@@ -19,7 +19,9 @@ const renderPage = HyperviewPageHandler({ baseTemplateId: 'admin.html', usePageC
 
 export default [
     {
-        pattern: '{/}',
+        // The suffix keeps "/admin.json" in the panel. Without it, a project's
+        // catch-all route would answer it, to anyone, when JSON responses are on.
+        pattern: '{.:suffix}{/}',
         name: 'admin-directory',
         targets: [
             {

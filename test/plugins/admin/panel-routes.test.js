@@ -136,7 +136,7 @@ describe('Admin panel routes', ({ describe: group }) => {
     group('the route table', ({ it }) => {
         it('declares the admin directory before the static-page fallback', async () => {
             const [ { routes } ] = await loadPanelRoutes();
-            const directoryIndex = routes.findIndex((route) => route.pattern === '{/}');
+            const directoryIndex = routes.findIndex((route) => route.pattern === '{.:suffix}{/}');
             const staticPagesIndex = routes.findIndex((route) => route.pattern === '*');
             const directory = routes[directoryIndex];
 
@@ -150,7 +150,7 @@ describe('Admin panel routes', ({ describe: group }) => {
 
         it('renders the directory with the admin shell', async () => {
             const [ { routes } ] = await loadPanelRoutes();
-            const directory = routes.find((route) => route.pattern === '{/}');
+            const directory = routes.find((route) => route.pattern === '{.:suffix}{/}');
             const render = directory.targets[0].requestHandlers[0];
             const calls = [];
             const context = {
@@ -183,7 +183,7 @@ describe('Admin panel routes', ({ describe: group }) => {
             });
 
             assertEqual([
-                'GET,HEAD /admin{/} admin-panel/admin-directory/render-admin-directory',
+                'GET,HEAD /admin{.:suffix}{/} admin-panel/admin-directory/render-admin-directory',
                 'GET,HEAD /admin/style-guide{.:suffix} admin-panel/style-guide/render-style-guide-page',
                 'POST /admin/invites/revoke admin-panel/invites-revoke/revoke',
                 'GET,HEAD /admin/invites admin-panel/invites/render-invite-list',
@@ -259,7 +259,7 @@ describe('Admin panel routes', ({ describe: group }) => {
                 }
 
                 // A JSON request gets the error, and not a redirect to a page.
-                for (const path of [ '/admin/invites.json', '/admin/index.json', '/admin/style-guide.json', '/admin/errors.JSON' ]) {
+                for (const path of [ '/admin.json', '/Admin.JSON', '/admin/invites.json', '/admin/index.json', '/admin/style-guide.json', '/admin/errors.JSON' ]) {
                     const response = await site.send(path);
 
                     assertEqual(401, response.status, path);
@@ -281,28 +281,37 @@ describe('Admin panel routes', ({ describe: group }) => {
             }, { ...WITH_BOOTSTRAP, siteRoutes: SITE_ROUTES });
         });
 
-        // The content store folds more spellings into one page than the router
-        // does, so the project's catch-all answers these. They must never show
-        // more than the published page itself.
-        it('shows no data at a spelling that is not under /admin, signed in or not', async () => {
+        // Routes match a pathname as it was sent, so these reach the project's
+        // catch-all. Hyperview has no page at one of them.
+        it('is not served by a catch-all at a path with an empty segment, signed in or not', async () => {
             await useAdminSite(async (site) => {
                 const browser = await signInAs(site, 'root-admin');
-                await createInvite(browser);
 
-                for (const path of [ '//admin', '///admin/invites', '/admin.json', '//admin/invites.json' ]) {
+                for (const path of [ '//admin', '///admin/invites', '//admin/', '//admin/invites.json', '/\\admin', '//admin.json' ]) {
                     // A URL's own rules would read "//admin" as a host.
                     const url = `https://www.example.com${ path }`;
 
                     for (const client of [ browser, site.openBrowser() ]) {
-                        const { headers, html } = await client.get(url);
+                        const { status, html } = await client.get(url);
 
-                        assertEqual('catch-all', headers.get('x-served-by'), path);
-                        for (const text of [ '@example.com', 'csrf_token', 'pending', 'name="invite_id"', '"adminNav"' ]) {
-                            assertFalsy(html.includes(text), `${ path }: ${ text }`);
-                        }
+                        assertEqual(404, status, path);
+                        assertFalsy(html.includes('<main'), path);
                     }
                 }
             }, { ...WITH_BOOTSTRAP, siteRoutes: SITE_ROUTES });
+        });
+
+        it('answers 404 in the panel for a path with an empty segment under /admin', async () => {
+            await useAdminSite(async (site) => {
+                const browser = await signInAs(site, 'root-admin');
+
+                for (const path of [ '/admin//invites', '/admin//' ]) {
+                    const { status, html } = await browser.get(path);
+
+                    assertEqual(404, status, path);
+                    assertMatches('<nav class="admin-nav"', html);
+                }
+            }, WITH_BOOTSTRAP);
         });
 
         it('clears a cookie that names no session, and never looks a malformed one up', async () => {
