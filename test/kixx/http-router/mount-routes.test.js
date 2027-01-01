@@ -164,6 +164,54 @@ describe('mountRoutes', ({ describe }) => {
         });
     });
 
+    describe('with children', ({ it }) => {
+        it('puts them before the routes of an Array', () => {
+            const children = Object.freeze([ makeLeafRouteSpec('/jobs') ]);
+            const routes = Object.freeze([ makeLeafRouteSpec('*') ]);
+
+            const [ route ] = mount({ routes, children });
+
+            assertEqual('/jobs,*', route.routes.map(({ pattern }) => pattern).join(','));
+            assertEqual(1, routes.length);
+            assertEqual(1, children.length);
+        });
+
+        it('puts them before the routes of an Object, and keeps its lists on the mount', () => {
+            const inboundMiddleware = [ () => {} ];
+            const errorHandlers = [ () => {} ];
+            const exported = Object.freeze({
+                inboundMiddleware,
+                errorHandlers,
+                routes: Object.freeze([ makeLeafRouteSpec('*') ]),
+            });
+
+            const [ route ] = mount({ routes: exported, children: [ makeLeafRouteSpec('/jobs') ] });
+
+            assertEqual('/jobs,*', route.routes.map(({ pattern }) => pattern).join(','));
+            assertEqual(inboundMiddleware, route.inboundMiddleware);
+            assertEqual(errorHandlers, route.errorHandlers);
+            assertEqual(1, exported.routes.length);
+        });
+
+        it('accepts an empty list', () => {
+            const [ route ] = mount({ children: [] });
+
+            assertEqual(1, route.routes.length);
+        });
+
+        it('throws without a mount', () => {
+            const caught = catchError(() => mount({ mount: undefined, name: undefined, children: [] }));
+
+            assertShapeError(caught, 'children without a mount');
+        });
+
+        it('throws when they are not an Array', () => {
+            const caught = catchError(() => mount({ children: {} }));
+
+            assertShapeError(caught, 'children must be an Array');
+        });
+    });
+
     describe('in a router', ({ it }) => {
         function mark(order, label) {
             return (_context, _request, response) => {
@@ -232,6 +280,48 @@ describe('mountRoutes', ({ describe }) => {
             await vhost.routes[0].handleError({}, {}, null, new Error('test'));
 
             assertEqual('childError,mountError', order.join(','));
+        });
+
+        it('nests mounted children ahead of a catch-all, behind the mount\'s middleware and error handlers', async () => {
+            const order = [];
+
+            const vhost = VirtualHost.fromSpecification({
+                hostname: 'example.com',
+                routes: mount({
+                    mount: '/admin',
+                    name: 'admin',
+                    children: mountRoutes({
+                        plugin: 'jobs',
+                        module: './panel-routes.js',
+                        mount: '/jobs',
+                        name: 'jobs',
+                        routes: [
+                            {
+                                pattern: '/:id',
+                                name: 'show',
+                                targets: [
+                                    { name: 'get', methods: [ 'GET' ], requestHandlers: [ mark(order, 'handler') ] },
+                                ],
+                            },
+                        ],
+                    }),
+                    routes: {
+                        inboundMiddleware: [ mark(order, 'signIn') ],
+                        errorHandlers: [ mark(order, 'mountError') ],
+                        routes: [ makeLeafRouteSpec('*', { name: 'rest' }) ],
+                    },
+                }),
+            });
+
+            assertEqual('admin/jobs/show,admin/rest', vhost.routes.map(({ name }) => name).join(','));
+            assertEqual('/admin/jobs/:id', vhost.routes[0].pattern);
+            assertEqual('7', vhost.routes[0].matchPathname('/admin/jobs/7').id);
+            assert(vhost.routes[1].matchPathname('/admin/other'));
+
+            await vhost.routes[0].targets[0].invokeMiddleware({}, {}, { label: 'res' });
+            await vhost.routes[0].handleError({}, {}, null, new Error('test'));
+
+            assertEqual('signIn,handler,mountError', order.join(','));
         });
 
         it('leaves unmounted routes where the plugin put them', () => {

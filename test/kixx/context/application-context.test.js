@@ -157,6 +157,39 @@ describe('ApplicationContext', ({ describe }) => {
         });
     });
 
+    describe('adminPanel', ({ it }) => {
+        it('holds an empty frozen navigation list when the option is absent', () => {
+            const context = makeApplicationContext();
+
+            assertEqual('{"navigation":[]}', JSON.stringify(context.adminPanel));
+            assert(Object.isFrozen(context.adminPanel));
+            assert(Object.isFrozen(context.adminPanel.navigation));
+        });
+
+        it('is a deeply frozen copy of the given value', () => {
+            const permission = { action: 'list', resource: 'pages' };
+            const navigation = [
+                { owner: 'app', group: 'content', label: 'Pages', description: 'Lists pages.', path: '/pages', permission },
+            ];
+
+            const context = new ApplicationContext({ logger: {}, env: {}, runtime: {}, adminPanel: { navigation } });
+
+            assertEqual(JSON.stringify({ navigation }), JSON.stringify(context.adminPanel));
+            assert(Object.isFrozen(context.adminPanel.navigation[0]));
+            assert(Object.isFrozen(context.adminPanel.navigation[0].permission));
+            assertEqual(false, Object.isFrozen(permission), 'leaves the caller\'s value alone');
+        });
+
+        it('throws an AssertionError when its navigation is not an array', () => {
+            for (const adminPanel of [ null, {}, { navigation: {} } ]) {
+                const error = catchError(() => new ApplicationContext({ logger: {}, env: {}, runtime: {}, adminPanel }));
+
+                assertEqual('AssertionError', error?.name);
+                assertMatches('options.adminPanel.navigation', error.message);
+            }
+        });
+    });
+
     describe('registerService / getService', ({ it }) => {
         it('registers a service and returns this for chaining', () => {
             const context = makeApplicationContext();

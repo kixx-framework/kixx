@@ -48,6 +48,19 @@ import {
  * @property {Array<{ action: (string|string[]), resource: string }>} grants
  */
 
+/**
+ * A link a manifest adds to the admin panel's navigation, as the generated
+ * registry lists it. Core only carries the list; the plugin that hosts the
+ * panel defines the groups and decides who sees an item.
+ * @typedef {Object} DeclaredNavigationItem
+ * @property {string} owner - A plugin's name, or `app`
+ * @property {string} group - The navigation group's id
+ * @property {string} label
+ * @property {string} description
+ * @property {string} path - Pathname relative to the panel's mount
+ * @property {{ action: string, resource: string }} [permission] - What a user must be granted to see the item
+ */
+
 
 /**
  * Application-scoped context that owns the shared service and collection
@@ -70,6 +83,7 @@ export default class ApplicationContext extends BaseContext {
     #migrations;
     #jobs;
     #permissions;
+    #adminPanel;
 
     /**
      * @param {Object} options
@@ -80,7 +94,8 @@ export default class ApplicationContext extends BaseContext {
      * @param {DeclaredMigration[]} [options.migrations] - Declared migrations, sorted by id. Defaults to an empty list.
      * @param {DeclaredJob[]} [options.jobs] - Declared jobs, sorted by name. Defaults to an empty list.
      * @param {DeclaredPermission[]} [options.permissions] - Declared grants, in the registry's order. Defaults to an empty list.
-     * @throws {AssertionError} When options.migrations, options.jobs, or options.permissions is given and is not an array
+     * @param {{ navigation: DeclaredNavigationItem[] }} [options.adminPanel] - What the manifests add to the admin panel. Defaults to an empty navigation list.
+     * @throws {AssertionError} When options.migrations, options.jobs, options.permissions, or options.adminPanel.navigation is given and is not an array
      */
     constructor(options) {
         const {
@@ -91,6 +106,7 @@ export default class ApplicationContext extends BaseContext {
             migrations = [],
             jobs = [],
             permissions = [],
+            adminPanel = { navigation: [] },
         } = options ?? {};
 
         super({ config, env, logger, runtime });
@@ -98,14 +114,16 @@ export default class ApplicationContext extends BaseContext {
         assertArray(migrations, 'ApplicationContext: options.migrations');
         assertArray(jobs, 'ApplicationContext: options.jobs');
         assertArray(permissions, 'ApplicationContext: options.permissions');
+        assertArray(adminPanel?.navigation, 'ApplicationContext: options.adminPanel.navigation');
 
         // Frozen one level deep only: each `module` is a module namespace,
         // which is already sealed and must not be walked.
         this.#migrations = Object.freeze(migrations.map((migration) => Object.freeze({ ...migration })));
         this.#jobs = Object.freeze(jobs.map((job) => Object.freeze({ ...job })));
 
-        // Plain data all the way down, so it is copied and frozen whole.
+        // Plain data all the way down, so each is copied and frozen whole.
         this.#permissions = deepFreeze(structuredClone(permissions));
+        this.#adminPanel = deepFreeze({ navigation: structuredClone(adminPanel.navigation) });
     }
 
     /**
@@ -134,6 +152,16 @@ export default class ApplicationContext extends BaseContext {
      */
     get permissions() {
         return this.#permissions;
+    }
+
+    /**
+     * What the installed manifests add to the admin panel. `navigation` holds
+     * the items of the plugin that hosts the panel, then every other plugin's
+     * in lifecycle order, then the app's. Deeply frozen. Core shows none.
+     * @type {{ navigation: ReadonlyArray<DeclaredNavigationItem> }}
+     */
+    get adminPanel() {
+        return this.#adminPanel;
     }
 
     /**

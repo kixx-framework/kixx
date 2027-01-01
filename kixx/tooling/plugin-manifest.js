@@ -34,6 +34,9 @@ const TEMPLATE_HELPER_NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/;
 // it holds no whitespace, quote, or backslash.
 const ROUTE_MOUNT_PATTERN = /^\/[^\s"'`\\]*$/;
 
+// A navigation path is a mount's characters, without a query or a fragment.
+const QUERY_OR_FRAGMENT_PATTERN = /[?#]/;
+
 // Module and directory paths are relative to the manifest's directory. No
 // segment may hold a dot, so a path can't climb out of it.
 const MODULE_PATH_PATTERN = /^\.\/(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_.-]+\.js$/;
@@ -77,17 +80,21 @@ const MANIFEST_KEYS = [
     'migrations',
     'jobs',
     'permissions',
+    'adminPanel',
     'whenInstalled',
 ];
 
-const APP_MANIFEST_KEYS = [ 'secrets', 'templateHelpers', 'migrations', 'jobs', 'permissions' ];
+const APP_MANIFEST_KEYS = [ 'secrets', 'templateHelpers', 'migrations', 'jobs', 'permissions', 'adminPanel' ];
 
-const PLUGIN_ONLY_KEYS = [ 'core', 'dependencies', 'whenInstalled' ];
+const PLUGIN_ONLY_KEYS = [ 'core', 'dependencies', 'adminPanel', 'whenInstalled' ];
 const CORE_ONLY_ADAPTER_KEYS = [ 'loggerWriter', 'serverRequest' ];
 const ADAPTER_KEYS = [ 'lifecycle', ...CORE_ONLY_ADAPTER_KEYS ];
 const CONFIG_DEFAULTS_KEYS = [ 'all', ...TARGETS ];
 const CONTENT_KEYS = [ 'pagesDirectory', 'templatesDirectory', 'staticAssetsDirectory' ];
 const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
+const ROUTE_KEYS = [ 'module', 'mount', 'name' ];
+const ADMIN_PANEL_KEYS = [ 'navigation', 'routes', 'shell' ];
+const NAVIGATION_KEYS = [ 'group', 'label', 'description', 'path', 'permission' ];
 
 
 /**
@@ -126,6 +133,23 @@ const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
  * @typedef {Object} ManifestPermission
  * @property {string} role - Id of the role the grants are added to
  * @property {ManifestGrant[]} grants - Never empty
+ */
+
+/**
+ * @typedef {Object} ManifestNavigationItem
+ * @property {string} group - Id of the navigation group the item is listed in
+ * @property {string} label - One line
+ * @property {string} description - One line
+ * @property {string} path - Pathname of the page, relative to the panel's mount
+ * @property {{ action: string, resource: string }} [permission] - What a user must be granted to see the item; absent when every user may
+ */
+
+/**
+ * What a manifest adds to the admin panel.
+ * @typedef {Object} ManifestAdminPanel
+ * @property {ManifestNavigationItem[]} navigation - In manifest order
+ * @property {ManifestRoute[]} routes - Routes nested in the panel; a mount is relative to the panel's
+ * @property {ManifestRoute} [shell] - The mount every panel route is nested in, always with `mount` and `name`. Present only in the manifest of the plugin that hosts the panel.
  */
 
 /**
@@ -178,6 +202,7 @@ const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
  * @property {ManifestMigration[]} migrations - Migrations the plugin declares, in manifest order
  * @property {ManifestJob[]} jobs - Background jobs the plugin declares, in manifest order
  * @property {ManifestPermission[]} permissions - Grants the plugin adds to roles, in manifest order, one entry for each role
+ * @property {ManifestAdminPanel} adminPanel - Pages and navigation the plugin adds to the admin panel
  * @property {Object<string, ManifestWhenInstalledBlock>} whenInstalled - Contributions made only when the named plugin is installed
  */
 
@@ -188,6 +213,7 @@ const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
  * @property {ManifestMigration[]} migrations - Migrations the app declares, in manifest order; module paths are relative to `app/`
  * @property {ManifestJob[]} jobs - Background jobs the app declares, in manifest order; module paths are relative to `app/`
  * @property {ManifestPermission[]} permissions - Grants the app adds to roles, in manifest order, one entry for each role
+ * @property {ManifestAdminPanel} adminPanel - Pages and navigation the app adds to the admin panel; never with a shell
  */
 
 
@@ -246,6 +272,7 @@ export function validateAppManifest(manifest, options) {
     let migrations = [];
     let jobs = [];
     let permissions = [];
+    let adminPanel = null;
 
     if (isPlainObject(manifest)) {
         reportUnknownKeys(problems, manifest, '', APP_MANIFEST_KEYS);
@@ -254,6 +281,7 @@ export function validateAppManifest(manifest, options) {
         migrations = readMigrations(problems, manifest.migrations);
         jobs = readJobs(problems, manifest.jobs);
         permissions = readPermissions(problems, manifest.permissions);
+        adminPanel = readAdminPanel(problems, manifest.adminPanel, { allowsShell: false });
     } else {
         report(problems, '', 'must be a JSON object');
     }
@@ -262,7 +290,14 @@ export function validateAppManifest(manifest, options) {
         throw createManifestError('app', file, problems, validateAppManifest);
     }
 
-    return deepFreeze({ secrets, templateHelpers, migrations, jobs, permissions });
+    return deepFreeze({
+        secrets,
+        templateHelpers,
+        migrations,
+        jobs,
+        permissions,
+        adminPanel,
+    });
 }
 
 function readPluginManifest(problems, manifest, options) {
@@ -308,6 +343,7 @@ function readPluginManifest(problems, manifest, options) {
         migrations: readMigrations(problems, manifest.migrations),
         jobs: readJobs(problems, manifest.jobs),
         permissions: readPermissions(problems, manifest.permissions),
+        adminPanel: readAdminPanel(problems, isCore ? undefined : manifest.adminPanel, { allowsShell: true }),
         whenInstalled: isCore ? {} : readWhenInstalled(problems, manifest.whenInstalled, ownName),
     });
 
@@ -604,7 +640,7 @@ function readConfigPath(problems, value, path, configKeys, usedConfigPaths) {
 }
 
 function readRoutes(problems, value, path) {
-    return readObjectList(problems, value, path, [ 'module', 'mount', 'name' ]).map((entry) => {
+    return readObjectList(problems, value, path, ROUTE_KEYS).map((entry) => {
         const { item, path: itemPath } = entry;
 
         const route = {
@@ -743,6 +779,87 @@ function readGrantAction(problems, value, path) {
     }
 
     return value.map((action, index) => readNonEmptyString(problems, action, `${ path }[${ index }]`));
+}
+
+function readAdminPanel(problems, value, options) {
+    const { allowsShell } = options;
+    const source = readOptionalObject(problems, value, 'adminPanel', ADMIN_PANEL_KEYS);
+
+    const adminPanel = {
+        navigation: readNavigation(problems, source.navigation, 'adminPanel.navigation'),
+        routes: readRoutes(problems, source.routes, 'adminPanel.routes'),
+    };
+
+    if (isUndefined(source.shell)) {
+        return adminPanel;
+    }
+
+    if (allowsShell) {
+        adminPanel.shell = readShell(problems, source.shell, 'adminPanel.shell');
+    } else {
+        report(problems, 'adminPanel.shell', 'is allowed only in a plugin\'s manifest');
+    }
+
+    return adminPanel;
+}
+
+function readNavigation(problems, value, path) {
+    return readObjectList(problems, value, path, NAVIGATION_KEYS).map((entry) => {
+        const { item, path: itemPath } = entry;
+
+        const navigationItem = {
+            group: readString(problems, item.group, `${ itemPath }.group`, ROUTE_NAME_PATTERN),
+            label: readDescription(problems, item.label, `${ itemPath }.label`),
+            description: readDescription(problems, item.description, `${ itemPath }.description`),
+            path: readNavigationPath(problems, item.path, `${ itemPath }.path`),
+        };
+
+        if (!isUndefined(item.permission)) {
+            navigationItem.permission = readNavigationPermission(problems, item.permission, `${ itemPath }.permission`);
+        }
+
+        return navigationItem;
+    });
+}
+
+function readNavigationPath(problems, value, path) {
+    const pathname = readString(problems, value, path, ROUTE_MOUNT_PATTERN);
+
+    if (pathname !== null && QUERY_OR_FRAGMENT_PATTERN.test(pathname)) {
+        report(problems, path, `${ describe(pathname) } must hold no "?" or "#"`);
+        return null;
+    }
+
+    return pathname;
+}
+
+function readNavigationPermission(problems, value, path) {
+    if (!isPlainObject(value)) {
+        report(problems, path, 'must be a JSON object');
+        return null;
+    }
+
+    reportUnknownKeys(problems, value, path, [ 'action', 'resource' ]);
+
+    return {
+        action: readNonEmptyString(problems, value.action, `${ path }.action`),
+        resource: readNonEmptyString(problems, value.resource, `${ path }.resource`),
+    };
+}
+
+function readShell(problems, value, path) {
+    if (!isPlainObject(value)) {
+        report(problems, path, 'must be a JSON object');
+        return null;
+    }
+
+    reportUnknownKeys(problems, value, path, ROUTE_KEYS);
+
+    return {
+        module: readString(problems, value.module, `${ path }.module`, MODULE_PATH_PATTERN),
+        mount: readString(problems, value.mount, `${ path }.mount`, ROUTE_MOUNT_PATTERN),
+        name: readString(problems, value.name, `${ path }.name`, ROUTE_NAME_PATTERN),
+    };
 }
 
 function readWhenInstalled(problems, value, ownName) {

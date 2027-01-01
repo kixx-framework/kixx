@@ -44,10 +44,24 @@
     "permissions": [
         { "role": "counter", "grants": [ { "action": [ "read", "reset" ], "resource": "visits" } ] }
     ],
+    "adminPanel": {
+        "routes": [
+            { "module": "./panel-routes.js", "mount": "/visits", "name": "visits" }
+        ],
+        "navigation": [
+            {
+                "group": "content",
+                "label": "Visits",
+                "description": "How many visits there were.",
+                "path": "/visits",
+                "permission": { "action": "read", "resource": "visits" }
+            }
+        ]
+    },
     "whenInstalled": {
         "panel": {
             "routes": [
-                { "module": "./panel-routes.js", "mount": "/panel/visits", "name": "panel-visits" }
+                { "module": "./summary-routes.js", "mount": "/visits-summary", "name": "visits-summary" }
             ]
         },
         "reports": {

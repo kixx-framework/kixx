@@ -25,6 +25,7 @@ const MANIFEST_KEYS = Object.freeze([
     'secrets',
     'migrations',
     'permissions',
+    'adminPanel',
 ]);
 
 const CORE_MANIFEST_FILE = 'kixx/plugin.json';

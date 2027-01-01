@@ -82,6 +82,23 @@ function makeManifest() {
             },
             { role: 'root-admin2', grants: [ { action: 'list', resource: '*' } ] },
         ],
+        adminPanel: {
+            shell: { module: './panel-shell.js', mount: '/panel', name: 'panel' },
+            routes: [
+                { module: './panel-pages.js' },
+                { module: './panel-visits.js', mount: '/visits', name: 'visits' },
+            ],
+            navigation: [
+                {
+                    group: 'content',
+                    label: 'Visits',
+                    description: 'How many visits there were.',
+                    path: '/visits',
+                    permission: { action: 'list', resource: 'urn:visits:counts' },
+                },
+                { group: 'reference', label: 'Guide', description: 'Read the guide.', path: '/guide' },
+            ],
+        },
         whenInstalled: {
             admin: {
                 routes: [ { module: './admin-routes.js', mount: '/admin/visits', name: 'admin-visits' } ],
@@ -232,6 +249,9 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual('./jobs/purge.js', result.jobs[1].module);
             assertEqual('name,module', Object.keys(result.jobs[0]).join(','));
             assertEqual(JSON.stringify(makeManifest().permissions), JSON.stringify(result.permissions));
+            assertEqual(JSON.stringify(makeManifest().adminPanel.navigation), JSON.stringify(result.adminPanel.navigation));
+            assertEqual(JSON.stringify(makeManifest().adminPanel.routes), JSON.stringify(result.adminPanel.routes));
+            assertEqual(JSON.stringify(makeManifest().adminPanel.shell), JSON.stringify(result.adminPanel.shell));
             assertEqual('/admin/visits', result.whenInstalled.admin.routes[0].mount);
             assertEqual(0, result.whenInstalled.admin.lifecycle.length);
             assertEqual(0, Object.keys(result.whenInstalled.admin.content).length);
@@ -256,6 +276,8 @@ describe('plugin-manifest', ({ describe }) => {
             assert(Object.isFrozen(result.migrations[0]));
             assert(Object.isFrozen(result.jobs[0]));
             assert(Object.isFrozen(result.permissions[0].grants[1].action));
+            assert(Object.isFrozen(result.adminPanel.navigation[0].permission));
+            assert(Object.isFrozen(result.adminPanel.shell));
             assert(Object.isFrozen(result.whenInstalled.admin.routes[0]));
 
             assertEqual(before, JSON.stringify(manifest));
@@ -285,6 +307,7 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual(0, result.migrations.length);
             assertEqual(0, result.jobs.length);
             assertEqual(0, result.permissions.length);
+            assertEqual('{"navigation":[],"routes":[]}', JSON.stringify(result.adminPanel));
             assertEqual(0, Object.keys(result.whenInstalled).length);
         });
 
@@ -667,6 +690,84 @@ describe('plugin-manifest', ({ describe }) => {
                 value: 'not a manifest key',
             },
 
+            // adminPanel (PLUG-1)
+            { rule: 'adminPanel is an object', change: set('adminPanel', []), source: 'adminPanel', value: 'JSON object' },
+            { rule: 'adminPanel holds only its three keys', change: set('adminPanel.pages', []), source: 'adminPanel.pages', value: 'not a manifest key' },
+            { rule: 'navigation is an array', change: set('adminPanel.navigation', {}), source: 'adminPanel.navigation', value: 'array' },
+            { rule: 'a navigation item is an object', change: set('adminPanel.navigation.0', '/x'), source: 'adminPanel.navigation[0]', value: 'JSON object' },
+            { rule: 'a navigation item holds only its keys', change: set('adminPanel.navigation.0.href', '/x'), source: 'adminPanel.navigation[0].href', value: 'not a manifest key' },
+            { rule: 'a navigation group is required', change: unset('adminPanel.navigation.0.group'), source: 'adminPanel.navigation[0].group', value: 'is required' },
+            { rule: 'a navigation group pattern', change: set('adminPanel.navigation.0.group', 'Content'), source: 'adminPanel.navigation[0].group', value: '"Content"' },
+            { rule: 'a navigation label is required', change: unset('adminPanel.navigation.0.label'), source: 'adminPanel.navigation[0].label', value: 'is required' },
+            { rule: 'a navigation label is not empty', change: set('adminPanel.navigation.0.label', ''), source: 'adminPanel.navigation[0].label', value: 'non-empty string' },
+            { rule: 'a navigation label is one line', change: set('adminPanel.navigation.0.label', 'a\nb'), source: 'adminPanel.navigation[0].label', value: 'no line break' },
+            {
+                rule: 'a navigation description is required',
+                change: unset('adminPanel.navigation.0.description'),
+                source: 'adminPanel.navigation[0].description',
+                value: 'is required',
+            },
+            {
+                rule: 'a navigation description is one line',
+                change: set('adminPanel.navigation.0.description', 'a\nb'),
+                source: 'adminPanel.navigation[0].description',
+                value: 'no line break',
+            },
+            { rule: 'a navigation path is required', change: unset('adminPanel.navigation.0.path'), source: 'adminPanel.navigation[0].path', value: 'is required' },
+            ...[ 'visits', '/my visits', '/visits"', '/visits\\x' ].map((value) => ({
+                rule: `a navigation path pattern refuses ${ JSON.stringify(value) }`,
+                change: set('adminPanel.navigation.0.path', value),
+                source: 'adminPanel.navigation[0].path',
+                value: 'must match',
+            })),
+            ...[ '/visits?page=2', '/visits#top' ].map((value) => ({
+                rule: `a navigation path holds no query or fragment: ${ value }`,
+                change: set('adminPanel.navigation.0.path', value),
+                source: 'adminPanel.navigation[0].path',
+                value: 'must hold no',
+            })),
+            {
+                rule: 'a navigation permission is an object',
+                change: set('adminPanel.navigation.0.permission', [ 'list' ]),
+                source: 'adminPanel.navigation[0].permission',
+                value: 'JSON object',
+            },
+            {
+                rule: 'a navigation permission holds only action and resource',
+                change: set('adminPanel.navigation.0.permission.effect', 'allow'),
+                source: 'adminPanel.navigation[0].permission.effect',
+                value: 'not a manifest key',
+            },
+            {
+                rule: 'a navigation permission has one action',
+                change: set('adminPanel.navigation.0.permission.action', [ 'list' ]),
+                source: 'adminPanel.navigation[0].permission.action',
+                value: 'an array',
+            },
+            {
+                rule: 'a navigation permission resource is required',
+                change: unset('adminPanel.navigation.0.permission.resource'),
+                source: 'adminPanel.navigation[0].permission.resource',
+                value: 'is required',
+            },
+            { rule: 'panel routes are an array', change: set('adminPanel.routes', {}), source: 'adminPanel.routes', value: 'array' },
+            { rule: 'a panel route module is a module path', change: set('adminPanel.routes.0.module', 'a.js'), source: 'adminPanel.routes[0].module', value: '"a.js"' },
+            { rule: 'a panel route mount comes with a name', change: unset('adminPanel.routes.1.name'), source: 'adminPanel.routes[1].name', value: 'is required' },
+            { rule: 'the shell is one object', change: set('adminPanel.shell', []), source: 'adminPanel.shell', value: 'JSON object' },
+            { rule: 'the shell holds only its three keys', change: set('adminPanel.shell.routes', []), source: 'adminPanel.shell.routes', value: 'not a manifest key' },
+            ...[ 'module', 'mount', 'name' ].map((key) => ({
+                rule: `a shell ${ key } is required`,
+                change: unset(`adminPanel.shell.${ key }`),
+                source: `adminPanel.shell.${ key }`,
+                value: 'is required',
+            })),
+            {
+                rule: 'a whenInstalled block declares no adminPanel',
+                change: set('whenInstalled.admin.adminPanel', { navigation: [] }),
+                source: 'whenInstalled.admin.adminPanel',
+                value: 'not a manifest key',
+            },
+
             // unknown keys
             { rule: 'an unknown top-level key', change: set('widgets', []), source: 'widgets', value: '"widgets" is not a manifest key' },
         ];
@@ -784,10 +885,11 @@ describe('plugin-manifest', ({ describe }) => {
             assertOneProblem(caught, 'name', '"visits"');
         });
 
-        it('rejects core, dependencies, and whenInstalled with isCore', () => {
+        it('rejects core, dependencies, adminPanel, and whenInstalled with isCore', () => {
             const pluginOnly = {
                 core: '7.0.0',
                 dependencies: [],
+                adminPanel: {},
                 whenInstalled: {},
             };
 
@@ -847,6 +949,7 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual(0, result.migrations.length);
             assertEqual(0, result.jobs.length);
             assertEqual(0, result.permissions.length);
+            assertEqual('{"navigation":[],"routes":[]}', JSON.stringify(result.adminPanel));
             assert(Object.isFrozen(result));
             assert(Object.isFrozen(result.secrets));
             assert(Object.isFrozen(result.templateHelpers));
@@ -921,6 +1024,26 @@ describe('plugin-manifest', ({ describe }) => {
             const caught = catchError(() => validateApp({ permissions: [ { role: 'developer', grants: [] } ] }));
 
             assertEqual('permissions[0].grants', caught?.errors[0].source);
+        });
+
+        it('accepts adminPanel, and applies its rules', () => {
+            const adminPanel = {
+                navigation: [ { group: 'content', label: 'Notes', description: 'Edit the notes.', path: '/notes' } ],
+                routes: [ { module: './panel-notes.js', mount: '/notes', name: 'notes' } ],
+            };
+
+            assertEqual(JSON.stringify(adminPanel), JSON.stringify(validateApp({ adminPanel }).adminPanel));
+
+            const caught = catchError(() => validateApp({ adminPanel: { routes: [ { module: 'a.js' } ] } }));
+
+            assertEqual('adminPanel.routes[0].module', caught?.errors[0].source);
+        });
+
+        it('rejects an adminPanel shell', () => {
+            const shell = { module: './shell.js', mount: '/admin', name: 'admin' };
+            const caught = catchError(() => validateApp({ adminPanel: { shell } }));
+
+            assertOneProblem(caught, 'adminPanel.shell', 'only in a plugin\'s manifest');
         });
 
         it('accepts secrets and normalizes them', () => {

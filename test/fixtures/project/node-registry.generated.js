@@ -150,3 +150,27 @@ export const permissions = [
         ]
     }
 ];
+
+// What the manifests add to the admin panel, but for its routes.
+export const adminPanel = {
+    "navigation": [
+        {
+            "owner": "panel",
+            "group": "reference",
+            "label": "Overview",
+            "description": "The panel's first page.",
+            "path": "/"
+        },
+        {
+            "owner": "visits",
+            "group": "content",
+            "label": "Visits",
+            "description": "How many visits there were.",
+            "path": "/visits",
+            "permission": {
+                "action": "read",
+                "resource": "visits"
+            }
+        }
+    ]
+};

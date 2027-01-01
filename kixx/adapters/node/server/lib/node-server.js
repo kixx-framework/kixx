@@ -32,6 +32,7 @@ const SHUTDOWN_TIMEOUT_MS = 10000;
  * @property {Array<{ owner: string, id: string, module: Object }>} [migrations] - Every declared migration, sorted by id; the app context exposes them
  * @property {Array<{ owner: string, name: string, module: Object }>} [jobs] - Every declared background job, sorted by name; the app context exposes them
  * @property {Array<{ owner: string, role: string, grants: Object[] }>} [permissions] - Every grant a manifest adds to a role; the app context exposes them
+ * @property {{ navigation: Object[] }} [adminPanel] - What the manifests add to the admin panel, but for its routes; the app context exposes it
  */
 
 /**

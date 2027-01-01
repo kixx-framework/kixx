@@ -2,7 +2,7 @@
     "name": "panel",
     "version": "7.0.0-alpha.0",
     "core": "7.0.0",
-    "description": "A panel other plugins add to. Shows a dependency, a required secret, a D1 database, and middleware on a mount.",
+    "description": "A panel other plugins add to. Shows a dependency, a required secret, a D1 database, and a shell with middleware on its mount.",
     "dependencies": [ "visits" ],
     "services": [ "Panel" ],
     "lifecycle": [ "./plugin.js" ],
@@ -23,7 +23,10 @@
             "description": "Shows that a plugin declares a required secret."
         }
     ],
-    "routes": [
-        { "module": "./routes.js", "mount": "/panel", "name": "panel" }
-    ]
+    "adminPanel": {
+        "shell": { "module": "./panel-shell.js", "mount": "/panel", "name": "panel" },
+        "navigation": [
+            { "group": "reference", "label": "Overview", "description": "The panel's first page.", "path": "/" }
+        ]
+    }
 }

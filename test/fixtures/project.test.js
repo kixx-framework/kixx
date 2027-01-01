@@ -9,6 +9,7 @@ import { createProjectFileSystem } from '../../kixx/adapters/node/tooling/lib/pr
 import { parseJsonc } from '../../kixx/config/parse-jsonc.js';
 import { parseSecretsManifest } from '../../kixx/config/secrets-manifest.js';
 import { sha256Hex } from '../../kixx/utils/crypto.js';
+import { describeVirtualHosts } from '../../kixx/http-router/describe-virtual-hosts.js';
 import HttpRouter from '../../kixx/http-router/http-router.js';
 import HyperviewService from '../../kixx/hyperview/hyperview-service.js';
 import { startNodeServer } from '../../kixx/adapters/node/server/lib/node-server.js';
@@ -229,7 +230,7 @@ describe('fixture project', ({ describe }) => {
     describe('registries', ({ it }) => {
         it('export the same names for both targets', () => {
             assertEqual(
-                'LoggerWriter,ServerRequest,configDefaults,contentRoots,jobs,migrations,permissions,plugins,secrets,templateHelpers',
+                'LoggerWriter,ServerRequest,adminPanel,configDefaults,contentRoots,jobs,migrations,permissions,plugins,secrets,templateHelpers',
                 Object.keys(nodeRegistry).sort().join(','),
             );
             assertEqual(
@@ -344,9 +345,9 @@ describe('fixture project', ({ describe }) => {
     // files and the generated ones fit each other.
     describe('hand-written files', ({ it }) => {
         it('mount core\'s routes first, then the plugin routes in entry order, a plugin\'s conditional routes after its own', () => {
-            assertEqual('publishing-api,visits,panel-visits,panel', pluginRoutes.map(({ name }) => name).join(','));
+            assertEqual('publishing-api,visits,visits-summary,panel', pluginRoutes.map(({ name }) => name).join(','));
             assertEqual(
-                '/publishing-api/v1,/visits,/panel/visits,/panel',
+                '/publishing-api/v1,/visits,/visits-summary,/panel',
                 pluginRoutes.map(({ pattern }) => pattern).join(','),
             );
         });
@@ -356,6 +357,22 @@ describe('fixture project', ({ describe }) => {
 
             assertEqual(1, panel.inboundMiddleware.length);
             assert(isFunction(panel.inboundMiddleware[0]));
+        });
+
+        it('nest the panel route visits adds in the panel\'s shell, before the shell\'s own routes', () => {
+            const panel = pluginRoutes.find(({ name }) => name === 'panel');
+
+            assertEqual('visits,home,not-found', panel.routes.map(({ name }) => name).join(','));
+        });
+
+        // What `kixx-dev routes` lists.
+        it('describe a nested panel route by its full pattern, name, and middleware', () => {
+            const [ { routes } ] = describeVirtualHosts(virtualHosts);
+            const route = routes.find(({ name }) => name === 'panel/visits/show');
+
+            assertEqual('/panel/visits{/}', route.pattern);
+            assertEqual('markPanelResponse', route.inboundMiddleware.join(','));
+            assertEqual('panel/visits/show/show', route.targets[0].qualifiedName);
         });
 
         it('place the plugin routes between the project\'s own routes and the catch-all', () => {
@@ -445,13 +462,30 @@ describe('fixture project', ({ describe }) => {
         });
 
         it('serves the routes visits contributes because panel is installed', async () => {
+            const { response, body } = await fetchJSON(`${ booted.origin }/visits-summary`);
+
+            assertEqual(200, response.status);
+            assertEqual('visits', body.summary);
+
+            // A top-level route is outside the panel's mount.
+            assertEqual(null, response.headers.get('x-fixture-panel'));
+        });
+
+        it('serves the panel page visits adds, behind the shell\'s middleware (ADM-1)', async () => {
             const { response, body } = await fetchJSON(`${ booted.origin }/panel/visits`);
 
             assertEqual(200, response.status);
             assertEqual('visits', body.panel);
+            assertEqual('Fixture panel', body.host);
+            assertEqual('yes', response.headers.get('x-fixture-panel'));
+        });
 
-            // The route belongs to the visits plugin's mount, not the panel's.
-            assertEqual(null, response.headers.get('x-fixture-panel'));
+        it('answers an unknown panel path from the shell\'s last route (ADM-1)', async () => {
+            const { response, body } = await fetchJSON(`${ booted.origin }/panel/visits/none`);
+
+            assertEqual(404, response.status);
+            assertEqual('not found', body.panel);
+            assertEqual('yes', response.headers.get('x-fixture-panel'));
         });
 
         it('serves no route contributed to a plugin that isn\'t installed', async () => {
@@ -496,6 +530,10 @@ describe('fixture project', ({ describe }) => {
 
         it('exposes the declared grants on the app context, deeply frozen', () => {
             assertDeclaredPermissions(nodeRegistry, booted.appContext);
+        });
+
+        it('exposes the admin panel navigation on the app context, deeply frozen', () => {
+            assertDeclaredNavigation(nodeRegistry, booted.appContext);
         });
 
         it('registers every service the manifests declare', () => {
@@ -872,6 +910,10 @@ describe('fixture project', ({ describe }) => {
             assertDeclaredPermissions(cloudflareRegistry, booted.appContext);
         });
 
+        it('exposes the admin panel navigation on the app context, deeply frozen', () => {
+            assertDeclaredNavigation(cloudflareRegistry, booted.appContext);
+        });
+
         it('keeps the count in the namespace bound as KEY_VALUE_STORE', () => {
             const puts = booted.env.KEY_VALUE_STORE.calls.filter(({ method }) => method === 'put');
             const isFailureCount = ({ key }) => key.startsWith('kixx:deploy-key-failures:');
@@ -911,6 +953,12 @@ describe('fixture project', ({ describe }) => {
 
             assertEqual(200, panelVisits.status);
             assertEqual('visits', (await panelVisits.json()).panel);
+            assertEqual('yes', panelVisits.headers.get('x-fixture-panel'));
+
+            const unknownPanelPage = await booted.fetch('/panel/none');
+
+            assertEqual(404, unknownPanelPage.status);
+            assertEqual('not found', (await unknownPanelPage.json()).panel);
 
             const reports = await booted.fetch('/reports/visits');
 
@@ -1110,6 +1158,32 @@ describe('fixture project', ({ describe }) => {
         });
     });
 
+    describe('booted from a registry generated before adminPanel existed', ({ it }) => {
+        it('boots a Cloudflare registry with no adminPanel export with no navigation', () => {
+            const { adminPanel, ...registry } = cloudflareRegistry;
+            const booted = bootOnCloudflare({
+                DEPLOY_KEY_HASH: SECRET_VALUES.DEPLOY_KEY_HASH,
+                FIXTURE_APP_SECRET: SECRET_VALUES.FIXTURE_APP_SECRET,
+                PANEL_SIGNING_SECRET: SECRET_VALUES.PANEL_SIGNING_SECRET,
+            }, registry);
+
+            assertEqual(2, adminPanel.navigation.length);
+            assertEqual(0, booted.appContext.adminPanel.navigation.length);
+        });
+
+        it('boots a Node.js registry with no adminPanel export with no navigation', async () => {
+            const { adminPanel, ...registry } = nodeRegistry;
+            const booted = await bootOnNode(registry);
+
+            try {
+                assertEqual(2, adminPanel.navigation.length);
+                assertEqual(0, booted.appContext.adminPanel.navigation.length);
+            } finally {
+                await booted.close();
+            }
+        });
+    });
+
     describe('booted from a registry generated before migrations existed', ({ it }) => {
         it('boots a Cloudflare registry made before migrations with an empty list', () => {
             const { migrations, ...registry } = cloudflareRegistry;
@@ -1186,4 +1260,14 @@ function assertDeclaredPermissions(registry, appContext) {
     assert(Object.isFrozen(permissions));
     assert(Object.isFrozen(permissions[0].grants[0].action));
     assertEqual(false, Object.isFrozen(registry.permissions), 'leaves the registry\'s own list alone');
+}
+
+// The panel plugin hosts the panel, so its item leads, though visits runs first.
+function assertDeclaredNavigation(registry, appContext) {
+    const { navigation } = appContext.adminPanel;
+
+    assertEqual(JSON.stringify(registry.adminPanel.navigation), JSON.stringify(navigation));
+    assertEqual('panel:/,visits:/visits', navigation.map(({ owner, path: pathname }) => `${ owner }:${ pathname }`).join(','));
+    assert(Object.isFrozen(navigation));
+    assert(Object.isFrozen(navigation[1].permission));
 }

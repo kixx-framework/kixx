@@ -161,6 +161,7 @@ export async function buildNodeApplication(options) {
             migrations: registry.migrations ?? [],
             jobs: registry.jobs ?? [],
             permissions: registry.permissions ?? [],
+            adminPanel: registry.adminPanel ?? { navigation: [] },
             onBootError(appContext) {
                 failedContext = appContext;
             },
