@@ -1,5 +1,5 @@
 import { describe, MockTracker } from 'kixx-test';
-import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import { assert, assertEqual, assertMatches, assertNumberNotNaN } from 'kixx-assert';
 
 import { createFakeKVNamespace } from '../../../../../fakes/workers-kv.js';
 import KeyValueStore from '../../../../../../kixx/adapters/cloudflare/key-value-store/lib/key-value-store.js';
@@ -32,6 +32,20 @@ function makeConformanceStore() {
             now += 1000;
         },
     };
+}
+
+// A store whose logger is captured at the DEBUG level. A failing one has a binding that rejects.
+function makeTracedStore({ fails }) {
+    const entries = [];
+    const logger = new Logger({
+        name: 'Test',
+        level: 'DEBUG',
+        writer: { write: (...args) => entries.push(args) },
+    });
+    const reject = () => Promise.reject(new Error('the namespace is down'));
+    const kvStore = fails ? { get: reject, put: reject, delete: reject } : createFakeKVNamespace();
+
+    return { store: makeStore(), context: { logger, env: { KEY_VALUE_STORE: kvStore } }, entries };
 }
 
 async function catchAsyncError(fn) {
@@ -340,5 +354,42 @@ describe('KeyValueStore', ({ describe }) => {
             assertEqual('AssertionError', caught.name);
             assertEqual(0, kvStore.calls.length);
         });
+    });
+
+    describe('trace entries', ({ it }) => {
+        const KEY = 'UserSession_a-session-id';
+
+        // Each operation, on a store that works and on one that fails.
+        for (const status of [ 'ok', 'error' ]) {
+            it(`never hold the key when the outcome is ${ status }`, async () => {
+                const { store, context, entries } = makeTracedStore({ fails: status === 'error' });
+
+                for (const call of [
+                    () => store.put(context, KEY, 'value', { type: 'text', ttlSeconds: 60 }),
+                    () => store.get(context, KEY, { type: 'text' }),
+                    () => store.delete(context, KEY),
+                ]) {
+                    const error = await catchAsyncError(call);
+                    assertEqual(status === 'error', error !== null);
+                }
+
+                const traces = entries.filter(([ , , , message ]) => /^trace kv-store-(put|get|delete)$/.test(message));
+
+                assertEqual(
+                    'trace kv-store-put,trace kv-store-get,trace kv-store-delete',
+                    traces.map(([ , , , message ]) => message).join(),
+                );
+                assertEqual(60, traces[0][4].options.ttlSeconds);
+                assertEqual('text', traces[1][4].options.type);
+
+                for (const [ , , level, , info ] of traces) {
+                    assertEqual('INFO', level);
+                    assertEqual(status, info.status);
+                    assertNumberNotNaN(info.duration);
+                }
+
+                assertEqual(false, JSON.stringify(entries).includes(KEY));
+            });
+        }
     });
 });
