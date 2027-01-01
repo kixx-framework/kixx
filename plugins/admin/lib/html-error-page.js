@@ -86,14 +86,16 @@ export async function renderHtmlErrorPage(context, request, response, error, opt
     try {
         return await respondWithHyperviewPage(context, request, response);
     } catch (cause) {
-        context.logger.warn(
-            'error rendering html error page',
-            { request: request.id, pathname },
-            cause,
-        );
+        const info = { request: request.id, pathname, code: cause.code };
+
         if (cause.expected) {
+            // Without the error itself, whose message can quote the full URL,
+            // and so a sign-up link's invite token.
+            context.logger.warn('error rendering html error page', info);
             return false;
         }
+
+        context.logger.warn('error rendering html error page', info, cause);
         throw cause;
     }
 }

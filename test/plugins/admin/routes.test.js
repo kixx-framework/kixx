@@ -557,7 +557,12 @@ describe('admin routes', ({ describe: group }) => {
             const { token: apiInvite } = await createInvite(site.context);
             const { token: lostInvite } = await createInvite(site.context);
 
-            const page = await browser.get(`${ SIGNUP_PATH }?invite=${ pageInvite }`);
+            const signupUrl = `${ SIGNUP_PATH }?invite=${ pageInvite }`;
+            assertEqual(200, (await browser.get(signupUrl, { headers: { 'kixx-boosted': 'true' } })).status);
+            assertEqual(404, (await browser.get(signupUrl, { headers: { 'kixx-partial': 'no-such-partial' } })).status);
+            assertEqual(400, (await browser.get(signupUrl, { headers: { 'kixx-partial': '' } })).status);
+
+            const page = await browser.get(signupUrl);
             await browser.post(LOGOUT_PATH, {});
             await browser.post(LOGOUT_PATH, {
                 csrf_token: readHiddenField(page.html, 'csrf_token'),
@@ -602,6 +607,7 @@ describe('admin routes', ({ describe: group }) => {
 
             return {
                 sessions,
+                emails: [ EMAIL, 'nobody@example.com', 'second@example.com', 'third@example.com', 'fourth@example.com' ],
                 passwords: [ PASSWORD, WRONG_PASSWORD, 'short-pass' ],
                 invites: [ BOOTSTRAP_TOKEN, pageInvite, apiInvite, lostInvite ],
             };
@@ -611,17 +617,17 @@ describe('admin routes', ({ describe: group }) => {
         for (const useNodeStores of [ false, true ]) {
             it(`are in no log line or error at any level, over the ${ useNodeStores ? 'Node.js' : 'Cloudflare' } stores`, async () => {
                 await useAdminSite(async (site) => {
-                    const { sessions, passwords, invites } = await runEveryFlow(site);
+                    const { sessions, emails, passwords, invites } = await runEveryFlow(site);
                     const logged = describeLogged([ site.entries, site.errors ]);
 
                     // The layers it covers: both stores, the page renderer, and
                     // the plugin.
-                    for (const text of [ 'trace kv-store-get', 'trace document-store-engine-create', 'get-page-assets', 'failed to create session after signup' ]) {
+                    for (const text of [ 'trace kv-store-get', 'trace document-store-engine-create', 'trace document-store-engine-query', 'skip base template render for page', 'get-page-assets', 'failed to create session after signup' ]) {
                         assert(logged.includes(text), text);
                     }
                     assert(site.errors.some((error) => !error.expected));
 
-                    for (const secret of [ ...sessions, ...passwords, ...invites, 'a-secret-for-tests' ]) {
+                    for (const secret of [ ...sessions, ...emails, ...passwords, ...invites, 'a-secret-for-tests' ]) {
                         assertFalsy(logged.includes(secret), `logged at index ${ logged.indexOf(secret) }`);
                     }
                 }, { ...WITH_BOOTSTRAP, useNodeStores });

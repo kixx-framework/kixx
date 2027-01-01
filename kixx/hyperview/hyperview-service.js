@@ -793,16 +793,16 @@ export default class HyperviewService {
                 cacheTtl: pageCacheReadTtlSeconds,
             });
             if (hypertext) {
-                this.#logger.debug('cached page hit', { url: url.href, pathname, key: pageCacheKey });
+                this.#logger.debug('cached page hit', { pathname, key: pageCacheKey });
                 return { type: 'hypertext', hypertext };
             }
-            this.#logger.info('cached page miss', { url: url.href, pathname, key: pageCacheKey });
+            this.#logger.info('cached page miss', { pathname, key: pageCacheKey });
         }
 
         if (isPartialRender) {
             // Render a partial template only. This is common for making dynamic page
             // updates from the browser with fetch().
-            this.#logger.debug('render partial for page', { pathname, url: url.href, partial: options.partial });
+            this.#logger.debug('render partial for page', { pathname, partial: options.partial });
 
             const globalPartials = await this.#loadGlobalTemplatePartials(context, content);
             const template = page.partials.get(options.partial);
@@ -830,7 +830,7 @@ export default class HyperviewService {
         if (options.skipBaseRender) {
             // Render the page body, without wrapping in the base template. This is common
             // for page transitions triggered from the browser with fetch().
-            this.#logger.debug('skip base template render for page', { url: url.href, pathname });
+            this.#logger.debug('skip base template render for page', { pathname });
 
             const template = page.template;
             const globalPartials = await this.#loadGlobalTemplatePartials(context, content);

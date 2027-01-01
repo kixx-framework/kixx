@@ -320,7 +320,13 @@ export default class DocumentStoreEngine {
         const db = this.#getDatabase(context);
         const stmt = db.prepare(sql).bind(...params);
 
-        const trace = new TraceLogger(context.logger, 'document-store-engine-query', { type, options });
+        // Never the compared values or the cursor: each can hold private data.
+        const trace = new TraceLogger(context.logger, 'document-store-engine-query', {
+            type,
+            index: options.index,
+            descending: options.descending,
+            limit,
+        });
 
         let res;
         try {
@@ -409,7 +415,13 @@ export default class DocumentStoreEngine {
         const db = this.#getDatabase(context);
         const stmt = db.prepare(sql).bind(...params);
 
-        const trace = new TraceLogger(context.logger, 'document-store-engine-scan', { type, options });
+        // Never the compared values or the cursor: each can hold private data.
+        const trace = new TraceLogger(context.logger, 'document-store-engine-scan', {
+            type,
+            orderBy,
+            descending: options.descending,
+            limit,
+        });
 
         let res;
         try {

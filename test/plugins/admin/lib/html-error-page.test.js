@@ -3,7 +3,7 @@ import { assertEqual } from 'kixx-assert';
 
 import { renderHtmlErrorPage } from '../../../../plugins/admin/lib/html-error-page.js';
 import ServerResponse from '../../../../kixx/http-router/server-response.js';
-import { ServiceUnavailableError } from '../../../../kixx/errors/mod.js';
+import { NotFoundError, ServiceUnavailableError } from '../../../../kixx/errors/mod.js';
 
 
 function makeRequest(pathname = '/admin/errors') {
@@ -116,9 +116,7 @@ describe('renderHtmlErrorPage', ({ it }) => {
 
     it('returns false when the error page cannot render for an expected reason', async () => {
         const context = makeContext(async () => {
-            const error = new Error('Page not found');
-            error.expected = true;
-            throw error;
+            throw new NotFoundError('No page found for URL "https://www.example.com/?invite=a-token"');
         });
 
         const result = await renderHtmlErrorPage(
@@ -131,6 +129,10 @@ describe('renderHtmlErrorPage', ({ it }) => {
 
         assertEqual(false, result);
         assertEqual(1, context.warnings.length);
+
+        // The message can quote the full URL.
+        assertEqual('NOT_FOUND_ERROR', context.warnings[0][1].code);
+        assertEqual(2, context.warnings[0].length);
     });
 
     it('rethrows an unexpected rendering failure', async () => {

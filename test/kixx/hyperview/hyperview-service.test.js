@@ -603,6 +603,41 @@ describe('HyperviewService', ({ describe }) => {
         });
     });
 
+    describe('renderPage() log entries', ({ it }) => {
+
+        // A query string can hold a credential, such as an invite token.
+        it('hold no query string, in any render mode or page cache outcome', async () => {
+            const url = new URL('https://www.example.com/?token=the-secret');
+
+            for (const mode of [ { partial: 'byline' }, { skipBaseRender: true }, { baseTemplateId: 'main' } ]) {
+                const entries = [];
+                const record = (...args) => entries.push(args);
+                const child = { debug: record, info: record, warn: record, error: record };
+                const { service } = makeSubject(makeDefaultSpec(), {
+                    serviceOptions: { logger: { createChild: () => child } },
+                });
+
+                // A page cache miss, then a hit.
+                for (let i = 0; i < 2; i += 1) {
+                    // eslint-disable-next-line no-await-in-loop
+                    await service.renderPage(CONTEXT, { url, props: {}, usePageCache: true, ...mode });
+                }
+
+                const messages = entries.map(([ message ]) => message);
+
+                assert(messages.includes('cached page miss'));
+                assert(messages.includes('cached page hit'));
+                for (const [ , info ] of entries) {
+                    // The key is a hash of the URL, but for this file's fake store.
+                    const { key, ...fields } = info;
+
+                    assertEqual('/', fields.pathname);
+                    assertFalsy(JSON.stringify(fields).includes('the-secret'), String(key));
+                }
+            }
+        });
+    });
+
     describe('renderPage() skipBaseRender', ({ it }) => {
 
         it('renders the page template without the surrounding document', async () => {
