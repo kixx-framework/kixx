@@ -1,7 +1,6 @@
-import { ForbiddenError } from '../../../kixx/errors/mod.js';
-import { isNonEmptyString } from '../../../kixx/assertions/mod.js';
-import { generateSecretToken } from '../../../kixx/utils/crypto.js';
-import { isSecureRequest } from './admin-session-cookie.js';
+import { ForbiddenError } from '../errors/mod.js';
+import { isNonEmptyString } from '../assertions/mod.js';
+import { generateSecretToken } from '../utils/crypto.js';
 
 
 export const CSRF_COOKIE_NAME = 'kixx_csrf_session';
@@ -12,17 +11,34 @@ export const CSRF_TOKEN_TTL_SECONDS = 60 * 30;
 // The `code` validateCsrfFormData() reports an expired or mismatched token with.
 // Handlers that can recover — by re-rendering their page with a fresh token, or
 // by redirecting with a notice — match on this to separate a stale form from a
-// real access-control failure. Left uncaught it reaches adminErrorHandler, which
-// replaces the whole page with a generic 403 "Access denied".
+// real access-control failure. Left uncaught it reaches the route's error handler
+// as a 403, which usually replaces the whole page.
 export const INVALID_CSRF_TOKEN_CODE = 'InvalidCsrfTokenError';
 
+
+/**
+ * Reports whether the request arrived over HTTPS, which decides the `Secure`
+ * attribute on every cookie this application sets.
+ *
+ * Browsers silently drop a `Secure` cookie over plain HTTP, so setting it
+ * unconditionally would break local development on http://localhost: the login
+ * would appear to succeed while no session cookie is ever stored. Deriving the
+ * flag from the request protocol keeps deployed environments secure without that
+ * failure mode. Every cookie writer must use this single decision, so a session
+ * cookie and its paired CSRF cookie can never disagree about being sent.
+ * @param {import('../http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
+ * @returns {boolean} True when the request URL protocol is `https:`.
+ */
+export function isSecureRequest(request) {
+    return request.url.protocol === 'https:';
+}
 
 /**
  * A form render context carrying the hidden CSRF field the template must emit.
  * Without the `csrf` property the rendered form cannot be submitted, because
  * validateCsrfFormData() rejects a submission with no token.
  *
- * @typedef {import('../forms/base-form.js').FormRenderContext & {csrf: {fieldName: string, token: string}}} CsrfFormRenderContext
+ * @typedef {import('./base-form.js').FormRenderContext & {csrf: {fieldName: string, token: string}}} CsrfFormRenderContext
  */
 
 /**
@@ -34,11 +50,11 @@ export const INVALID_CSRF_TOKEN_CODE = 'InvalidCsrfTokenError';
  * replacing it would silently invalidate the forms every other open tab is
  * holding. See `mintCsrfToken()`.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
- * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
- * @param {import('../../../kixx/http-router/server-response.js').default} response - Response being built.
- * @param {import('../forms/base-form.js').default} form - Form instance to render.
- * @param {import('../../../kixx/errors/lib/validation-error.js').default|string|null} [error] - Optional validation or domain error.
+ * @param {import('../context/request-context.js').default} context - Current request context.
+ * @param {import('../http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
+ * @param {import('../http-router/server-response.js').default} response - Response being built.
+ * @param {import('./base-form.js').default} form - Form instance to render.
+ * @param {import('../errors/lib/validation-error.js').default|string|null} [error] - Optional validation or domain error.
  * @returns {Promise<CsrfFormRenderContext>} Form context including `csrf.fieldName` and `csrf.token`.
  */
 export async function getCsrfFormContext(context, request, response, form, error) {
@@ -57,9 +73,9 @@ export async function getCsrfFormContext(context, request, response, form, error
  * subclass. Every such form can share the one token this returns, the same
  * way a page with a primary form reuses `form.csrf` for its other forms.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
- * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
- * @param {import('../../../kixx/http-router/server-response.js').default} response - Response being built.
+ * @param {import('../context/request-context.js').default} context - Current request context.
+ * @param {import('../http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
+ * @param {import('../http-router/server-response.js').default} response - Response being built.
  * @returns {Promise<{fieldName: string, token: string}>} CSRF field name and token.
  */
 export async function getCsrfToken(context, request, response) {
@@ -89,15 +105,15 @@ export async function getCsrfToken(context, request, response) {
  * failed field validation are both mistakes the user can correct, so the page
  * comes back with its data intact rather than being replaced by an error page.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
- * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
- * @param {import('../../../kixx/http-router/server-response.js').default} response - Response being built.
+ * @param {import('../context/request-context.js').default} context - Current request context.
+ * @param {import('../http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
+ * @param {import('../http-router/server-response.js').default} response - Response being built.
  * @param {object} options - Render options.
- * @param {import('../forms/base-form.js').default} options.form - Form instance to re-render.
+ * @param {import('./base-form.js').default} options.form - Form instance to re-render.
  * @param {Object} options.props - Page props to render alongside the form.
  * @param {Error|string} [options.error] - Validation error, or a notice code for the template.
  * @param {number} [options.status] - Response status; required when `error` is a notice code.
- * @returns {Promise<import('../../../kixx/http-router/server-response.js').default>} The updated response.
+ * @returns {Promise<import('../http-router/server-response.js').default>} The updated response.
  */
 export async function renderWithFreshCsrf(context, request, response, { form, props, error, status }) {
     // A notice code carries no status of its own, so callers recovering from a
@@ -111,7 +127,7 @@ export async function renderWithFreshCsrf(context, request, response, { form, pr
 }
 
 // sids minted for requests that arrived without a CSRF cookie. One request can
-// mint several tokens (e.g. the admin header's logout form plus the page's own
+// mint several tokens (e.g. a page header's logout form plus the page's own
 // form); without this, each would get its own sid, the last Set-Cookie would
 // win, and every earlier token would fail verification.
 const mintedSids = new WeakMap();
@@ -148,8 +164,8 @@ function getRequestSid(request) {
 
 /**
  * Reads submitted form data and validates its CSRF token before callers construct a Form.
- * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
- * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
+ * @param {import('../context/request-context.js').default} context - Current request context.
+ * @param {import('../http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
  * @returns {Promise<FormData>} Parsed form data after CSRF validation succeeds.
  * @throws {ForbiddenError} When the CSRF cookie or submitted token is missing, forged, expired, or bound to a different sid.
  */
@@ -162,8 +178,8 @@ export async function validateCsrfFormData(context, request) {
 
 /**
  * Validates the CSRF header used by one-shot raw upload bodies without reading the body.
- * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
- * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
+ * @param {import('../context/request-context.js').default} context - Current request context.
+ * @param {import('../http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
  * @returns {Promise<void>}
  * @throws {ForbiddenError} When the CSRF cookie or header token is invalid.
  */
@@ -196,8 +212,8 @@ async function validateCsrfToken(context, request, token) {
  * reuse. This is deliberate at the login and signup boundary: the CSRF cookie
  * has served its purpose once a real session exists.
  *
- * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
- * @param {import('../../../kixx/http-router/server-response.js').default} response - Response being built.
+ * @param {import('../http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
+ * @param {import('../http-router/server-response.js').default} response - Response being built.
  * @returns {void}
  */
 export function clearCsrfToken(request, response) {

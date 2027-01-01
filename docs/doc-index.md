@@ -48,11 +48,17 @@ test-app/README.md
 
 Running the integration suite against a real target: the test app (the skeleton, core, the doc-store, job-queue, and object-store plugins, and the test-only `integration-probe` plugin with its test routes, two migrations, and five jobs), `run-local.js`, which builds and starts the test app on this machine and runs the suite against it, the runner's target options, its environment variables and the deploy key, timeouts and path selection, and who runs it. Covers the probe, which runs shared conformance suites inside a running server: its protocol, mounting it, and using `createProbeClient` and `describeProbeSuite` in an integration test.
 
+### Forms
+
+kixx/forms/README.md
+
+Turning untrusted input into a validated value with a form: the schema, constructor, `validate()`, and `toJSON()` every form has, HTML forms on `BaseForm` and their render metadata, API-only forms, and the normalization helpers in `form-fields.js`. Also using the CSRF helpers in `csrf.js`, who registers the `CsrfTokenSigner` service, and registering one in an app without the admin plugin.
+
 ### Cross-Site Request Forgery Protection
 
 docs/cross-site-request-forgery.md
 
-The CSRF threat model and the protection for browser HTML forms that sign in or mutate admin state: form rendering and submission, per-handler enforcement (every new mutating HTML route must adopt it), token lifecycle, and tradeoffs.
+The CSRF threat model and the protection for browser HTML forms that sign in or mutate admin state: form rendering and submission, the signing secret and the plugin that owns it, per-handler enforcement (every new mutating HTML route must adopt it), token lifecycle, and tradeoffs.
 
 ### Configuration Internals
 
@@ -194,7 +200,7 @@ Domain logic as one async function per user action: when not to write one, files
 
 reference-app/app/presentation/README.md
 
-HTTP and Hyperview integration: route patterns, handler and middleware execution order, response cache policy, reverse routing and target names, request handlers and error handling, `HyperviewPageHandler`, and the `RequestContext`, `ServerRequest`, and `ServerResponse` APIs. Covers HTML and API-only Forms, normalization helpers, CSRF helpers, recipes (page, form workflow, JSON:API endpoint, static assets), page context, and the `/admin` sidebar.
+HTTP and Hyperview integration: route patterns, handler and middleware execution order, response cache policy, reverse routing and target names, request handlers and error handling, `HyperviewPageHandler`, and the `RequestContext`, `ServerRequest`, and `ServerResponse` APIs. Its Forms and CSRF sections are superseded by `kixx/forms/README.md`. Covers recipes (page, form workflow, JSON:API endpoint, static assets), page context, and the `/admin` sidebar.
 
 ### Administrative Data API Resources
 

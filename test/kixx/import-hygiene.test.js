@@ -105,6 +105,7 @@ const CORE_1_MODULES = [
     'content-compiler',
     'context',
     'errors',
+    'forms',
     'http-router',
     'hyperview',
     'key-value-store',

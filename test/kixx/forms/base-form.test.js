@@ -5,8 +5,8 @@ import {
     assertFalsy,
     assertUndefined,
 } from 'kixx-assert';
-import BaseForm from '../../../../app/presentation/forms/base-form.js';
-import { ValidationError } from '../../../../kixx/errors/mod.js';
+import BaseForm from '../../../kixx/forms/base-form.js';
+import { ValidationError } from '../../../kixx/errors/mod.js';
 
 
 describe('BaseForm', ({ describe }) => {

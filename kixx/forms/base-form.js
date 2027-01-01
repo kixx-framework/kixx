@@ -1,4 +1,4 @@
-import { assert, isString } from '../../../kixx/assertions/mod.js';
+import { assert, isString } from '../assertions/mod.js';
 
 /**
  * @typedef {Object} FormRenderContext
@@ -21,8 +21,8 @@ export default class BaseForm {
     /**
      * Builds template render data from the form schema, instance values, and optional
      * error state.
-     * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
-     * @param {import('../../../kixx/errors/lib/validation-error.js').default|string|null} [error] -
+     * @param {import('../context/request-context.js').default} context - Current request context.
+     * @param {import('../errors/lib/validation-error.js').default|string|null} [error] -
      * ValidationError from validate(), domain error code string, or null.
      * @returns {FormRenderContext} Form context for template rendering.
      * @throws {AssertionError} When the subclass target is missing or not registered,
@@ -103,7 +103,7 @@ export default class BaseForm {
      * request handler, assign it to the form instance, and read it from `this`
      * here.
      *
-     * @param {import('../../../kixx/context/request-context.js').default} _context - Current request context.
+     * @param {import('../context/request-context.js').default} _context - Current request context.
      * @returns {Object<string, Object>|null} Partial field metadata keyed by declared field name, or null.
      */
     getDynamicFieldMetadata(_context) {

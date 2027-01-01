@@ -1,9 +1,9 @@
-import { isNonEmptyString, isUndefined } from '../../../kixx/assertions/mod.js';
-import { BadRequestError } from '../../../kixx/errors/mod.js';
+import { isNonEmptyString, isUndefined } from '../assertions/mod.js';
+import { BadRequestError } from '../errors/mod.js';
 
 // Query-string cardinality and cursor-history structure are HTTP concerns.
-// DocumentStore separately verifies the signed cursor token after this module
-// passes one validated cursor value to the transaction script.
+// The store that issued a cursor checks its contents, after this module has
+// passed on one well-formed value.
 
 function getCursorQueryParam(queryParams) {
     const { cursor } = queryParams;
@@ -15,7 +15,7 @@ function getCursorQueryParam(queryParams) {
     // request.queryParams collapses "?cursor=" to an empty string and promotes
     // repeated "?cursor=a&cursor=b" keys to an array; both are malformed client
     // input rather than a valid opaque cursor token, so reject them as a 400
-    // instead of letting the document store's internal assertion crash the process.
+    // instead of letting a store's internal assertion crash the process.
     if (!isNonEmptyString(cursor)) {
         throw new BadRequestError('The cursor query parameter must be a single non-empty value.');
     }
@@ -111,7 +111,7 @@ export function createCursorPaginationLinks(args) {
 }
 
 /**
- * Converts a rejected signed cursor into a client-safe malformed-query error.
+ * Converts a cursor the store rejected into a client-safe malformed-query error.
  *
  * This never returns: both branches throw. Callers rely on that to read the
  * result of the `try` block after the `catch`, so the catch arm must stay

@@ -1,5 +1,5 @@
-import { assertNonEmptyString, isNonEmptyString, isObjectNotNull } from '../../../kixx/assertions/mod.js';
-import { bytesToBase64Url, base64UrlToBytes } from '../../../kixx/utils/base64url.js';
+import { assertNonEmptyString, isNonEmptyString, isObjectNotNull } from '../assertions/mod.js';
+import { bytesToBase64Url, base64UrlToBytes } from '../utils/base64url.js';
 
 
 /**
@@ -9,11 +9,11 @@ import { bytesToBase64Url, base64UrlToBytes } from '../../../kixx/utils/base64ur
  *
  * Token format: `base64url(payloadBytes) "." base64url(signatureBytes)`, where
  * `payloadBytes` is the UTF-8 JSON encoding of `{sid, exp}` and `exp` is a
- * whole Unix seconds timestamp. This mirrors `DocumentStore#sealCursor()`
- * (`kixx/document-store/document-store.js`), the existing precedent in
- * this codebase for a signed stateless value.
+ * whole Unix seconds timestamp. The signature covers the payload bytes exactly as
+ * sent, so `verify()` checks them before it parses anything.
  *
- * @see DocumentStore in ../../../kixx/document-store/document-store.js for the analogous cursor-signing pattern
+ * Core registers no instance. The owner of the signing secret registers one as
+ * the `CsrfTokenSigner` service, which the helpers in `csrf.js` ask for by name.
  */
 export default class CsrfTokenSigner {
 

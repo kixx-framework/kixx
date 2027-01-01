@@ -34,7 +34,7 @@ kixx/
 ├── .github/workflows/ci.yml     # CI: lint, unit tests, the devkit, the skeleton project, local integration tests, and the packages
 ├── .github/workflows/release.yml # Publishes a v<version> tag to npm and JSR after CI and the operator's approval
 ├── kixx/                        # Core, vendored into projects as kixx/
-│   ├── config/, context/, http-router/, hyperview/, logger/, ...   # Framework modules
+│   ├── config/, context/, forms/, http-router/, hyperview/, logger/, ...   # Framework modules
 │   ├── content-compiler/        # Compiles content into objects and a Release manifest, and checks it
 │   ├── adapters/                # Platform adapters: node/, cloudflare/
 │   ├── plugin.json              # Core's manifest, in the plugin manifest schema
@@ -110,7 +110,7 @@ Kixx Core
 
 Kixx core lives in `kixx/`. When we say "Kixx", we mean core (not `devkit/`). It is vendored into each project as `kixx/`, so it never imports anything outside itself.
 
-- Modules - HTTP routing, server-rendered HTML pages and templates, data storage (key/value and published content), the content compiler and its pre-publish checks, the Publishing API and its deploy key, logging, and configuration.
+- Modules - HTTP routing, server-rendered HTML pages and templates, HTML forms and their CSRF protection, data storage (key/value and published content), the content compiler and its pre-publish checks, the Publishing API and its deploy key, logging, and configuration.
 - `adapters/` - Connectors that run the same app on Node.js (`node/`, which Deno also uses) or Cloudflare (`cloudflare/`). Your app code doesn't change between platforms.
 
 A plugin is a directory in `plugins/` with a manifest, `plugin.json`. Core has one too (`kixx/plugin.json`). From the installed manifests a generator writes registries, which wire core and the plugins into each platform's entry point, so adding a plugin never edits an entry point. The registries are committed. See [plugins/README.md](plugins/README.md). Three plugins ship: doc-store (`plugins/doc-store/`), the document store; object-store (`plugins/object-store/`), the store for files and the site's media; and job-queue (`plugins/job-queue/`), the background job queue. `kixx-dev add doc-store` installs one in a project, and `kixx-dev remove doc-store` takes it out. A new project installs none, and needs none: a project with no plugins boots, serves its pages, and takes a publish. `test/skeleton/` proves it on every run.

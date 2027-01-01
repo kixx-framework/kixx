@@ -1,7 +1,7 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
 
-import { getCsrfToken } from '../../../../app/presentation/lib/csrf.js';
+import { getCsrfToken } from '../../../kixx/forms/csrf.js';
 
 
 describe('getCsrfToken()', ({ it }) => {

@@ -6,11 +6,11 @@ import {
     assertMatches,
 } from 'kixx-assert';
 
-import CsrfTokenSigner from '../../../../app/presentation/lib/csrf-token-signer.js';
+import CsrfTokenSigner from '../../../kixx/forms/csrf-token-signer.js';
 import {
     base64UrlToBytes,
     bytesToBase64Url,
-} from '../../../../kixx/utils/base64url.js';
+} from '../../../kixx/utils/base64url.js';
 
 
 const SECRET = 'unit-test-csrf-signing-secret';

@@ -14,13 +14,21 @@ import {
     clearCsrfToken,
     getCsrfFormContext,
     getCsrfToken,
+    isSecureRequest,
     renderWithFreshCsrf,
     validateCsrfFormData,
     validateCsrfHeader,
-} from '../../../../app/presentation/lib/csrf.js';
+} from '../../../kixx/forms/csrf.js';
 
 
 describe('csrf', ({ describe }) => {
+    describe('isSecureRequest', ({ it }) => {
+        it('is true only for a request that arrived over HTTPS', () => {
+            assertEqual(true, isSecureRequest(makeRequest({ url: 'https://example.com/form' })));
+            assertEqual(false, isSecureRequest(makeRequest({ url: 'http://localhost:3000/form' })));
+        });
+    });
+
     describe('getCsrfFormContext', ({ it }) => {
         it('mints a token for a new sid and sets the HTTPS cookie policy', async () => {
             const signer = makeSigner();
