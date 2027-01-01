@@ -1,6 +1,7 @@
 {
     "template": "",
     "page": {
-        "title": { "template": "{{ subpage.title }} | Admin" }
+        "title": { "template": "{{ subpage.title }} | Admin" },
+        "description": "Create an administrator account for this site."
     }
 }

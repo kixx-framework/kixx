@@ -1,3 +1,9 @@
+{{!--
+    The panel's navigation. Reads `adminNav` from the current context:
+    `{ groups: [ { title, items: [ { label, href, current } ] } ] }`, holding
+    only what the signed-in user may open. A page whose `subpage.section` is
+    "style-guide" shows the style guide's own menu instead.
+--}}
 <nav class="admin-nav" aria-label="Admin sections">
     <div class="admin-nav__inner">
         <button class="admin-nav__toggle" type="button" data-js-behavior="admin-nav-toggle" aria-controls="admin-nav-sections" aria-expanded="true" hidden>Menu</button>
@@ -37,27 +43,14 @@
                 <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/table-lists"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/table-lists">Table Lists</a></li>
             </ul>
             {{else}}
-            <p class="admin-nav__title">Content</p>
+            {{#each adminNav.groups as |group| }}
+            <p class="admin-nav__title">{{ group.title }}</p>
             <ul class="admin-nav__list">
-                <li><a class="admin-nav__link"{{#ifEqual subpage.section "files"}} aria-current="page"{{/ifEqual}} href="/admin/files">Files</a></li>
+                {{#each group.items as |item| }}
+                <li><a class="admin-nav__link"{{#if item.current}} aria-current="page"{{/if}} href="{{ item.href }}">{{ item.label }}</a></li>
+                {{/each}}
             </ul>
-
-            <p class="admin-nav__title">Reference</p>
-            <ul class="admin-nav__list">
-                <li><a class="admin-nav__link" href="/admin/style-guide">Style Guide</a></li>
-            </ul>
-
-            <p class="admin-nav__title">Access</p>
-            <ul class="admin-nav__list">
-                <li><a class="admin-nav__link"{{#ifEqual subpage.section "invites"}} aria-current="page"{{/ifEqual}} href="/admin/invites">User Invites</a></li>
-                <li><a class="admin-nav__link"{{#ifEqual subpage.section "admin-data-api-tokens"}} aria-current="page"{{/ifEqual}} href="/admin/admin-data-api-tokens">Admin Data API Tokens</a></li>
-            </ul>
-
-            <p class="admin-nav__title">Developers</p>
-            <ul class="admin-nav__list">
-                <li><a class="admin-nav__link"{{#ifEqual subpage.section "migrations"}} aria-current="page"{{/ifEqual}} href="/admin/migrations">Data Migrations</a></li>
-                <li><a class="admin-nav__link"{{#ifEqual subpage.section "jobs"}} aria-current="page"{{/ifEqual}} href="/admin/jobs">Background Jobs</a></li>
-            </ul>
+            {{/each}}
             {{/ifEqual}}
         </div>
     </div>

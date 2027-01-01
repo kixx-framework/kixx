@@ -6,6 +6,11 @@
     "dependencies": [ "doc-store" ],
     "services": [ "CsrfTokenSigner", "AdminRoles" ],
     "lifecycle": [ "./plugin.js" ],
+    "content": {
+        "pagesDirectory": "./pages",
+        "templatesDirectory": "./templates",
+        "staticAssetsDirectory": "./static-assets"
+    },
     "config": {
         "keys": [ "ADMIN" ],
         "defaults": {

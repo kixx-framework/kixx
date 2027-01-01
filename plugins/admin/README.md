@@ -1,7 +1,7 @@
 Admin
 =====
 
-The admin plugin: the administrators of a Kixx site, what each may do, and the Admin Panel. It is being built. Today it holds the roles and permissions, the stored users, sessions, invites, and rate limits with the workflows over them, and the signer that protects admin forms against cross-site request forgery. It has no pages and no endpoints yet.
+The admin plugin: the administrators of a Kixx site, what each may do, and the Admin Panel. It is being built. Today it holds the roles and permissions, the stored users, sessions, invites, and rate limits with the workflows over them, the signer that protects admin forms against cross-site request forgery, and the panel's templates, styles, and script with its first pages. No route serves them yet, and it has no endpoints.
 
 It depends on the doc-store plugin, and registers two services:
 
@@ -20,6 +20,20 @@ kixx-dev add admin
 It copies the plugin, and doc-store when your project doesn't have it, into your project's `plugins/`, rewrites the generated files, and records both in `kixx.lock.json`. See `usage-docs/kixx-dev/add.md`.
 
 A project made by 7.0.0-alpha.2 can't add this plugin yet: its core doesn't know the `permissions` manifest key, and refuses the manifest.
+
+Content
+-------
+
+The plugin ships everything the panel renders with, and uses nothing from your project's theme, so you can change or replace the theme freely. Your project can't supply a file at a path the plugin uses:
+
+| Path | What it is |
+| --- | --- |
+| `pages/admin/`, `pages/login/admin/`, `pages/users/admin/` | The panel, sign-in, and sign-up pages |
+| `templates/base/admin.html`, `templates/base/admin-login.html` | The base templates of a panel page, and of the sign-in and sign-up pages |
+| `templates/partials/admin/` | The head, header, navigation, and notice partials |
+| `static-assets/admin-panel/` | The stylesheet bundle, `stylesheets/admin.css`, and the script, `javascript/admin.js` |
+
+The panel remembers the light or dark color scheme under the same browser storage key as the 2027 Theme, so one choice covers both.
 
 Secrets
 -------

@@ -321,6 +321,14 @@ const serverRules = Object.assign({}, rules, {
     ],
 });
 
+const browserRules = Object.assign({}, rules, {});
+
+// Each plugin's scripts for the browser, one directory per plugin: the linter
+// matches paths literally and takes no glob.
+const BROWSER_DIRECTORIES = [
+    'plugins/admin/static-assets/',
+];
+
 export default [
     {
         // v6 material (R16), the devkit (it has its own linter), and files
@@ -352,6 +360,7 @@ export default [
             'run-linter.js',
             'run-tests.js',
         ],
+        ignores: BROWSER_DIRECTORIES,
         languageOptions: {
             ecmaVersion: 2022,
             sourceType: 'module',
@@ -391,5 +400,23 @@ export default [
             },
         },
         rules: serverRules,
+    },
+    {
+        // For Web browsers
+        files: BROWSER_DIRECTORIES,
+        languageOptions: {
+            ecmaVersion: 2017,
+            sourceType: 'module',
+            globals: {
+                window: 'readonly',
+                document: 'readonly',
+                navigator: 'readonly',
+                localStorage: 'readonly',
+                console: 'readonly',
+                setTimeout: 'readonly',
+                clearTimeout: 'readonly',
+            },
+        },
+        rules: browserRules,
     },
 ];

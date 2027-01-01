@@ -136,7 +136,7 @@ Writing background jobs: declaring one in a manifest, a job module's exports, ha
 
 plugins/admin/README.md
 
-The admin plugin: installing it with `kixx-dev add admin` (which installs doc-store too), its two secrets and the development fallback for `CSRF_TOKEN_SIGNING_SECRET`, the `ADMIN` config, the four roles and how any manifest adds grants to one, its services (`CsrfTokenSigner`, `AdminRoles`), its four collections and the store each is in, and its public entry `mod.js` (`authorize`, `requirePermission`, `evaluatePermissions`).
+The admin plugin: installing it with `kixx-dev add admin` (which installs doc-store too), its two secrets and the development fallback for `CSRF_TOKEN_SIGNING_SECRET`, the `ADMIN` config, the four roles and how any manifest adds grants to one, its services (`CsrfTokenSigner`, `AdminRoles`), its four collections and the store each is in, the pages, templates, and assets it ships, and its public entry `mod.js` (`authorize`, `requirePermission`, `evaluatePermissions`).
 
 ### Data Migrations
 
@@ -190,7 +190,7 @@ Version-checked JSON:API access to registered Collections at `/admin-data-api/v1
 
 docs/frontend-development-guide.md
 
-HTML, CSS, and browser JavaScript conventions: where frontend source lives (`pages/`, `templates/`, `static-assets/`, `public/`) and how `page.json` directives treat files, public pages as the default with `admin.css` layered on `stylesheet.css`, no inline styles, stylesheet organization and formatting, BEM, design tokens, the `light-dark()` scheme and theme toggle, typography, layout primitives, composition, page-local CSS, `data-js-behavior` hooks in `site.js`, and verifying frontend work.
+HTML, CSS, and browser JavaScript conventions: where frontend source lives (`pages/`, `templates/`, `static-assets/`, `public/`) and how `page.json` directives treat files, public pages as the default, the Admin Panel's own templates, stylesheet bundle, and script in the admin plugin, no inline styles, stylesheet organization and formatting, BEM, design tokens, the `light-dark()` scheme and theme toggle, typography, layout primitives, composition, page-local CSS, `data-js-behavior` hooks in `site.js`, and verifying frontend work.
 
 ## v6 Reference App
 
@@ -224,4 +224,4 @@ Kixx Mustache-style templates as rendered by Hyperview: the Hyperview context, e
 
 reference-app/pages/admin/style-guide/
 
-The live design system, served at `/admin/style-guide` (admin sign-in required); each subdirectory is one page whose content is in `body.html`. Start with `aesthetic/`. Foundation pages (`typography/`, `colors/`, `layout/`) and component pages (`buttons/`, `callouts/`, `cards/`, `forms/`, `text-fields/`, `multi-line-text-areas/`, `copy-fields/`, `table-lists/`) document markup, variants, and usage rules. Read the relevant pages before writing or reviewing markup or CSS, and add a page (plus a link in `reference-app/templates/partials/admin-nav.html`) when creating a shared component.
+The live design system, served at `/admin/style-guide` (admin sign-in required); each subdirectory is one page whose content is in `body.html`. Start with `aesthetic/`. Foundation pages (`typography/`, `colors/`, `layout/`) and component pages (`buttons/`, `callouts/`, `cards/`, `forms/`, `text-fields/`, `multi-line-text-areas/`, `copy-fields/`, `table-lists/`) document markup, variants, and usage rules. Read the relevant pages before writing or reviewing markup or CSS, and add a page (plus a link in `plugins/admin/templates/partials/admin/nav.html`) when creating a shared component.

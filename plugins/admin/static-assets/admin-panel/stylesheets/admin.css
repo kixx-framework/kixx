@@ -1,12 +1,16 @@
 /* -----------------------------------------------------------------------------
-    Admin stylesheet bundle
+    Admin Panel stylesheet bundle
 
-    Admin pages extend the public foundation instead of replacing it. Keep the
-    shared bundle first so tokens, reset rules, typography, layout primitives,
-    reusable components, and forms are available before admin-only shell and
-    style-guide rules layer on top.
+    The panel's whole look. Everything it imports is the plugin's own, so a
+    change to the site's public styles never reaches the panel. Keep imports
+    ordered from low-level foundations to higher-level components, with the
+    panel's shell last.
 ----------------------------------------------------------------------------- */
 
-@import "/stylesheets/stylesheet.css";
-@import "/stylesheets/lib/admin-shell.css";
-@import "/stylesheets/lib/admin-style-guide.css";
+@import "/admin-panel/stylesheets/lib/design-tokens.css";
+@import "/admin-panel/stylesheets/lib/reset.css";
+@import "/admin-panel/stylesheets/lib/typography.css";
+@import "/admin-panel/stylesheets/lib/layout.css";
+@import "/admin-panel/stylesheets/lib/components.css";
+@import "/admin-panel/stylesheets/lib/forms.css";
+@import "/admin-panel/stylesheets/lib/admin-shell.css";

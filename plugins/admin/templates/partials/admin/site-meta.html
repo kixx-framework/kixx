@@ -1,0 +1,23 @@
+        <meta charset="utf-8">
+
+        <title>{{ page.title }}</title>
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+
+        <meta name="color-scheme" content="light dark">
+
+        {{!--
+            Apply a saved theme before paint to avoid a flash of the wrong theme.
+            The storage key is the site's own, so one choice covers the panel and
+            the public pages.
+        --}}
+        <script>
+            window.COLOR_SCHEME_STORAGE_KEY = 'current-color-scheme';
+            try {
+                const scheme = localStorage.getItem(COLOR_SCHEME_STORAGE_KEY);
+                if (scheme === 'light' || scheme === 'dark') {
+                    document.documentElement.dataset.colorScheme = scheme;
+                }
+            } catch (error) {
+                document.documentElement.removeAttribute('data-color-scheme');
+            }
+        </script>

@@ -1,0 +1,452 @@
+/* -----------------------------------------------------------------------------
+    Site header
+
+    The default site top bar. It composes .cluster for alignment, keeps the
+    title link responsive, and leaves controls in a compact group at the
+    trailing edge.
+----------------------------------------------------------------------------- */
+
+.site-header {
+    padding-block: clamp(0.9rem, 3vw, 1.25rem);
+    padding-inline: var(--space-page-gutter);
+    border-bottom: var(--rule-width) solid var(--color-rule-strong);
+}
+
+/* Built on .cluster in the markup; only the justify axis differs from default. */
+.site-header__inner {
+    --cluster-justify: space-between;
+}
+
+/* A plain text link standing in for a brand mark — swap in a logo or custom
+   lettering in a downstream site. */
+.site-header__title {
+    font-size: var(--text-h3);
+    font-weight: var(--weight-semibold);
+    color: var(--color-ink);
+    text-decoration: none;
+}
+
+.site-header__title:hover,
+.site-header__title:focus-visible {
+    text-decoration: underline;
+}
+
+/* Also a .cluster; tighter gap for the controls. */
+.site-header__controls {
+    --cluster-space: 0.6rem;
+}
+
+/* -----------------------------------------------------------------------------
+    Site footer
+
+    Bottom edge of the page frame, so the rule matches the header's.
+----------------------------------------------------------------------------- */
+
+.site-footer {
+    padding-block: var(--space-lg);
+    padding-inline: var(--space-page-gutter);
+    border-top: var(--rule-width) solid var(--color-rule-strong);
+}
+
+/* -----------------------------------------------------------------------------
+    Buttons
+
+    A plain outline control. States are communicated by INVERSION (fill flips
+    to ink) or a border/color shift — never a shadow, never motion.
+
+    Modifiers:
+      .button            outline box — the neutral default
+      .button--primary   solid ink fill — the one emphasized action
+      .button--danger    red outline — a destructive action (color as signal)
+      .button--secondary muted outline — a lower-emphasis action such as a row
+                         action or pagination
+      .button--small     a smaller box and label — compact controls such as
+                         header and table row actions; combines with any
+                         variant above
+----------------------------------------------------------------------------- */
+
+.button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--space-2xs);
+    min-height: 2.5rem;
+    min-width: 2.5rem;
+    padding-inline: var(--space-sm);
+    border: var(--button-border-width) solid var(--color-ink);
+    border-radius: var(--control-radius);
+    font-size: var(--text-body);
+    font-weight: var(--weight-medium);
+    line-height: 1;
+    color: var(--color-ink);
+    background: var(--color-bg);
+    text-decoration: none;
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.button:not(:disabled):hover {
+    /* Every button inverts to a solid ink fill — one shared hover treatment. */
+    background: var(--color-ink);
+    color: var(--color-ink-on-accent);
+    border-color: var(--color-ink);
+}
+
+.button:focus-visible {
+    outline: 2px solid var(--color-focus-outline);
+    outline-offset: 2px;
+}
+
+/* Primary — the emphasized action carries the inverted (filled) resting state,
+   so emphasis comes from FILL, not color. On hover it flips to the outline. */
+.button--primary {
+    background: var(--color-ink);
+    border-color: var(--color-ink);
+    color: var(--color-ink-on-accent);
+}
+
+.button--primary:not(:disabled):hover {
+    background: var(--color-bg);
+    color: var(--color-ink);
+}
+
+/* Danger — the one place a button borrows color, as a signal that the action
+   destroys something. Outline until hover, then a solid red fill. */
+.button--danger {
+    border-color: var(--color-status-danger);
+    color: var(--color-status-danger);
+}
+
+.button--danger:not(:disabled):hover {
+    background: var(--color-status-danger);
+    border-color: var(--color-status-danger);
+    color: var(--color-ink-on-accent);
+}
+
+/* Secondary — lower emphasis through a muted border; the label stays ink so it
+   reads as active, unlike a disabled button. Hover and focus are shared. */
+.button--secondary {
+    border-color: var(--color-ink-muted);
+}
+
+/* Small — a size modifier only; color and states come from the other rules.
+   The label drops to the dense-row size so it sits inside a .table-list row. */
+.button--small {
+    min-height: 2rem;
+    min-width: 2rem;
+    padding-inline: var(--space-2xs);
+    font-size: var(--text-body-sm);
+}
+
+.button:disabled {
+    border-color: var(--color-ink-muted);
+    color: var(--color-ink-muted);
+    background: var(--color-bg);
+    cursor: not-allowed;
+}
+
+/* -----------------------------------------------------------------------------
+    Cards
+
+    The bordered-surface primitive: a small-radius, hairline-ruled box — the
+    structural building block for dashboards, settings groups, and list modules.
+    Depth comes from the 1px rule, never a shadow.
+
+    A card owns its box only, not its contents' layout — compose it with
+    .flow to space its children: <div class="card flow">.
+
+    Modifiers:
+      .card                    padded, hairline-bordered surface (the default)
+      .card--flush             drop padding when inner strips pad themselves
+      .card--accent-primary    add an ink left-rule marker
+      .card--accent-secondary  add a muted left-rule marker
+      .card--sunken            recessed fill (--color-surface-sunken)
+----------------------------------------------------------------------------- */
+
+.card {
+    --card-accent: var(--color-ink);
+    padding: var(--card-padding, clamp(1.1rem, 3vw, 1.5rem));
+    /* A hairline rule, not the full-ink border of a spec-sheet box. */
+    border: var(--hairline-width) solid var(--color-rule);
+    border-radius: var(--radius-md);
+    /* Clip full-bleed inner strips (a flush card's sample/meta bands, a swatch
+       chip) to the card edge. */
+    overflow: hidden;
+    background: var(--color-bg);
+}
+
+.card--flush {
+    padding: 0;
+}
+
+/* The accent is a heavier LEFT rule — a marker, not a colored box — the way a
+   changelog or quoted block is flagged. Keeps color out of the surface itself. */
+.card--accent-primary,
+.card--accent-secondary {
+    border-left-width: 3px;
+    border-left-color: var(--card-accent);
+}
+
+.card--accent-primary {
+    --card-accent: var(--color-ink);
+}
+
+.card--accent-secondary {
+    --card-accent: var(--color-ink-muted);
+}
+
+.card--sunken {
+    background: var(--color-surface-sunken);
+}
+
+/* -----------------------------------------------------------------------------
+    Callouts
+
+    A boxed notice: a hairline box with a heavier left marker in the tone color,
+    on a sunken surface. The default is a neutral note; four tone modifiers
+    recolor the marker and (if present) the icon from the semantic tokens.
+    Static, like Cards — no interactive states.
+
+    Modifiers:
+      .callout            neutral emphasis note (the default)
+      .callout--info      link blue — calm, non-urgent information
+      .callout--warning   amber    — proceed with caution
+      .callout--error     red      — something failed or is blocked
+      .callout--success   green    — something completed
+
+    Tone rides the left marker and the icon only — both graphical marks that
+    clear WCAG's 3:1 non-text threshold. The message stays --color-ink so the
+    tone never lands as thin text where it would lose contrast.
+
+    Elements:
+      .callout__icon    optional; omit the element entirely if the callout
+                         has no icon. Mark it aria-hidden in markup — the
+                         tone is not conveyed by the icon alone.
+      .callout__body     required; the message column. Compose it with .flow
+                         when it has more than one child:
+                         <div class="callout__body flow">.
+      .callout__title    optional; a bold lead line inside .callout__body.
+----------------------------------------------------------------------------- */
+
+.callout {
+    --callout-accent: var(--color-ink);
+    display: flex;
+    align-items: flex-start;
+    gap: var(--space-xs);
+    padding: var(--space-sm);
+    border: var(--hairline-width) solid var(--color-rule);
+    border-left: 3px solid var(--callout-accent);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-sunken);
+}
+
+.callout__icon {
+    flex: none;
+    font-weight: var(--weight-bold);
+    line-height: var(--leading-body);
+    color: var(--callout-accent);
+}
+
+.callout__body {
+    /* Let long words wrap instead of stretching the flex item. Layout of
+       multiple children belongs to .flow, not to this element. */
+    min-width: 0;
+}
+
+.callout__title {
+    font-weight: var(--weight-semibold);
+}
+
+.callout--info {
+    --callout-accent: var(--color-ink-link);
+}
+
+.callout--warning {
+    --callout-accent: var(--color-status-warning);
+}
+
+.callout--error {
+    --callout-accent: var(--color-status-danger);
+}
+
+.callout--success {
+    --callout-accent: var(--color-status-success);
+}
+
+/* -----------------------------------------------------------------------------
+    Table list
+
+    A dense, hairline-ruled data table for a list of records with several
+    comparable fields and per-row actions (files, invites, tokens). For a few
+    items with free-form content, use Cards instead. Static, like Cards — no
+    row hover or zebra striping; interactive states belong to the links and
+    buttons inside it.
+
+    Narrow screens scroll the table sideways INSIDE the wrapper; the page itself
+    never scrolls horizontally. No breakpoint, no stacked-row layout.
+
+    Markup:
+      <div class="table-list" role="region" tabindex="0" aria-labelledby="files-caption">
+          <table class="table-list__table">
+              <caption id="files-caption" class="table-list__caption">Files</caption>
+              <thead><tr><th scope="col">Title</th> … </tr></thead>
+              <tbody>
+                  <tr>
+                      <th scope="row"><a href="…">Report</a><div class="type-caption">report.pdf</div></th>
+                      <td><span class="status-badge status-badge--success">Published</span></td>
+                      <td class="table-list__actions"><div class="cluster">…</div></td>
+                  </tr>
+              </tbody>
+          </table>
+      </div>
+
+    Elements:
+      .table-list           the scroll wrapper and bordered surface (block)
+      .table-list__table    the <table>
+      .table-list__caption  required; names the list, and is the region's
+                            accessible name via aria-labelledby
+      .table-list__actions  the cell holding a .cluster of row actions; never
+                            wraps, so actions stay on one line. Prefer plain
+                            links; a button that must post is .button--small
+
+    A secondary line in a cell is a <div class="type-caption"> — no element
+    of its own here.
+
+    Accessibility:
+      - The wrapper is a focusable region (role="region", tabindex="0",
+        aria-labelledby the caption) so keyboard users can scroll it. The
+        caption id must be unique on the page.
+      - Column headers use <th scope="col">; the cell that best identifies the
+        row is a <th scope="row">, which gives repeated action labels
+        ("Manage", "Revoke") their row context.
+      - Status is read from text (.status-badge), never from color alone.
+----------------------------------------------------------------------------- */
+
+.table-list {
+    overflow-x: auto;
+    border: var(--hairline-width) solid var(--color-rule);
+    border-radius: var(--radius-md);
+    background: var(--color-bg);
+}
+
+.table-list:focus-visible {
+    outline: 2px solid var(--color-focus-outline);
+    outline-offset: 2px;
+}
+
+.table-list__table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--text-body-sm);
+    line-height: var(--leading-normal);
+}
+
+.table-list__caption {
+    caption-side: top;
+    padding-block: var(--space-xs) var(--space-2xs);
+    padding-inline: var(--space-xs);
+    /* Caption role, but ink (not muted) so it reads above the muted column
+       headers as the list's name. */
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-normal);
+    color: var(--color-ink);
+    text-align: start;
+}
+
+.table-list__table th,
+.table-list__table td {
+    /* Free-text cells may wrap, but not below this width — past it the
+       wrapper scrolls instead of crushing text to a word per line. */
+    min-inline-size: 6rem;
+    padding-block: var(--space-2xs);
+    padding-inline: var(--space-xs);
+    border-bottom: var(--hairline-width) solid var(--color-rule);
+    text-align: start;
+    vertical-align: top;
+}
+
+.table-list__table thead th {
+    border-bottom-color: var(--color-rule-strong);
+    font-size: var(--text-caption);
+    font-weight: var(--weight-semibold);
+    color: var(--color-ink-muted);
+    white-space: nowrap;
+}
+
+/* The row header identifies the record: body type, a modest weight lift. */
+.table-list__table tbody th {
+    min-inline-size: 12rem;
+    font-weight: var(--weight-medium);
+}
+
+/* The wrapper draws the bottom edge. */
+.table-list__table tbody tr:last-child > * {
+    border-bottom: 0;
+}
+
+.table-list__actions {
+    white-space: nowrap;
+}
+
+/* The actions .cluster keeps its gap but never wraps to a second line. */
+.table-list__actions > .cluster {
+    flex-wrap: nowrap;
+}
+
+/* -----------------------------------------------------------------------------
+    Status badge
+
+    A compact inline label for a record's state (active, pending, revoked, …).
+    Usable inside a .table-list cell or anywhere inline. Follows the Callouts
+    accent pattern: a hairline box with a heavier left marker in the tone
+    color; the label stays --color-ink. Static — no interactive states.
+
+    Markup:
+      <span class="status-badge status-badge--success">active</span>
+
+    Modifiers (set only --status-badge-accent):
+      .status-badge            neutral — muted marker (consumed, unpublished)
+      .status-badge--success   green — active, published
+      .status-badge--info      link blue — pending
+      .status-badge--warning   amber — expired
+      .status-badge--danger    red — revoked
+
+    Custom properties:
+      --status-badge-accent    the marker color
+
+    Accessibility: the visible text IS the status, so it reads without color.
+    Tone rides the marker only (a graphical mark, 3:1 non-text contrast), never
+    the text. No icon or glyph.
+----------------------------------------------------------------------------- */
+
+.status-badge {
+    --status-badge-accent: var(--color-ink-muted);
+    display: inline-block;
+    padding-block: 0.125rem;
+    padding-inline: var(--space-2xs);
+    border: var(--hairline-width) solid var(--color-rule);
+    border-left: 3px solid var(--status-badge-accent);
+    border-radius: var(--radius-sm);
+    font-size: var(--text-caption);
+    font-weight: var(--weight-medium);
+    line-height: var(--leading-snug);
+    color: var(--color-ink);
+    background: var(--color-surface-sunken);
+    white-space: nowrap;
+}
+
+.status-badge--success {
+    --status-badge-accent: var(--color-status-success);
+}
+
+.status-badge--info {
+    --status-badge-accent: var(--color-ink-link);
+}
+
+.status-badge--warning {
+    --status-badge-accent: var(--color-status-warning);
+}
+
+.status-badge--danger {
+    --status-badge-accent: var(--color-status-danger);
+}

@@ -1,16 +1,16 @@
 <!doctype html>
 <html lang="en-US">
     <head>
-        {{>common-site-meta.html}}
+        {{>admin/site-meta.html}}
 
-        <link href="{{ assetUrl assets "/stylesheets/admin.css" }}" rel="stylesheet">
+        <link href="{{ assetUrl assets "/admin-panel/stylesheets/admin.css" }}" rel="stylesheet">
 
         {{#if includes.page_stylesheet }}
         <style>{{{ includes.page_stylesheet }}}</style>
         {{/if}}
     </head>
     <body>
-        {{>admin-site-header.html}}
+        {{>admin/site-header.html}}
 
         {{!--
             "body" will exist if a page template was found and rendered. Otherwise, we
@@ -24,6 +24,6 @@
         <main class="admin-main center">No content.</main>
         {{/if}}{{/if}}
 
-        <script type="module" src="{{ assetUrl assets "/javascript/site.js" }}"></script>
+        <script type="module" src="{{ assetUrl assets "/admin-panel/javascript/admin.js" }}"></script>
     </body>
 </html>

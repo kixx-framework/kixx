@@ -90,7 +90,7 @@ body:has(> .admin-layout) {
     for hover, keyboard focus, and the current page.
 
     Below the breakpoint the lists collapse behind the Menu toggle. The
-    toggle's aria-expanded drives visibility. It ships hidden until site.js
+    toggle's aria-expanded drives visibility. It ships hidden until admin.js
     enables it, so pages without JavaScript stay fully expanded. The wide
     layout hides the toggle and ignores its state.
 ----------------------------------------------------------------------------- */
