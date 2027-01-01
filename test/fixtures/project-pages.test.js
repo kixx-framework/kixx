@@ -293,6 +293,39 @@ describe('fixture project: pages', ({ describe }) => {
         });
     });
 
+    describe('a request whose pathname can\'t be decoded', ({ before, after, it }) => {
+        let booted;
+        let afterwards;
+        const responses = [];
+
+        before(async () => {
+            booted = await bootOnNode();
+
+            await publishRelease(booted.appContext, await readFixtureContent());
+
+            for (const pathname of [ '/assets/%ff/x.css', '/panel/%ff' ]) {
+                // eslint-disable-next-line no-await-in-loop
+                responses.push(await fetchText(`${ booted.origin }${ pathname }`));
+            }
+
+            afterwards = await fetchText(`${ booted.origin }/about`);
+        }, { timeout: 10000 });
+
+        after(async () => {
+            await booted.close();
+        });
+
+        it('is answered with a 400', () => {
+            assertEqual('400,400', responses.map(({ status }) => status).join());
+        });
+
+        it('keeps the server running', () => {
+            assertEqual(200, afterwards.status);
+            assert(booted.server.listening);
+            assertEqual(0, booted.fakeProcess.exitCodes.length);
+        });
+    });
+
     // CONT-11: a development server renders the working tree with no publish
     // step. The fixture's development config doesn't set
     // CONTENT_STORE.workingTree, so this is the default (OP-B).

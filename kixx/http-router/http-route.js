@@ -1,6 +1,7 @@
 import * as PathToRegexp from '../vendor/path-to-regexp/dist/index.js';
 import { ValidationError } from '../errors/mod.js';
 import HttpTarget from './http-target.js';
+import matchRequestPattern from './match-request-pattern.js';
 import {
     isFunction,
     isNonEmptyString,
@@ -143,9 +144,10 @@ export default class HttpRoute {
      * Tests if a pathname matches this route's pattern and extracts parameters
      * @param {string} pathname - URL pathname to match against route pattern
      * @returns {Object|null} Extracted URL parameters if matched, null otherwise
+     * @throws {BadRequestError} When a parameter of a matching pathname can't be percent-decoded
      */
     matchPathname(pathname) {
-        const res = this.#matchPattern(pathname);
+        const res = matchRequestPattern(this.#matchPattern, pathname);
 
         if (res) {
             // Only expose params to maintain abstraction over the internal matcher

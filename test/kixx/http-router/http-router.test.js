@@ -192,6 +192,48 @@ describe('HttpRouter', ({ describe }) => {
             assertEqual('404', JSON.parse(response.body).errors[0].status);
         });
 
+        it('returns a JSON:API 400, and never an unexpected error, when a URL can\'t be decoded', async () => {
+            const errors = [];
+
+            const onPathname = makeRouter([ { pattern: '/users/:id', targets: [ makeTargetSpec() ] } ]);
+            const onHostname = new HttpRouter([
+                { pattern: ':tenant.example.com', routes: [ { pattern: '*', targets: [ makeTargetSpec() ] } ] },
+            ]);
+
+            for (const [ router, request ] of [
+                [ onPathname, makeRequest({ pathname: '/users/%ff' }) ],
+                // A client can send any hostname in an absolute request target
+                // with a scheme of its own.
+                [ onHostname, makeRequest({ hostname: '%ff.example.com' }) ],
+            ]) {
+                router.on('error', ({ error }) => errors.push(error));
+
+                // eslint-disable-next-line no-await-in-loop
+                const result = await router.handleRequest(makeContext(), request, new ServerResponse());
+
+                assertEqual(400, result.status);
+                assertMatches('application/vnd.api+json', result.headers.get('content-type'));
+                assertEqual('no-store', result.headers.get('cache-control'));
+                assertEqual('400', JSON.parse(result.body).errors[0].status);
+            }
+
+            assertEqual(2, errors.length);
+            assert(errors.every(({ expected }) => expected));
+        });
+
+        it('re-throws any other error from a pattern match', async () => {
+            const router = makeRouter([ { pattern: '/users/:id', targets: [ makeTargetSpec() ] } ]);
+
+            // Not a string, so the matcher itself fails.
+            const pathname = Symbol('pathname');
+
+            const caught = await catchAsyncError(() => {
+                return router.handleRequest(makeContext(), makeRequest({ pathname }), new ServerResponse());
+            });
+
+            assertEqual('TypeError', caught.name);
+        });
+
         it('returns a JSON:API 405 with an Allow header when the method is not allowed', async () => {
             const router = makeRouter([
                 { pattern: '/users', targets: [ makeTargetSpec({ methods: [ 'GET' ] }) ] },
