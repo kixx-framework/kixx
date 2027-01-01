@@ -16,6 +16,14 @@ const LOG_FILE = path.join(DATA_DIRECTORY, 'server.log');
 const DEPLOY_KEY = `kxdk_${ 'ab'.repeat(32) }`;
 const DEPLOY_KEY_HASH = 'cd'.repeat(32);
 
+const SECRETS = {
+    csrfSecret: 'made-up-csrf-secret',
+    bootstrapToken: 'made-up-bootstrap-token',
+    password: 'made-up-password',
+};
+
+const INVITE_URL = 'http://localhost:2026/admin-api/v1/users/invite';
+
 const NODE = { command: '/usr/bin/node', args: [] };
 const DENO = { command: '/usr/bin/deno', args: [ 'run', '-A' ] };
 
@@ -31,7 +39,13 @@ describe('test-app/lib/local-target.js', ({ describe, it }) => {
 
         before(async () => {
             run = await runWith({
-                env: { PATH: '/bin', INTEGRATION_TESTS_DEPLOY_KEY: 'another-targets-key', INTEGRATION_TESTS_TARGET: 'cloudflare' },
+                env: {
+                    PATH: '/bin',
+                    INTEGRATION_TESTS_DEPLOY_KEY: 'another-targets-key',
+                    INTEGRATION_TESTS_ADMIN_EMAIL: 'another-targets-administrator@example.com',
+                    INTEGRATION_TESTS_ADMIN_PASSWORD: 'another-targets-password',
+                    INTEGRATION_TESTS_TARGET: 'cloudflare',
+                },
                 runnerArguments: [ '--skip', 'test-app/test/probe' ],
             });
         });
@@ -48,6 +62,7 @@ describe('test-app/lib/local-target.js', ({ describe, it }) => {
                     'generateDeployKey',
                     'spawn server',
                     'server answers',
+                    'create administrator',
                     'spawn runner',
                     'runner exits',
                     'SIGTERM',
@@ -88,6 +103,28 @@ describe('test-app/lib/local-target.js', ({ describe, it }) => {
             assertEqual('true', env.TRUST_PROXY);
             assertEqual(DATA_DIRECTORY, env.DATA_DIRECTORY);
             assertEqual('/bin', env.PATH);
+        });
+
+        it('gives the server a CSRF signing secret and a bootstrap token', () => {
+            const { env } = run.serverCall.options;
+
+            assertEqual(SECRETS.csrfSecret, env.CSRF_TOKEN_SIGNING_SECRET);
+            assertEqual(SECRETS.bootstrapToken, env.ADMIN_BOOTSTRAP_TOKEN);
+        });
+
+        it('creates one administrator with the bootstrap token, and hands the account to the runner', () => {
+            const requests = run.fetch.calls.filter(({ url }) => url === INVITE_URL);
+
+            assertEqual(1, requests.length);
+            assertEqual(`Bearer ${ SECRETS.bootstrapToken }`, requests[0].init.headers.authorization);
+
+            const { emailAddress, password } = JSON.parse(requests[0].init.body).data.attributes;
+            const { env } = run.runnerCall.options;
+
+            assertEqual(SECRETS.password, password);
+            assertEqual(password, env.INTEGRATION_TESTS_ADMIN_PASSWORD);
+            assertEqual(emailAddress, env.INTEGRATION_TESTS_ADMIN_EMAIL);
+            assertEqual('first-administrator@example.com', emailAddress);
         });
 
         it('gives the server no deploy key and no other target\'s settings', () => {
@@ -159,7 +196,7 @@ describe('test-app/lib/local-target.js', ({ describe, it }) => {
     });
 
     describe('the secrets', ({ it }) => {
-        it('puts neither the key nor the hash in an argument or a printed line', async () => {
+        it('puts none of them in an argument or a printed line', async () => {
             // Every kind of run prints different lines.
             const runs = await Promise.all([
                 runWith(),
@@ -168,6 +205,7 @@ describe('test-app/lib/local-target.js', ({ describe, it }) => {
                 runWith({ serverExitsEarly: true }),
                 runWith({ serverNeverAnswers: true }),
                 runWith({ serverExitCode: 1 }),
+                runWith({ inviteStatus: 403 }),
             ]);
 
             for (const run of runs) {
@@ -177,22 +215,29 @@ describe('test-app/lib/local-target.js', ({ describe, it }) => {
                     run.assembled,
                 ]);
 
-                assertFalsy(text.includes(DEPLOY_KEY));
-                assertFalsy(text.includes(DEPLOY_KEY_HASH));
+                for (const secret of [ DEPLOY_KEY, DEPLOY_KEY_HASH, ...Object.values(SECRETS) ]) {
+                    assertFalsy(text.includes(secret));
+                }
             }
         });
 
         it('blanks them in the log it prints, should the server ever write one', async () => {
             const run = await runWith({
                 runnerExitCode: 1,
-                serverStartOutput: `hash ${ DEPLOY_KEY_HASH } key ${ DEPLOY_KEY }\n`,
+                serverStartOutput: `${ [
+                    `hash ${ DEPLOY_KEY_HASH } key ${ DEPLOY_KEY }`,
+                    `csrf ${ SECRETS.csrfSecret } token ${ SECRETS.bootstrapToken } password ${ SECRETS.password }`,
+                ].join('\n') }\n`,
             });
 
             const text = run.printed.join('\n');
 
             assertMatches('hash [redacted] key [redacted]', text);
-            assertFalsy(text.includes(DEPLOY_KEY));
-            assertFalsy(text.includes(DEPLOY_KEY_HASH));
+            assertMatches('csrf [redacted] token [redacted] password [redacted]', text);
+
+            for (const secret of [ DEPLOY_KEY, DEPLOY_KEY_HASH, ...Object.values(SECRETS) ]) {
+                assertFalsy(text.includes(secret));
+            }
         });
 
         it('gives the key to the runner alone and the hash to the server alone', async () => {
@@ -200,6 +245,16 @@ describe('test-app/lib/local-target.js', ({ describe, it }) => {
 
             assertFalsy(JSON.stringify(run.serverCall.options.env).includes(DEPLOY_KEY));
             assertFalsy(JSON.stringify(run.runnerCall.options.env).includes(DEPLOY_KEY_HASH));
+        });
+
+        it('gives the password to the runner alone, and the two admin secrets to the server alone', async () => {
+            const run = await runWith();
+            const serverEnvironment = JSON.stringify(run.serverCall.options.env);
+            const runnerEnvironment = JSON.stringify(run.runnerCall.options.env);
+
+            assertFalsy(serverEnvironment.includes(SECRETS.password));
+            assertFalsy(runnerEnvironment.includes(SECRETS.csrfSecret));
+            assertFalsy(runnerEnvironment.includes(SECRETS.bootstrapToken));
         });
     });
 
@@ -301,6 +356,22 @@ describe('test-app/lib/local-target.js', ({ describe, it }) => {
         });
     });
 
+    describe('a first administrator that is not created', ({ it }) => {
+        it('runs no test, stops the server, and exits with 1, naming the status', async () => {
+            const run = await runWith({ inviteStatus: 403 });
+
+            assertEqual(1, run.exitCode);
+            assertEqual(undefined, run.runnerCall);
+            assertEqual('["SIGTERM"]', JSON.stringify(run.serverCall.child.signals));
+            assertEqual(0, run.removed.length);
+
+            const text = run.printed.join('\n');
+
+            assertMatches('The first administrator was not created: POST /admin-api/v1/users/invite answered 403 (MadeUpCode)', text);
+            assertMatches(`The server's log is kept at ${ LOG_FILE }`, text);
+        });
+    });
+
     describe('a server that does not stop cleanly', ({ it }) => {
         it('exits with 1 when the server\'s exit code is not 0, though the tests passed', async () => {
             const run = await runWith({ serverExitCode: 1 });
@@ -361,6 +432,7 @@ describe('test-app/lib/local-target.js', ({ describe, it }) => {
                 'runnerFile',
                 'assemble',
                 'generateDeployKey',
+                'generateSecret',
                 'fileSystem',
                 'print',
             ];
@@ -391,6 +463,7 @@ function makeOptions() {
         runnerFile: RUNNER_FILE,
         assemble: async () => [],
         generateDeployKey: async () => ({ key: DEPLOY_KEY, hash: DEPLOY_KEY_HASH }),
+        generateSecret: makeSecretGenerator(),
         fileSystem: {
             makeTemporaryDirectory: async () => DATA_DIRECTORY,
             removeDirectory: async () => {},
@@ -398,6 +471,13 @@ function makeOptions() {
         },
         print: () => {},
     };
+}
+
+// The three secrets, in the order the run asks for them.
+function makeSecretGenerator() {
+    const values = Object.values(SECRETS);
+
+    return () => values.shift();
 }
 
 // Runs the local target over a scripted server and runner, and resolves
@@ -416,6 +496,7 @@ async function runWith(scenario = {}) {
         serverIgnoresSigterm = false,
         serverStartOutput = 'listening\n',
         portInUse = false,
+        inviteStatus = 201,
     } = scenario;
 
     const clock = createFakeClock();
@@ -503,7 +584,19 @@ async function runWith(scenario = {}) {
         }
     });
 
-    run.fetch = createFakeFetch(() => (isListening ? { status: 503 } : undefined));
+    run.fetch = createFakeFetch((url) => {
+        if (!isListening) {
+            return undefined;
+        }
+
+        if (url === INVITE_URL) {
+            events.push('create administrator');
+
+            return new Response(JSON.stringify({ errors: [ { code: 'MadeUpCode' } ] }), { status: inviteStatus });
+        }
+
+        return { status: 503 };
+    });
 
     run.exitCode = await runLocalTarget({
         spawn: run.spawn,
@@ -526,6 +619,8 @@ async function runWith(scenario = {}) {
             events.push('generateDeployKey');
             return { key: DEPLOY_KEY, hash: DEPLOY_KEY_HASH };
         },
+
+        generateSecret: makeSecretGenerator(),
 
         fileSystem: {
             async makeTemporaryDirectory() {

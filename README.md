@@ -62,7 +62,7 @@ kixx/
 │   ├── clear-cloudflare.js      # Empties that target (the operator's)
 │   ├── lib/                     # The logic of those three scripts and the server process helper
 │   ├── probe/                   # Runs shared test suites inside a running server
-│   ├── integration-probe/       # The test app's test-only plugin: mounts the probe, declares migrations and jobs
+│   ├── integration-probe/       # The test app's test-only plugin: mounts the probe, adds a panel page, declares migrations and jobs
 │   ├── build/                   # The built test app (git-ignored)
 │   ├── deployed/                # The git repository the Cloudflare target is deployed from (git-ignored)
 │   └── test/                    # Integration tests

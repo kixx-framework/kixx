@@ -32,6 +32,34 @@ export function getDeployKey() {
 }
 
 /**
+ * Returns the account of the target's first administrator, from
+ * INTEGRATION_TESTS_ADMIN_EMAIL and INTEGRATION_TESTS_ADMIN_PASSWORD.
+ * `run-local.js` creates it and sets both. On any other target the operator
+ * does; see README.md.
+ *
+ * Call it in a test or a `before`, never while a test file is imported: then
+ * a run without the account fails only the tests that sign in.
+ *
+ * The password is a secret. Send it only to the target, and never print it,
+ * log it, or put it in an assertion message.
+ *
+ * @returns {{ emailAddress: string, password: string }}
+ * @throws {AssertionError} When either variable is not set. The message names both, and shows no value.
+ */
+export function getAdministrator() {
+    const emailAddress = process.env.INTEGRATION_TESTS_ADMIN_EMAIL;
+    const password = process.env.INTEGRATION_TESTS_ADMIN_PASSWORD;
+
+    assert(
+        isNonEmptyString(emailAddress) && isNonEmptyString(password),
+        'INTEGRATION_TESTS_ADMIN_EMAIL and INTEGRATION_TESTS_ADMIN_PASSWORD must both be set to sign in to the '
+        + 'target\'s Admin Panel: the account of its first administrator (see test-app/README.md)',
+    );
+
+    return { emailAddress, password };
+}
+
+/**
  * Returns the name of the target the runner was pointed at, from
  * INTEGRATION_TESTS_TARGET.
  *

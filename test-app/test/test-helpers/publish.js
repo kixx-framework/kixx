@@ -32,15 +32,29 @@ const JSON_API = 'application/vnd.api+json';
 export const DEFAULT_SOURCE_REVISION = '5131300000000000000000000000000000000000';
 export const DEFAULT_CODE_FINGERPRINT = `kxfp1:${ '51313'.padEnd(64, '0') }`;
 
-// The test app's content is the 2027 Theme's, its own /about page, and the
-// one page of its plugin. The plugin adds no template helper to core's.
+// The test app's content is the 2027 Theme's, its own /about page, the admin
+// plugin's, and the two pages of its test-only plugin. No plugin adds a
+// template helper to core's.
 const THEME_DIRECTORY = fileURLToPath(new URL('../../../themes/2027', import.meta.url));
 const TEST_APP_DIRECTORY = fileURLToPath(new URL('../..', import.meta.url));
-const PLUGIN_DIRECTORY = fileURLToPath(new URL('../../integration-probe', import.meta.url));
+
+// Where each plugin with content is in this repository. In the built test app
+// it is at plugins/<name>/.
+const PLUGIN_DIRECTORIES = Object.freeze({
+    admin: fileURLToPath(new URL('../../../plugins/admin', import.meta.url)),
+    'integration-probe': fileURLToPath(new URL('../../integration-probe', import.meta.url)),
+});
 
 // As the built test app's registries export it (`contentRoots`).
-const PLUGIN_CONTENT_ROOTS = Object.freeze([
+export const PLUGIN_CONTENT_ROOTS = Object.freeze([
+    Object.freeze({
+        plugin: 'admin',
+        pagesDirectory: 'plugins/admin/pages',
+        templatesDirectory: 'plugins/admin/templates',
+        staticAssetsDirectory: 'plugins/admin/static-assets',
+    }),
     Object.freeze({ plugin: 'integration-probe', pagesDirectory: 'plugins/integration-probe/pages' }),
+    Object.freeze({ plugin: 'integration-probe', pagesDirectory: 'plugins/integration-probe/panel/pages' }),
 ]);
 const CORE_MANIFEST_FILE = fileURLToPath(new URL('../../../kixx/plugin.json', import.meta.url));
 
@@ -50,7 +64,7 @@ let published = null;
 
 /**
  * Reads the test app's content: every content file of the theme, the test
- * app's own pages, and the plugin's pages, by its path from the project root
+ * app's own pages, and its plugins' content, by its path from the project root
  * of the built test app. Read once for the run.
  *
  * @returns {Promise<Object<string, Uint8Array>>} A new object on each call, so a caller may add files to it
@@ -394,8 +408,13 @@ async function readContent() {
     // Overlaid on the theme's pages in the built test app.
     await readDirectories(files, TEST_APP_DIRECTORY, [ 'pages' ], '');
 
-    // In the built test app the plugin is at plugins/integration-probe/.
-    await readDirectories(files, PLUGIN_DIRECTORY, [ 'pages' ], 'plugins/integration-probe/');
+    for (const { plugin, ...roots } of PLUGIN_CONTENT_ROOTS) {
+        const prefix = `plugins/${ plugin }/`;
+        const directories = Object.values(roots).map((directory) => directory.slice(prefix.length));
+
+        // eslint-disable-next-line no-await-in-loop
+        await readDirectories(files, PLUGIN_DIRECTORIES[plugin], directories, prefix);
+    }
 
     return files;
 }

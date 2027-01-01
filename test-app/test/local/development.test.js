@@ -30,6 +30,7 @@ describeOnTarget([ 'local' ], 'local: development', ({ before, after, it }) => {
             environment: 'development',
             deployKey: null,
             buildId: null,
+            csrfSecret: null,
         });
     });
 
@@ -56,6 +57,18 @@ describeOnTarget([ 'local' ], 'local: development', ({ before, after, it }) => {
         assertEqual(200, status);
         assertMatches('<title>Integration probe page</title>', text);
         assertMatches('<h1>Integration probe page</h1>', text);
+    });
+
+    // SCAF-7: the admin plugin needs no setup in development.
+    it('shows the admin sign-in form with no CSRF_TOKEN_SIGNING_SECRET, and logs a warning that names it', async () => {
+        const { status, text } = await get('/login/admin/new');
+
+        assertEqual(200, status);
+
+        // The message doesn't show the page: it holds a token.
+        assert(/<input type="hidden" name="csrf_token" value="[^"]+">/.test(text), 'the sign-in form has no CSRF field');
+
+        assert(server.output().includes('CSRF_TOKEN_SIGNING_SECRET is not set'), 'the server logged no warning');
     });
 
     it('serves a public file', async () => {

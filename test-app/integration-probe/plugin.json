@@ -27,6 +27,28 @@
         ]
     },
     "content": { "pagesDirectory": "./pages" },
+    "whenInstalled": {
+        "admin": {
+            "content": { "pagesDirectory": "./panel/pages" }
+        }
+    },
+    "permissions": [
+        { "role": "developer", "grants": [ { "action": "view", "resource": "urn:integration-probe:panel" } ] }
+    ],
+    "adminPanel": {
+        "routes": [
+            { "module": "./panel-routes.js", "mount": "/integration-probe", "name": "integration-probe" }
+        ],
+        "navigation": [
+            {
+                "group": "developers",
+                "label": "Integration probe",
+                "description": "See the page the integration suite's plugin adds.",
+                "path": "/integration-probe",
+                "permission": { "action": "view", "resource": "urn:integration-probe:panel" }
+            }
+        ]
+    },
     "migrations": [
         { "id": "2026-12-18-create-probe-rows", "module": "./migrations/2026-12-18-create-probe-rows.js" },
         { "id": "2026-12-18-fill-probe-rows", "module": "./migrations/2026-12-18-fill-probe-rows.js" }

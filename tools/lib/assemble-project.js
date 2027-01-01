@@ -146,7 +146,7 @@ function deriveName(targetDirectory) {
     }
 }
 
-// The integration suite's test app: the skeleton, core, the theme, the
+// The integration suite's test app: the skeleton, core, the theme, the admin,
 // doc-store, job-queue, and object-store plugins, one test-only plugin that
 // mounts the probe, and a second page.
 const TEST_APP_DIRECTORY = path.join(REPOSITORY_DIRECTORY, 'test-app');
@@ -154,9 +154,9 @@ const TEST_APP_PLUGIN_NAME = 'integration-probe';
 
 /**
  * Builds the integration suite's test app, named kixx-test-app, in
- * targetDirectory: a project with the doc-store, job-queue, and object-store
- * plugins installed by the project writer, as `kixx-dev add` installs them, the
- * test-only integration-probe plugin, the probe and the suites it runs, the
+ * targetDirectory: a project with the admin, doc-store, job-queue, and
+ * object-store plugins installed by the project writer, as `kixx-dev add`
+ * installs them, the test-only integration-probe plugin, the probe and the suites it runs, the
  * test app's own Cloudflare config, to which the writer adds the names of
  * object-store's buckets, and its /about page. Everything else is what
  * `kixx-dev new` writes.
@@ -171,7 +171,7 @@ export function assembleTestApp(targetDirectory) {
         name: 'kixx-test-app',
         // From the payload, so the probe's imports of them are their
         // installed files.
-        plugins: [ 'doc-store', 'job-queue', 'object-store' ],
+        plugins: [ 'admin', 'doc-store', 'job-queue', 'object-store' ],
         overlays: [
             {
                 from: path.join(TEST_APP_DIRECTORY, TEST_APP_PLUGIN_NAME),
