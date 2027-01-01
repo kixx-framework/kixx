@@ -1,8 +1,10 @@
 import { describe } from 'kixx-test';
-import { assert, assertEqual } from 'kixx-assert';
+import { assert, assertEqual, assertMatches } from 'kixx-assert';
 
+import Logger from '../../../../../kixx/logger/logger.js';
 import RateLimitRecord from '../../../../../plugins/admin/lib/collections/rate-limit-record.js';
-import { catchRejection, useAdmin } from '../../helpers/admin-context.js';
+import { breakCollection, catchRejection, useAdmin } from '../../helpers/admin-context.js';
+import { describeLogged } from '../../helpers/admin-site.js';
 
 
 const POLICY = { maxFailures: 3, windowSeconds: 900, cooldownSeconds: 3600 };
@@ -103,6 +105,43 @@ describe('RateLimit', ({ describe }) => {
                 assertEqual(false, state.throttled);
                 assertEqual(0, state.retryAfterSeconds);
             });
+        });
+
+        it('logs a write the store refuses, without the scope, and fails nothing', async () => {
+            const warnings = [];
+            const logger = new Logger({
+                name: 'Test',
+                level: 'WARN',
+                writer: { write: (...args) => warnings.push(args) },
+            });
+
+            await useAdmin(async (context, clock) => {
+                const rateLimits = context.getCollection('RateLimit');
+
+                await rateLimits.recordFailure(context, 'the-scope', POLICY);
+
+                // In the same second, which the store refuses.
+                const state = await rateLimits.recordFailure(context, 'the-scope', POLICY);
+
+                assertEqual(false, state.throttled);
+                assertEqual(0, state.retryAfterSeconds);
+                assertEqual(1, (await rateLimits.get(context, 'the-scope')).get('failureCount'));
+
+                breakCollection(context, 'RateLimit', 'delete');
+                await rateLimits.clear(context, 'the-scope');
+
+                clock.advance(1);
+                await rateLimits.recordFailure(context, 'the-scope', POLICY);
+                assertEqual(2, (await rateLimits.get(context, 'the-scope')).get('failureCount'), 'counts on');
+            }, { logger });
+
+            const logged = describeLogged(warnings);
+
+            assertEqual(2, warnings.length);
+            assertMatches('rate limit failure not counted', logged);
+            assertMatches('429 Too Many Requests', logged);
+            assertMatches('rate limit not cleared', logged);
+            assertEqual(false, logged.includes('the-scope'));
         });
 
         it('requires a scope and a whole policy', async () => {

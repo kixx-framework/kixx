@@ -57,6 +57,8 @@ export default class RateLimitCollection extends Collection {
      * already-locked scope is left untouched, because callers check throttle
      * state before performing the protected work.
      *
+     * A write the store refuses is logged, and the failure goes uncounted.
+     *
      * @param {Object} context - Request or execution context passed through to the key/value store.
      * @param {string} scopeId - Opaque scope key identifying the counter record.
      * @param {RateLimitPolicy} policy - Threshold, window, and cooldown for this scope.
@@ -109,17 +111,25 @@ export default class RateLimitCollection extends Collection {
         // control: concurrent failures can lose an increment and slightly
         // undercount. That fail-soft behavior is acceptable for throttling and
         // avoids escalating to the document store's optimistic-concurrency path.
-        const dto = await this.put(
-            context,
-            { id: scopeId, failureCount, windowStartDate, lockedUntilDate },
-            { ttlSeconds },
-        );
+        try {
+            const dto = await this.put(
+                context,
+                { id: scopeId, failureCount, windowStartDate, lockedUntilDate },
+                { ttlSeconds },
+            );
 
-        return toState(dto, now);
+            return toState(dto, now);
+        } catch (error) {
+            // Workers KV may refuse a second write to a key within a second.
+            // The person signing in must get their answer all the same.
+            context.logger.warn('rate limit failure not counted', { requestId: context.requestId }, error);
+            return toState(null, now);
+        }
     }
 
     /**
-     * Deletes a scope's counter record, clearing any throttle.
+     * Deletes a scope's counter record, clearing any throttle. A delete the
+     * store refuses is logged, and the record then lasts until it expires.
      * @param {Object} context - Request or execution context passed through to the key/value store.
      * @param {string} scopeId - Opaque scope key identifying the counter record.
      * @returns {Promise<void>}
@@ -128,7 +138,12 @@ export default class RateLimitCollection extends Collection {
     async clear(context, scopeId) {
         assertNonEmptyString(scopeId, 'RateLimitCollection#clear() scopeId must be a non-empty string');
 
-        await this.delete(context, scopeId);
+        try {
+            await this.delete(context, scopeId);
+        } catch (error) {
+            // Runs after a sign-in or a sign-up that worked, so don't fail it.
+            context.logger.warn('rate limit not cleared', { requestId: context.requestId }, error);
+        }
     }
 }
 

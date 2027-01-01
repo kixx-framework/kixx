@@ -359,6 +359,38 @@ describe('admin routes', ({ describe: group }) => {
             }, WITH_BOOTSTRAP);
         });
 
+        it('answers two at once as it answers one', async () => {
+            await useAdminSite(async (site) => {
+                await createFirstAdmin(site);
+
+                const browsers = [ site.openBrowser(), site.openBrowser() ];
+                const tokens = [];
+
+                for (const browser of browsers) {
+                    tokens.push(readHiddenField((await browser.get(LOGIN_PATH)).html, 'csrf_token'));
+                }
+
+                // From one address, so the store refuses one of the counts.
+                const answers = await Promise.all(browsers.map((browser, index) => {
+                    return browser.post(LOGIN_PATH, {
+                        csrf_token: tokens[index],
+                        email_address: EMAIL,
+                        password: WRONG_PASSWORD,
+                    });
+                }));
+
+                assertEqual(answers[0].status, answers[1].status);
+
+                for (const { status, html } of answers) {
+                    assert(status < 500, `got a ${ status }`);
+                    assertMatches('Invalid email or password', html);
+                }
+
+                assertMatches('rate limit failure not counted', describeLogged(site.entries));
+                assertEqual(0, site.errors.filter(({ expected }) => !expected).length);
+            }, WITH_BOOTSTRAP);
+        });
+
         it('locks an address out after the configured failures, and no other', async () => {
             const rateLimits = { login: { maxFailures: 3, windowSeconds: 900, cooldownSeconds: 120 } };
 
