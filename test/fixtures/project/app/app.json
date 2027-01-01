@@ -12,5 +12,9 @@
     ],
     "jobs": [
         { "name": "tidy-pages", "module": "./jobs/tidy-pages.js" }
+    ],
+    "permissions": [
+        { "role": "counter", "grants": [ { "action": "*", "resource": "pages" } ] },
+        { "role": "reader", "grants": [ { "action": "read", "resource": "visits" } ] }
     ]
 }

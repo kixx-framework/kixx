@@ -39,6 +39,10 @@ import {
  */
 
 /**
+ * @typedef {import('./application-context.js').DeclaredPermission} DeclaredPermission
+ */
+
+/**
  * @typedef {Object} BootedApplication
  * @property {ApplicationContext} appContext
  * @property {Logger} logger
@@ -81,10 +85,11 @@ import {
  * @param {function(ApplicationContext): void} [options.onBootError] - Called with the ApplicationContext when a register() or initialize() hook, or the template helper check, throws, before the error is rethrown. A caller that must release what the hooks opened closes it there, or after the throw.
  * @param {DeclaredMigration[]} [options.migrations] - Declared migrations, sorted by id: the generated registry's `migrations` export. The ApplicationContext exposes them as `migrations`; core does nothing else with them. Defaults to an empty list.
  * @param {DeclaredJob[]} [options.jobs] - Declared jobs, sorted by name: the generated registry's `jobs` export. The ApplicationContext exposes them as `jobs`; core does nothing else with them, and reports nothing when no installed plugin runs them. Defaults to an empty list.
+ * @param {DeclaredPermission[]} [options.permissions] - Declared grants: the generated registry's `permissions` export. The ApplicationContext exposes them as `permissions`; core does nothing else with them, and reports nothing when no installed plugin reads them. Defaults to an empty list.
  * @param {string[]} [options.templateHelpers] - Declared template helper names. When given, HyperviewService must be a registered service: after the app's initialize(), it logs a warning for each difference between these names and the helpers registered. A difference never fails boot.
  * @returns {BootedApplication}
  * @throws {OperationalError} When options.secrets is given and a required secret is missing from options.env
- * @throws {AssertionError} When options.migrations or options.jobs is given and is not an array
+ * @throws {AssertionError} When options.migrations, options.jobs, or options.permissions is given and is not an array
  */
 export function bootApplication(options) {
     const {
@@ -97,11 +102,13 @@ export function bootApplication(options) {
         templateHelpers,
         migrations = [],
         jobs = [],
+        permissions = [],
         onBootError,
     } = options ?? {};
 
     assertArray(migrations, 'bootApplication: options.migrations');
     assertArray(jobs, 'bootApplication: options.jobs');
+    assertArray(permissions, 'bootApplication: options.permissions');
 
     // Check before anything is built, so a deployment that lacks a secret
     // opens no store and writes no log before it fails.
@@ -133,6 +140,7 @@ export function bootApplication(options) {
         logger,
         migrations,
         jobs,
+        permissions,
     });
 
     try {

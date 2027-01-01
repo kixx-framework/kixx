@@ -27,6 +27,10 @@ const APP_OWNER = 'app';
  */
 
 /**
+ * @typedef {import('./plugin-manifest.js').ManifestGrant} ManifestGrant
+ */
+
+/**
  * A manifest as it applies to this installation: the validated manifest with
  * every `whenInstalled` block whose plugin is installed merged in.
  * @typedef {PluginManifest} EffectiveManifest
@@ -68,6 +72,7 @@ const APP_OWNER = 'app';
  * @property {Array<{ owner: string, configMap: string, shared: string[] }>} r2Buckets - Maps of R2 buckets; `configMap` is the config path of the map, and `shared` names the members that are one bucket for every environment
  * @property {Array<{ owner: string, id: string, module: string }>} migrations - Every migration core, the plugins, and the app declare, sorted by id; `module` is relative to the owner's directory (`app/` for the app)
  * @property {Array<{ owner: string, name: string, module: string }>} jobs - Every background job core, the plugins, and the app declare, sorted by name; `module` is relative to the owner's directory (`app/` for the app)
+ * @property {Array<{ owner: string, role: string, grants: ManifestGrant[] }>} permissions - Every grant core, the plugins, and the app add to a role, in entry order, then the app's
  * @property {string[]} templateHelpers - Every template helper name core, the plugins, and the app declare, without repeats, sorted by code unit
  */
 
@@ -124,6 +129,7 @@ export function resolveInstallation(options) {
         r2Buckets: collect(entries, (manifest) => manifest.cloudflare.r2Buckets),
         migrations: collectMigrations(entries, app),
         jobs: collectJobs(entries, app),
+        permissions: collectPermissions(entries, app),
         templateHelpers: collectTemplateHelpers(entries, app),
     };
 
@@ -355,6 +361,17 @@ function collectJobs(entries, app) {
     }
 
     return jobs.sort(compareByName);
+}
+
+// In entry order, then the app's. Any number of owners may add to one role.
+function collectPermissions(entries, app) {
+    const permissions = collect(entries, (manifest) => manifest.permissions);
+
+    for (const permission of app?.permissions ?? []) {
+        permissions.push({ owner: APP_OWNER, ...permission });
+    }
+
+    return permissions;
 }
 
 // Several owners may declare one helper name, because registering a helper

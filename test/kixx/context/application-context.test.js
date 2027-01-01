@@ -126,6 +126,37 @@ describe('ApplicationContext', ({ describe }) => {
         });
     });
 
+    describe('permissions', ({ it }) => {
+        it('is an empty frozen list when the option is absent', () => {
+            const context = makeApplicationContext();
+
+            assertEqual(0, context.permissions.length);
+            assert(Object.isFrozen(context.permissions));
+        });
+
+        it('is a deeply frozen copy of the given list', () => {
+            const permissions = [
+                { owner: 'app', role: 'developer', grants: [ { action: [ 'list' ], resource: 'pages' } ] },
+            ];
+
+            const context = new ApplicationContext({ logger: {}, env: {}, runtime: {}, permissions });
+
+            assertEqual(JSON.stringify(permissions), JSON.stringify(context.permissions));
+            assert(Object.isFrozen(context.permissions));
+            assert(Object.isFrozen(context.permissions[0]));
+            assert(Object.isFrozen(context.permissions[0].grants));
+            assert(Object.isFrozen(context.permissions[0].grants[0].action));
+            assertEqual(false, Object.isFrozen(permissions[0].grants[0]), 'leaves the caller\'s list alone');
+        });
+
+        it('throws an AssertionError when the option is not an array', () => {
+            const error = catchError(() => new ApplicationContext({ logger: {}, env: {}, runtime: {}, permissions: {} }));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches('options.permissions', error.message);
+        });
+    });
+
     describe('registerService / getService', ({ it }) => {
         it('registers a service and returns this for chaining', () => {
             const context = makeApplicationContext();

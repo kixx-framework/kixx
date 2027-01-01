@@ -229,7 +229,7 @@ describe('fixture project', ({ describe }) => {
     describe('registries', ({ it }) => {
         it('export the same names for both targets', () => {
             assertEqual(
-                'LoggerWriter,ServerRequest,configDefaults,contentRoots,jobs,migrations,plugins,secrets,templateHelpers',
+                'LoggerWriter,ServerRequest,configDefaults,contentRoots,jobs,migrations,permissions,plugins,secrets,templateHelpers',
                 Object.keys(nodeRegistry).sort().join(','),
             );
             assertEqual(
@@ -314,6 +314,15 @@ describe('fixture project', ({ describe }) => {
 
                 assertEqual('Tidies the pages.', registry.jobs[1].module.description);
                 assert(isFunction(registry.jobs[0].module.handler));
+            }
+        });
+
+        it('list the grants of the visits plugin, then the app, with their owners', () => {
+            for (const registry of [ nodeRegistry, cloudflareRegistry ]) {
+                assertEqual(
+                    'visits:counter,app:counter,app:reader',
+                    registry.permissions.map((item) => `${ item.owner }:${ item.role }`).join(','),
+                );
             }
         });
 
@@ -483,6 +492,10 @@ describe('fixture project', ({ describe }) => {
             assertEqual(nodeRegistry.jobs[1].module, jobs[1].module);
             assert(Object.isFrozen(jobs));
             assert(Object.isFrozen(jobs[0]));
+        });
+
+        it('exposes the declared grants on the app context, deeply frozen', () => {
+            assertDeclaredPermissions(nodeRegistry, booted.appContext);
         });
 
         it('registers every service the manifests declare', () => {
@@ -855,6 +868,10 @@ describe('fixture project', ({ describe }) => {
             assert(Object.isFrozen(jobs));
         });
 
+        it('exposes the declared grants on the app context, deeply frozen', () => {
+            assertDeclaredPermissions(cloudflareRegistry, booted.appContext);
+        });
+
         it('keeps the count in the namespace bound as KEY_VALUE_STORE', () => {
             const puts = booted.env.KEY_VALUE_STORE.calls.filter(({ method }) => method === 'put');
             const isFailureCount = ({ key }) => key.startsWith('kixx:deploy-key-failures:');
@@ -1067,6 +1084,32 @@ describe('fixture project', ({ describe }) => {
         });
     });
 
+    describe('booted from a registry generated before permissions existed', ({ it }) => {
+        it('boots a Cloudflare registry with no permissions export with an empty list', () => {
+            const { permissions, ...registry } = cloudflareRegistry;
+            const booted = bootOnCloudflare({
+                DEPLOY_KEY_HASH: SECRET_VALUES.DEPLOY_KEY_HASH,
+                FIXTURE_APP_SECRET: SECRET_VALUES.FIXTURE_APP_SECRET,
+                PANEL_SIGNING_SECRET: SECRET_VALUES.PANEL_SIGNING_SECRET,
+            }, registry);
+
+            assertEqual(3, permissions.length);
+            assertEqual(0, booted.appContext.permissions.length);
+        });
+
+        it('boots a Node.js registry with no permissions export with an empty list', async () => {
+            const { permissions, ...registry } = nodeRegistry;
+            const booted = await bootOnNode(registry);
+
+            try {
+                assertEqual(3, permissions.length);
+                assertEqual(0, booted.appContext.permissions.length);
+            } finally {
+                await booted.close();
+            }
+        });
+    });
+
     describe('booted from a registry generated before migrations existed', ({ it }) => {
         it('boots a Cloudflare registry made before migrations with an empty list', () => {
             const { migrations, ...registry } = cloudflareRegistry;
@@ -1134,3 +1177,13 @@ describe('fixture project', ({ describe }) => {
         });
     });
 });
+
+// The fixture has no plugin that reads grants, so they are only carried.
+function assertDeclaredPermissions(registry, appContext) {
+    const { permissions } = appContext;
+
+    assertEqual(JSON.stringify(registry.permissions), JSON.stringify(permissions));
+    assert(Object.isFrozen(permissions));
+    assert(Object.isFrozen(permissions[0].grants[0].action));
+    assertEqual(false, Object.isFrozen(registry.permissions), 'leaves the registry\'s own list alone');
+}

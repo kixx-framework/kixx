@@ -72,6 +72,16 @@ function makeManifest() {
             { name: 'send-digest', module: './jobs/send-digest.js' },
             { name: 'purge2', module: './jobs/purge.js' },
         ],
+        permissions: [
+            {
+                role: 'developer',
+                grants: [
+                    { action: '*', resource: 'urn:visits:counts' },
+                    { action: [ 'list', 'view' ], resource: 'urn:visits:reports' },
+                ],
+            },
+            { role: 'root-admin2', grants: [ { action: 'list', resource: '*' } ] },
+        ],
         whenInstalled: {
             admin: {
                 routes: [ { module: './admin-routes.js', mount: '/admin/visits', name: 'admin-visits' } ],
@@ -221,6 +231,7 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual('send-digest,purge2', result.jobs.map((job) => job.name).join(','));
             assertEqual('./jobs/purge.js', result.jobs[1].module);
             assertEqual('name,module', Object.keys(result.jobs[0]).join(','));
+            assertEqual(JSON.stringify(makeManifest().permissions), JSON.stringify(result.permissions));
             assertEqual('/admin/visits', result.whenInstalled.admin.routes[0].mount);
             assertEqual(0, result.whenInstalled.admin.lifecycle.length);
             assertEqual(0, Object.keys(result.whenInstalled.admin.content).length);
@@ -244,6 +255,7 @@ describe('plugin-manifest', ({ describe }) => {
             assert(Object.isFrozen(result.cloudflare.d1Databases[0]));
             assert(Object.isFrozen(result.migrations[0]));
             assert(Object.isFrozen(result.jobs[0]));
+            assert(Object.isFrozen(result.permissions[0].grants[1].action));
             assert(Object.isFrozen(result.whenInstalled.admin.routes[0]));
 
             assertEqual(before, JSON.stringify(manifest));
@@ -272,6 +284,7 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual(0, result.templateHelpers.length);
             assertEqual(0, result.migrations.length);
             assertEqual(0, result.jobs.length);
+            assertEqual(0, result.permissions.length);
             assertEqual(0, Object.keys(result.whenInstalled).length);
         });
 
@@ -603,8 +616,59 @@ describe('plugin-manifest', ({ describe }) => {
                 value: 'not a manifest key',
             },
 
+            // permissions (PLUG-1)
+            { rule: 'permissions is an array', change: set('permissions', {}), source: 'permissions', value: 'array' },
+            { rule: 'a permission is an object', change: set('permissions.0', 'developer'), source: 'permissions[0]', value: 'JSON object' },
+            { rule: 'a permission holds only role and grants', change: set('permissions.0.name', 'x'), source: 'permissions[0].name', value: 'not a manifest key' },
+            { rule: 'a role is required', change: unset('permissions.0.role'), source: 'permissions[0].role', value: 'is required' },
+            { rule: 'a role is lowercase', change: set('permissions.0.role', 'Root Admin'), source: 'permissions[0].role', value: '"Root Admin"' },
+            {
+                rule: 'a role is declared once',
+                change: set('permissions.1.role', 'developer'),
+                source: 'permissions[1].role',
+                value: '"developer" is declared more than once',
+            },
+            { rule: 'grants are required', change: unset('permissions.0.grants'), source: 'permissions[0].grants', value: 'is required' },
+            { rule: 'grants are an array', change: set('permissions.0.grants', {}), source: 'permissions[0].grants', value: 'array' },
+            { rule: 'grants are not empty', change: set('permissions.0.grants', []), source: 'permissions[0].grants', value: 'at least one grant' },
+            { rule: 'a grant is an object', change: set('permissions.0.grants.0', '*'), source: 'permissions[0].grants[0]', value: 'JSON object' },
+            {
+                rule: 'a grant holds no effect',
+                change: set('permissions.0.grants.0.effect', 'deny'),
+                source: 'permissions[0].grants[0].effect',
+                value: 'not a manifest key',
+            },
+            { rule: 'an action is required', change: unset('permissions.0.grants.0.action'), source: 'permissions[0].grants[0].action', value: 'is required' },
+            { rule: 'an action is a string', change: set('permissions.0.grants.0.action', 7), source: 'permissions[0].grants[0].action', value: '7' },
+            { rule: 'an action is not empty', change: set('permissions.0.grants.0.action', ''), source: 'permissions[0].grants[0].action', value: 'non-empty string' },
+            {
+                rule: 'a list of actions is not empty',
+                change: set('permissions.0.grants.0.action', []),
+                source: 'permissions[0].grants[0].action',
+                value: 'at least one action',
+            },
+            {
+                rule: 'each listed action is a non-empty string',
+                change: set('permissions.0.grants.1.action.1', null),
+                source: 'permissions[0].grants[1].action[1]',
+                value: 'null',
+            },
+            { rule: 'a resource is required', change: unset('permissions.0.grants.0.resource'), source: 'permissions[0].grants[0].resource', value: 'is required' },
+            {
+                rule: 'a resource is one string',
+                change: set('permissions.0.grants.0.resource', [ 'a' ]),
+                source: 'permissions[0].grants[0].resource',
+                value: 'an array',
+            },
+            {
+                rule: 'a whenInstalled block declares no permissions',
+                change: set('whenInstalled.admin.permissions', [ { role: 'developer', grants: [ { action: '*', resource: 'x' } ] } ]),
+                source: 'whenInstalled.admin.permissions',
+                value: 'not a manifest key',
+            },
+
             // unknown keys
-            { rule: 'an unknown top-level key', change: set('permissions', []), source: 'permissions', value: '"permissions" is not a manifest key' },
+            { rule: 'an unknown top-level key', change: set('widgets', []), source: 'widgets', value: '"widgets" is not a manifest key' },
         ];
 
         for (const { rule, change, source, value } of cases) {
@@ -699,6 +763,13 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual(0, validateCore(makeCoreManifest()).templateHelpers.length);
         });
 
+        it('accepts permissions in core\'s manifest', () => {
+            const permissions = [ { role: 'developer', grants: [ { action: '*', resource: 'core' } ] } ];
+            const result = validateCore(makeCoreManifest({ permissions }));
+
+            assertEqual('developer', result.permissions[0].role);
+        });
+
         it('rejects a manifest named kixx without isCore', () => {
             const caught = catchError(() => {
                 validatePluginManifest(makeMinimalManifest({ name: 'kixx' }), { file: CORE_FILE, directoryName: 'kixx' });
@@ -775,11 +846,13 @@ describe('plugin-manifest', ({ describe }) => {
             assertEqual(0, result.templateHelpers.length);
             assertEqual(0, result.migrations.length);
             assertEqual(0, result.jobs.length);
+            assertEqual(0, result.permissions.length);
             assert(Object.isFrozen(result));
             assert(Object.isFrozen(result.secrets));
             assert(Object.isFrozen(result.templateHelpers));
             assert(Object.isFrozen(result.migrations));
             assert(Object.isFrozen(result.jobs));
+            assert(Object.isFrozen(result.permissions));
         });
 
         it('accepts migrations, with module paths as written', () => {
@@ -838,6 +911,16 @@ describe('plugin-manifest', ({ describe }) => {
                 'jobs[2].schedule | jobs[1].name | jobs[1].module | jobs[2].name',
                 caught.errors.map((p) => p.source).join(' | '),
             );
+        });
+
+        it('accepts permissions, and applies their rules', () => {
+            const permissions = [ { role: 'developer', grants: [ { action: '*', resource: 'pages' } ] } ];
+
+            assertEqual(JSON.stringify(permissions), JSON.stringify(validateApp({ permissions }).permissions));
+
+            const caught = catchError(() => validateApp({ permissions: [ { role: 'developer', grants: [] } ] }));
+
+            assertEqual('permissions[0].grants', caught?.errors[0].source);
         });
 
         it('accepts secrets and normalizes them', () => {

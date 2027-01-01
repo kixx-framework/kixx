@@ -76,10 +76,11 @@ const MANIFEST_KEYS = [
     'templateHelpers',
     'migrations',
     'jobs',
+    'permissions',
     'whenInstalled',
 ];
 
-const APP_MANIFEST_KEYS = [ 'secrets', 'templateHelpers', 'migrations', 'jobs' ];
+const APP_MANIFEST_KEYS = [ 'secrets', 'templateHelpers', 'migrations', 'jobs', 'permissions' ];
 
 const PLUGIN_ONLY_KEYS = [ 'core', 'dependencies', 'whenInstalled' ];
 const CORE_ONLY_ADAPTER_KEYS = [ 'loggerWriter', 'serverRequest' ];
@@ -113,6 +114,18 @@ const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
  * @typedef {Object} ManifestJob
  * @property {string} name - Kebab-case words, such as `send-digest`
  * @property {string} module - Module path of the job module
+ */
+
+/**
+ * @typedef {Object} ManifestGrant
+ * @property {(string|string[])} action - The action, or the list of them, the grant allows
+ * @property {string} resource - What the grant allows it on
+ */
+
+/**
+ * @typedef {Object} ManifestPermission
+ * @property {string} role - Id of the role the grants are added to
+ * @property {ManifestGrant[]} grants - Never empty
  */
 
 /**
@@ -164,6 +177,7 @@ const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
  * @property {string[]} templateHelpers - Names of the template helpers the plugin's code registers
  * @property {ManifestMigration[]} migrations - Migrations the plugin declares, in manifest order
  * @property {ManifestJob[]} jobs - Background jobs the plugin declares, in manifest order
+ * @property {ManifestPermission[]} permissions - Grants the plugin adds to roles, in manifest order, one entry for each role
  * @property {Object<string, ManifestWhenInstalledBlock>} whenInstalled - Contributions made only when the named plugin is installed
  */
 
@@ -173,6 +187,7 @@ const WHEN_INSTALLED_KEYS = [ 'lifecycle', 'routes', 'content' ];
  * @property {string[]} templateHelpers - Names of the template helpers the app's code registers
  * @property {ManifestMigration[]} migrations - Migrations the app declares, in manifest order; module paths are relative to `app/`
  * @property {ManifestJob[]} jobs - Background jobs the app declares, in manifest order; module paths are relative to `app/`
+ * @property {ManifestPermission[]} permissions - Grants the app adds to roles, in manifest order, one entry for each role
  */
 
 
@@ -230,6 +245,7 @@ export function validateAppManifest(manifest, options) {
     let templateHelpers = [];
     let migrations = [];
     let jobs = [];
+    let permissions = [];
 
     if (isPlainObject(manifest)) {
         reportUnknownKeys(problems, manifest, '', APP_MANIFEST_KEYS);
@@ -237,6 +253,7 @@ export function validateAppManifest(manifest, options) {
         templateHelpers = readTemplateHelpers(problems, manifest.templateHelpers);
         migrations = readMigrations(problems, manifest.migrations);
         jobs = readJobs(problems, manifest.jobs);
+        permissions = readPermissions(problems, manifest.permissions);
     } else {
         report(problems, '', 'must be a JSON object');
     }
@@ -245,7 +262,7 @@ export function validateAppManifest(manifest, options) {
         throw createManifestError('app', file, problems, validateAppManifest);
     }
 
-    return deepFreeze({ secrets, templateHelpers, migrations, jobs });
+    return deepFreeze({ secrets, templateHelpers, migrations, jobs, permissions });
 }
 
 function readPluginManifest(problems, manifest, options) {
@@ -290,6 +307,7 @@ function readPluginManifest(problems, manifest, options) {
         templateHelpers: readTemplateHelpers(problems, manifest.templateHelpers),
         migrations: readMigrations(problems, manifest.migrations),
         jobs: readJobs(problems, manifest.jobs),
+        permissions: readPermissions(problems, manifest.permissions),
         whenInstalled: isCore ? {} : readWhenInstalled(problems, manifest.whenInstalled, ownName),
     });
 
@@ -674,6 +692,59 @@ function readJobs(problems, value) {
     });
 }
 
+function readPermissions(problems, value) {
+    const roles = new Set();
+
+    return readObjectList(problems, value, 'permissions', [ 'role', 'grants' ]).map((entry) => {
+        const { item, path } = entry;
+        const role = readString(problems, item.role, `${ path }.role`, ROUTE_NAME_PATTERN);
+
+        if (role !== null) {
+            if (roles.has(role)) {
+                report(problems, `${ path }.role`, `${ describe(role) } is declared more than once`);
+            }
+
+            roles.add(role);
+        }
+
+        return { role, grants: readGrants(problems, item.grants, `${ path }.grants`) };
+    });
+}
+
+function readGrants(problems, value, path) {
+    if (isUndefined(value)) {
+        report(problems, path, 'is required');
+        return [];
+    }
+
+    if (Array.isArray(value) && value.length === 0) {
+        report(problems, path, 'must hold at least one grant');
+        return [];
+    }
+
+    return readObjectList(problems, value, path, [ 'action', 'resource' ]).map((entry) => {
+        const { item, path: itemPath } = entry;
+
+        return {
+            action: readGrantAction(problems, item.action, `${ itemPath }.action`),
+            resource: readNonEmptyString(problems, item.resource, `${ itemPath }.resource`),
+        };
+    });
+}
+
+// One action, or a list of them, kept in the form the manifest wrote it.
+function readGrantAction(problems, value, path) {
+    if (!Array.isArray(value)) {
+        return readNonEmptyString(problems, value, path);
+    }
+
+    if (value.length === 0) {
+        report(problems, path, 'must hold at least one action');
+    }
+
+    return value.map((action, index) => readNonEmptyString(problems, action, `${ path }[${ index }]`));
+}
+
 function readWhenInstalled(problems, value, ownName) {
     const whenInstalled = {};
 
@@ -730,6 +801,20 @@ function readString(problems, value, path, pattern) {
 
     if (!isString(value) || !pattern.test(value)) {
         report(problems, path, `${ describe(value) } must match ${ pattern }`);
+        return null;
+    }
+
+    return value;
+}
+
+function readNonEmptyString(problems, value, path) {
+    if (isUndefined(value)) {
+        report(problems, path, 'is required');
+        return null;
+    }
+
+    if (!isNonEmptyString(value)) {
+        report(problems, path, `${ describe(value) } must be a non-empty string`);
         return null;
     }
 

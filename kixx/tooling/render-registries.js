@@ -48,6 +48,7 @@ const REGISTRY_NAMES = [
     'templateHelpers',
     'migrations',
     'jobs',
+    'permissions',
 ];
 const ROUTES_NAMES = [ 'mountRoutes', 'pluginRoutes' ];
 
@@ -167,6 +168,9 @@ function renderTargetRegistry(model, target) {
         '',
         '// Every declared job, sorted by name. `module` is the job module.',
         ...wrapLines('export const jobs = [', jobEntries, '];'),
+        '',
+        '// Every grant a manifest adds to a role: core\'s, the plugins\', the app\'s.',
+        `export const permissions = ${ JSON.stringify(installation.permissions, null, 4) };`,
     ]);
 }
 

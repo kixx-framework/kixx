@@ -61,8 +61,8 @@ function makePlugin(name, overrides) {
     return validatePluginManifest(manifest, { file: `plugins/${ name }/plugin.json`, directoryName: name });
 }
 
-function makeApp(secrets, templateHelpers, migrations, jobs) {
-    return validateAppManifest({ secrets, templateHelpers, migrations, jobs }, { file: 'app/app.json' });
+function makeApp(secrets, templateHelpers, migrations, jobs, permissions) {
+    return validateAppManifest({ secrets, templateHelpers, migrations, jobs, permissions }, { file: 'app/app.json' });
 }
 
 function migration(id) {
@@ -71,6 +71,10 @@ function migration(id) {
 
 function job(name) {
     return { name, module: `./jobs/${ name }.js` };
+}
+
+function permission(role, resource) {
+    return { role, grants: [ { action: '*', resource } ] };
 }
 
 // A plugin that uses every part of a manifest the model reads.
@@ -437,6 +441,30 @@ describe('resolveInstallation', ({ describe }) => {
             assert(Object.isFrozen(installation.jobs[0]));
         });
 
+        it('lists the grants of core, the plugins in lifecycle order, and the app, one role shared', () => {
+            const installation = resolveInstallation({
+                core: makeCore({ permissions: [ permission('developer', 'core') ] }),
+                plugins: [
+                    // Named first, and last by its dependency.
+                    makePlugin('admin', {
+                        dependencies: [ 'visits' ],
+                        permissions: [ permission('editor', 'admin'), permission('developer', 'admin') ],
+                    }),
+                    makePlugin('visits', { permissions: [ permission('developer', 'visits') ] }),
+                ],
+                app: makeApp([], [], [], [], [ permission('developer', 'app') ]),
+            });
+
+            assertEqual(
+                'kixx:developer,visits:developer,admin:editor,admin:developer,app:developer',
+                installation.permissions.map((item) => `${ item.owner }:${ item.role }`).join(','),
+            );
+
+            assertEqual('app', installation.permissions[4].grants[0].resource);
+            assertEqual('owner,role,grants', Object.keys(installation.permissions[0]).join(','));
+            assert(Object.isFrozen(installation.permissions[0].grants[0]));
+        });
+
         it('lists the template helper names of core, the plugins, and the app, sorted, each once', () => {
             const installation = resolveInstallation({
                 core: makeCore({ templateHelpers: [ 'if', 'each', 'formatDate' ] }),
@@ -460,6 +488,7 @@ describe('resolveInstallation', ({ describe }) => {
             assertEqual(0, installation.templateHelpers.length);
             assertEqual(0, installation.migrations.length);
             assertEqual(0, installation.jobs.length);
+            assertEqual(0, installation.permissions.length);
             assertEqual(0, installation.d1Databases.length);
             assertEqual(0, installation.r2Buckets.length);
         });

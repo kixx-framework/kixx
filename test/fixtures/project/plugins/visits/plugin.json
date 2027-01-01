@@ -41,6 +41,9 @@
     "jobs": [
         { "name": "count-visits", "module": "./jobs/count-visits.js" }
     ],
+    "permissions": [
+        { "role": "counter", "grants": [ { "action": [ "read", "reset" ], "resource": "visits" } ] }
+    ],
     "whenInstalled": {
         "panel": {
             "routes": [

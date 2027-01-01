@@ -1,5 +1,6 @@
 import RequestContext from './request-context.js';
 import BaseContext from './base-context.js';
+import deepFreeze from '../utils/deep-freeze.js';
 import {
     assert,
     isFunction,
@@ -37,6 +38,16 @@ import {
  * @property {Object} module - The job module's namespace object
  */
 
+/**
+ * Grants a manifest adds to a role, as the generated registry lists them.
+ * Core only carries the list; the plugin that owns roles defines what a role
+ * is and evaluates the grants.
+ * @typedef {Object} DeclaredPermission
+ * @property {string} owner - `kixx`, a plugin's name, or `app`
+ * @property {string} role - The role's id, such as `developer`
+ * @property {Array<{ action: (string|string[]), resource: string }>} grants
+ */
+
 
 /**
  * Application-scoped context that owns the shared service and collection
@@ -58,6 +69,7 @@ export default class ApplicationContext extends BaseContext {
     #closed = false;
     #migrations;
     #jobs;
+    #permissions;
 
     /**
      * @param {Object} options
@@ -67,7 +79,8 @@ export default class ApplicationContext extends BaseContext {
      * @param {AppRuntime} options.runtime - Runtime metadata shared with every request context.
      * @param {DeclaredMigration[]} [options.migrations] - Declared migrations, sorted by id. Defaults to an empty list.
      * @param {DeclaredJob[]} [options.jobs] - Declared jobs, sorted by name. Defaults to an empty list.
-     * @throws {AssertionError} When options.migrations or options.jobs is given and is not an array
+     * @param {DeclaredPermission[]} [options.permissions] - Declared grants, in the registry's order. Defaults to an empty list.
+     * @throws {AssertionError} When options.migrations, options.jobs, or options.permissions is given and is not an array
      */
     constructor(options) {
         const {
@@ -77,17 +90,22 @@ export default class ApplicationContext extends BaseContext {
             runtime,
             migrations = [],
             jobs = [],
+            permissions = [],
         } = options ?? {};
 
         super({ config, env, logger, runtime });
 
         assertArray(migrations, 'ApplicationContext: options.migrations');
         assertArray(jobs, 'ApplicationContext: options.jobs');
+        assertArray(permissions, 'ApplicationContext: options.permissions');
 
         // Frozen one level deep only: each `module` is a module namespace,
         // which is already sealed and must not be walked.
         this.#migrations = Object.freeze(migrations.map((migration) => Object.freeze({ ...migration })));
         this.#jobs = Object.freeze(jobs.map((job) => Object.freeze({ ...job })));
+
+        // Plain data all the way down, so it is copied and frozen whole.
+        this.#permissions = deepFreeze(structuredClone(permissions));
     }
 
     /**
@@ -106,6 +124,16 @@ export default class ApplicationContext extends BaseContext {
      */
     get jobs() {
         return this.#jobs;
+    }
+
+    /**
+     * Every grant the installed manifests add to a role: core's, then each
+     * plugin's in lifecycle order, then the app's. Deeply frozen. Core never
+     * evaluates them.
+     * @type {ReadonlyArray<DeclaredPermission>}
+     */
+    get permissions() {
+        return this.#permissions;
     }
 
     /**

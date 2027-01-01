@@ -90,6 +90,9 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
     "jobs": [
         { "name": "count-visits", "module": "./jobs/count-visits.js" }
     ],
+    "permissions": [
+        { "role": "developer", "grants": [ { "action": "*", "resource": "urn:visits:counts" } ] }
+    ],
     "whenInstalled": {
         "admin": {
             "routes": [ { "module": "./admin-routes.js", "mount": "/admin/visits", "name": "admin-visits" } ]
@@ -122,6 +125,7 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
 | `templateHelpers` | The names of the template helpers the plugin registers with `registerTemplateHelper()`. Letters, digits, and underscores, not starting with a digit. See "Template Helpers". |
 | `migrations` | Objects with only `id` and `module` (a module path). See "Migrations". |
 | `jobs` | Objects with only `name` and `module` (a module path). See "Jobs". |
+| `permissions` | Objects with only `role` and `grants`. A role appears once, and `grants` is a non-empty list of objects with only `action` and `resource`. See "Permissions". |
 | `whenInstalled` | An object keyed by another plugin's name. Each value holds `lifecycle`, `routes`, or `content`, at least one, under the rules above. See "Contributing Only When Another Plugin Is Installed". |
 
 Three kinds of path appear:
@@ -132,7 +136,7 @@ Three kinds of path appear:
 
 **Core's manifest** (`kixx/plugin.json`) uses the same keys, with three differences. It has no `core`, `dependencies`, or `whenInstalled`. Each of its adapters must also name `loggerWriter` and `serverRequest`: a module path whose default export is the class. A plugin's manifest can't hold either.
 
-**The app manifest** (`app/app.json`) holds only `secrets`, `templateHelpers`, `migrations`, and `jobs`. Its module paths are relative to `app/`. A project without the file declares none.
+**The app manifest** (`app/app.json`) holds only `secrets`, `templateHelpers`, `migrations`, `jobs`, and `permissions`. Its module paths are relative to `app/`. A project without the file declares none.
 
 **Across manifests**, the generator rejects: a dependency that isn't installed, a dependency cycle, a plugin whose `core` is newer than core or of another major version, and a service, config key, secret, Durable Object class, route mount, route name, migration id, or job name declared twice. It reports every such problem in one error.
 
@@ -194,7 +198,7 @@ The generator reads `kixx/plugin.json`, each `plugins/<name>/plugin.json`, and `
 
 | File | Holds |
 |---|---|
-| `node-registry.generated.js` | For Node.js and Deno: `LoggerWriter`, `ServerRequest`, `plugins`, `configDefaults`, `secrets`, `contentRoots`, `templateHelpers`, `migrations`, `jobs`. |
+| `node-registry.generated.js` | For Node.js and Deno: `LoggerWriter`, `ServerRequest`, `plugins`, `configDefaults`, `secrets`, `contentRoots`, `templateHelpers`, `migrations`, `jobs`, `permissions`. |
 | `cloudflare-registry.generated.js` | The same exports for Cloudflare. It imports no Durable Object class. |
 | `cloudflare-durable-objects.generated.js` | One export per Durable Object class. Only Cloudflare can load it. |
 | `routes.generated.js` | `pluginRoutes`: every route the plugins contribute. For both targets. |
@@ -210,6 +214,7 @@ A target registry's exports:
 - `templateHelpers`: every declared template helper name, sorted, each once.
 - `migrations`: every declared migration, sorted by id, as `{ owner, id, module }`, where `owner` is `kixx`, a plugin's name, or `app`, and `module` is the migration module itself. The entry point passes the list to boot, and the `ApplicationContext` exposes it, frozen, as `context.migrations`.
 - `jobs`: every declared background job, sorted by name, as `{ owner, name, module }`. It reaches `context.jobs` the same way.
+- `permissions`: every grant a manifest adds to a role, as `{ owner, role, grants }`: core's, then each plugin's in lifecycle order, then the app's. It reaches `context.permissions` the same way, deeply frozen.
 
 Rules:
 
@@ -436,6 +441,30 @@ export async function handler(context, job) { }
 The module may export nothing else, so a mistyped setting is never silently ignored.
 
 Core runs no job and reads no job module. It only carries the declared list from the manifests, through the generated registries, to `context.jobs`. The job-queue plugin checks each module's exports at boot. Handlers, enqueueing, schedules, and retries are in `plugins/job-queue/docs/jobs.md`.
+
+## Permissions
+
+A plugin adds grants to roles under `permissions` in `plugin.json`, and the app adds its own in `app/app.json`:
+
+```json
+"permissions": [
+    {
+        "role": "developer",
+        "grants": [
+            { "action": "*", "resource": "urn:visits:counts" },
+            { "action": [ "list", "view" ], "resource": "urn:visits:reports" }
+        ]
+    }
+]
+```
+
+**Only the admin plugin reads grants. In a project without it they are carried and unused, and nothing reports it.**
+
+- **`role`** is a role's id: lowercase letters, digits, and hyphens, starting with a letter. One manifest names a role once. Any number of manifests may add to the same role.
+- **`grants`** is a non-empty list. `action` is a non-empty string, or a non-empty list of them. `resource` is a non-empty string. A grant holds nothing else: it only allows, so there is no `effect`.
+- **Not in a `whenInstalled` block.**
+
+Core checks this shape and carries the list, through the generated registries, to `context.permissions`. It doesn't know what a role is, and evaluates nothing.
 
 ## Deploy Key
 

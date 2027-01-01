@@ -31,6 +31,7 @@ const SHUTDOWN_TIMEOUT_MS = 10000;
  * @property {Object[]} [contentRoots] - The installed plugins' content directories. Needed, with templateHelpers, when the server renders the working tree.
  * @property {Array<{ owner: string, id: string, module: Object }>} [migrations] - Every declared migration, sorted by id; the app context exposes them
  * @property {Array<{ owner: string, name: string, module: Object }>} [jobs] - Every declared background job, sorted by name; the app context exposes them
+ * @property {Array<{ owner: string, role: string, grants: Object[] }>} [permissions] - Every grant a manifest adds to a role; the app context exposes them
  */
 
 /**

@@ -326,6 +326,49 @@ describe('bootApplication', ({ it, describe }) => {
         });
     });
 
+    describe('with declared permissions', ({ it }) => {
+        it('exposes them on the application context, frozen, before any hook runs', () => {
+            const permissions = [
+                { owner: 'visits', role: 'developer', grants: [ { action: '*', resource: 'visits' } ] },
+            ];
+            let seen = null;
+
+            const { appContext } = boot({
+                permissions,
+                plugins: new Map([ [ 'visits', {
+                    register(context) {
+                        seen = context.permissions;
+                    },
+                } ] ]),
+            });
+
+            assertEqual(appContext.permissions, seen);
+            assertEqual(JSON.stringify(permissions), JSON.stringify(seen));
+            assert(Object.isFrozen(seen[0].grants[0]));
+        });
+
+        it('exposes an empty list when the option is absent', () => {
+            assertEqual(0, boot().appContext.permissions.length);
+        });
+
+        it('throws an AssertionError before any hook runs when the option is not an array', () => {
+            let registered = false;
+
+            const error = catchError(() => boot({
+                permissions: new Map(),
+                plugins: new Map([ [ 'visits', {
+                    register() {
+                        registered = true;
+                    },
+                } ] ]),
+            }));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches('options.permissions', error.message);
+            assertEqual(false, registered);
+        });
+    });
+
     describe('with declared secrets', ({ it }) => {
         const secrets = {
             required: [ 'ZEBRA_SECRET', 'ALPHA_SECRET' ],

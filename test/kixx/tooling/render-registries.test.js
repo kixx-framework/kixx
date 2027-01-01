@@ -151,6 +151,7 @@ function makeVisits(overrides) {
         templateHelpers: [ 'visitCount', 'Ordinal' ],
         migrations: [ { id: '2026-12-17-create-visits-table', module: './migrations/create-visits-table.js' } ],
         jobs: [ { name: 'count-visits', module: './jobs/count-visits.js' } ],
+        permissions: [ { role: 'developer', grants: [ { action: [ 'list', 'view' ], resource: 'visits' } ] } ],
         whenInstalled: {
             admin: {
                 routes: [ { module: './admin-routes.js', mount: '/admin/visits', name: 'admin-visits' } ],
@@ -165,6 +166,7 @@ function makeApp() {
         templateHelpers: [ 'initials', 'formatDate' ],
         migrations: [ { id: '2026-12-16-seed', module: './migrations/seed.js' } ],
         jobs: [ { name: 'tidy', module: './jobs/tidy.js' } ],
+        permissions: [ { role: 'developer', grants: [ { action: '*', resource: 'pages' } ] } ],
     }, { file: 'app/app.json' });
 }
 
@@ -320,6 +322,33 @@ describe('renderRegistryFiles', ({ describe }) => {
                 '    { owner: "visits", name: "count-visits", module: visitsJobsCountVisits },',
                 '    { owner: "app", name: "tidy", module: appJobsTidy },',
                 '];',
+                '',
+                '// Every grant a manifest adds to a role: core\'s, the plugins\', the app\'s.',
+                'export const permissions = [',
+                '    {',
+                '        "owner": "visits",',
+                '        "role": "developer",',
+                '        "grants": [',
+                '            {',
+                '                "action": [',
+                '                    "list",',
+                '                    "view"',
+                '                ],',
+                '                "resource": "visits"',
+                '            }',
+                '        ]',
+                '    },',
+                '    {',
+                '        "owner": "app",',
+                '        "role": "developer",',
+                '        "grants": [',
+                '            {',
+                '                "action": "*",',
+                '                "resource": "pages"',
+                '            }',
+                '        ]',
+                '    }',
+                '];',
             ]), files.get(NODE_REGISTRY_FILE_NAME));
         });
 
@@ -414,6 +443,33 @@ describe('renderRegistryFiles', ({ describe }) => {
                 'export const jobs = [',
                 '    { owner: "visits", name: "count-visits", module: visitsJobsCountVisits },',
                 '    { owner: "app", name: "tidy", module: appJobsTidy },',
+                '];',
+                '',
+                '// Every grant a manifest adds to a role: core\'s, the plugins\', the app\'s.',
+                'export const permissions = [',
+                '    {',
+                '        "owner": "visits",',
+                '        "role": "developer",',
+                '        "grants": [',
+                '            {',
+                '                "action": [',
+                '                    "list",',
+                '                    "view"',
+                '                ],',
+                '                "resource": "visits"',
+                '            }',
+                '        ]',
+                '    },',
+                '    {',
+                '        "owner": "app",',
+                '        "role": "developer",',
+                '        "grants": [',
+                '            {',
+                '                "action": "*",',
+                '                "resource": "pages"',
+                '            }',
+                '        ]',
+                '    }',
                 '];',
             ]), files.get(CLOUDFLARE_REGISTRY_FILE_NAME));
         });
@@ -541,7 +597,7 @@ describe('renderRegistryFiles', ({ describe }) => {
         const cloudflare = files.get(CLOUDFLARE_REGISTRY_FILE_NAME);
 
         it('gives both targets the same export names', () => {
-            assertEqual('LoggerWriter,ServerRequest,configDefaults,contentRoots,jobs,migrations,plugins,secrets,templateHelpers', exportNames(node));
+            assertEqual('LoggerWriter,ServerRequest,configDefaults,contentRoots,jobs,migrations,permissions,plugins,secrets,templateHelpers', exportNames(node));
             assertEqual(exportNames(node), exportNames(cloudflare));
         });
 
@@ -627,7 +683,8 @@ describe('renderRegistryFiles', ({ describe }) => {
             assert(text.includes('\nexport const contentRoots = [];\n'));
             assert(text.includes('\nexport const templateHelpers = [];\n'));
             assert(text.includes('\nexport const migrations = [];\n'));
-            assert(text.endsWith('\nexport const jobs = [];\n'));
+            assert(text.includes('\nexport const jobs = [];\n'));
+            assert(text.endsWith('\nexport const permissions = [];\n'));
             assertEqual(0, linesMatching(text, /^import \* as /).length);
         });
 
@@ -661,6 +718,13 @@ describe('renderRegistryFiles', ({ describe }) => {
 
             assertEqual(expected, linesMatching(node, /^ {4}\{ owner: .* name: /).join('\n'));
             assertEqual(expected, linesMatching(cloudflare, /^ {4}\{ owner: .* name: /).join('\n'));
+        });
+
+        it('carries the same grants for both targets, in the model\'s order', () => {
+            const expected = JSON.stringify(makeInstallation().permissions);
+
+            assertEqual(expected, JSON.stringify(readDataExport(node, 'permissions')));
+            assertEqual(expected, JSON.stringify(readDataExport(cloudflare, 'permissions')));
         });
 
         it('imports a module once when it is both a lifecycle module and a job', () => {

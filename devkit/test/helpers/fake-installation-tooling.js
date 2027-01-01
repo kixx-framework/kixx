@@ -24,6 +24,7 @@ const MANIFEST_KEYS = Object.freeze([
     'cloudflare',
     'secrets',
     'migrations',
+    'permissions',
 ]);
 
 const CORE_MANIFEST_FILE = 'kixx/plugin.json';
