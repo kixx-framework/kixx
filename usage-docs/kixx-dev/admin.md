@@ -2,7 +2,10 @@
 
 `admin migrations` lists the data migrations your app and its plugins
 declare on one of your [environments](env.md), and runs them one batch at a
-time. The other `admin` commands are not available in this version.
+time. `admin jobs` lists an environment's background jobs and schedules,
+shows one job, and retries a failed one: see
+[Background jobs](#background-jobs). The other `admin` commands are not
+available in this version.
 
 ```sh
 kixx-dev admin migrations -e <environment> [directory]
@@ -32,10 +35,11 @@ site origin, and its deploy key, from the `KIXX_DEPLOY_KEY` environment
 variable or `app.environments.<name>.deployKey` in `.kixx/secrets.json`. See
 [env.md](env.md) and [deploy-key.md](deploy-key.md).
 
-The app running there must install the doc-store plugin, which runs the
-migrations and records their progress in its `Migration` ledger. How to
-write a migration is in the plugin's `docs/migrations.md`. The HTTP API the
-command speaks is in the [Admin API](../kixx-app/admin-api.md).
+For `admin migrations`, the app running there must install the doc-store
+plugin, which runs the migrations and records their progress in its `Migration` ledger. How to
+write a migration is in the plugin's `docs/migrations.md`. For `admin jobs`,
+it must install the job-queue plugin. The HTTP API both commands speak is in
+the [Admin API](../kixx-app/admin-api.md).
 
 ## Listing migrations
 
@@ -123,9 +127,10 @@ endpoint (its app doesn't install doc-store), `ServerOverloadedError` when
 it stays overloaded, and a plain `UsageError` when it is refusing requests
 from your address after too many with a wrong key. Each exits `2`.
 
-## `--json`
+## `--json` for migrations
 
-The deploy key is never in the output. Without `--run`, `data` is:
+The deploy key is never in the output. For `admin migrations` without
+`--run`, `data` is:
 
 ```json
 {
@@ -168,8 +173,118 @@ A refusal with exit `25`, `26`, or `27` carries `data.id`. Exit `26` adds
 adds `data.status` and `data.error`, the ledger's, each `null` when not
 known.
 
+## Background jobs
+
+```sh
+kixx-dev admin jobs -e <environment> [--status <status>] [--name <name>] [--limit <n>] [--cursor <cursor>] [directory]
+kixx-dev admin jobs -e <environment> --show <id> [directory]
+kixx-dev admin jobs -e <environment> --retry <id> [directory]
+kixx-dev admin jobs -e <environment> --schedules [directory]
+```
+
+| Option | What it does |
+| --- | --- |
+| `-e`, `--environment <name>` | The environment, such as `production`. Required. |
+| `--status <status>` | List only jobs that are `pending`, `running`, `completed`, or `failed`. |
+| `--name <name>` | List only jobs with this name. |
+| `--limit <n>` | The most jobs to list, from 1 to 200. The default is 50. |
+| `--cursor <cursor>` | List the next page: the cursor the previous one printed. |
+| `--show <id>` | Print everything about one job. |
+| `--retry <id>` | Queue a failed job again. It runs at once; there is no confirmation. |
+| `--schedules` | List the recurring schedules. |
+
+`--show`, `--retry`, and `--schedules` go one at a time, and never with a
+filter. Any other mix exits `2`.
+
+### Listing jobs
+
+```sh
+kixx-dev admin jobs -e production --status failed --limit 2
+```
+
+```
+ID                                    NAME           STATUS  ATTEMPT  RUN AT
+0b9f6f0e-6d0f-4c35-9a53-5b1c1f6f0a11  send-digest    failed  5/5      2026-12-31T09:00:00.000Z
+7d3c2a44-1f0e-4b7e-8f57-2f6f7a1c9e02  expire-invite  failed  1/5      2026-12-31T08:00:00.000Z
+
+Next: kixx-dev admin jobs -e production --status failed --limit 2 --cursor WzE3OTg3MDc2MDAwMDAsIjdkM2MiXQ
+```
+
+The newest job is first. `ATTEMPT` is the attempts started, of the most
+allowed. A job that waits to be retried is `pending`. The `Next:` line is
+there when there are more jobs. It holds the same filters, and is never
+wrapped, so you can copy it whole.
+
+Finished jobs are deleted after a while: completed ones after 7 days and
+failed ones after 30, unless your app's config says otherwise.
+
+### Showing and retrying a job
+
+`--show` prints every field of a job, with its payload as JSON, and its last
+error with the stack. A payload holds whatever your app put in it, so mind
+where you paste it.
+
+`--retry` queues a failed job again, from its first attempt:
+
+```
+Retrying on production (https://www.example.com)
+Queued job 0b9f6f0e-6d0f-4c35-9a53-5b1c1f6f0a11 (send-digest) again.
+
+To see how it went: kixx-dev admin jobs -e production --show 0b9f6f0e-6d0f-4c35-9a53-5b1c1f6f0a11
+```
+
+The request is sent once. When the site gives no answer, the job may have
+been queued all the same: look at it with `--show` before you retry again.
+
+### Listing schedules
+
+`--schedules` lists each recurring job with its cron expression, in UTC, its
+next run, and the last job it queued. On Cloudflare, schedules start with the
+first request after a deploy, and this command is such a request.
+
+### When a jobs command is refused
+
+| Exit | `error.code` | What happened | What to do |
+| --- | --- | --- | --- |
+| `33` | `JobNotFound` | The queue holds no job with that id. A finished job may have been deleted. | List the jobs, and check the id and the environment. |
+| `34` | `JobConflict` | The job can't be retried: it isn't failed, or an active job holds its key or its schedule. The message quotes the site's reason. | Look at it with `--show`. If another job holds its key, that one does the work. |
+| `2` | `UsageError` | The site refused a filter. The message quotes why. | Correct the filter. |
+| `2` | `ServerUnreachableError` | No jobs endpoint answered a list. | Check that the app there installs the job-queue plugin: `kixx-dev add job-queue`, then deploy. |
+
+The other refusals are those of `admin migrations`, with the same codes.
+
+### `--json` for jobs
+
+A list's `data` is `{ "environment", "origin", "jobs", "cursor" }`. `cursor`
+is `null` on the last page. With `--show` and `--retry` it is
+`{ "environment", "origin", "job" }`. A job is:
+
+```json
+{
+  "id": "0b9f6f0e-6d0f-4c35-9a53-5b1c1f6f0a11",
+  "name": "send-digest",
+  "key": null,
+  "scheduleName": null,
+  "payload": { "userId": 7 },
+  "status": "failed",
+  "attempt": 5,
+  "maxAttempts": 5,
+  "runAt": "2026-12-31T09:00:00.000Z",
+  "scheduledFor": null,
+  "createdAt": "2026-12-31T08:00:00.000Z",
+  "updatedAt": "2026-12-31T09:00:01.000Z",
+  "finishedAt": "2026-12-31T09:00:01.000Z",
+  "lastError": { "name": "OperationalError", "message": "…", "stack": "…", "expected": true }
+}
+```
+
+With `--schedules` it is `{ "environment", "origin", "schedules" }`, each
+schedule `{ "name", "cron", "nextRunAt", "lastEnqueuedAt", "lastJobId" }`. The
+last two are `null` before the first run. Exits `33` and `34` carry
+`data.id`.
+
 ## Exit codes
 
-`0` when the list or the batch finished, whether or not the migration is
-done. Otherwise one of the codes above; the full table is in
+`0` when the command did what you asked: for `admin migrations`, whether or
+not the migration is done. Otherwise one of the codes above; the full table is in
 [commands.md](commands.md#exit-codes).

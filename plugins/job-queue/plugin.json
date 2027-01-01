@@ -1,0 +1,45 @@
+{
+    "name": "job-queue",
+    "version": "7.0.0-alpha.2",
+    "core": "7.0.0",
+    "description": "A durable background job queue with recurring schedules, on SQLite in the server process under Node.js and Deno and in a Durable Object on Cloudflare.",
+    "services": [ "JobQueue" ],
+    "lifecycle": [ "./plugin.js" ],
+    "routes": [
+        { "module": "./routes.js", "mount": "/admin-api/v1/jobs", "name": "admin-api-jobs" }
+    ],
+    "adapters": {
+        "node": { "lifecycle": [ "./adapters/node/plugin.js" ] },
+        "cloudflare": { "lifecycle": [ "./adapters/cloudflare/plugin.js" ] }
+    },
+    "config": {
+        "keys": [ "JOB_QUEUE" ],
+        "defaults": {
+            "all": {
+                "JOB_QUEUE": {
+                    "enabled": true,
+                    "concurrency": 4,
+                    "retention": { "completedMaxAgeDays": 7, "failedMaxAgeDays": 30 }
+                }
+            },
+            "node": {
+                "JOB_QUEUE": { "path": "data/job-queue.sqlite", "pollIntervalSeconds": 1, "drainTimeoutSeconds": 8 }
+            },
+            "cloudflare": {
+                "JOB_QUEUE": {
+                    "softDeadlineSeconds": 20,
+                    "durableObject": { "bindingName": "JOB_QUEUE_DURABLE_OBJECT" }
+                }
+            }
+        }
+    },
+    "cloudflare": {
+        "durableObjects": [
+            {
+                "className": "JobQueueStore",
+                "module": "./adapters/cloudflare/lib/job-queue-store.js",
+                "config": "JOB_QUEUE.durableObject"
+            }
+        ]
+    }
+}

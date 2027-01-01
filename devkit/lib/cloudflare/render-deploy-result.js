@@ -4,6 +4,7 @@
  */
 
 import formatTable from '../format-table.js';
+import joinNames from '../join-names.js';
 import { wrapText } from '../text-wrap.js';
 
 
@@ -23,8 +24,8 @@ const WOULD = Object.freeze({
 
 /**
  * Formats what a deploy did, or what its dry run would do: the kind of
- * deploy and its build, the facts, the Durable Object classes created, the
- * secrets carried over, a recorded override, what `--allow-downtime` let
+ * deploy and its build, the facts, the Durable Object classes created
+ * and deleted, the secrets carried over, a recorded override, what `--allow-downtime` let
  * through, and what happens next. The
  * result holds no credential and no secret value, and this adds none.
  * @param {import('./run-deploy.js').DeployResult} result - What `runDeploy()` resolved
@@ -82,6 +83,25 @@ export function renderDeployResult(result) {
             `Durable Object ${ created.length === 1 ? 'class' : 'classes' } ${ dryRun ? 'the upload would create' : 'created' }:`,
             ...created.map(({ className, bindingName }) => `  ${ className } (${ bindingName })`),
         ].join('\n'));
+    }
+
+    const deleted = (upload?.deletedDurableObjects ?? []).filter(({ status }) => status !== 'absent');
+    const absent = (upload?.deletedDurableObjects ?? []).filter(({ status }) => status === 'absent');
+
+    if (deleted.length > 0) {
+        blocks.push([
+            `Durable Object ${ deleted.length === 1 ? 'class' : 'classes' } `
+            + `${ dryRun ? 'the upload would permanently delete' : 'permanently deleted' }, with everything stored:`,
+            ...deleted.map(({ className }) => `  ${ className }`),
+        ].join('\n'));
+    }
+
+    if (absent.length > 0) {
+        blocks.push(wrapText(
+            `Note: WORKER.deletedDurableObjects in cloudflare-config.jsonc names ${ joinNames(absent.map(({ className }) => className)) }, `
+            + `which the Worker doesn't have. You can leave the ${ absent.length === 1 ? 'entry' : 'entries' } there or take `
+            + `${ absent.length === 1 ? 'it' : 'them' } out.`,
+        ));
     }
 
     if (upload && secrets.inherited.length > 0) {

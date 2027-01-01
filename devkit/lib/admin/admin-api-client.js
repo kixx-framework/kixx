@@ -2,7 +2,7 @@
  * Client for the Kixx Admin API. It owns the wire format: nothing above it
  * knows HTTP.
  *
- * The migrations and media endpoints are authenticated by the deploy key
+ * The migrations, jobs, and media endpoints are authenticated by the deploy key
  * (`Authorization: Bearer <key>`). Accepting an invite is authenticated by
  * the invite token instead, so a client made without a deploy key can still
  * accept one.
@@ -45,8 +45,9 @@ const TOO_MANY_FAILED_ATTEMPTS = 'TooManyFailedAttempts';
  * network failures. An upload is a `POST`, but it is idempotent: the server
  * stores a file by its content. The other `POST` requests retry on 429 only: a 5xx answer or a
  * network failure on a write surfaces at once, because
- * `POST /migrations/:id/run` changes the migration ledger, and the client
- * must not rely on a migration being idempotent to cover its own retries.
+ * `POST /migrations/:id/run` changes the migration ledger and
+ * `POST /jobs/:id/retry` queues a job, and the client must not rely on a
+ * migration or a job being idempotent to cover its own retries.
  * A 429 honors the server's `Retry-After`.
  */
 export default class AdminAPIClient {
@@ -61,7 +62,7 @@ export default class AdminAPIClient {
     /**
      * @param {Object} options - Client configuration
      * @param {string} options.origin - The environment's site origin
-     * @param {string} [options.deployKey] - The environment's deploy key; required by the migrations and media methods. Never printed
+     * @param {string} [options.deployKey] - The environment's deploy key; required by the migrations, jobs, and media methods. Never printed
      * @param {typeof fetch} [options.fetch] - Fetch implementation
      * @param {(milliseconds: number) => Promise<void>} [options.wait] - Retry wait implementation
      * @param {() => number} [options.random] - Retry jitter source
@@ -104,7 +105,7 @@ export default class AdminAPIClient {
 
         assert(Array.isArray(response.data), 'listMigrations() expected a list of resources');
 
-        return response.data.map(migrationRecord);
+        return response.data.map(resourceRecord);
     }
 
     /**
@@ -148,6 +149,87 @@ export default class AdminAPIClient {
         });
 
         return { ...response.data.attributes };
+    }
+
+    /**
+     * Lists one page of jobs, newest first.
+     * @param {Object} [filters] - Sent as given; the server checks them
+     * @param {string} [filters.status] - Only jobs with this status
+     * @param {string} [filters.name] - Only jobs with this name
+     * @param {string} [filters.limit] - The most jobs on the page
+     * @param {string} [filters.cursor] - The cursor a prior page returned
+     * @returns {Promise<{jobs: Object[], cursor: ?string}>} Each job's `id` and the attributes the server sent; `cursor` is null on the last page
+     */
+    async listJobs(filters) {
+        const query = new URLSearchParams();
+
+        for (const name of [ 'status', 'name', 'limit', 'cursor' ]) {
+            const value = filters?.[name];
+
+            if (!isUndefined(value)) {
+                query.set(name, value);
+            }
+        }
+
+        const response = await this.#request(query.size > 0 ? `jobs?${ query }` : 'jobs', {
+            isWrite: false,
+            authorization: this.#deployKeyAuthorization('listJobs()'),
+        });
+
+        assert(Array.isArray(response.data), 'listJobs() expected a list of resources');
+
+        return { jobs: response.data.map(resourceRecord), cursor: response.meta?.cursor ?? null };
+    }
+
+    /**
+     * Reads one job.
+     * @param {string} id - Job id
+     * @returns {Promise<Object>} `id` and the attributes the server sent
+     * @throws {AdminApiError} When no job has the id (404)
+     */
+    async getJob(id) {
+        assertNonEmptyString(id, 'getJob() requires a job id');
+
+        const response = await this.#request(`jobs/${ encodeURIComponent(id) }`, {
+            isWrite: false,
+            authorization: this.#deployKeyAuthorization('getJob()'),
+        });
+
+        return resourceRecord(response.data);
+    }
+
+    /**
+     * Queues a failed job again. Sent once: after a 5xx answer or a network
+     * failure, the server may have queued it.
+     * @param {string} id - Job id
+     * @returns {Promise<Object>} The queued job: `id` and the attributes the server sent
+     * @throws {AdminApiError} When no job has the id (404) or the job can't be retried (409)
+     */
+    async retryJob(id) {
+        assertNonEmptyString(id, 'retryJob() requires a job id');
+
+        const response = await this.#request(`jobs/${ encodeURIComponent(id) }/retry`, {
+            method: 'POST',
+            isWrite: true,
+            authorization: this.#deployKeyAuthorization('retryJob()'),
+        });
+
+        return resourceRecord(response.data);
+    }
+
+    /**
+     * Lists the declared schedules, by name.
+     * @returns {Promise<Object[]>} Each schedule's `id`, its job's name, and the attributes the server sent
+     */
+    async listJobSchedules() {
+        const response = await this.#request('jobs/schedules', {
+            isWrite: false,
+            authorization: this.#deployKeyAuthorization('listJobSchedules()'),
+        });
+
+        assert(Array.isArray(response.data), 'listJobSchedules() expected a list of resources');
+
+        return response.data.map(resourceRecord);
     }
 
     /**
@@ -316,11 +398,14 @@ export default class AdminAPIClient {
             );
         }
 
-        return { data: document.data, status: response.status };
+        // A server that echoes the key must not get it printed.
+        const [ data, meta ] = redactValue([ document.data, document.meta ], [ this.#deployKey ]);
+
+        return { data, meta, status: response.status };
     }
 }
 
-function migrationRecord(resource) {
+function resourceRecord(resource) {
     return { id: resource.id, ...resource.attributes };
 }
 

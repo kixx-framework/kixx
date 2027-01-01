@@ -9,7 +9,7 @@ import { locatePayload } from '../../lib/payload/locate-payload.js';
 const REPOSITORY_DIRECTORY = fileURLToPath(new URL('../../../', import.meta.url));
 
 // The first-party plugins that ship.
-const PLUGINS = Object.freeze([ 'doc-store', 'object-store' ]);
+const PLUGINS = Object.freeze([ 'doc-store', 'job-queue', 'object-store' ]);
 
 // CLI-4, A5: run from this repository, the devkit reads its payload from
 // the monorepo itself.

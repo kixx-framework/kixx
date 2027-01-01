@@ -98,4 +98,5 @@ Every command has `--help` and `--json`. See the
 - [`kixx-dev admin`](kixx-dev/admin.md) — `kixx-dev admin migrations`: list
   the migrations an environment's app declares and run them one batch at a
   time with the deploy key; dry runs, `--force`, and what each refusal
-  means.
+  means. And `kixx-dev admin jobs`: list background jobs and schedules, show
+  one job, and retry a failed one.

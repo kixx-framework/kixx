@@ -1061,6 +1061,11 @@ describe('node server', ({ describe }) => {
                 events.length = 0;
 
                 fakeProcess.handlers.get('SIGTERM')();
+
+                // Plugins stop at once, so a slow request doesn't use up the
+                // time their running work has to finish (PLUG-2).
+                assertEqual('stop:recorder', events.join(','));
+
                 held.release.resolve();
 
                 const response = await pending;
@@ -1069,8 +1074,8 @@ describe('node server', ({ describe }) => {
                 assertEqual('late', await response.text());
                 assertEqual(0, await fakeProcess.exited);
 
-                // Plugins stop and services close only after the request is done.
-                assertEqual('request finished,stop:recorder,close:recorderService', events.join(','));
+                // Services close only after the request is done too.
+                assertEqual('stop:recorder,request finished,close:recorderService', events.join(','));
 
                 const [ closing ] = findLogEntries(logEntries, 'closing server');
 
@@ -1080,6 +1085,78 @@ describe('node server', ({ describe }) => {
                 const [ closed ] = findLogEntries(logEntries, 'server closed; exiting');
 
                 assertEqual(0, closed.info.exitCode);
+            });
+        });
+
+        it('closes services only after a stop hook that outlasts the last request', async () => {
+            const events = [];
+            const held = makeHeldRoute(events);
+            const stopping = makeDeferred();
+            const plugin = makeRecordingPlugin('recorder', events);
+
+            plugin.stop = async () => {
+                events.push('stopping');
+                await stopping.promise;
+                events.push('stopped');
+            };
+
+            const options = {
+                registry: { plugins: new Map([ [ 'recorder', plugin ] ]) },
+                routes: [ held.route ],
+            };
+
+            await withTestServer(options, async ({ origin, server, fakeProcess }) => {
+                const pending = fetch(`${ origin }/held`);
+
+                await held.entered.promise;
+                events.length = 0;
+
+                const drained = once(server, 'close');
+
+                fakeProcess.handlers.get('SIGTERM')();
+                held.release.resolve();
+                await (await pending).text();
+                await drained;
+
+                assertEqual('stopping,request finished', events.join(','));
+                assertEqual(0, fakeProcess.exitCodes.length);
+
+                stopping.resolve();
+
+                assertEqual(0, await fakeProcess.exited);
+                assertEqual('stopping,request finished,stopped,close:recorderService', events.join(','));
+            });
+        });
+
+        it('keeps services working for a request in flight after the stop hooks ran', async () => {
+            const events = [];
+            const entered = makeDeferred();
+            const release = makeDeferred();
+
+            const route = makeRoute('/held', async (context, _request, response) => {
+                entered.resolve();
+                await release.promise;
+                events.push(`used:${ typeof context.getService('recorderService').close }`);
+                return response.respond(200, null, 'late');
+            });
+
+            const options = {
+                registry: { plugins: new Map([ [ 'recorder', makeRecordingPlugin('recorder', events) ] ]) },
+                routes: [ route ],
+            };
+
+            await withTestServer(options, async ({ origin, fakeProcess }) => {
+                const pending = fetch(`${ origin }/held`);
+
+                await entered.promise;
+                events.length = 0;
+
+                fakeProcess.handlers.get('SIGTERM')();
+                release.resolve();
+                await (await pending).text();
+                await fakeProcess.exited;
+
+                assertEqual('stop:recorder,used:function,close:recorderService', events.join(','));
             });
         });
 

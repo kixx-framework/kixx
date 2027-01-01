@@ -14,6 +14,10 @@
 // exactly those shells, because a generated registry exports what the
 // manifest declares.
 //
+// The same holds for a first-party plugin's shells: each is thin, its
+// plugin's manifest declares it, and no other file of the plugin reaches it,
+// because a generated registry that a unit test loads imports those files.
+//
 // The fixture project under test/fixtures/ holds what a real project
 // holds, so two of its files can load only on Cloudflare. They are listed
 // in CLOUDFLARE_ONLY_MODULES, and no unit test reaches one. Its entry
@@ -123,15 +127,12 @@ const APPROVED_CORE_ADDITIONS = {
 
 // Modules still in core that a later section removes.
 const LEAVING_CORE = {
-    'jobs': 'S28',
     'permissions': 'S29',
 };
 
 // Imports from the rest of core into a module in LEAVING_CORE, as
-// core-relative paths.
-const KNOWN_EDGES = [
-    { from: 'context/application-context.js', to: 'jobs/job-logger.js', removedBy: 'S28' },
-];
+// `{ from, to, removedBy }` with core-relative paths.
+const KNOWN_EDGES = [];
 
 // Durable Object classes, as core-relative paths. These are the only core
 // files that import a cloudflare:* module. List a new shell here, and
@@ -141,6 +142,14 @@ const KNOWN_EDGES = [
 // the rule that no unit test reaches a shell keeps tests away from it too.
 const DURABLE_OBJECT_SHELLS = [
     'adapters/cloudflare/content-store/lib/content-addressable-index-store.js',
+];
+
+// The first-party plugins' Durable Object classes, as repository-relative
+// paths. These are the only files under plugins/ that import a cloudflare:*
+// module. Each is a thin shell over a plain class named `<shell>-core.js`
+// beside it, and its plugin's manifest declares it. List a new shell here.
+const PLUGIN_DURABLE_OBJECT_SHELLS = [
+    'plugins/job-queue/adapters/cloudflare/lib/job-queue-store.js',
 ];
 
 // Files that only Cloudflare can load, as repository-relative paths: a
@@ -706,67 +715,15 @@ describe('import hygiene', ({ it }) => {
                 && !isInsideDirectory(TEST_APP_DEPLOYED_DIRECTORY, filepath);
         });
 
-        const cloudflareImports = files.flatMap((filepath) => {
-            return extractSpecifiers(fs.readFileSync(filepath, 'utf8'))
-                .filter((specifier) => specifier.startsWith('cloudflare:'))
-                .map((specifier) => ({ file: toRepositoryPath(filepath), specifier }));
-        });
-
-        // The importers must be exactly the listed shells, so an entry that
-        // no longer imports a cloudflare:* module fails too.
-        const problems = cloudflareImports
-            .filter(({ file }) => !TEST_APP_DURABLE_OBJECT_SHELLS.includes(file))
-            .map(({ file, specifier }) => `${ file } -> ${ specifier } (not in TEST_APP_DURABLE_OBJECT_SHELLS)`);
-
-        for (const shell of TEST_APP_DURABLE_OBJECT_SHELLS) {
-            if (!cloudflareImports.some(({ file }) => file === shell)) {
-                problems.push(`TEST_APP_DURABLE_OBJECT_SHELLS lists ${ shell }, which imports no cloudflare:* module`);
-            }
-        }
-
-        assertEqual('', problems.join('\n'));
+        assertEqual('', findCloudflareImportProblems(files, TEST_APP_DURABLE_OBJECT_SHELLS, 'TEST_APP_DURABLE_OBJECT_SHELLS').join('\n'));
     });
 
     it('keeps every Durable Object shell in test-app/ thin', () => {
-        const problems = [];
-
-        for (const shell of TEST_APP_DURABLE_OBJECT_SHELLS) {
-            const source = fs.readFileSync(path.join(REPOSITORY_DIRECTORY, shell), 'utf8');
-            const specifiers = extractSpecifiers(source);
-
-            // cloudflare:workers, and the plain class beside it that holds
-            // the behavior.
-            const core = `./${ path.basename(shell, '.js') }-core.js`;
-
-            if (specifiers.slice().sort().join(',') !== [ core, 'cloudflare:workers' ].sort().join(',')) {
-                problems.push(`${ shell } imports ${ specifiers.join(', ') }; a shell imports cloudflare:workers and ${ core }`);
-            }
-
-            // Each method hands its arguments to the plain class in one
-            // line. Anything else in a method body is behavior.
-            const bodies = [ ...source.matchAll(/^ {4}(\w+)\(([^)]*)\) \{\n([\s\S]*?)\n {4}\}/gm) ]
-                .filter(([ , name ]) => name !== 'constructor');
-
-            if (bodies.length === 0) {
-                problems.push(`${ shell } declares no method`);
-            }
-
-            for (const [ , name, parameters, body ] of bodies) {
-                if (body.trim() !== `return this.#core.${ name }(${ parameters });`) {
-                    problems.push(`${ shell }: ${ name }() does more than delegate to the plain class`);
-                }
-            }
-        }
-
-        assertEqual('', problems.join('\n'));
+        assertEqual('', findThinShellProblems(TEST_APP_DURABLE_OBJECT_SHELLS).join('\n'));
     });
 
     it('declares exactly the test-app Durable Object shells in the integration-probe plugin\'s manifest', () => {
-        const manifest = JSON.parse(fs.readFileSync(path.join(INTEGRATION_PROBE_DIRECTORY, 'plugin.json'), 'utf8'));
-
-        const declared = (manifest.cloudflare?.durableObjects ?? []).map(({ module }) => {
-            return toRepositoryPath(path.join(INTEGRATION_PROBE_DIRECTORY, module));
-        });
+        const declared = listDeclaredShells(INTEGRATION_PROBE_DIRECTORY);
 
         assertEqual(TEST_APP_DURABLE_OBJECT_SHELLS.slice().sort().join('\n'), declared.sort().join('\n'));
     });
@@ -775,15 +732,29 @@ describe('import hygiene', ({ it }) => {
         // The Cloudflare registry imports the plugin's lifecycle module and
         // routes, and must load in a unit test. Only the generated Durable
         // Object registry imports a shell.
-        const shells = TEST_APP_DURABLE_OBJECT_SHELLS.map((shell) => path.join(REPOSITORY_DIRECTORY, shell));
-        const entryFiles = listJavaScriptFiles(INTEGRATION_PROBE_DIRECTORY).filter((filepath) => !shells.includes(filepath));
-        const violations = [];
+        assertEqual('', formatViolations(findReachedShells(INTEGRATION_PROBE_DIRECTORY, TEST_APP_DURABLE_OBJECT_SHELLS)));
+    });
 
-        for (const { file, chain } of readImportGraph(entryFiles)) {
-            if (shells.includes(file)) {
-                violations.push({ file: chain.map(toRepositoryPath).join(' -> '), specifier: '(a Durable Object shell)' });
-            }
-        }
+    it('imports cloudflare:* modules in plugins/ only in the listed Durable Object shells (QA-7)', () => {
+        const files = listJavaScriptFiles(PLUGINS_DIRECTORY);
+
+        assertEqual('', findCloudflareImportProblems(files, PLUGIN_DURABLE_OBJECT_SHELLS, 'PLUGIN_DURABLE_OBJECT_SHELLS').join('\n'));
+    });
+
+    it('keeps every Durable Object shell in plugins/ thin (QA-7)', () => {
+        assertEqual('', findThinShellProblems(PLUGIN_DURABLE_OBJECT_SHELLS).join('\n'));
+    });
+
+    it('declares exactly the listed Durable Object shells in the plugins\' manifests', () => {
+        const declared = listPluginDirectories().flatMap(listDeclaredShells);
+
+        assertEqual(PLUGIN_DURABLE_OBJECT_SHELLS.slice().sort().join('\n'), declared.sort().join('\n'));
+    });
+
+    it('reaches no plugin\'s Durable Object shell from the plugin\'s other files', () => {
+        const violations = listPluginDirectories().flatMap((directory) => {
+            return findReachedShells(directory, PLUGIN_DURABLE_OBJECT_SHELLS);
+        });
 
         assertEqual('', formatViolations(violations));
     });
@@ -866,6 +837,91 @@ function listModulePaths(value) {
     return value && typeof value === 'object' ? Object.values(value).flatMap(listModulePaths) : [];
 }
 
+// Each directory under plugins/ that has a manifest, as an absolute path.
+function listPluginDirectories() {
+    return fs.readdirSync(PLUGINS_DIRECTORY)
+        .map((name) => path.join(PLUGINS_DIRECTORY, name))
+        .filter((directory) => fs.existsSync(path.join(directory, 'plugin.json')));
+}
+
+// The Durable Object modules a plugin's manifest declares, as
+// repository-relative paths.
+function listDeclaredShells(pluginDirectory) {
+    const manifest = JSON.parse(fs.readFileSync(path.join(pluginDirectory, 'plugin.json'), 'utf8'));
+
+    return (manifest.cloudflare?.durableObjects ?? []).map(({ module }) => {
+        return toRepositoryPath(path.join(pluginDirectory, module));
+    });
+}
+
+// The importers of a cloudflare:* module must be exactly the listed shells,
+// so an entry that no longer imports one is a problem too.
+function findCloudflareImportProblems(files, shells, listName) {
+    const cloudflareImports = files.flatMap((filepath) => {
+        return extractSpecifiers(fs.readFileSync(filepath, 'utf8'))
+            .filter((specifier) => specifier.startsWith('cloudflare:'))
+            .map((specifier) => ({ file: toRepositoryPath(filepath), specifier }));
+    });
+
+    const problems = cloudflareImports
+        .filter(({ file }) => !shells.includes(file))
+        .map(({ file, specifier }) => `${ file } -> ${ specifier } (not in ${ listName })`);
+
+    for (const shell of shells) {
+        if (!cloudflareImports.some(({ file }) => file === shell)) {
+            problems.push(`${ listName } lists ${ shell }, which imports no cloudflare:* module`);
+        }
+    }
+
+    return problems;
+}
+
+// A thin shell imports only cloudflare:workers and its plain class, and each
+// of its methods does nothing but delegate.
+function findThinShellProblems(shells) {
+    const problems = [];
+
+    for (const shell of shells) {
+        const source = fs.readFileSync(path.join(REPOSITORY_DIRECTORY, shell), 'utf8');
+        const specifiers = extractSpecifiers(source);
+
+        // cloudflare:workers, and the plain class beside it that holds
+        // the behavior.
+        const core = `./${ path.basename(shell, '.js') }-core.js`;
+
+        if (specifiers.slice().sort().join(',') !== [ core, 'cloudflare:workers' ].sort().join(',')) {
+            problems.push(`${ shell } imports ${ specifiers.join(', ') }; a shell imports cloudflare:workers and ${ core }`);
+        }
+
+        // Each method hands its arguments to the plain class in one
+        // line. Anything else in a method body is behavior.
+        const bodies = [ ...source.matchAll(/^ {4}(\w+)\(([^)]*)\) \{\n([\s\S]*?)\n {4}\}/gm) ]
+            .filter(([ , name ]) => name !== 'constructor');
+
+        if (bodies.length === 0) {
+            problems.push(`${ shell } declares no method`);
+        }
+
+        for (const [ , name, parameters, body ] of bodies) {
+            if (body.trim() !== `return this.#core.${ name }(${ parameters });`) {
+                problems.push(`${ shell }: ${ name }() does more than delegate to the plain class`);
+            }
+        }
+    }
+
+    return problems;
+}
+
+// The way from any other file of the plugin to one of the shells.
+function findReachedShells(pluginDirectory, shells) {
+    const isShell = (filepath) => shells.includes(toRepositoryPath(filepath));
+    const entryFiles = listJavaScriptFiles(pluginDirectory).filter((filepath) => !isShell(filepath));
+
+    return readImportGraph(entryFiles)
+        .filter(({ file }) => isShell(file))
+        .map(({ chain }) => ({ file: chain.map(toRepositoryPath).join(' -> '), specifier: '(a Durable Object shell)' }));
+}
+
 // Every .js file of a plugin outside its adapters/, as absolute paths.
 function listPlatformNeutralFiles(pluginDirectory) {
     return listJavaScriptFiles(pluginDirectory).filter((filepath) => {
@@ -920,7 +976,8 @@ function isEntryPoint(filepath) {
 }
 
 function isDurableObjectShell(filepath) {
-    return isInsideCore(filepath) && DURABLE_OBJECT_SHELLS.includes(toCorePath(filepath));
+    return PLUGIN_DURABLE_OBJECT_SHELLS.includes(toRepositoryPath(filepath))
+        || (isInsideCore(filepath) && DURABLE_OBJECT_SHELLS.includes(toCorePath(filepath)));
 }
 
 function isCloudflareOnlyModule(filepath) {

@@ -175,8 +175,38 @@ your `kixx-dev` version, which the summary prints. Set your own to pin it.
 what the Worker reads at run time. It is git-ignored; never edit or commit
 it. A dry run writes it too.
 
-**Not supported yet.** Renaming or removing a Durable Object class.
-Cloudflare refuses an upload that drops a class it has storage for.
+## Retiring a Durable Object class
+
+When you remove a plugin that declares a Durable Object class, an
+environment that was deployed with it still has the class and everything
+the class stored. Cloudflare refuses an upload that drops such a class, so
+`deploy` stops with error `100402` until you say that the data may go.
+
+Say so for each environment, in its `WORKER` block in
+`cloudflare-config.jsonc`:
+
+```jsonc
+"WORKER": {
+    "name": "my-site",
+    "deletedDurableObjects": [ "JobQueueStore" ]
+}
+```
+
+**The next deploy of that environment permanently deletes the class and
+everything it stored. This can't be undone.** `deploy` says so before it
+writes anything, and `--dry-run` shows it without doing it. The entry has no
+effect on any other environment.
+
+- The list holds class names, each once. `deploy` and `cloudflare provision`
+  refuse a class that Kixx or an installed plugin still declares.
+- Once the class is gone, you may leave the entry or take it out. A deploy
+  reports a class the Worker doesn't have as `absent`.
+- To install the plugin again, take the entry out first. The plugin starts
+  with no data.
+- Another Worker with a binding to the class blocks the deletion. Remove
+  that binding first.
+
+Renaming a class isn't supported.
 
 ## Redeploying unchanged code
 
@@ -379,7 +409,8 @@ ones:
   or took too long to start.
 - **`10057`**: a secret was deleted from the Worker while `deploy` ran.
 - **`100402`**: the Durable Object classes your project declares can't be
-  matched with the ones the Worker has. A class was renamed or removed.
+  matched with the ones the Worker has. A class was renamed or removed. See
+  [Retiring a Durable Object class](#retiring-a-durable-object-class).
 
 **A failed upload leaves your site as it was.** When the content was staged
 first, the message says so: the content is stored under the new build id,
@@ -418,8 +449,8 @@ Two things differ from a real deploy:
 - When the code would go first, the running site can't be asked, so the
   content checks that need the site are not made. The summary says "Every
   check that can be made before the code is live passed."
-- A Durable Object class the upload would create is listed as one it would
-  create.
+- A Durable Object class the upload would create or delete is listed as one
+  it would create or delete.
 
 ## `--force --reason`
 
@@ -491,6 +522,7 @@ stderr.
 | `compatibilityDate` | The compatibility date sent. |
 | `plainText` | The names of the plain-text bindings. |
 | `durableObjects` | One `{ "className", "bindingName", "status" }` for each declared class. `status` is `"present"`, `"created"`, or, on a dry run, `"pending"` for a class the upload would create. |
+| `deletedDurableObjects` | One `{ "className", "status" }` for each class in `WORKER.deletedDurableObjects`. `status` is `"deleted"`, `"absent"` when the Worker didn't have the class, or, on a dry run, `"pending"` for a class the upload would delete. |
 
 `data.recovery`:
 

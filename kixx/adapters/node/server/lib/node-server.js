@@ -15,8 +15,8 @@ import TraceLogger from '../../../../logger/trace-logger.js';
 import { buildNodeApplication } from './build-node-application.js';
 
 
-// Milliseconds to wait for in-flight requests and plugins' stop() hooks to
-// finish before forcing exit. A stop() hook must finish inside this.
+// Milliseconds to wait for in-flight requests and plugins' stop() hooks, which
+// run at the same time, before forcing exit. A stop() hook must finish inside this.
 const SHUTDOWN_TIMEOUT_MS = 10000;
 
 
@@ -30,6 +30,7 @@ const SHUTDOWN_TIMEOUT_MS = 10000;
  * @property {string[]} [templateHelpers] - Every declared template helper name; when given, boot warns about each difference from the helpers registered
  * @property {Object[]} [contentRoots] - The installed plugins' content directories. Needed, with templateHelpers, when the server renders the working tree.
  * @property {Array<{ owner: string, id: string, module: Object }>} [migrations] - Every declared migration, sorted by id; the app context exposes them
+ * @property {Array<{ owner: string, name: string, module: Object }>} [jobs] - Every declared background job, sorted by name; the app context exposes them
  */
 
 /**
@@ -37,7 +38,7 @@ const SHUTDOWN_TIMEOUT_MS = 10000;
  * @property {import('../../../../context/application-context.js').default} appContext
  * @property {import('../../../../logger/logger.js').default} logger
  * @property {import('node:http').Server} server - The listening HTTP server
- * @property {function(string, { force: boolean, exitCode?: number }): void} shutdown - Closes the server, stops plugins, closes services, then exits the process
+ * @property {function(string, { force: boolean, exitCode?: number }): void} shutdown - Closes the server and stops plugins, closes services once both are done, then exits the process
  */
 
 
@@ -319,19 +320,24 @@ export async function startNodeServer(options) {
         // Don't let the timer itself keep the event loop alive once draining is done.
         forceExit.unref();
 
+        // Plugins stop alongside the request drain, so a slow request doesn't
+        // use up the time running work needs to finish. Services stay open
+        // until both are done: a request in flight may still use one. stop()
+        // isolates its own failures, so this never rejects.
+        const stopped = stop();
+
         nodeServer.close(async (cause) => {
             if (cause) {
                 logger.error('error closing server during shutdown', null, cause);
             }
 
             // Let plugins end their long-running work before the stores it
-            // uses are closed underneath it. stop() isolates its own
-            // failures, so this await resolves even if a hook throws.
-            await stop();
+            // uses are closed underneath it.
+            await stopped;
 
-            // In-flight requests have drained, so it is now safe to close store
-            // connections (SQLite databases) without interrupting a request
-            // mid-query. appContext.close() isolates its own failures, so this
+            // In-flight requests have drained and plugins have stopped, so it is
+            // now safe to close store connections (SQLite databases) without
+            // interrupting a query. appContext.close() isolates its own failures, so this
             // await resolves even if a service close throws.
             await appContext.close();
 

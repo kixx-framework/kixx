@@ -24,6 +24,7 @@
 //     GET    /accounts/{account_id}/workers/scripts/{script_name}/secrets
 //     GET    /accounts/{account_id}/workers/scripts/{script_name}/subdomain
 //     DELETE /accounts/{account_id}/workers/scripts/{script_name}?force=true
+//     GET    /accounts/{account_id}/workers/durable_objects/namespaces?page=<n>&per_page=1000
 //     GET    /accounts/{account_id}/storage/kv/namespaces
 //     GET    /accounts/{account_id}/storage/kv/namespaces/{namespace_id}
 //     DELETE /accounts/{account_id}/storage/kv/namespaces/{namespace_id}
@@ -61,6 +62,9 @@ const KV_BULK_DELETE_LIMIT = 10000;
 // carries `total_count`. The `name` parameter is "a database name to search
 // for", not documented as an exact match, so the names are compared here.
 const D1_PAGE_SIZE = 1000;
+
+// Listing the account's Durable Object namespaces.
+const DURABLE_OBJECT_PAGE_SIZE = 1000;
 
 const ACCOUNT_ID_PATTERN = /^[0-9a-f]{32}$/;
 
@@ -167,6 +171,36 @@ export function createCloudflareApi(options) {
             const envelope = await request('GET', scriptPath(scriptName, '/subdomain'));
 
             return envelope.result?.enabled === true;
+        },
+
+        /**
+         * Lists the account's Durable Object namespaces and keeps those the
+         * Worker implements. Nothing else is returned.
+         * @param {string} scriptName
+         * @returns {Promise<string[]>} Their class names, sorted
+         */
+        async listDurableObjectClasses(scriptName) {
+            const classNames = [];
+
+            for (let page = 1; page <= MAX_PAGES; page += 1) {
+                // eslint-disable-next-line no-await-in-loop
+                const envelope = await request('GET', '/workers/durable_objects/namespaces', { query: { page, per_page: DURABLE_OBJECT_PAGE_SIZE } });
+                const namespaces = Array.isArray(envelope.result) ? envelope.result : [];
+
+                for (const { class: className, script } of namespaces) {
+                    if (script === scriptName) {
+                        classNames.push(className);
+                    }
+                }
+
+                const totalPages = envelope.result_info?.total_pages;
+
+                if (!Number.isInteger(totalPages) || page >= totalPages) {
+                    break;
+                }
+            }
+
+            return classNames.sort();
         },
 
         /**

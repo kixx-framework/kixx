@@ -97,6 +97,35 @@ describe('ApplicationContext', ({ describe }) => {
         });
     });
 
+    describe('jobs', ({ it }) => {
+        it('is an empty frozen list when the option is absent', () => {
+            const context = makeApplicationContext();
+
+            assertEqual(0, context.jobs.length);
+            assert(Object.isFrozen(context.jobs));
+        });
+
+        it('is a frozen copy of the given list, each entry frozen and each module untouched', () => {
+            const module = { description: 'Sends the digest.' };
+            const jobs = [ { owner: 'app', name: 'send-digest', module } ];
+
+            const context = new ApplicationContext({ logger: {}, env: {}, runtime: {}, jobs });
+
+            assert(context.jobs !== jobs, 'expected a copy');
+            assert(Object.isFrozen(context.jobs));
+            assert(Object.isFrozen(context.jobs[0]));
+            assertEqual(module, context.jobs[0].module);
+            assertEqual(false, Object.isFrozen(module));
+        });
+
+        it('throws an AssertionError when the option is not an array', () => {
+            const error = catchError(() => new ApplicationContext({ logger: {}, env: {}, runtime: {}, jobs: {} }));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches('options.jobs', error.message);
+        });
+    });
+
     describe('registerService / getService', ({ it }) => {
         it('registers a service and returns this for chaining', () => {
             const context = makeApplicationContext();
@@ -338,78 +367,46 @@ describe('ApplicationContext', ({ describe }) => {
         });
     });
 
-    describe('createJobContext', ({ it }) => {
-        const job = { id: 'job-1', name: 'expire-admin-invite' };
-
-        it('shares config and runtime and carries the job environment', () => {
-            const config = { name: 'job-app' };
+    describe('createBackgroundContext', ({ it }) => {
+        it('shares config, runtime, and logger, and carries the given environment', () => {
+            const config = { name: 'background-app' };
             const context = makeApplicationContext({ config, env: { APP_ONLY: 'yes' } });
 
-            const jobContext = context.createJobContext({ JOB_ONLY: 'yes' }, job);
+            const backgroundContext = context.createBackgroundContext({ WORK_ONLY: 'yes' });
 
-            assert(jobContext instanceof RequestContext, 'expected a RequestContext');
-            assertEqual(config, jobContext.config);
-            assertEqual(context.runtime, jobContext.runtime);
-            assertEqual('yes', jobContext.env.JOB_ONLY);
-            assertUndefined(jobContext.env.APP_ONLY);
+            assert(backgroundContext instanceof RequestContext, 'expected a RequestContext');
+            assertEqual(config, backgroundContext.config);
+            assertEqual(context.runtime, backgroundContext.runtime);
+            assertEqual(context.logger, backgroundContext.logger);
+            assertEqual('yes', backgroundContext.env.WORK_ONLY);
+            assertUndefined(backgroundContext.env.APP_ONLY);
+        });
+
+        it('uses the given logger', () => {
+            const logger = { name: 'work' };
+
+            const backgroundContext = makeApplicationContext().createBackgroundContext({}, { logger });
+
+            assertEqual(logger, backgroundContext.logger);
         });
 
         it('has no request or user', () => {
-            const jobContext = makeApplicationContext().createJobContext({}, job);
+            const backgroundContext = makeApplicationContext().createBackgroundContext({});
 
-            assertUndefined(jobContext.requestId);
-            assertEqual(null, jobContext.user);
-            assertEqual(0, jobContext.getAllHttpTargets().length);
+            assertUndefined(backgroundContext.requestId);
+            assertEqual(null, backgroundContext.user);
+            assertEqual(0, backgroundContext.getAllHttpTargets().length);
         });
 
         it('shares the service and collection registries by reference', () => {
             const context = makeApplicationContext();
-            const jobContext = context.createJobContext({}, job);
+            const backgroundContext = context.createBackgroundContext({});
 
             context.registerService('svc', { id: 1 });
             context.registerCollection('app.User', { name: 'User' });
 
-            assertEqual(1, jobContext.getService('svc').id);
-            assertEqual('User', jobContext.getCollection('app.User').name);
-        });
-
-        it('logs through the application logger stamped with the job id and name', () => {
-            const entries = [];
-            const logger = {
-                name: 'app',
-                info(message, info) {
-                    entries.push({ message, info });
-                },
-                error(message, info) {
-                    entries.push({ message, info });
-                },
-            };
-
-            const jobContext = makeApplicationContext({ logger }).createJobContext({}, job);
-
-            jobContext.logger.info('sending', { to: 'a@example.com' });
-            jobContext.logger.error('failed');
-
-            assertEqual('sending', entries[0].message);
-            assertEqual('job-1', entries[0].info.jobId);
-            assertEqual('expire-admin-invite', entries[0].info.jobName);
-            assertEqual('a@example.com', entries[0].info.to);
-            assertEqual('job-1', entries[1].info.jobId);
-        });
-
-        it('does not create a child logger, which the finalized application logger would reject', () => {
-            let childCount = 0;
-            const logger = {
-                name: 'app',
-                createChild() {
-                    childCount += 1;
-                    throw new Error('finalized');
-                },
-            };
-
-            makeApplicationContext({ logger }).createJobContext({}, job);
-
-            assertEqual(0, childCount);
+            assertEqual(1, backgroundContext.getService('svc').id);
+            assertEqual('User', backgroundContext.getCollection('app.User').name);
         });
     });
 

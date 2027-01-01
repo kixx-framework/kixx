@@ -150,6 +150,7 @@ function makeVisits(overrides) {
         content: { pagesDirectory: './pages', staticAssetsDirectory: './static-assets' },
         templateHelpers: [ 'visitCount', 'Ordinal' ],
         migrations: [ { id: '2026-12-17-create-visits-table', module: './migrations/create-visits-table.js' } ],
+        jobs: [ { name: 'count-visits', module: './jobs/count-visits.js' } ],
         whenInstalled: {
             admin: {
                 routes: [ { module: './admin-routes.js', mount: '/admin/visits', name: 'admin-visits' } ],
@@ -163,6 +164,7 @@ function makeApp() {
         secrets: [ { name: 'SUPPORT_TOKEN', required: false, description: 'Lets support staff sign in.' } ],
         templateHelpers: [ 'initials', 'formatDate' ],
         migrations: [ { id: '2026-12-16-seed', module: './migrations/seed.js' } ],
+        jobs: [ { name: 'tidy', module: './jobs/tidy.js' } ],
     }, { file: 'app/app.json' });
 }
 
@@ -249,6 +251,8 @@ describe('renderRegistryFiles', ({ describe }) => {
                 'import * as visitsAdaptersNodePlugin from "./plugins/visits/adapters/node/plugin.js";',
                 'import * as appMigrationsSeed from "./app/migrations/seed.js";',
                 'import * as visitsMigrationsCreateVisitsTable from "./plugins/visits/migrations/create-visits-table.js";',
+                'import * as visitsJobsCountVisits from "./plugins/visits/jobs/count-visits.js";',
+                'import * as appJobsTidy from "./app/jobs/tidy.js";',
                 '',
                 'export { LoggerWriter, ServerRequest };',
                 '',
@@ -310,6 +314,12 @@ describe('renderRegistryFiles', ({ describe }) => {
                 '    { owner: "app", id: "2026-12-16-seed", module: appMigrationsSeed },',
                 '    { owner: "visits", id: "2026-12-17-create-visits-table", module: visitsMigrationsCreateVisitsTable },',
                 '];',
+                '',
+                '// Every declared job, sorted by name. `module` is the job module.',
+                'export const jobs = [',
+                '    { owner: "visits", name: "count-visits", module: visitsJobsCountVisits },',
+                '    { owner: "app", name: "tidy", module: appJobsTidy },',
+                '];',
             ]), files.get(NODE_REGISTRY_FILE_NAME));
         });
 
@@ -326,6 +336,8 @@ describe('renderRegistryFiles', ({ describe }) => {
                 'import * as visitsAdaptersCloudflarePlugin from "./plugins/visits/adapters/cloudflare/plugin.js";',
                 'import * as appMigrationsSeed from "./app/migrations/seed.js";',
                 'import * as visitsMigrationsCreateVisitsTable from "./plugins/visits/migrations/create-visits-table.js";',
+                'import * as visitsJobsCountVisits from "./plugins/visits/jobs/count-visits.js";',
+                'import * as appJobsTidy from "./app/jobs/tidy.js";',
                 '',
                 'export { LoggerWriter, ServerRequest };',
                 '',
@@ -396,6 +408,12 @@ describe('renderRegistryFiles', ({ describe }) => {
                 'export const migrations = [',
                 '    { owner: "app", id: "2026-12-16-seed", module: appMigrationsSeed },',
                 '    { owner: "visits", id: "2026-12-17-create-visits-table", module: visitsMigrationsCreateVisitsTable },',
+                '];',
+                '',
+                '// Every declared job, sorted by name. `module` is the job module.',
+                'export const jobs = [',
+                '    { owner: "visits", name: "count-visits", module: visitsJobsCountVisits },',
+                '    { owner: "app", name: "tidy", module: appJobsTidy },',
                 '];',
             ]), files.get(CLOUDFLARE_REGISTRY_FILE_NAME));
         });
@@ -523,7 +541,7 @@ describe('renderRegistryFiles', ({ describe }) => {
         const cloudflare = files.get(CLOUDFLARE_REGISTRY_FILE_NAME);
 
         it('gives both targets the same export names', () => {
-            assertEqual('LoggerWriter,ServerRequest,configDefaults,contentRoots,migrations,plugins,secrets,templateHelpers', exportNames(node));
+            assertEqual('LoggerWriter,ServerRequest,configDefaults,contentRoots,jobs,migrations,plugins,secrets,templateHelpers', exportNames(node));
             assertEqual(exportNames(node), exportNames(cloudflare));
         });
 
@@ -547,9 +565,9 @@ describe('renderRegistryFiles', ({ describe }) => {
             for (const text of [ node, cloudflare ]) {
                 const imported = linesMatching(text, /^import \* as /).map((line) => line.split(' ')[3]);
                 const listed = linesMatching(text, /^ {4}\[ /).map((line) => line.split(', ')[1].replace(' ],', ''));
-                const migrations = linesMatching(text, /^ {4}\{ owner: /).map((line) => line.split('module: ')[1].replace(' },', ''));
+                const declared = linesMatching(text, /^ {4}\{ owner: /).map((line) => line.split('module: ')[1].replace(' },', ''));
 
-                assertEqual(listed.concat(migrations).join(','), imported.join(','));
+                assertEqual(listed.concat(declared).join(','), imported.join(','));
             }
         });
 
@@ -608,7 +626,8 @@ describe('renderRegistryFiles', ({ describe }) => {
             assert(text.includes('\nexport const configDefaults = {};\n'));
             assert(text.includes('\nexport const contentRoots = [];\n'));
             assert(text.includes('\nexport const templateHelpers = [];\n'));
-            assert(text.endsWith('\nexport const migrations = [];\n'));
+            assert(text.includes('\nexport const migrations = [];\n'));
+            assert(text.endsWith('\nexport const jobs = [];\n'));
             assertEqual(0, linesMatching(text, /^import \* as /).length);
         });
 
@@ -618,8 +637,8 @@ describe('renderRegistryFiles', ({ describe }) => {
                 '    { owner: "visits", id: "2026-12-17-create-visits-table", module: visitsMigrationsCreateVisitsTable },',
             ].join('\n');
 
-            assertEqual(expected, linesMatching(node, /^ {4}\{ owner: /).join('\n'));
-            assertEqual(expected, linesMatching(cloudflare, /^ {4}\{ owner: /).join('\n'));
+            assertEqual(expected, linesMatching(node, /^ {4}\{ owner: .* id: /).join('\n'));
+            assertEqual(expected, linesMatching(cloudflare, /^ {4}\{ owner: .* id: /).join('\n'));
         });
 
         it('resolves an app migration from app/ and a core migration from core\'s directory', () => {
@@ -632,6 +651,30 @@ describe('renderRegistryFiles', ({ describe }) => {
             assert(text.includes('import * as kixxMigrationsCore from "../../../kixx/migrations/core.js";'));
             assert(text.includes('import * as appA from "./app/a.js";'));
             assert(text.includes('    { owner: "kixx", id: "2026-12-01-core", module: kixxMigrationsCore },'));
+        });
+
+        it('lists the same jobs for both targets, sorted by name whatever the owner', () => {
+            const expected = [
+                '    { owner: "visits", name: "count-visits", module: visitsJobsCountVisits },',
+                '    { owner: "app", name: "tidy", module: appJobsTidy },',
+            ].join('\n');
+
+            assertEqual(expected, linesMatching(node, /^ {4}\{ owner: .* name: /).join('\n'));
+            assertEqual(expected, linesMatching(cloudflare, /^ {4}\{ owner: .* name: /).join('\n'));
+        });
+
+        it('imports a module once when it is both a lifecycle module and a job', () => {
+            const plugin = makePlugin('visits', {
+                lifecycle: [ './plugin.js' ],
+                jobs: [ { name: 'count-visits', module: './plugin.js' } ],
+            });
+
+            const text = render(resolveInstallation({ core: makeBareCore(), plugins: [ plugin ] }))
+                .get(NODE_REGISTRY_FILE_NAME);
+
+            assertEqual(1, linesMatching(text, /^import \* as visitsPlugin /).length);
+            assert(text.includes('    [ "visits:./plugin.js", visitsPlugin ],'));
+            assert(text.includes('    { owner: "visits", name: "count-visits", module: visitsPlugin },'));
         });
 
         it('imports a module once when it is both a lifecycle module and a migration', () => {

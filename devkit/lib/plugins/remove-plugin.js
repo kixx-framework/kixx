@@ -206,6 +206,7 @@ export async function removePlugin(args) {
                 ...(changed.length > 0 ? [ `git add ${ changed.join(' ') }` ] : []),
                 `git commit -m "Remove the ${ plugin } plugin"`,
             ]),
+            ...describeClassRetirement(remains.cloudflare.durableObjects, cloudflareConfig),
         ],
         warnings: [
             describeStoredData(hasCloudflareConfig),
@@ -412,7 +413,53 @@ function describeSecrets(secrets, hasCloudflareConfig) {
     ];
 }
 
-// The class is in no manifest now, so a deploy sends nothing for it.
+// The config is never edited here: the entry destroys data, so the developer
+// writes it for each environment.
+function describeClassRetirement(durableObjects, cloudflareConfig) {
+    if (durableObjects.length === 0) {
+        return [];
+    }
+
+    const classNames = durableObjects.map(({ className }) => className);
+    const isOne = classNames.length === 1;
+
+    const outcome = `The next deploy there then permanently deletes the `
+        + `Durable Object ${ isOne ? 'class' : 'classes' } ${ joinNames(classNames) }, and everything `
+        + `${ isOne ? 'it' : 'they' } stored`;
+
+    const withoutList = [];
+    const steps = [];
+
+    for (const { name, block } of cloudflareConfig.environments) {
+        const listed = readAtPath(block, 'WORKER.deletedDurableObjects');
+
+        if (listed === undefined) {
+            withoutList.push(name);
+            continue;
+        }
+
+        const missing = classNames.filter((className) => !Array.isArray(listed) || !listed.includes(className));
+
+        if (missing.length > 0) {
+            steps.push(formatStep(
+                `If the ${ name } environment was deployed with the plugin, add to the "deletedDurableObjects" list its "WORKER" `
+                + `block in ${ CLOUDFLARE_CONFIG_FILE_NAME } already has, and commit. ${ outcome }`,
+                [ missing.map((className) => JSON.stringify(className)).join(', ') ],
+            ));
+        }
+    }
+
+    if (withoutList.length > 0) {
+        steps.unshift(formatStep(
+            `For each environment that was deployed with the plugin (yours: ${ joinNames(withoutList) }), add this member to its `
+            + `"WORKER" block in ${ CLOUDFLARE_CONFIG_FILE_NAME }, and commit. ${ outcome }`,
+            [ `"deletedDurableObjects": [ ${ classNames.map((className) => JSON.stringify(className)).join(', ') } ]` ],
+        ));
+    }
+
+    return steps;
+}
+
 function describeDurableObjects(durableObjects) {
     if (durableObjects.length === 0) {
         return [];
@@ -423,9 +470,9 @@ function describeDurableObjects(durableObjects) {
 
     return [
         `The plugin declared the Durable Object ${ isOne ? 'class' : 'classes' } ${ classNames }. Cloudflare refuses an `
-        + `upload that drops a class it has storage for, so an environment that was deployed with the plugin can't be `
-        + 'deployed again without it: "kixx-dev deploy" stops with Cloudflare\'s error 100402. This version of kixx-dev '
-        + 'can\'t declare a class deleted.',
+        + `upload that drops a class it has storage for, so "kixx-dev deploy" stops with Cloudflare's error 100402 for an `
+        + 'environment that was deployed with the plugin, until its config marks the '
+        + `${ isOne ? 'class' : 'classes' } deleted. An environment that never had the plugin needs no entry.`,
     ];
 }
 

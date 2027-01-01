@@ -87,6 +87,9 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
     "migrations": [
         { "id": "2026-12-17-create-visits-table", "module": "./migrations/2026-12-17-create-visits-table.js" }
     ],
+    "jobs": [
+        { "name": "count-visits", "module": "./jobs/count-visits.js" }
+    ],
     "whenInstalled": {
         "admin": {
             "routes": [ { "module": "./admin-routes.js", "mount": "/admin/visits", "name": "admin-visits" } ]
@@ -118,6 +121,7 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
 | `content` | `pagesDirectory`, `templatesDirectory`, and `staticAssetsDirectory`: at least one, each a directory path. Recorded in the registries as `contentRoots`, which the content compiler reads. See "Content". |
 | `templateHelpers` | The names of the template helpers the plugin registers with `registerTemplateHelper()`. Letters, digits, and underscores, not starting with a digit. See "Template Helpers". |
 | `migrations` | Objects with only `id` and `module` (a module path). See "Migrations". |
+| `jobs` | Objects with only `name` and `module` (a module path). See "Jobs". |
 | `whenInstalled` | An object keyed by another plugin's name. Each value holds `lifecycle`, `routes`, or `content`, at least one, under the rules above. See "Contributing Only When Another Plugin Is Installed". |
 
 Three kinds of path appear:
@@ -128,15 +132,15 @@ Three kinds of path appear:
 
 **Core's manifest** (`kixx/plugin.json`) uses the same keys, with three differences. It has no `core`, `dependencies`, or `whenInstalled`. Each of its adapters must also name `loggerWriter` and `serverRequest`: a module path whose default export is the class. A plugin's manifest can't hold either.
 
-**The app manifest** (`app/app.json`) holds only `secrets`, `templateHelpers`, and `migrations`. Its module paths are relative to `app/`. A project without the file declares none.
+**The app manifest** (`app/app.json`) holds only `secrets`, `templateHelpers`, `migrations`, and `jobs`. Its module paths are relative to `app/`. A project without the file declares none.
 
-**Across manifests**, the generator rejects: a dependency that isn't installed, a dependency cycle, a plugin whose `core` is newer than core or of another major version, and a service, config key, secret, Durable Object class, route mount, route name, or migration id declared twice. It reports every such problem in one error.
+**Across manifests**, the generator rejects: a dependency that isn't installed, a dependency cycle, a plugin whose `core` is newer than core or of another major version, and a service, config key, secret, Durable Object class, route mount, route name, migration id, or job name declared twice. It reports every such problem in one error.
 
 The validator is `validatePluginManifest()` in `kixx/tooling/plugin-manifest.js`. A new manifest key goes into the validator, the resolver (`kixx/tooling/resolve-installation.js`), and this guide in one change.
 
 ## Lifecycle Modules
 
-A lifecycle module exports up to four functions. Each is optional.
+A lifecycle module exports up to five functions. Each is optional.
 
 ```js
 // Construct services and register them. Never call context.getService() here:
@@ -150,11 +154,14 @@ export function initialize(context) { }
 // options.onUnexpectedError(error) for an error the work can't recover from.
 export async function start(context, options) { }
 
-// End that work. Must be safe when start() never ran, or failed.
+// End that work. Must be safe when start() never ran, failed, or is still pending.
 export async function stop(context) { }
+
+// Cloudflare only. Do what must happen once in each isolate.
+export async function wake(context) { }
 ```
 
-`context` is the `ApplicationContext`. `app/app.js` may export the same four.
+`context` is the `ApplicationContext`, except in `wake()`. `app/app.js` may export the same five.
 
 **Order.** Core's modules run first, then each plugin's, then the app's. A plugin runs after every plugin it depends on; ties are broken by name. Within one manifest: `lifecycle`, then lifecycle modules contributed through `whenInstalled`, then `adapters.<target>.lifecycle`.
 
@@ -162,11 +169,24 @@ export async function stop(context) { }
 
 **`start()` and `stop()` run on Node.js and Deno only.**
 
-- `start()` runs once the server is listening, in lifecycle order. A `start()` that throws shuts the server down with exit code 1. So does an error passed to `onUnexpectedError`.
-- `stop()` runs during shutdown, in reverse order: after the server has stopped taking requests, and before services are closed. A `stop()` that throws is logged and the rest still run. It runs whether or not `start()` did, and must finish within the server's 10-second shutdown timeout.
+- `start()` runs once the server is listening, in lifecycle order. A `start()` that throws shuts the server down with exit code 1. So does an error passed to `onUnexpectedError`. Once a shutdown begins, no further `start()` runs.
+- `stop()` runs as soon as a shutdown begins, in reverse order, while the server lets the requests in flight finish. A `stop()` that throws is logged and the rest still run. It runs whether or not `start()` did, and must finish within the server's 10-second shutdown timeout, which covers the requests too.
+- **A service must keep working after `stop()`, until its `close()`.** A request in flight may still use it.
 - A Cloudflare Worker calls neither. It has no process lifetime: an isolate starts and ends without notice.
 
-A service that holds a resource (a database handle) gets a `close()` method. `ApplicationContext#close()` calls it at shutdown, after every `stop()`.
+A service that holds a resource (a database handle) gets a `close()` method. `ApplicationContext#close()` calls it at shutdown, once every `stop()` and every request is done.
+
+**`wake()` runs on Cloudflare only.** It is for work each isolate must do once without delaying anyone, such as calling a Durable Object so that it sets its first alarm.
+
+- It runs after the isolate's first request, once the response is built, whether or not the request succeeded. It runs through `waitUntil()`, so it never delays the response, and the platform stops it 30 seconds after the response.
+- `context` is a background context: a `RequestContext` over that request's `env`, with every service and collection, and with no request id and no user.
+- A `wake()` that resolves never runs again in that isolate. One that throws, or that the platform cut off, is tried again by a later request, at most once a minute. A failure is logged with the module's name and affects no other module.
+- Every due hook runs at the same time, in no promised order.
+- **It must be safe to run many times.** There are many isolates, and each one runs it.
+- **It needs a request.** An isolate that gets none never runs it: not one that only runs a Durable Object's alarm, and none at all on a site with no visitors. A deploy doesn't run it either.
+- Node.js and Deno never call it. Use `start()` there.
+
+Code that needs a context outside a request, on any platform, gets one from `ApplicationContext#createBackgroundContext(env, { logger })`. `logger` defaults to the application's.
 
 ## Generated Files
 
@@ -174,7 +194,7 @@ The generator reads `kixx/plugin.json`, each `plugins/<name>/plugin.json`, and `
 
 | File | Holds |
 |---|---|
-| `node-registry.generated.js` | For Node.js and Deno: `LoggerWriter`, `ServerRequest`, `plugins`, `configDefaults`, `secrets`, `contentRoots`, `templateHelpers`, `migrations`. |
+| `node-registry.generated.js` | For Node.js and Deno: `LoggerWriter`, `ServerRequest`, `plugins`, `configDefaults`, `secrets`, `contentRoots`, `templateHelpers`, `migrations`, `jobs`. |
 | `cloudflare-registry.generated.js` | The same exports for Cloudflare. It imports no Durable Object class. |
 | `cloudflare-durable-objects.generated.js` | One export per Durable Object class. Only Cloudflare can load it. |
 | `routes.generated.js` | `pluginRoutes`: every route the plugins contribute. For both targets. |
@@ -189,6 +209,7 @@ A target registry's exports:
 - `contentRoots`: where plugin content lives, as paths from the project root.
 - `templateHelpers`: every declared template helper name, sorted, each once.
 - `migrations`: every declared migration, sorted by id, as `{ owner, id, module }`, where `owner` is `kixx`, a plugin's name, or `app`, and `module` is the migration module itself. The entry point passes the list to boot, and the `ApplicationContext` exposes it, frozen, as `context.migrations`.
+- `jobs`: every declared background job, sorted by name, as `{ owner, name, module }`. It reaches `context.jobs` the same way.
 
 Rules:
 
@@ -377,6 +398,45 @@ Core runs no migration. It only carries the declared list from the manifests, th
 
 The doc-store plugin runs them, so a plugin that declares migrations depends on doc-store. A migration module exports `description`, a string for operators, and `migrate(context, { cursor, dryRun })`, which runs one bounded batch and resolves `{ done, cursor, stats }`. Nothing runs a migration at startup or deploy: an operator runs each one, one batch per request, through the deploy-key endpoints doc-store mounts at `/admin-api/v1/migrations`, and its `Migration` ledger records the progress. A table-creating migration is an ordinary one that sends idempotent `CREATE … IF NOT EXISTS` statements in one `DocStoreDatabase` `batch()`. The contract, dry runs, and an example are in `plugins/doc-store/docs/migrations.md`.
 
+## Jobs
+
+A plugin lists its background jobs under `jobs` in `plugin.json`, and the app lists its own in `app/app.json`:
+
+```json
+"jobs": [
+    { "name": "count-visits", "module": "./jobs/count-visits.js" }
+]
+```
+
+**Only the job-queue plugin runs jobs. In a project without it, declared jobs, schedules included, never run, and nothing reports it: no error and no warning.** To run an app's jobs, install the plugin with `kixx-dev add job-queue`. A plugin whose jobs must run lists `job-queue` in its `dependencies`.
+
+- **The name** is lowercase words joined by hyphens: `count-visits`. It is unique across the whole project. The generator rejects a name declared twice, in one manifest or in two.
+- **The module** is a module path, relative to the manifest's directory (`app/` for the app).
+- **Not in a `whenInstalled` block.**
+
+A job module's exports:
+
+| Export | Rule |
+|---|---|
+| `description` | Required. A string that tells operators what the job does. |
+| `handler(context, job)` | Required. Does the work. It may be async. |
+| `maxAttempts` | Optional. How many times a failing job is tried. |
+| `timeoutSeconds` | Optional. How long one attempt may take. |
+| `schedule` | Optional. `{ cron }`: runs the job on a five-field cron expression, in UTC. |
+
+```js
+// plugins/visits/jobs/count-visits.js
+export const description = 'Counts yesterday\'s visits.';
+
+export const schedule = { cron: '0 3 * * *' };
+
+export async function handler(context, job) { }
+```
+
+The module may export nothing else, so a mistyped setting is never silently ignored.
+
+Core runs no job and reads no job module. It only carries the declared list from the manifests, through the generated registries, to `context.jobs`. The job-queue plugin checks each module's exports at boot. Handlers, enqueueing, schedules, and retries are in `plugins/job-queue/docs/jobs.md`.
+
 ## Deploy Key
 
 The deploy key authorizes operations: publishing, and any endpoint a plugin adds for migrations, jobs, or recovery. It is `kxdk_` and 64 lowercase hex characters. The server holds only its SHA-256, as `DEPLOY_KEY_HASH`, and a client sends the key as `Authorization: Bearer <key>`. A valid key grants everything behind the check: there are no scopes.
@@ -467,7 +527,7 @@ For a plugin author, that sets these rules:
 - **The config path decides a resource's name.** `add` and `kixx-dev env create` name a KV namespace or a D1 database `<the environment's Worker name>-<suffix>`, where the suffix is the block's config path in lowercase with a hyphen at each word boundary. For a Worker named `my-site`, `DOCUMENT_STORE` gives `my-site-document-store`, and `VISITS.kvNamespace` gives `my-site-visits-kv-namespace`. Choose the path with the name in mind. An R2 bucket's suffix is its member name alone: `files` in any map gives `my-site-files`. A shared bucket starts with the app's name, the top-level `name` of `cloudflare-config.jsonc`, so it has one name in every environment. The developer may change the name before provisioning.
 - **Give every `bindingName` a default** in the manifest's Cloudflare defaults. `add` writes only a resource's name, and provisioning only its id.
 - **Give every other config value a default.** `add` writes no value that is not a resource name, so a value with no default stays unset until the developer adds it by hand.
-- **A Durable Object class can't be removed from a deployed Worker yet.** Cloudflare refuses an upload that drops a class it has storage for, so an environment that was deployed with the plugin can't be deployed again without it. `remove` warns when the plugin declares a class.
+- **A Durable Object class outlives the plugin's code.** Cloudflare refuses an upload that drops a class it has storage for. After `remove`, the developer retires the class for each environment that was deployed with the plugin, by naming it in that environment's `WORKER.deletedDurableObjects`. The next deploy then destroys the class and everything it stored. `remove` prints the entry and never writes it. See "Retiring a Durable Object class" in `usage-docs/kixx-dev/deploy.md`. A class can't be renamed, so choose its name with care.
 
 ## Contributing Only When Another Plugin Is Installed
 
@@ -526,9 +586,9 @@ Those are all the imports each may have. `cloudflare-config.generated.js` is wri
 
 The server logic lives in the two core modules, which take every platform service as an argument and are unit tested:
 
-- `startNodeServer()` parses the command line, reads the dotenv files and `node-config.jsonc`, boots, listens, runs the `start()` hooks, and shuts down on SIGTERM (drain) or SIGINT (at once). A drain lets each request in flight finish, answers it with `Connection: close`, and exits as soon as the last response is written; a 10-second timer forces the exit.
+- `startNodeServer()` parses the command line, reads the dotenv files and `node-config.jsonc`, boots, listens, runs the `start()` hooks, and shuts down on SIGTERM (drain) or SIGINT (at once). A drain lets each request in flight finish, answers it with `Connection: close`, and exits as soon as the last response is written and every `stop()` hook is done; a 10-second timer forces the exit.
 - `buildNodeApplication()` (`kixx/adapters/node/server/lib/build-node-application.js`) is the first half of `startNodeServer()`: everything up to and including the boot and, in development, installing the working tree's content. It takes the arguments and the process environment from its caller, opens no port, calls neither `start()` nor `stop()`, and registers no signal handler. `startNodeServer()` calls it and then listens. A command line tool calls it to use a booted application in its own process without serving it, then calls `stop()` and `appContext.close()` itself.
-- `createWorker()` boots when the module loads and returns `{ fetch }`. It builds each request's context from that request's environment.
+- `createWorker()` boots when the module loads and returns `{ fetch }`. It builds each request's context from that request's environment, and runs the `wake()` hooks after the isolate's first request.
 
 Unit tests never import an entry point. `test/fixtures/project/` holds a small project whose registries the unit suite boots on both targets.
 
@@ -624,9 +684,3 @@ A new target needs:
 4. A `<platform>-config.jsonc` config file.
 
 Nothing in `app/`, `templates/`, or `pages/` should change. If a platform forces a change in `app/`, a port is missing or a contract promised more than the portable floor.
-
-## The Legacy Map
-
-Two v6 adapter packages are not plugins yet: the job queue's, for Node.js and for Cloudflare. They wait in `reference-app/plugins/`, listed by `reference-app/plugins/node.js` and `reference-app/plugins/cloudflare.js`. Nothing loads those two files.
-
-When a package becomes a plugin with a manifest, delete its entry. Delete each file when it is empty.

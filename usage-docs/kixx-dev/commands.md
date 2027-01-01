@@ -41,6 +41,7 @@ and both words of a two-word name go together, before the command's options:
 | `release assign` | Emergency rollback: points the running site back at a Release it served before. See [release.md](release.md). |
 | `media upload` | Uploads images to an environment's site as its media, with the deploy key, and prints the path of each one. See [media.md](media.md). |
 | `admin migrations` | Lists the migrations an environment's app declares, and runs one batch of one, with the deploy key. See [admin.md](admin.md). |
+| `admin jobs` | Lists an environment's background jobs and schedules, shows one job, and retries a failed one, with the deploy key. See [admin.md](admin.md#background-jobs). |
 
 ## Commands that are not available in this version
 
@@ -56,7 +57,6 @@ has `--help`. They are not built yet. Running one prints a message and exits
 | `local publish` | Publish content to a local instance |
 | `admin invite` | Invite an admin, with the deploy key |
 | `admin reset` | Reset an admin, with the deploy key |
-| `admin jobs` | Inspect background jobs, with the deploy key |
 
 The commands of Kixx 6 (`kixx dev start`, `kixx app publish`, the
 Cloudflare Worker commands, and the old `kixx admin` commands) are
@@ -221,8 +221,8 @@ $ kixx-dev generate --json
 A command that is not available in this version (exit `4`):
 
 ```
-$ kixx-dev admin jobs --json
-{"ok":false,"command":"admin jobs","error":{"code":"CommandNotAvailable","exitCode":4,"message":"The \"admin jobs\" command is not available in this version of kixx-dev."}}
+$ kixx-dev admin invite --json
+{"ok":false,"command":"admin invite","error":{"code":"CommandNotAvailable","exitCode":4,"message":"The \"admin invite\" command is not available in this version of kixx-dev."}}
 ```
 
 A content check that found a problem (exit `10`). The failure carries
@@ -296,6 +296,8 @@ Each number means the same thing for every command.
 | `30` | `PluginInUse` | Another installed plugin depends on the plugin, so it can't be removed. |
 | `31` | `PluginFilesEdited` | The plugin's files differ from kixx.lock.json, so removing it needs --force. |
 | `32` | `MediaRejected` | The site refused one or more files as media: too large, or not an allowed image type. |
+| `33` | `JobNotFound` | The environment's queue holds no job with that id. |
+| `34` | `JobConflict` | The job can't be retried: it is not failed, or an active job holds its key or its schedule. |
 
 The name is the `error.code` of the `--json` object, with one exception: an
 exit `2` may carry a more specific code, such as `ValidationError` for an
@@ -304,8 +306,8 @@ invalid manifest. Check `error.exitCode` to tell the kind of failure, and
 
 `publish`, `release list`, and `release assign` give five of their exit `2`
 failures a code of their own, because a script handles each one differently
-(`admin migrations` gives the same codes to the same failures, but
-`GitFetchFailedError` and `BuildPointerConflictError`):
+(`admin migrations` and `admin jobs` give the same codes to the same
+failures, but `GitFetchFailedError` and `BuildPointerConflictError`):
 
 | `error.code` | What happened |
 | --- | --- |

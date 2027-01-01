@@ -10,6 +10,7 @@ import LoggerWriter from '../../../../../kixx/adapters/node/logger-writer/lib/lo
 import ServerRequest from '../../../../../kixx/adapters/node/server-request/lib/server-request.js';
 import Logger from '../../../../../kixx/logger/logger.js';
 import DocumentStoreEngine from '../../../../../plugins/doc-store/adapters/node/lib/document-store-engine.js';
+import { createJobQueueSubject } from '../../../lib/probe-jobs.js';
 
 
 // Under the data directory, one directory per content store test.
@@ -27,10 +28,11 @@ const DOC_STORE_DIRECTORY = 'integration-probe/doc-store';
  *
  * @param {Object} options
  * @param {function(string): string} options.resolveFilepath - The config's resolver: a path under the data directory
+ * @param {function(number): Promise<void>} options.wait - Resolves after a number of milliseconds
  * @param {function(): string} options.createId - Returns a new unique id on each call
  * @returns {Object<string, Function>} Builders, by suite name
  */
-export function createPortFactories({ resolveFilepath, createId }) {
+export function createPortFactories({ resolveFilepath, wait, createId }) {
     return {
         // The app's own store: the suite's keys are unique to each test.
         // SQLite has no write limit to wait out.
@@ -98,6 +100,11 @@ export function createPortFactories({ resolveFilepath, createId }) {
             bucket: 'files',
             async afterWrite() {},
         }),
+
+        // The app's own service, whose loop or alarm runs the jobs. The suite's
+        // keys are unique to each test, and its jobs stay until the queue's
+        // retention deletes them.
+        'job-queue': (context) => () => createJobQueueSubject(context, { wait }),
 
         // Never a process stream: those carry the server's own logs.
         'logger-writer': () => () => {

@@ -255,7 +255,7 @@ also be absolute, and then are used as they are.) They resolve against the app
 directory, so `../data/document-store.sqlite` lands in a `data/` directory
 beside the app.
 
-Core's two stores, and the stores of the doc-store and object-store plugins,
+Core's two stores, and the stores of the doc-store, object-store, and job-queue plugins,
 have default paths, so a config file needn't name them:
 
 | Setting | Default |
@@ -265,6 +265,7 @@ have default paths, so a config file needn't name them:
 | `DOCUMENT_STORE.path` (doc-store plugin) | `data/document-store.sqlite` |
 | `OBJECT_STORE.path` (object-store plugin) | `data/object-store` |
 | `OBJECT_STORE.buckets.media.path` (object-store plugin) | `data/media` |
+| `JOB_QUEUE.path` (job-queue plugin) | `data/job-queue.sqlite` |
 
 With no `DATA_DIRECTORY` they live in `data/` inside the app directory;
 keep `data/` out of git. Each store creates its directory on first use. Set
@@ -278,23 +279,28 @@ Leave it unset for every other deployment.
 
 ## Job queue settings
 
-`JOB_QUEUE` is a per-environment block in both config files. Every key is
-required; the app checks them at startup.
+`JOB_QUEUE` belongs to the job-queue plugin, so it matters only in a project
+that has `plugins/job-queue/` (`kixx-dev add job-queue`). Without the plugin,
+declared jobs never run, and nothing reports it. It is a per-environment block
+in both config files. Every key has a default, so name only the ones you
+change. The app checks them at startup.
 
 | Key | Platform | Meaning |
 | --- | --- | --- |
-| `enabled` | both | `false` records jobs but never runs them. |
-| `path` | Node | SQLite file. Shipped: `../data/nodejs_app/job_queue.sqlite` (`development`, `production`), `./job_queue.sqlite` (`local`). |
-| `pollIntervalSeconds` | Node | Idle wait between passes, so a new job can wait up to this long to start. Shipped: 1. |
-| `concurrency` | both | Maximum jobs running at once. Shipped: 4. |
-| `drainTimeoutSeconds` | Node | Longest shutdown waits for running jobs. Shipped: 8. Keep it below 10, the server's overall shutdown timeout. |
-| `softDeadlineSeconds` | Cloudflare | Stop claiming new jobs after this long in one alarm invocation, then re-arm. Shipped: 20. |
-| `durableObjectBindingName`, `durableObjectClassName` | Cloudflare | Bind and export the `JobQueueStore` Durable Object. Leave the shipped values. |
-| `retention.completedMaxAgeDays`, `retention.failedMaxAgeDays` | both | Age-based purge of finished jobs. Shipped: 7 and 30. Active jobs are never purged. |
+| `enabled` | both | `false` records jobs but never runs them. Default: `true`. |
+| `path` | Node | SQLite file. Default: `data/job-queue.sqlite`. |
+| `pollIntervalSeconds` | Node | How often the queue looks for new work when it is idle or has a free slot, so a new job can wait up to this long to start. Default: 1. |
+| `concurrency` | both | Maximum jobs running at once. Default: 4. |
+| `drainTimeoutSeconds` | Node | Longest shutdown waits for running jobs. Default: 8, which is also the most: it must fit inside the server's 10-second shutdown limit. |
+| `softDeadlineSeconds` | Cloudflare | Stop claiming new jobs after this long in one alarm invocation, then re-arm. Default: 20. At most 120. |
+| `durableObject.bindingName` | Cloudflare | The binding of the `JobQueueStore` Durable Object class. Leave the default, `JOB_QUEUE_DURABLE_OBJECT`. |
+| `retention.completedMaxAgeDays`, `retention.failedMaxAgeDays` | both | Age-based purge of finished jobs. Whole numbers of days. Defaults: 7 and 30. Active jobs are never purged. |
 
 On Cloudflare, jobs run inside a Durable Object alarm, and a job must finish
-within one alarm invocation. The default CPU budget is 30 seconds; for
-CPU-heavy jobs raise `WORKER_VERSION.limits.cpu_ms` (maximum 300000).
+within one alarm invocation. A job's `timeoutSeconds` may be at most 600, on
+every platform. The default CPU budget is 30 seconds; for
+CPU-heavy jobs raise `WORKER_VERSION.limits.cpu_ms` (maximum 300000). See
+`plugins/job-queue/docs/jobs.md` in your project.
 
 ## File upload settings
 
@@ -587,7 +593,9 @@ was rolled back: see
 
 `cloudflare-config.jsonc` also carries CLI-only blocks per environment:
 
-- `WORKER` — the Worker's name.
+- `WORKER` — the Worker's name, and optionally `deletedDurableObjects`: the
+  Durable Object classes the next deploy permanently deletes. See
+  [Retiring a Durable Object class](../kixx-dev/deploy.md#retiring-a-durable-object-class).
 - `WORKER_VERSION` — optional. Exactly `compatibility_date`,
   `compatibility_flags`, `limits`, `placement`, `cache_options`, and
   `observability`, sent to Cloudflare as you wrote them. Any other key is

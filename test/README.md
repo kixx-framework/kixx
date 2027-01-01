@@ -55,7 +55,7 @@ Today the one slow file is `test/plugins/studio/lib/workspace/workspace.slow.tes
 
 ## File Conventions
 
-- Put unit tests under `test/`, mirroring the source tree: `kixx/logger/logger.js` is tested by `test/kixx/logger/logger.test.js`, adapters by `test/kixx/adapters/<platform>/<name>/…`, and plugins by `test/plugins/<name>/…`: `plugins/studio/lib/engine-errors.js` is tested by `test/plugins/studio/lib/engine-errors.test.js`. A plugin's test helpers sit in `test/plugins/<name>/helpers/`, each with its own test; the studio plugin's are `git-fixtures.js` and `git-server.js`.
+- Put unit tests under `test/`, mirroring the source tree: `kixx/logger/logger.js` is tested by `test/kixx/logger/logger.test.js`, adapters by `test/kixx/adapters/<platform>/<name>/…`, and plugins by `test/plugins/<name>/…`: `plugins/studio/lib/engine-errors.js` is tested by `test/plugins/studio/lib/engine-errors.test.js`. A plugin's test helpers sit in `test/plugins/<name>/helpers/`, each with its own test; the studio plugin's are `git-fixtures.js` and `git-server.js`, and the job-queue plugin's include `manual-timers.js`, timers a test fires by hand.
 - Unit tests for code under `test-app/` (the integration runner, the probe, and the test app's plugin) live in `test/test-app/`, mirroring that tree: `test-app/probe/probe-handler.js` is tested by `test/test-app/probe/probe-handler.test.js`. They are unit tests. They run with `run-tests.js` and never contact a target. `test/test-app/lib/` tests `run-local.js`'s logic and the server process helper with the fake clock, `spawn`, and `fetch` in `test/test-app/lib/process-fakes.js`, so no process is started. It also tests the logic of `deploy-cloudflare.js` (with real git in a temporary directory and a fake child in place of `kixx-dev`) and of `clear-cloudflare.js` (with a client that records calls and sends nothing). `test/test-app/test/test-helpers/run-command.test.js` is the one that starts a process: running a command is all its helper does, so it runs the current runtime with a one-line script. `test/test-app/integration-probe/` runs each port's conformance suite through the plugin's factories: the Node.js ones over SQLite in a temporary directory, the Cloudflare ones over the fakes.
 - Unit tests for the scripts' shared code in `tools/lib/` live in `test/tools/`: `tools/lib/assemble-project.js` is tested by `test/tools/assemble-project.test.js`. A test that assembles a project builds it in a temporary directory, removes it afterwards, and shares one assembly among the tests of a `describe`.
 - Integration tests live in `test-app/test/`.
@@ -65,7 +65,7 @@ Today the one slow file is `test/plugins/studio/lib/workspace/workspace.slow.tes
   - A fixture directory holds no `*.test.js` file: the runner would collect it. Its tests sit beside it.
   - Its generated files are never edited. Regenerate them after changing a manifest.
   - A unit test imports its registries, `virtual-hosts.js`, and `app/app.js`. It never imports an entry point or the Durable Object registry.
-- `test/skeleton/` tests the project skeleton (`devkit/templates/project/`) as a project. `test/skeleton/core-only-project.test.js` assembles the skeleton and core into a temporary directory, once for the file, and boots that project with no plugins: on the Node.js adapters in development and in production, and as a Worker against fakes. It publishes over HTTP with `test-app/test/test-helpers/publish.js`, the helper the integration suite uses. `test/skeleton/test-app.test.js` does the same with the integration suite's test app (`assembleTestApp()`), and runs a probe test in it. `test/skeleton/assembled-project-boot.js` assembles, loads, and boots:
+- `test/skeleton/` tests the project skeleton (`devkit/templates/project/`) as a project. `test/skeleton/core-only-project.test.js` assembles the skeleton and core into a temporary directory, once for the file, and boots that project with no plugins: on the Node.js adapters in development and in production, and as a Worker against fakes. It publishes over HTTP with `test-app/test/test-helpers/publish.js`, the helper the integration suite uses. `test/skeleton/test-app.test.js` does the same with the integration suite's test app (`assembleTestApp()`), runs a probe test in it, and has it run a job. `test/skeleton/object-store-project.test.js` and `test/skeleton/job-queue-project.test.js` boot projects with that one plugin. `test/skeleton/assembled-project-boot.js` assembles, loads, and boots:
   - It loads every module of a boot from the assembled project with a dynamic `import()`, the project's own copy of core included. Never mix in a core module imported from this repository: two copies of a class don't share identity.
   - It never loads an entry point or the Durable Object registry.
   - It captures the project's log lines, because the skeleton's config logs at `DEBUG` and `INFO`.
@@ -222,7 +222,7 @@ const namespace = createFakeDurableObjectNamespace((state) => {
 
 Its stubs behave like RPC. Arguments and results are copied, and an error the object throws reaches the caller as a new `Error` with `remote: true`.
 
-When you add a Durable Object class, list its file in `DURABLE_OBJECT_SHELLS` in `test/kixx/import-hygiene.test.js`. That test fails until you do (see "Import Hygiene Rules").
+When you add a Durable Object class, list its file in `test/kixx/import-hygiene.test.js`: in `DURABLE_OBJECT_SHELLS` for core, or in `PLUGIN_DURABLE_OBJECT_SHELLS` for a plugin. That test fails until you do (see "Import Hygiene Rules").
 
 ## Fakes
 
@@ -231,8 +231,8 @@ A fake stands in for a platform service in unit tests. Fakes live in `test/fakes
 | Module | Factory | Stands in for |
 |---|---|---|
 | `test/fakes/workers-kv.js` | `createFakeKVNamespace({ initial, now })` | A Workers KV namespace binding. It keeps a log of calls in `calls`. |
-| `test/fakes/durable-object-storage.js` | `createFakeDurableObjectStorage({ path })` | SQLite-backed Durable Object storage (`ctx.storage`), built on `node:sqlite`. |
-| `test/fakes/durable-object.js` | `createFakeDurableObjectState({ storage })` and `createFakeDurableObjectNamespace(createObject)` | A Durable Object's `ctx`, and a namespace binding whose stubs behave like RPC. |
+| `test/fakes/durable-object-storage.js` | `createFakeDurableObjectStorage({ path })` | SQLite-backed Durable Object storage (`ctx.storage`), built on `node:sqlite`, with its alarm. |
+| `test/fakes/durable-object.js` | `createFakeDurableObjectState({ storage })` and `createFakeDurableObjectNamespace(createObject)` | A Durable Object's `ctx`, and a namespace binding whose stubs behave like RPC. `fireFakeAlarm({ state, object, now })` fires an object's alarm when it is due by the test's clock, with the platform's retries. |
 | `test/fakes/d1-database.js` | `createFakeD1Database()` | A D1 database binding, built on an in-memory `node:sqlite` database. `startInvocation()` resets its count toward D1's 1,000 queries per Worker invocation. |
 | `test/fakes/r2-bucket.js` | `createFakeR2Bucket({ now })` and the class `FakeFixedLengthStream` | An R2 bucket binding, and the `FixedLengthStream` a Worker wraps a stream in to store it. |
 
@@ -281,6 +281,7 @@ Every port has one, and both of its adapters run it:
 | Content store | `test/kixx/content-addressable-store/content-store-conformance.js` |
 | Document store engine (`plugins/doc-store/lib/document-store/document-store-engine-interface.js`) | `test/plugins/doc-store/lib/document-store/document-store-engine-conformance.js` |
 | Doc-store SQL database (`plugins/doc-store/lib/database/doc-store-database-interface.js`) | `test/plugins/doc-store/lib/database/doc-store-database-conformance.js` |
+| Job queue (`plugins/job-queue/lib/job-queue-interface.js`) | `test/plugins/job-queue/lib/job-queue-conformance.js` |
 | Key/value store | `test/kixx/key-value-store/key-value-store-conformance.js` |
 | Logger writer | `test/kixx/logger/logger-writer-conformance.js` |
 | Object store (`plugins/object-store/lib/object-store/object-store-interface.js`) | `test/plugins/object-store/lib/object-store/object-store-conformance.js` |
@@ -332,6 +333,7 @@ To let the integration suite run a suite, import it in `test-app/probe/probe-sui
 - **Core's contents (CORE-1).** The top level of `kixx/` holds exactly the modules CORE-1 names, the operator-approved additions, and the modules leaving core. A new directory or file there fails until it is listed.
 - **The content compiler and the tooling entry.** Nothing reachable from `kixx/content-compiler/mod.js` or `kixx/tooling/mod.js` imports a `node:*` or `cloudflare:*` module or a package, or is a file under `kixx/adapters/`. That is what lets the compiler run in a command line tool, a server, and a Worker. The rules above imply it. This one follows the imports and prints the chain of files that leads to a break. The entries are listed in `PLATFORM_NEUTRAL_ENTRIES`.
 - **The Durable Object shells.** The core files that import a `cloudflare:*` module are exactly the files in `DURABLE_OBJECT_SHELLS`. Each of them imports only `cloudflare:workers` and relative modules. Core's manifest (`kixx/plugin.json`) declares exactly the same files under `cloudflare.durableObjects`.
+- **A plugin's Durable Object shells.** The files under `plugins/` that import a `cloudflare:*` module are exactly the files in `PLUGIN_DURABLE_OBJECT_SHELLS`. Each imports only `cloudflare:workers` and the plain class beside it, and delegates each method in one line. The plugins' manifests declare exactly the same files, and none of a plugin's other files reaches one, so its lifecycle modules and routes load in a unit test.
 - **What a unit test may reach.** Nothing that a file under `test/` imports, directly or through other modules, is a shell, imports a `cloudflare:*` module, or is one of the `CLOUDFLARE_ONLY_MODULES`. A failure prints the chain of files that leads there. No `*.test.js` file reaches an entry point in `ENTRY_POINTS`.
 - **The fixture project.** Each of its entry points imports exactly the modules a thin shell may (`FIXTURE_ENTRY_POINT_IMPORTS`). Nothing its Cloudflare registry reaches imports a `node:*` module, and nothing its `routes.generated.js` or `virtual-hosts.js` reaches imports a `node:*` or `cloudflare:*` module.
 - **The project skeleton** (`devkit/templates/project/`). Each of its entry points imports exactly the modules a thin shell may (`SKELETON_ENTRY_POINT_IMPORTS`). Every import of `./kixx/` names a module core has. It holds no generated file and no `kixx/` directory.
@@ -342,6 +344,7 @@ To let the integration suite run a suite, import it in `test-app/probe/probe-sui
 Its lists are constants at the top of the file:
 
 - `DURABLE_OBJECT_SHELLS`: add the file of a new Durable Object class, and remove a deleted one. An entry that no longer imports a `cloudflare:*` module fails too. Declare the class in core's manifest in the same change.
+- `PLUGIN_DURABLE_OBJECT_SHELLS`: the same for a first-party plugin's class, as a path from the repository root. Declare the class in the plugin's manifest in the same change.
 - `CLOUDFLARE_ONLY_MODULES`: the files that only Cloudflare can load: a project's Cloudflare entry point and its Durable Object registry, for the fixture and the skeleton. The walk from unit tests starts at none of them and doesn't read past one. Add both files of a new fixture or test project. An entry that imports no `cloudflare:*` module and no shell is stale and fails.
 - `ENTRY_POINTS`: the entry points of the fixture and the skeleton. Add both of a new project's, and give each its allowed import list in `FIXTURE_ENTRY_POINT_IMPORTS` or `SKELETON_ENTRY_POINT_IMPORTS`.
 - `PLATFORM_NEUTRAL_ENTRIES`: add the entry module of core code that must load on every runtime.

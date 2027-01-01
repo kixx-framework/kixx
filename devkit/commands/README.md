@@ -41,7 +41,7 @@ export default Object.freeze({
 });
 ```
 
-**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Twenty-four work in this version (`new`, `add`, `remove`, `generate`, `dev`, `check`, `routes`, `render`, `publish`, `deploy`, `release list`, `release assign`, `env create`, `env list`, `deploy-key generate`, `deploy-key rotate`, `cloudflare provision`, `secrets set`, `secrets rotate`, `admin migrations`, and `local create`, `start`, `list`, and `destroy`). The other 8 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
+**The tree is the CLI-5 table** of REQUIREMENTS.md, plus `generate`: 32 names. Twenty-six work in this version (`new`, `add`, `remove`, `generate`, `dev`, `check`, `routes`, `render`, `publish`, `deploy`, `release list`, `release assign`, `env create`, `env list`, `deploy-key generate`, `deploy-key rotate`, `cloudflare provision`, `secrets set`, `secrets rotate`, `media upload`, `admin migrations`, `admin jobs`, and `local create`, `start`, `list`, and `destroy`). The other 6 are placeholders (see "Placeholders"). `test/commands/tree.test.js` holds every name and whether it works, so adding or removing a command, or building a placeholder, means changing that test in the same change. The v6 names with no row (`dev start`, `app publish`, the `cloudflare` worker commands, and so on) are gone, with no alias.
 
 A one-word command lives at `commands/<name>.js`. A two-word command lives at `commands/<group>/<name>.js`.
 
@@ -221,7 +221,7 @@ constructor(args) {
 - `stdout` and `stderr`: streams for a child process's output, used by the commands that run the app.
 - `json`: `true` when `--json` was given. A script or an agent is reading, so a command never prompts under it. Only `new` and `deploy-key generate` read it.
 
-The runner passes nothing else: not the process environment, and not the home directory. A command also accepts any collaborator it wants a test to replace (API client factories, `fileSystem`, `now`). A command that reads an environment variable takes `env = process.env` the same way, as `publish`, `release list`, `release assign`, and `admin migrations` do for `KIXX_DEPLOY_KEY`. Default `cwd` to `process.cwd()`, and `input`, `output`, `stdout`, and `stderr` to the process streams, so a test can construct the command with only what it cares about; the runner always passes all of them, so nothing it constructs falls back to those defaults. A command which needs none of this can omit the constructor.
+The runner passes nothing else: not the process environment, and not the home directory. A command also accepts any collaborator it wants a test to replace (API client factories, `fileSystem`, `now`). A command that reads an environment variable takes `env = process.env` the same way, as `publish`, `release list`, `release assign`, `admin migrations`, and `admin jobs` do for `KIXX_DEPLOY_KEY`. Default `cwd` to `process.cwd()`, and `input`, `output`, `stdout`, and `stderr` to the process streams, so a test can construct the command with only what it cares about; the runner always passes all of them, so nothing it constructs falls back to those defaults. A command which needs none of this can omit the constructor.
 
 ### run()
 
@@ -259,6 +259,7 @@ What the working commands return:
 | `deploy-key rotate` | What `rotateDeployKey()` resolved: `{ environment, worker, action, versionId, deployed, readBackFailed, savedTo, files: [ { path, action } ], environmentVariableSet }`. `action` is `replaced`, or `added` when the Worker had no `DEPLOY_KEY_HASH`. `versionId` and `deployed` are `null` when the hash was set and the read after it failed (`readBackFailed`). `savedTo` is `.kixx/secrets.json`. `environmentVariableSet` is whether `KIXX_DEPLOY_KEY` is set, and so still holds the old key. Never the key or its hash, under `--json` too |
 | `release assign` | What `runRollback()` resolved, and `warning`: `{ environment, origin, buildId, releaseId, previousReleaseId, assignmentId, sourceRevision, codeFingerprint, unchanged, warning }`. `sourceRevision` is the commit the write sent, the one the Release was last live with on the build, and `codeFingerprint` the build's own. `unchanged` is `true` when the build already served the Release: nothing was written, and `sourceRevision`, `codeFingerprint`, and `warning` are `null`. Otherwise `warning` is the text that git is now ahead of the site. Never the deploy key. Its refusals carry `{ buildId }`, or `{ releaseId, buildId }` from the build write, as `../usage-docs/kixx-dev/release.md` lists |
 | `admin migrations` | Without `--run`: `{ environment, origin, migrations: [ { id, owner, description, status, stats, batchCount, startedBy, startedAt, completedAt, error } ] }`, each migration with the attributes the server sent, in id order; `status` is `pending`, `running`, `failed`, or `applied`, and the fields after it are `null` before the first real batch. With `--run`: `{ environment, origin, migration: { id, status }, batch: { dryRun, done, cursor, stats } }`. `status` is the ledger's after the batch, or `dry-run`; `cursor` is what the next dry-run batch takes, `null` when `done`, and never the cursor the server stores for a real run. Never the deploy key. Exits 25 to 27 carry `{ id }`, and 26 also `conflict` (`already-applied`, `cursor`, or `concurrency`), 27 also the ledger's `status` and `error`, each `null` when not known |
+| `admin jobs` | The list: `{ environment, origin, jobs: [ … ], cursor }`, each job its resource's `id` and the attributes the server sent, newest first; `cursor` is `null` on the last page. With `--show` or `--retry`: `{ environment, origin, job }`. With `--schedules`: `{ environment, origin, schedules: [ { name, cron, nextRunAt, lastEnqueuedAt, lastJobId } ] }`. Never the deploy key. Exits 33 and 34 carry `{ id }` |
 | `media upload` | What `uploadMedia()` resolved, unchanged: `{ environment, origin, uploaded: [ { file, path, contentType, size, created } ] }`, in the order given. `file` is the path as given to `--file`, `path` the `/media/…` path, and `created` is `false` when the site already had the file. `MediaRejectedError` carries the same shape as the failure envelope's `data`, with `rejected: [ { file, status, code, detail } ]`; `code` and `detail` are `null` when the answer held none |
 
 **Signal failure only by throwing.** A command never picks an exit code and never returns one. Throw `UsageError` (from `lib/usage-error.js`) for anything the user can fix by changing arguments, settings, or the outside world. Any other error is treated as a defect. See `docs/error-handling.md`.
@@ -372,6 +373,8 @@ Each number means one thing for every command. The table lives in `lib/exit-code
 | 30 | `PluginInUse` | Another installed plugin depends on the plugin, so it can't be removed. |
 | 31 | `PluginFilesEdited` | The plugin's files differ from kixx.lock.json, so removing it needs --force. |
 | 32 | `MediaRejected` | The site refused one or more files as media: too large, or not an allowed image type. |
+| 33 | `JobNotFound` | The environment's queue holds no job with that id. |
+| 34 | `JobConflict` | The job can't be retried: it is not failed, or an active job holds its key or its schedule. |
 
 Codes 10 and up are for named refusals, which later commands add as rows of this table. Every code stays below 126, where shells' own codes start.
 
@@ -397,12 +400,12 @@ A placeholder reserves the name of a command that is not built yet. `createPlace
 import createPlaceholderCommand from '../lib/placeholder-command.js';
 
 export default Object.freeze({
-    'admin jobs': createPlaceholderCommand('Inspect background jobs, with the deploy key'),
+    'admin invite': createPlaceholderCommand('Invite an admin, with the deploy key'),
 });
 ```
 
 - Help lists it under a second heading, "Not available in this version:", after the commands that work. A group's help splits the same way, and a heading with nothing under it is left out.
-- `kixx-dev admin jobs --help` exits 0 and says "Not available in this version of kixx-dev." Its `--help --json` has `"available": false`.
+- `kixx-dev admin invite --help` exits 0 and says "Not available in this version of kixx-dev." Its `--help --json` has `"available": false`.
 - Running it exits 4 with `error.code` `CommandNotAvailable`, whatever arguments it is given. The runner does not parse a placeholder's arguments, because its real options don't exist yet, and loads no settings for it.
 
 The runner constructs a placeholder with `commandName` so its message can name the command. To build the command, replace the factory call with an import of the real module, and change its line in `test/commands/tree.test.js`.

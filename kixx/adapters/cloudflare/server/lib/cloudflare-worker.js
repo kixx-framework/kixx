@@ -4,6 +4,7 @@ import ServerResponse from '../../../../http-router/server-response.js';
 import { bootApplication } from '../../../../context/boot-application.js';
 import TraceLogger from '../../../../logger/trace-logger.js';
 import { assert, assertFunction, isObjectNotNull } from '../../../../assertions/mod.js';
+import WakeHooks from './wake-hooks.js';
 
 
 /**
@@ -15,6 +16,7 @@ import { assert, assertFunction, isObjectNotNull } from '../../../../assertions/
  * @property {{ required: string[], optional: string[], requiredOutsideDevelopment: string[] }} secrets - Every declared secret name
  * @property {string[]} [templateHelpers] - Every declared template helper name; when given, boot warns about each difference from the helpers registered
  * @property {Array<{ owner: string, id: string, module: Object }>} [migrations] - Every declared migration, sorted by id; the app context exposes them
+ * @property {Array<{ owner: string, name: string, module: Object }>} [jobs] - Every declared background job, sorted by name; the app context exposes them
  */
 
 /**
@@ -35,6 +37,11 @@ import { assert, assertFunction, isObjectNotNull } from '../../../../assertions/
  * Worker has no process lifetime, so start() and stop() hooks are never
  * called.
  *
+ * Instead, a lifecycle module may export wake(). It runs once per isolate:
+ * after a request's response is built, through `waitUntil()`, with a
+ * background context over that request's environment. A hook that fails is
+ * logged and tried again by a later request, at most once a minute.
+ *
  * The returned `fetch()` never throws. A request the router can't answer gets
  * a JSON:API 500, and the error is reported to the runtime through
  * `waitUntil()`.
@@ -46,6 +53,7 @@ import { assert, assertFunction, isObjectNotNull } from '../../../../assertions/
  * @param {Array<Object>} options.virtualHosts - Virtual host specifications for the router
  * @param {Object} options.app - The application's own lifecycle hooks
  * @param {function(number): Promise<void>} [options.wait] - Resolves after a number of milliseconds; defaults to the Workers scheduler
+ * @param {function(): number} [options.now] - The current time in milliseconds; defaults to `Date.now()`
  * @returns {Worker}
  * @throws {OperationalError} When the config has no section for the environment, or a declared secret is missing
  */
@@ -59,12 +67,14 @@ export function createWorker(options) {
         // The Workers scheduler is looked up when it is used, so this module
         // also loads where that global doesn't exist.
         wait = (milliseconds) => scheduler.wait(milliseconds),
+        now = () => Date.now(),
     } = options ?? {};
 
     assert(isObjectNotNull(env), 'createWorker: options.env must be an object');
     assert(isObjectNotNull(registry), 'createWorker: options.registry must be a registry module');
     assertFunction(registry.ServerRequest, 'createWorker: options.registry.ServerRequest');
     assertFunction(wait, 'createWorker: options.wait');
+    assertFunction(now, 'createWorker: options.now');
 
     const { ServerRequest } = registry;
 
@@ -81,8 +91,17 @@ export function createWorker(options) {
         app,
         secrets: registry.secrets,
         templateHelpers: registry.templateHelpers,
-        // A registry generated before migrations existed has no export.
+        // A registry generated before migrations or jobs existed has no export.
         migrations: registry.migrations ?? [],
+        jobs: registry.jobs ?? [],
+    });
+
+    const wakeHooks = new WakeHooks({
+        lifecycleModules: [ ...registry.plugins.entries(), [ 'app', app ] ],
+        now,
+        wait,
+        logger,
+        createContext: (requestEnvironment) => appContext.createBackgroundContext(requestEnvironment),
     });
 
     const router = new HttpRouter(virtualHosts);
@@ -97,9 +116,22 @@ export function createWorker(options) {
         }
     });
 
+    // Wakes the isolate once the response is built, whether or not the request
+    // succeeded, so a hook never delays or changes what the client gets.
+    async function handleFetch(nativeRequest, requestEnvironment, cloudflare) {
+        const response = await respond(nativeRequest, requestEnvironment, cloudflare);
+        const waking = wakeHooks.runDue(requestEnvironment);
+
+        if (waking) {
+            cloudflare.waitUntil(waking);
+        }
+
+        return response;
+    }
+
     // requestEnvironment is the per-request env binding snapshot provided by the Workers runtime.
     // It may differ from the module-level `env` used at startup (e.g. in tail worker configurations).
-    async function handleFetch(nativeRequest, requestEnvironment, cloudflare) {
+    async function respond(nativeRequest, requestEnvironment, cloudflare) {
         const trace = new TraceLogger(logger, 'http-fetch');
         let pathname;
 

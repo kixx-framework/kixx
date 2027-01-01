@@ -229,7 +229,7 @@ describe('fixture project', ({ describe }) => {
     describe('registries', ({ it }) => {
         it('export the same names for both targets', () => {
             assertEqual(
-                'LoggerWriter,ServerRequest,configDefaults,contentRoots,migrations,plugins,secrets,templateHelpers',
+                'LoggerWriter,ServerRequest,configDefaults,contentRoots,jobs,migrations,plugins,secrets,templateHelpers',
                 Object.keys(nodeRegistry).sort().join(','),
             );
             assertEqual(
@@ -302,6 +302,18 @@ describe('fixture project', ({ describe }) => {
 
                 assertEqual('Seeds the pages.', registry.migrations[0].module.description);
                 assert(isFunction(registry.migrations[1].module.migrate));
+            }
+        });
+
+        it('list the jobs of the visits plugin and the app, sorted by name, with their modules', () => {
+            for (const registry of [ nodeRegistry, cloudflareRegistry ]) {
+                assertEqual(
+                    'visits:count-visits,app:tidy-pages',
+                    registry.jobs.map((job) => `${ job.owner }:${ job.name }`).join(','),
+                );
+
+                assertEqual('Tidies the pages.', registry.jobs[1].module.description);
+                assert(isFunction(registry.jobs[0].module.handler));
             }
         });
 
@@ -462,6 +474,15 @@ describe('fixture project', ({ describe }) => {
             assertEqual(nodeRegistry.migrations[1].module, migrations[1].module);
             assert(Object.isFrozen(migrations));
             assert(Object.isFrozen(migrations[0]));
+        });
+
+        it('exposes the declared jobs on the app context, frozen', () => {
+            const { jobs } = booted.appContext;
+
+            assertEqual('count-visits,tidy-pages', jobs.map((job) => job.name).join(','));
+            assertEqual(nodeRegistry.jobs[1].module, jobs[1].module);
+            assert(Object.isFrozen(jobs));
+            assert(Object.isFrozen(jobs[0]));
         });
 
         it('registers every service the manifests declare', () => {
@@ -826,6 +847,14 @@ describe('fixture project', ({ describe }) => {
             assertEqual(cloudflareRegistry.migrations[0].module, booted.appContext.migrations[0].module);
         });
 
+        it('exposes the declared jobs on the app context, frozen', () => {
+            const { jobs } = booted.appContext;
+
+            assertEqual('count-visits,tidy-pages', jobs.map((job) => job.name).join(','));
+            assertEqual(cloudflareRegistry.jobs[0].module, jobs[0].module);
+            assert(Object.isFrozen(jobs));
+        });
+
         it('keeps the count in the namespace bound as KEY_VALUE_STORE', () => {
             const puts = booted.env.KEY_VALUE_STORE.calls.filter(({ method }) => method === 'put');
             const isFailureCount = ({ key }) => key.startsWith('kixx:deploy-key-failures:');
@@ -958,6 +987,83 @@ describe('fixture project', ({ describe }) => {
             const response = await booted.fetch('/visits');
 
             assertEqual(200, response.status);
+        });
+    });
+
+    // The fixture declares a scheduled job and has no plugin that runs jobs.
+    // They are carried and never run, and nothing says so.
+    describe('booted with declared jobs and no job queue', ({ before, after, it }) => {
+        const entries = [];
+        let booted;
+
+        before(async () => {
+            class RecordingLoggerWriter {
+                write(_name, _levelCode, level, message) {
+                    entries.push({ level, message });
+                }
+            }
+
+            // The committed config, with every log level written.
+            const readFile = (filepath) => {
+                const source = fs.readFileSync(filepath, 'utf8');
+
+                if (path.basename(filepath) !== 'node-config.jsonc') {
+                    return source;
+                }
+
+                const sourceConfig = parseJsonc(source);
+                sourceConfig.environments.test.LOGGER = { level: 'DEBUG' };
+
+                return JSON.stringify(sourceConfig);
+            };
+
+            booted = await bootOnNode({ ...nodeRegistry, LoggerWriter: RecordingLoggerWriter }, { readFile });
+        });
+
+        after(async () => {
+            await booted.close();
+        });
+
+        it('lists the jobs, the scheduled one included', () => {
+            assertFalsy(booted.appContext.hasService('JobQueue'));
+
+            const tidyPages = booted.appContext.jobs.find((job) => job.name === 'tidy-pages');
+
+            assertEqual('0 3 * * *', tidyPages.module.schedule.cron);
+        });
+
+        it('logs no error and no warning', () => {
+            assert(entries.length > 0, 'the boot logged nothing, so this proves nothing');
+
+            const problems = entries.filter(({ level }) => level === 'WARN' || level === 'ERROR');
+
+            assertEqual('', problems.map(({ message }) => message).join(','));
+        });
+    });
+
+    describe('booted from a registry generated before jobs existed', ({ it }) => {
+        it('boots a Cloudflare registry with no jobs export with an empty list', () => {
+            const { jobs, ...registry } = cloudflareRegistry;
+            const booted = bootOnCloudflare({
+                DEPLOY_KEY_HASH: SECRET_VALUES.DEPLOY_KEY_HASH,
+                FIXTURE_APP_SECRET: SECRET_VALUES.FIXTURE_APP_SECRET,
+                PANEL_SIGNING_SECRET: SECRET_VALUES.PANEL_SIGNING_SECRET,
+            }, registry);
+
+            assertEqual(2, jobs.length);
+            assertEqual(0, booted.appContext.jobs.length);
+        });
+
+        it('boots a Node.js registry with no jobs export with an empty list', async () => {
+            const { jobs, ...registry } = nodeRegistry;
+            const booted = await bootOnNode(registry);
+
+            try {
+                assertEqual(2, jobs.length);
+                assertEqual(0, booted.appContext.jobs.length);
+            } finally {
+                await booted.close();
+            }
         });
     });
 

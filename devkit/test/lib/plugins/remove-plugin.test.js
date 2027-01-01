@@ -168,7 +168,7 @@ const STORED_DATA_NOTE = 'Only the plugin\'s code was removed. What it stored is
 
 // The commands that are not built: nothing a result holds may send the
 // user to one.
-const PLACEHOLDER_NAMES = [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'admin invite', 'admin reset', 'admin jobs' ];
+const PLACEHOLDER_NAMES = [ 'upgrade', 'agents sync', 'local seed', 'local publish', 'admin invite', 'admin reset' ];
 
 // The memory file system, with each read of a file, each write, and each
 // deletion named in `events`, in order. A project file is named by its path
@@ -316,6 +316,26 @@ async function catchAsyncError(fn) {
 // another installed plugin depends on the plugin.
 describe('removePlugin', ({ describe, it }) => {
 
+    it('names the environments that already list deleted classes on their own, and none that lists the class (CF-2)', async () => {
+        const configText = JSON.stringify({
+            environments: {
+                production: { WORKER: { name: 'my-site', deletedDurableObjects: [ 'OldCounter' ] } },
+                staging: { WORKER: { name: 'my-site-staging' } },
+                preview: { WORKER: { name: 'my-site-preview', deletedDurableObjects: [ 'NotesCounter' ] } },
+            },
+        });
+        const project = await makeProject({ install: [ 'notes' ], files: { [CLOUDFLARE_CONFIG]: configText } });
+        const [ , withoutList, withList, ...others ] = (await remove(project, 'notes')).nextSteps;
+
+        assertMatches('(yours: staging)', withoutList);
+        assertEqual('    "deletedDurableObjects": [ "NotesCounter" ]', withoutList.split('\n')[1]);
+        assertMatches('If the production environment was deployed with the plugin, add to the "deletedDurableObjects" list', withList);
+        assertMatches('permanently deletes the Durable Object class NotesCounter, and everything', withList);
+        assertEqual('    "NotesCounter"', withList.split('\n')[1]);
+        assertEqual(0, others.length);
+        assertEqual(configText, text(project.memory, 'cloudflare-config.jsonc'));
+    });
+
     describe('a plugin that leaves something of every kind, in a project that targets Cloudflare', ({ before, it }) => {
         let project;
         let result;
@@ -434,12 +454,16 @@ describe('removePlugin', ({ describe, it }) => {
             );
         });
 
-        it('lists one next step: the commit, which also works when the plugin was never committed', () => {
+        it('lists the next steps: the commit, which also works when the plugin was never committed, and the entry that retires the class', () => {
             assertEqual(JSON.stringify([
                 'Commit the changes:\n'
                 + '    git rm -r -q --cached --ignore-unmatch plugins/notes\n'
                 + '    git add node-registry.generated.js routes.generated.js example.env.secrets kixx.lock.json\n'
                 + '    git commit -m "Remove the notes plugin"',
+                'For each environment that was deployed with the plugin (yours: production, staging, and preview), add this '
+                + 'member to its "WORKER" block in cloudflare-config.jsonc, and commit. The next deploy there then '
+                + 'permanently deletes the Durable Object class NotesCounter, and everything it stored:\n'
+                + '    "deletedDurableObjects": [ "NotesCounter" ]',
             ]), JSON.stringify(result.nextSteps));
         });
 
@@ -450,9 +474,9 @@ describe('removePlugin', ({ describe, it }) => {
                 + 'environment\'s Worker. Remove them there when nothing else uses them.',
                 'App code that imports from plugins/notes/, and a migration in app/app.json that uses it, fails until you change it.',
                 'The plugin declared the Durable Object class NotesCounter. Cloudflare refuses an upload that drops a class '
-                + 'it has storage for, so an environment that was deployed with the plugin can\'t be deployed again without '
-                + 'it: "kixx-dev deploy" stops with Cloudflare\'s error 100402. This version of kixx-dev can\'t declare a '
-                + 'class deleted.',
+                + 'it has storage for, so "kixx-dev deploy" stops with Cloudflare\'s error 100402 for an environment that was '
+                + 'deployed with the plugin, until its config marks the class deleted. An environment that never had the '
+                + 'plugin needs no entry.',
                 FINGERPRINT_NOTE,
             ]), JSON.stringify(result.warnings));
         });

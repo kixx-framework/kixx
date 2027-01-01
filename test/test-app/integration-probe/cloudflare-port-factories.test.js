@@ -1,19 +1,24 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertMatches } from 'kixx-assert';
 
-import { createFakeDurableObjectNamespace } from '../../fakes/durable-object.js';
+import { createFakeDurableObjectNamespace, fireFakeAlarm } from '../../fakes/durable-object.js';
 import { createFakeKVNamespace } from '../../fakes/workers-kv.js';
 import { createFakeD1Database } from '../../fakes/d1-database.js';
 import { FakeFixedLengthStream, createFakeR2Bucket } from '../../fakes/r2-bucket.js';
 import ContentAddressableIndexStoreCore from '../../../kixx/adapters/cloudflare/content-store/lib/content-addressable-index-store-core.js';
 import KeyValueStore from '../../../kixx/adapters/cloudflare/key-value-store/lib/key-value-store.js';
 import DocStoreDatabase from '../../../plugins/doc-store/adapters/cloudflare/lib/doc-store-database.js';
+import JobQueue from '../../../plugins/job-queue/adapters/cloudflare/lib/job-queue.js';
+import { JobQueueHost } from '../../../plugins/job-queue/adapters/cloudflare/lib/job-queue-host.js';
+import JobQueueStoreCore from '../../../plugins/job-queue/adapters/cloudflare/lib/job-queue-store-core.js';
 import ObjectStore from '../../../plugins/object-store/adapters/cloudflare/lib/object-store.js';
 import { initialize } from '../../../test-app/integration-probe/adapters/cloudflare/plugin.js';
 import { PROBE_DOC_STORE_INDEXES } from '../../../test-app/integration-probe/lib/doc-store-indexes.js';
 import Logger from '../../../kixx/logger/logger.js';
 import { PROBE_SUITES } from '../../../test-app/probe/probe-suites.js';
 import { createPortFactories } from '../../../test-app/integration-probe/adapters/cloudflare/lib/port-factories.js';
+import { createTickingClock } from '../../plugins/job-queue/helpers/conformance-queues.js';
+import { loadProbeJobRegistry } from './probe-job-registry.js';
 
 
 // What core's manifest gives a Worker's content store by default.
@@ -24,11 +29,52 @@ const CONTENT_STORE_CONFIG = {
     durableObject: { bindingName: 'CA_STORE_DURABLE_OBJECT' },
 };
 
+// Loaded once: the jobs keep no state.
+const JOB_REGISTRY = await loadProbeJobRegistry();
+
 // What object-store's manifest gives a Worker by default.
 const OBJECT_STORE_CONFIG = {
     buckets: { files: { bindingName: 'FILES_BUCKET' }, media: { bindingName: 'MEDIA_BUCKET' } },
 };
 
+
+// The app's queue over a fake namespace. `runDueJobs()` fires the alarm for as
+// long as one is due.
+function makeJobQueue(registry) {
+    const now = createTickingClock();
+    const host = new JobQueueHost();
+    const objects = [];
+
+    host.logger = new Logger({ name: 'Test', level: 'NONE' });
+    host.config = {
+        enabled: true,
+        concurrency: 4,
+        softDeadlineSeconds: 20,
+        retention: { completedMaxAgeDays: 7, failedMaxAgeDays: 30 },
+    };
+    host.createContext = (env, job) => ({ env, job });
+
+    const queue = new JobQueue({ host, bindingName: 'JOB_QUEUE_DURABLE_OBJECT', now });
+
+    queue.setRegistry(registry);
+
+    const namespace = createFakeDurableObjectNamespace((state) => {
+        const object = new JobQueueStoreCore({ ctx: state, env: {}, host, now });
+
+        objects.push({ state, object });
+        return object;
+    });
+
+    async function runDueJobs() {
+        for (const { state, object } of objects) {
+            while (await fireFakeAlarm({ state, object, now: () => now().getTime() })) {
+                // Another may be due at once.
+            }
+        }
+    }
+
+    return { queue, namespace, runDueJobs };
+}
 
 // A request context over fakes of the bindings, with a clock the
 // injected wait moves: Workers KV and R2, and their fakes, take one write
@@ -63,7 +109,10 @@ function makeTarget() {
     const filesBucket = recordCalls(createFakeR2Bucket({ now: () => clock.now }));
     const mediaBucket = recordCalls(createFakeR2Bucket({ now: () => clock.now }));
 
+    const jobs = makeJobQueue(JOB_REGISTRY);
+
     const services = {
+        JobQueue: jobs.queue,
         KeyValueStore: keyValueStore,
         DocStoreDatabase: new DocStoreDatabase(),
         ObjectStore: new ObjectStore({
@@ -81,6 +130,7 @@ function makeTarget() {
             DOCUMENT_STORE: documentStoreBinding,
             KEY_VALUE_STORE: keyValueNamespace,
             CA_STORE_KV_STORE: contentNamespace,
+            JOB_QUEUE_DURABLE_OBJECT: jobs.namespace,
             FILES_BUCKET: filesBucket.bucket,
             MEDIA_BUCKET: mediaBucket.bucket,
             CA_STORE_DURABLE_OBJECT: {
@@ -100,6 +150,7 @@ function makeTarget() {
         async wait(milliseconds) {
             waits.push(milliseconds);
             clock.now += milliseconds;
+            await jobs.runDueJobs();
         },
         createId: () => `id-${ ids += 1 }`,
     });
@@ -122,14 +173,14 @@ function recordCalls(binding) {
 }
 
 
-// The seven port suites, run through the factories the test app's probe
+// The eight port suites, run through the factories the test app's probe
 // hands them on Cloudflare, over fakes. They first run on Cloudflare at M1.
 describe('integration-probe: Cloudflare port factories', ({ describe, it }) => {
     const target = makeTarget();
 
     it('has a factory builder for each port suite, and no other', () => {
         assertEqual(
-            'content-store,doc-store-database,doc-store-engine,key-value-store,logger-writer,object-store,server-request',
+            'content-store,doc-store-database,doc-store-engine,job-queue,key-value-store,logger-writer,object-store,server-request',
             Object.keys(target.portFactories).sort().join(','),
         );
     });
@@ -181,7 +232,7 @@ describe('integration-probe: Cloudflare port factories', ({ describe, it }) => {
         assertEqual(JSON.stringify(PROBE_DOC_STORE_INDEXES), JSON.stringify(declared[0]));
     });
 
-    for (const name of [ 'key-value-store', 'content-store', 'doc-store-engine', 'doc-store-database', 'logger-writer', 'object-store', 'server-request' ]) {
+    for (const name of [ 'key-value-store', 'content-store', 'doc-store-engine', 'doc-store-database', 'job-queue', 'logger-writer', 'object-store', 'server-request' ]) {
         describe(name, ({ describe }) => {
             PROBE_SUITES[name](describe, target.portFactories[name](target.context));
         });
@@ -190,9 +241,9 @@ describe('integration-probe: Cloudflare port factories', ({ describe, it }) => {
     // A block's own tests run before its child blocks, so what the suites
     // did is checked in a block after them.
     describe('after the suites', ({ it }) => {
-        it('waits out the one write a second Workers KV and R2 allow a key', () => {
+        it('waits out the one write a second Workers KV and R2 allow a key, and less between two looks at a job', () => {
             assert(target.waits.length > 0, 'expected the suites to wait after a write');
-            assertEqual('1100', [ ...new Set(target.waits) ].join(','));
+            assertEqual('200,1100', [ ...new Set(target.waits) ].sort((a, b) => a - b).join(','));
         });
 
         // SEC-5.

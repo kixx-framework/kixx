@@ -9,5 +9,8 @@
     "templateHelpers": [ "fixtureGreeting" ],
     "migrations": [
         { "id": "2026-12-16-seed-pages", "module": "./migrations/2026-12-16-seed-pages.js" }
+    ],
+    "jobs": [
+        { "name": "tidy-pages", "module": "./jobs/tidy-pages.js" }
     ]
 }

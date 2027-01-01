@@ -6,6 +6,7 @@ import { CloudflareUnreachableError } from '../../../lib/cloudflare/errors.js';
 import { describeError } from '../../../lib/exit-codes.js';
 import PublishingApiError from '../../../lib/publishing/publishing-api-error.js';
 import {
+    CONFIG_TEXT,
     DEPLOY_KEY,
     HEAD,
     NEW_BUILD_ID,
@@ -317,10 +318,27 @@ describe('cloudflare/run-deploy, refusals', ({ describe }) => {
         });
     });
 
+    describe('WORKER.deletedDurableObjects', ({ it }) => {
+        it('is refused before any request', async () => {
+            const scenario = makeDeployScenario({
+                configText: CONFIG_TEXT.replace(
+                    '"WORKER": { "name": "my-site" }',
+                    '"WORKER": { "name": "my-site", "deletedDurableObjects": [ "ContentAddressableIndexStore" ] }',
+                ),
+            });
+
+            const error = await catchAsyncError(() => runDeploy(scenario.args));
+
+            assertEqual('UsageError', error?.name);
+            assertMatches('environments.production.WORKER.deletedDurableObjects', error.message);
+            assertEqual(0, scenario.events.filter((event) => event.startsWith('cf.')).length);
+        });
+    });
+
     describe('an upload Cloudflare refuses', ({ it }) => {
         const cases = [
             [ 10057, 'binding API_KEY cannot be inherited', 'can no longer be carried over' ],
-            [ 100402, 'exports reconciliation failed', 'can\'t rename or remove a Durable Object class yet' ],
+            [ 100402, 'exports reconciliation failed', 'environments.production.WORKER.deletedDurableObjects in cloudflare-config.jsonc' ],
             [ 10021, 'Uncaught Error: boom', 'failed Cloudflare\'s validation' ],
         ];
 

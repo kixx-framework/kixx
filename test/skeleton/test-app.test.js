@@ -1,13 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe } from 'kixx-test';
 import { assert, assertEqual, assertFalsy, assertMatches } from 'kixx-assert';
 
 import IntegrationProbeSqlStoreCore from '../../test-app/integration-probe/adapters/cloudflare/lib/integration-probe-sql-store-core.js';
 import { comparePlatformObservation } from '../../test-app/integration-probe/lib/platform-expectations.js';
 import { createFakeD1Database } from '../fakes/d1-database.js';
-import { createFakeDurableObjectNamespace } from '../fakes/durable-object.js';
+import { createFakeDurableObjectNamespace, fireFakeAlarm } from '../fakes/durable-object.js';
 import { FakeFixedLengthStream, createFakeR2Bucket } from '../fakes/r2-bucket.js';
 import { createProbeClient } from '../../test-app/probe/probe-client.js';
 import { MEDIA_IMAGES, getMediaPath } from '../../test-app/test/test-helpers/media-fixtures.js';
@@ -183,15 +183,57 @@ function assertObjectStore({ uploaded, media, statuses, reads, withoutKey }) {
     assertEqual(401, withoutKey);
 }
 
+// Enqueues a job through the probe's route, reads it back through the jobs
+// endpoints, and asks both without the key. `runJobs()` runs what is due.
+async function useJobQueue(fetch, origin, runJobs) {
+    const send = async (method, pathname, { body, withKey = true } = {}) => {
+        const headers = { 'content-type': 'application/json' };
+
+        if (withKey) {
+            headers.authorization = `Bearer ${ DEPLOY_KEY }`;
+        }
+
+        const response = await fetch(`${ origin }${ pathname }`, { method, headers, body: body && JSON.stringify(body) });
+
+        return { status: response.status, body: await response.json() };
+    };
+
+    const body = { name: 'integration-probe-fails', payload: { n: 1 } };
+    const enqueued = await send('POST', '/integration-probe/jobs', { body });
+
+    await runJobs();
+
+    return {
+        enqueued,
+        job: await send('GET', `/admin-api/v1/jobs/${ enqueued.body.id }`),
+        schedules: await send('GET', '/admin-api/v1/jobs/schedules'),
+        withoutKey: [
+            (await send('POST', '/integration-probe/jobs', { body, withKey: false })).status,
+            (await send('GET', '/admin-api/v1/jobs', { withKey: false })).status,
+        ],
+    };
+}
+
+function assertJobQueue({ enqueued, job, schedules, withoutKey }) {
+    assertEqual(201, enqueued.status);
+    assertEqual(200, job.status);
+
+    const { status, attempt, payload, lastError } = job.body.data.attributes;
+
+    assertEqual('failed 1 1 OperationalError', `${ status } ${ attempt } ${ payload.n } ${ lastError?.name }`);
+    assertEqual('integration-probe-scheduled', schedules.body.data.map(({ id }) => id).join(','));
+    assertEqual('401,401', withoutKey.join(','));
+}
+
 // Assembling copies about 250 files, which a busy CI runner doesn't always
 // do inside the default second. Every block here gets this much.
 const TIMEOUT = { timeout: 5000 };
 
 
 // The integration suite's test app: the skeleton, core, the theme, the
-// doc-store and object-store plugins, an /about page, and the
-// integration-probe plugin, assembled once for this file and booted the way the core-only project
-// is. The integration suite runs it on real hosts.
+// doc-store, job-queue, and object-store plugins, an /about page, and the
+// integration-probe plugin, assembled once for this file and booted the way
+// the core-only project is. The integration suite runs it on real hosts.
 describe('test app', ({ before, after, describe, it }) => {
     let project;
 
@@ -226,11 +268,11 @@ describe('test app', ({ before, after, describe, it }) => {
         assertMatches(/^# kixx-test-app\n/, project.readFile('README.md'));
     });
 
-    it('locks core and its three plugins with their versions (A-LOCK)', () => {
+    it('locks core and its four plugins with their versions (A-LOCK)', () => {
         const lockfile = JSON.parse(project.readFile('kixx.lock.json'));
         const names = Object.keys(lockfile.files);
 
-        assertEqual('doc-store,integration-probe,object-store', Object.keys(lockfile.plugins).sort().join(','));
+        assertEqual('doc-store,integration-probe,job-queue,object-store', Object.keys(lockfile.plugins).sort().join(','));
 
         for (const [ name, { version } ] of Object.entries(lockfile.plugins)) {
             assertEqual(JSON.parse(project.readFile(`plugins/${ name }/plugin.json`)).version, version, name);
@@ -301,6 +343,7 @@ describe('test app', ({ before, after, describe, it }) => {
             'test/kixx/content-addressable-store/content-store-conformance.js',
             'test/plugins/doc-store/lib/document-store/document-store-engine-conformance.js',
             'test/plugins/doc-store/lib/database/doc-store-database-conformance.js',
+            'test/plugins/job-queue/lib/job-queue-conformance.js',
             'test/plugins/object-store/lib/object-store/object-store-conformance.js',
         ]) {
             assert(project.written.includes(name), `${ name } was not written`);
@@ -315,7 +358,7 @@ describe('test app', ({ before, after, describe, it }) => {
     });
 
     // Read as text: only Cloudflare can load it.
-    it('exports core\'s Durable Object class and the plugin\'s from the generated registry', () => {
+    it('exports core\'s Durable Object class and the plugins\' from the generated registry', () => {
         const source = project.readFile('cloudflare-durable-objects.generated.js');
         const exported = [ ...source.matchAll(/^export \{ default as (\w+) \} from "([^"]+)";$/gm) ]
             .map(([ , className, module ]) => `${ className } ${ module }`);
@@ -323,6 +366,7 @@ describe('test app', ({ before, after, describe, it }) => {
         assertEqual(
             [
                 'ContentAddressableIndexStore ./kixx/adapters/cloudflare/content-store/lib/content-addressable-index-store.js',
+                'JobQueueStore ./plugins/job-queue/adapters/cloudflare/lib/job-queue-store.js',
                 'IntegrationProbeSqlStore ./plugins/integration-probe/adapters/cloudflare/lib/integration-probe-sql-store.js',
             ].join('\n'),
             exported.join('\n'),
@@ -340,8 +384,8 @@ describe('test app', ({ before, after, describe, it }) => {
     // PLUG-3: the project writer installs them from the payload, as
     // `kixx-dev add` does. The probe's imports of their files copy nothing
     // over them.
-    it('installs doc-store and object-store as plugins, with no extra or missing file, byte for byte (PLUG-3)', () => {
-        for (const plugin of [ 'doc-store', 'object-store' ]) {
+    it('installs doc-store, job-queue, and object-store as plugins, with no extra or missing file, byte for byte (PLUG-3)', () => {
+        for (const plugin of [ 'doc-store', 'job-queue', 'object-store' ]) {
             const source = path.join(PLUGINS_DIRECTORY, plugin);
             const installed = path.join(project.directory, 'plugins', plugin);
             const names = listFiles(source);
@@ -409,6 +453,23 @@ describe('test app', ({ before, after, describe, it }) => {
         }
     });
 
+    it('lists the probe\'s jobs in both registries, by name, and one of them has the only schedule (DATA-4)', () => {
+        for (const registry of [ project.nodeRegistry, project.cloudflareRegistry ]) {
+            assertEqual(
+                'fails,scheduled,slow,succeeds,times-out',
+                registry.jobs.map(({ name }) => name.replace('integration-probe-', '')).join(','),
+            );
+            assert(registry.jobs.every(({ owner }) => owner === 'integration-probe'), 'another plugin declares a job');
+            assertEqual(
+                'integration-probe-scheduled */15 * * * *',
+                registry.jobs
+                    .filter(({ module }) => module.schedule)
+                    .map(({ name, module }) => `${ name } ${ module.schedule.cron }`)
+                    .join(','),
+            );
+        }
+    });
+
     it('wires the plugin through the generated registries', () => {
         assert(project.nodeRegistry.plugins.has('integration-probe:./adapters/node/plugin.js'));
         assert(project.cloudflareRegistry.plugins.has('integration-probe:./adapters/cloudflare/plugin.js'));
@@ -425,6 +486,7 @@ describe('test app', ({ before, after, describe, it }) => {
         let cachedPages;
         let platformCheck;
         let objectStoreUse;
+        let jobQueueUse;
 
         before(async () => {
             booted = await bootOnNode(project, {
@@ -464,6 +526,12 @@ describe('test app', ({ before, after, describe, it }) => {
             await platformCheck.arrayBuffer();
 
             objectStoreUse = await useObjectStore(fetch, booted.origin);
+
+            // The server's own loop would run the job within a second. A pass
+            // here is the same work with no wait.
+            jobQueueUse = await useJobQueue(fetch, booted.origin, () => {
+                return booted.appContext.getService('JobQueue').processDueJobs();
+            });
         });
 
         after(async () => {
@@ -488,6 +556,10 @@ describe('test app', ({ before, after, describe, it }) => {
 
         it('takes and serves an image, and a File through its life (DATA-3, DATA-5)', () => {
             assertObjectStore(objectStoreUse);
+        });
+
+        it('takes a job, runs it, and shows it to the deploy key only (DATA-4, ADM-12)', () => {
+            assertJobQueue(jobQueueUse);
         });
 
         it('holds a request for the time asked', () => {
@@ -555,6 +627,7 @@ describe('test app', ({ before, after, describe, it }) => {
     describe('in production as a Worker against fakes', ({ before, after, it }) => {
         let used;
         let objectStoreUse;
+        let jobQueueUse;
         const platformChecks = [];
 
         // A Worker has this global, and object-store's adapter reads it when
@@ -564,6 +637,10 @@ describe('test app', ({ before, after, describe, it }) => {
         before(async () => {
             globalThis.FixedLengthStream = FakeFixedLengthStream;
 
+            const modulePath = path.join(project.directory, 'plugins/job-queue/adapters/cloudflare/lib/job-queue-store-core.js');
+            const { default: JobQueueStoreCore } = await import(pathToFileURL(modulePath).href);
+            let jobQueueObject;
+
             const booted = bootOnCloudflare(project, {
                 env: {
                     ENVIRONMENT: 'production',
@@ -572,7 +649,12 @@ describe('test app', ({ before, after, describe, it }) => {
                     DOCUMENT_STORE: createFakeD1Database(),
                     FILES_BUCKET: createFakeR2Bucket(),
                     MEDIA_BUCKET: createFakeR2Bucket(),
-                    // The plugin's own Durable Object, under the binding
+                    JOB_QUEUE_DURABLE_OBJECT: createFakeDurableObjectNamespace((state) => {
+                        jobQueueObject = { state, object: new JobQueueStoreCore({ ctx: state, env: booted.env }) };
+
+                        return jobQueueObject.object;
+                    }),
+                    // The probe's own Durable Object, under the binding
                     // name its manifest defaults to.
                     INTEGRATION_PROBE_SQL_STORE: createFakeDurableObjectNamespace((state) => {
                         return new IntegrationProbeSqlStoreCore({ ctx: state, env: {} });
@@ -582,6 +664,12 @@ describe('test app', ({ before, after, describe, it }) => {
 
             used = await useProbe(booted.fetch, booted.origin, [ READ_TEST ]);
             objectStoreUse = await useObjectStore(booted.fetch, booted.origin);
+
+            jobQueueUse = await useJobQueue(booted.fetch, booted.origin, async () => {
+                const fired = await fireFakeAlarm({ ...jobQueueObject, now: () => Date.now() });
+
+                assertEqual(null, fired.error);
+            });
 
             for (const name of PLATFORM_CHECKS) {
                 const response = await booted.fetch(`${ booted.origin }${ PLATFORM_CHECKS_PATHNAME }/${ name }`, {
@@ -603,6 +691,10 @@ describe('test app', ({ before, after, describe, it }) => {
 
         it('takes and serves an image, and a File through its life (DATA-3, DATA-5)', () => {
             assertObjectStore(objectStoreUse);
+        });
+
+        it('takes a job, runs it in an alarm, and shows it to the deploy key only (DATA-4, ADM-12)', () => {
+            assertJobQueue(jobQueueUse);
         });
 
         it('runs a probe test with the deploy key, refuses without it, and says what it is', () => {

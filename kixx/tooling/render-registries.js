@@ -47,6 +47,7 @@ const REGISTRY_NAMES = [
     'contentRoots',
     'templateHelpers',
     'migrations',
+    'jobs',
 ];
 const ROUTES_NAMES = [ 'mountRoutes', 'pluginRoutes' ];
 
@@ -99,11 +100,11 @@ function renderTargetRegistry(model, target) {
     const { installation, toProjectPath, contentRoots } = model;
     const { lifecycle, loggerWriter, serverRequest, configDefaults } = installation.targets[target];
 
-    const { migrations } = installation;
+    const { migrations, jobs } = installation;
 
     // One namespace import per distinct module, so a module that is both a
-    // lifecycle module and a migration is imported once.
-    const modules = nameModules(lifecycle.concat(migrations), REGISTRY_NAMES);
+    // lifecycle module and a migration or a job is imported once.
+    const modules = nameModules(lifecycle.concat(migrations, jobs), REGISTRY_NAMES);
 
     const imports = [
         `import LoggerWriter from ${ quoteSpecifier(toProjectPath(CORE_OWNER, loggerWriter)) };`,
@@ -126,6 +127,14 @@ function renderTargetRegistry(model, target) {
         const id = JSON.stringify(migration.id);
 
         return `    { owner: ${ owner }, id: ${ id }, module: ${ identifier } },`;
+    });
+
+    const jobEntries = jobs.map((job) => {
+        const { identifier } = modules.get(toModuleKey(job));
+        const owner = JSON.stringify(job.owner);
+        const name = JSON.stringify(job.name);
+
+        return `    { owner: ${ owner }, name: ${ name }, module: ${ identifier } },`;
     });
 
     // Sorted here too, so the file doesn't depend on the order of the model's list.
@@ -155,6 +164,9 @@ function renderTargetRegistry(model, target) {
         '',
         '// Every declared migration, sorted by id. `module` is the migration module.',
         ...wrapLines('export const migrations = [', migrationEntries, '];'),
+        '',
+        '// Every declared job, sorted by name. `module` is the job module.',
+        ...wrapLines('export const jobs = [', jobEntries, '];'),
     ]);
 }
 

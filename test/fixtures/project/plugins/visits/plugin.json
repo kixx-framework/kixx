@@ -38,6 +38,9 @@
     "migrations": [
         { "id": "2026-12-17-seed-visits", "module": "./migrations/2026-12-17-seed-visits.js" }
     ],
+    "jobs": [
+        { "name": "count-visits", "module": "./jobs/count-visits.js" }
+    ],
     "whenInstalled": {
         "panel": {
             "routes": [

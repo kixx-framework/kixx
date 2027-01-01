@@ -649,6 +649,43 @@ describe('add and remove against a real project', ({ before, after, describe }) 
         }, TIMEOUT);
     });
 
+    // DATA-4: the queue needs no other plugin and no config of its own.
+    describe('job-queue from the source payload', ({ before, it }) => {
+        let projectDirectory;
+        let original;
+        let result;
+
+        before(async () => {
+            const payload = await locatePayload();
+            projectDirectory = await makeProject(temporaryDirectory, 'my-jobs', { payload });
+            original = readTree(projectDirectory);
+            result = await add(projectDirectory, 'job-queue', payload);
+        }, TIMEOUT);
+
+        it('installs alone, and writes nothing to a config file (PLUG-3)', () => {
+            assertEqual('job-queue', result.plugins.map(({ name }) => name).join(','));
+            assertEqual('[]', JSON.stringify(result.config));
+            assertEqual('JobQueueStore', result.cloudflare.durableObjects.map(({ className }) => className).join(','));
+        });
+
+        it('passes kixx-dev check, and kixx-dev routes ends without starting the queue', async () => {
+            for (const command of [ 'check', 'routes' ]) {
+                const { code, stderr } = await runKixxDev([ command, projectDirectory ]);
+
+                assertEqual(0, code, stderr);
+            }
+
+            assertFalsy(readTree(projectDirectory).has('data/job-queue.sqlite'));
+        }, TIMEOUT);
+
+        it('leaves every file as it was when it is removed (PLUG-4)', async () => {
+            const { remains } = await remove(projectDirectory, 'job-queue');
+
+            assertEqual('JobQueueStore', remains.cloudflare.durableObjects.map(({ className }) => className).join(','));
+            assertEqual('', compareTrees(original, readTree(projectDirectory)).join(','));
+        }, TIMEOUT);
+    });
+
     // DATA-5: Files is part of object-store, and works only beside doc-store.
     // Neither plugin depends on the other.
     describe('object-store and doc-store from the source payload', ({ before, it }) => {

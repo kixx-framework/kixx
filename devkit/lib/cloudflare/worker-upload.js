@@ -116,12 +116,14 @@ export function readWorkerVersionSettings(model) {
  * @param {{ mainModule: string, modules: Array<{ name: string, content: string }> }} args.packaged - What
  *     `packageWorkerModules()` resolved
  * @param {string[]} [args.secretNames] - The names of the secrets on the Worker
+ * @param {string[]} [args.classesToDelete] - The Durable Object classes this upload deletes: those the environment
+ *     marks deleted that the Worker still has
  * @returns {{ metadata: Object, modules: Array<{ name: string, content: string, contentType: string }>, summary: WorkerUploadSummary }}
  *     `metadata` and `modules` are what `client.uploadScript()` takes
  * @throws {UsageError} For a refused `WORKER_VERSION`, a KV namespace with no id, and a name that can't be bound
  */
 export function buildWorkerUpload(args) {
-    const { model, buildId, commit, envars = {}, packaged, secretNames = [] } = args ?? {};
+    const { model, buildId, commit, envars = {}, packaged, secretNames = [], classesToDelete = [] } = args ?? {};
 
     assertNonEmptyString(buildId, 'buildWorkerUpload() requires a buildId');
     assertNonEmptyString(commit, 'buildWorkerUpload() requires a commit');
@@ -151,7 +153,7 @@ export function buildWorkerUpload(args) {
     }
 
     metadata.bindings = bindings;
-    metadata.exports = buildDurableObjectExports(model.durableObjects);
+    metadata.exports = buildDurableObjectExports(model.durableObjects, classesToDelete);
     metadata.annotations = buildAnnotations({ buildId, commit });
 
     const encoder = new TextEncoder();

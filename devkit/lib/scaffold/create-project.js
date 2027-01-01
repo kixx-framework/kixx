@@ -18,6 +18,7 @@ import { LOCKFILE_NAME } from '../lockfile/lockfile.js';
 import { locatePayload as defaultLocatePayload } from '../payload/locate-payload.js';
 import defaultLoadProjectTooling from '../project/load-project-tooling.js';
 import * as defaultPrompts from '../prompt.js';
+import { quoteShellArgument } from '../quote-shell-argument.js';
 import { runProcess as defaultRunProcess } from '../run-process.js';
 import UsageError from '../usage-error.js';
 import { wrapText } from '../text-wrap.js';
@@ -320,20 +321,6 @@ export async function createProject(args) {
     output.write(`\nNext:\n${ steps.map((step) => `  ${ step }\n`).join('') }`);
 
     return result;
-}
-
-/**
- * Quotes a value for a command the user pastes into a POSIX shell. A value
- * of only safe characters is left as it is.
- * @param {string} value
- * @returns {string}
- */
-export function quoteShellArgument(value) {
-    if (/^[\w@%+=:,./~-]+$/.test(value)) {
-        return value;
-    }
-
-    return `'${ value.replaceAll('\'', '\'\\\'\'') }'`;
 }
 
 function checkPreset(preset) {

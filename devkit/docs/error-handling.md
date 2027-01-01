@@ -44,6 +44,8 @@ A subclass that needs its own exit code declares `static code` equal to a name i
 | `PluginInUseError` | `lib/plugins/errors.js` | `PluginInUse` | 30 |
 | `PluginFilesEditedError` | `lib/plugins/errors.js` | `PluginFilesEdited` | 31 |
 | `MediaRejectedError` | `lib/media/upload-media.js` | `MediaRejected` | 32 |
+| `JobNotFoundError` | `lib/admin/jobs.js` | `JobNotFound` | 33 |
+| `JobConflictError` | `lib/admin/jobs.js` | `JobConflict` | 34 |
 
 Rows 15 to 21 are what a publish refuses. The two modules that hold them are the exception to "beside the code that throws it": several modules throw each one. Their classes take `(message, { cause, data })` and expose a plain-object `data`.
 
@@ -100,9 +102,11 @@ Each API client throws its own error class, carrying protocol details as propert
 | `PublishingApiError` | `lib/publishing/publishing-api-error.js` | `status`, `apiCode`, `errors`, `method`, `url`, `attempts`, `retryAfterSeconds` |
 | `CloudflareApiError` | `lib/cloudflare/cloudflare-api-error.js` | `status`, `errors`, `method`, `url`, `tokenStatus` |
 
-`status` is `null` for a network failure. The Admin module exports a `createAdminApiError()` factory that maps a server JSON:API error `code` to a typed subclass (`MigrationConcurrencyError`, ...). Add a subclass and a map entry when a command needs to react to a new server code. The client redacts the deploy key, and an invite's token and password, from the message and from `errors`, and never attaches a network failure's own error.
+`status` is `null` for a network failure. The Admin module exports a `createAdminApiError()` factory that maps a server JSON:API error `code` to a typed subclass (`MigrationConcurrencyError`, ...). Add a subclass and a map entry when a command needs to react to a new server code. The client redacts the deploy key, and an invite's token and password, from the message and from `errors`, and the deploy key from the data of a success, and never attaches a network failure's own error.
 
 `lib/admin/migrations.js` turns what the client throws under `admin migrations` into refusals, with the transport error as `cause`. The answers every deploy-key request can meet (a network failure, `401`, `429` `TooManyFailedAttempts`, `503`) become the publishing refusals in `translateAdminApiError()` (`lib/admin/translate-admin-api-error.js`), which every Admin API command shares. A `404` on the list is a `ServerUnreachableError`: the app has no migrations endpoint. On a run, a `404` is `MigrationNotFoundError` (25), each of the three `409` codes is `MigrationConflictError` (26), a dry run's `400` for a given cursor is a `UsageError`, and any other failure is `MigrationFailedError` (27). After a real batch fails, it reads the list once to quote the ledger's `failed` status and error; the batch itself is never sent again. Each refusal's `data` holds `{ id }` and what the table in `commands/README.md` lists.
+
+`lib/admin/jobs.js` does the same for `admin jobs`. A `404` for the list of jobs or of schedules is a `ServerUnreachableError`: the app has no jobs endpoint. A `404` for an id is `JobNotFoundError` (33), and so is an id that isn't a UUID, which is never sent. A `409` is `JobConflictError` (34), a `400` on the list is a `UsageError`, and both quote the server's reason. A retry that got no answer is a `ServerUnreachableError` that says the job may have been queued; the retry is never sent again. Each named refusal's `data` is `{ id }`.
 
 `lib/media/upload-media.js` handles `media upload`. A `413` or `415` refuses one file, whatever its body: it is recorded and the run goes on, and at the end `MediaRejectedError` (32) carries `{ environment, origin, uploaded, rejected }`. Any other failure stops the run. A `404` is a `ServerUnreachableError`: the app has no media endpoint. The rest goes through `translateAdminApiError()`.
 

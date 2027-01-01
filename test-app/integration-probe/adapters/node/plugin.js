@@ -12,6 +12,9 @@ export function register(context) {
         target: 'node',
         portFactories: createPortFactories({
             resolveFilepath: config.resolveFilepath,
+            wait: (milliseconds) => new Promise((resolve) => {
+                setTimeout(resolve, milliseconds);
+            }),
             createId: () => crypto.randomUUID(),
         }),
         countKeyValueKeys: createKeyCounter({

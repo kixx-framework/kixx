@@ -20,6 +20,7 @@ import {
     postUnpublishFile,
     putFile,
 } from './lib/file-handlers.js';
+import { postJob } from './lib/job-handlers.js';
 
 
 // The longest /hold waits. A test's whole request must fit the runner's
@@ -30,6 +31,7 @@ const PORT_SUITES = [
     'content-store',
     'doc-store-database',
     'doc-store-engine',
+    'job-queue',
     'key-value-store',
     'logger-writer',
     'object-store',
@@ -152,6 +154,13 @@ export default {
             name: 'key-value-keys',
             targets: [
                 { name: 'count', methods: [ 'GET' ], requestHandlers: [ countKeyValueKeys ] },
+            ],
+        },
+        {
+            pattern: '/jobs',
+            name: 'jobs',
+            targets: [
+                { name: 'enqueue', methods: [ 'POST' ], requestHandlers: [ postJob ] },
             ],
         },
         {

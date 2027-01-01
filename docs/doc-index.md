@@ -16,7 +16,7 @@ JSDoc conventions for server-side JavaScript: supported tags, documenting the pu
 
 plugins/README.md
 
-What a plugin is and how it is wired in: the `plugin.json` manifest reference (also the schema of core's `kixx/plugin.json` and the app's `app/app.json`), lifecycle modules and their order (`register`, `initialize`, `start`, `stop`), the five generated files and how to regenerate them, routes and mounts, config defaults per target, declared secrets and the boot check, plugin content and its collisions with project content, declared template helpers, declared migrations and how they reach the app context, the deploy key check for operations endpoints, Cloudflare resources (KV namespaces, D1 databases, maps of R2 buckets) and Durable Object classes, installing and removing a plugin with `kixx-dev add` and `kixx-dev remove` (what each writes, and the rules that follow for a plugin author: dependencies, resource names from config paths, defaults, and Durable Object classes), contributing only when another plugin is installed, and thin entry points. Also the ports-and-adapters rules: the three roles, where Node.js and Cloudflare differences live, writing a contract, and checklists for adding a port or a platform.
+What a plugin is and how it is wired in: the `plugin.json` manifest reference (also the schema of core's `kixx/plugin.json` and the app's `app/app.json`), lifecycle modules and their order (`register`, `initialize`, `start`, `stop`, and on Cloudflare `wake`), the five generated files and how to regenerate them, routes and mounts, config defaults per target, declared secrets and the boot check, plugin content and its collisions with project content, declared template helpers, declared migrations and how they reach the app context, declared background jobs, their module's exports, and the plugin that must be installed for them to run, the deploy key check for operations endpoints, Cloudflare resources (KV namespaces, D1 databases, maps of R2 buckets) and Durable Object classes, installing and removing a plugin with `kixx-dev add` and `kixx-dev remove` (what each writes, and the rules that follow for a plugin author: dependencies, resource names from config paths, defaults, and Durable Object classes), contributing only when another plugin is installed, and thin entry points. Also the ports-and-adapters rules: the three roles, where Node.js and Cloudflare differences live, writing a contract, and checklists for adding a port or a platform.
 
 ### Server Error Handling
 
@@ -46,7 +46,7 @@ The unit suite and the integration suite, and which one a test belongs in. Depen
 
 test-app/README.md
 
-Running the integration suite against a real target: the test app (the skeleton, core, the doc-store and object-store plugins, and the test-only `integration-probe` plugin with its file routes and two migrations), `run-local.js`, which builds and starts the test app on this machine and runs the suite against it, the runner's target options, its environment variables and the deploy key, timeouts and path selection, and who runs it. Covers the probe, which runs shared conformance suites inside a running server: its protocol, mounting it, and using `createProbeClient` and `describeProbeSuite` in an integration test.
+Running the integration suite against a real target: the test app (the skeleton, core, the doc-store, job-queue, and object-store plugins, and the test-only `integration-probe` plugin with its test routes, two migrations, and five jobs), `run-local.js`, which builds and starts the test app on this machine and runs the suite against it, the runner's target options, its environment variables and the deploy key, timeouts and path selection, and who runs it. Covers the probe, which runs shared conformance suites inside a running server: its protocol, mounting it, and using `createProbeClient` and `describeProbeSuite` in an integration test.
 
 ### Cross-Site Request Forgery Protection
 
@@ -114,6 +114,18 @@ plugins/object-store/docs/files.md
 
 Uploads of any type at `/files/:fileId`, replaceable and unpublishable, only with the doc-store plugin installed: the public route, the transaction scripts and forms in `files-mod.js`, where records and content are kept, and the `FILES` config.
 
+### Job Queue Plugin
+
+plugins/job-queue/README.md
+
+The background job queue plugin: its one service (`JobQueue`), installing it with `kixx-dev add job-queue`, the rule that declared jobs never run without it, the `JOB_QUEUE` config, the loop on Node.js and Deno and the Durable Object on Cloudflare, how schedules start on Cloudflare, operating it with `kixx-dev admin jobs` and the jobs endpoints, and its layout and tests.
+
+### Background Jobs
+
+plugins/job-queue/docs/jobs.md
+
+Writing background jobs: declaring one in a manifest, a job module's exports, handlers and at-least-once delivery, enqueueing now or later with a dedupe key, UTC cron schedules, errors and retries, operating the queue, and testing a handler. The contract is `plugins/job-queue/lib/job-queue-interface.js`.
+
 ### Data Migrations
 
 plugins/doc-store/docs/migrations.md
@@ -124,7 +136,7 @@ Migrations the app and plugins declare in their manifests and an operator runs o
 
 usage-docs/kixx-app/admin-api.md
 
-For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; the jobs and invite endpoints describe code that isn't a plugin yet.
+For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; so do the jobs endpoints, which list jobs and schedules, read one job, and retry a failed one. The invite endpoint is one no plugin mounts yet.
 
 ### Key/Value Store
 
@@ -183,12 +195,6 @@ Domain logic as one async function per user action: when not to write one, files
 reference-app/app/presentation/README.md
 
 HTTP and Hyperview integration: route patterns, handler and middleware execution order, response cache policy, reverse routing and target names, request handlers and error handling, `HyperviewPageHandler`, and the `RequestContext`, `ServerRequest`, and `ServerResponse` APIs. Covers HTML and API-only Forms, normalization helpers, CSRF helpers, recipes (page, form workflow, JSON:API endpoint, static assets), page context, and the `/admin` sidebar.
-
-### Background Jobs
-
-reference-app/app/jobs/README.md
-
-The durable job queue (port contract in `kixx/jobs/job-queue-interface.js`): registering jobs, handlers, enqueueing now, later, or on a UTC cron schedule, errors and retries, operating the queue (including the admin panel at `/admin/jobs`: inspect, retry, and Run now), and testing.
 
 ### Administrative Data API Resources
 

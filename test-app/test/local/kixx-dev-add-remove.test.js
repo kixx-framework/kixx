@@ -1,13 +1,13 @@
 /**
  * The real `kixx-dev add` and `kixx-dev remove`, run as child processes the
  * way a developer runs them, against a copy of the built test app: take
- * its three plugins out, in the order their dependencies allow, put
- * doc-store and object-store back from the payload `kixx-dev` carries, and
- * meet the refusals (PLUG-3, PLUG-4, QA-4).
+ * its four plugins out, in the order their dependencies allow, put
+ * job-queue, object-store, and doc-store back from the payload `kixx-dev`
+ * carries, and meet the refusals (PLUG-3, PLUG-4, QA-4).
  *
- * The built test app holds the doc-store and object-store plugins, installed
- * as `add` installs them, and the integration-probe plugin, which depends on
- * both and which no payload carries. Nothing here starts a server or needs a
+ * The built test app holds the doc-store, job-queue, and object-store
+ * plugins, installed as `add` installs them, and the integration-probe
+ * plugin, which depends on all three and which no payload carries. Nothing here starts a server or needs a
  * deploy key.
  *
  * The steps run in order and each needs what the one before left. A step is
@@ -34,6 +34,7 @@ const LOCKFILE = 'kixx.lock.json';
 const ROUTES = 'routes.generated.js';
 const CLOUDFLARE_CONFIG = 'cloudflare-config.jsonc';
 const DOC_STORE_DIRECTORY = 'plugins/doc-store';
+const JOB_QUEUE_DIRECTORY = 'plugins/job-queue';
 const OBJECT_STORE_DIRECTORY = 'plugins/object-store';
 const EDITED_FILE = `${ DOC_STORE_DIRECTORY }/plugin.js`;
 
@@ -86,6 +87,13 @@ describeOnTarget([ 'local' ], 'local: kixx-dev add and remove', ({ before, after
         assertEqual(JSON.stringify(originalLockfile), JSON.stringify(await readLockfile()));
     });
 
+    step('remove refuses job-queue for the same reason (exit 30)', async () => {
+        const refused = refusalOf(await kixxDev([ 'remove', 'job-queue' ]), 30, 'PluginInUse');
+
+        assertEqual('integration-probe', refused.data?.dependents?.join(','));
+        assertEqual(JSON.stringify(originalLockfile), JSON.stringify(await readLockfile()));
+    });
+
     step('remove takes out the plugin that depends on them, and lists its Durable Object class', async () => {
         const removed = dataOf(await kixxDev([ 'remove', 'integration-probe' ]));
 
@@ -101,6 +109,26 @@ describeOnTarget([ 'local' ], 'local: kixx-dev add and remove', ({ before, after
         );
 
         assertFalsy(await exists('plugins/integration-probe'), 'plugins/integration-probe is still there');
+        assertEqual('doc-store,job-queue,object-store', Object.keys((await readLockfile()).plugins).sort().join(','));
+    });
+
+    // CF-2: the entry destroys the class's data, so `remove` prints it and
+    // writes nothing.
+    step('remove takes out job-queue, prints the entry that retires its Durable Object class, and leaves the config alone (PLUG-4, CF-2)', async () => {
+        const removed = dataOf(await kixxDev([ 'remove', 'job-queue' ]));
+
+        assertEqual(0, removed.remains.config.length);
+        assertEqual('JobQueueStore', removed.remains.cloudflare.durableObjects.map(({ className }) => className).join(','));
+
+        const steps = removed.nextSteps.filter((text) => text.includes('deletedDurableObjects'));
+
+        assertEqual(1, steps.length);
+        assert(steps[0].endsWith('\n    "deletedDurableObjects": [ "JobQueueStore" ]'), `the entry is not on a line of its own: ${ steps[0] }`);
+        assert(steps[0].includes('production'), 'the step does not name the environment');
+
+        assertFalsy(await exists(JOB_QUEUE_DIRECTORY), 'plugins/job-queue is still there');
+        assertEqual(originalCloudflareConfig, await readProjectFile(CLOUDFLARE_CONFIG));
+        assertFalsy((await readProjectFile(ROUTES)).includes(JOB_QUEUE_DIRECTORY), 'the jobs routes are still there');
         assertEqual('doc-store,object-store', Object.keys((await readLockfile()).plugins).sort().join(','));
     });
 
@@ -163,6 +191,20 @@ describeOnTarget([ 'local' ], 'local: kixx-dev add and remove', ({ before, after
     });
 
     // PLUG-3: `add` installs a plugin from the payload `kixx-dev` carries.
+    step('add installs job-queue again, with the files the build had (PLUG-3)', async () => {
+        const added = dataOf(await kixxDev([ 'add', 'job-queue' ]));
+
+        assertEqual('job-queue installed', added.plugins.map(({ name, action }) => `${ name } ${ action }`).join(', '));
+        assertEqual('JobQueueStore', added.cloudflare.durableObjects.map(({ className }) => className).join(','));
+
+        assertEqual(
+            JSON.stringify(listPluginDigests(originalLockfile, 'job-queue')),
+            JSON.stringify(listPluginDigests(await readLockfile(), 'job-queue')),
+        );
+        assertEqual(originalCloudflareConfig, await readProjectFile(CLOUDFLARE_CONFIG));
+        assert((await readProjectFile(ROUTES)).includes(`${ JOB_QUEUE_DIRECTORY }/routes.js`), 'the jobs routes did not come back');
+    });
+
     step('add installs object-store and doc-store again, with the files the build had (PLUG-3)', async () => {
         for (const plugin of [ 'object-store', 'doc-store' ]) {
             const added = dataOf(await kixxDev([ 'add', plugin ]));

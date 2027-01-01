@@ -7,6 +7,7 @@ import LoggerWriter from '../../../../../kixx/adapters/cloudflare/logger-writer/
 import ServerRequest from '../../../../../kixx/adapters/cloudflare/server-request/lib/server-request.js';
 import Logger from '../../../../../kixx/logger/logger.js';
 import { PROBE_DOC_STORE_INDEXES, assertProbeIndexes } from '../../../lib/doc-store-indexes.js';
+import { createJobQueueSubject } from '../../../lib/probe-jobs.js';
 
 
 // Workers KV allows one write per second to a key.
@@ -112,6 +113,11 @@ export function createPortFactories({ wait, createId }) {
             bucket: 'files',
             afterWrite: () => wait(R2_WRITE_WAIT_MILLISECONDS),
         }),
+
+        // The app's own service, whose loop or alarm runs the jobs. The suite's
+        // keys are unique to each test, and its jobs stay until the queue's
+        // retention deletes them.
+        'job-queue': (context) => () => createJobQueueSubject(context, { wait }),
 
         // Never the real console: it carries the Worker's own logs.
         'logger-writer': () => () => {

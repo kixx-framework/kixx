@@ -4,8 +4,8 @@
  * of a copy of the built test app to a real Cloudflare account: a first
  * deploy, an image uploaded and served as media, a code deploy while a client
  * polls the site and must never see a 5xx, a content-only deploy, the
- * refusals, and a deploy key rotation. Then this file deletes everything the
- * run made for itself.
+ * refusals, a deploy key rotation, and a deploy that retires two Durable
+ * Object classes. Then this file deletes everything the run made for itself.
  *
  * It needs these variables, and fails at once naming them when one is
  * missing:
@@ -163,7 +163,19 @@ const {
 
 const REQUIRED_SECRET = 'INTEGRATION_TEST_DEPLOY_SECRET';
 
-const DURABLE_OBJECT_CLASSES = 'ContentAddressableIndexStore,IntegrationProbeSqlStore';
+const DURABLE_OBJECT_CLASSES = 'ContentAddressableIndexStore,IntegrationProbeSqlStore,JobQueueStore';
+
+// The plugins the last deploy goes without, in the order their dependencies
+// allow, each with the class it declares.
+const RETIRED_PLUGINS = Object.freeze({
+    'integration-probe': 'IntegrationProbeSqlStore',
+    'job-queue': 'JobQueueStore',
+});
+const RETIRED_CLASSES = Object.values(RETIRED_PLUGINS).sort().join(',');
+const REMAINING_CLASSES = 'ContentAddressableIndexStore';
+
+// Whether Cloudflare's list shows a deletion at once isn't documented.
+const RETIRED_WAIT_STEPS = 3;
 
 const DEPLOY_KEY_PATTERN = /^kxdk_[0-9a-f]{64}$/;
 
@@ -774,6 +786,74 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         assertShowsNothingHidden(facts.newKeyRun);
     });
 
+    // 9. Two Durable Object classes are retired (CF-2). The list goes in this
+    // run's own environment, in this run's copy of the project, and names
+    // classes of this run's own Worker.
+
+    step('the developer removes the probe and job-queue, and each run prints the entry that retires its class', async () => {
+        assertEqual(DURABLE_OBJECT_CLASSES, (await api.listDurableObjectClasses(WORKER)).join(','), 'the Worker\'s classes before');
+
+        for (const [ plugin, className ] of Object.entries(RETIRED_PLUGINS)) {
+            // eslint-disable-next-line no-await-in-loop
+            const removed = dataOf(await kixxDev([ 'remove', plugin ]));
+
+            assert(
+                removed.nextSteps.some((text) => text.endsWith(`"deletedDurableObjects": [ "${ className }" ]`)),
+                `remove ${ plugin } does not print the entry for ${ className }`,
+            );
+        }
+    });
+
+    longRun('the deploy that retires both classes', {
+        waits: DEPLOY_WAIT_STEPS,
+        async prepare() {
+            await retireClasses(Object.values(RETIRED_PLUGINS));
+            await commitAll('Remove the probe and the job queue');
+            await push();
+        },
+        args: () => [ 'deploy', '-e', ENVIRONMENT ],
+        async check(run) {
+            const data = dataOf(run);
+
+            assertShowsNothingHidden(run);
+
+            assertEqual('code null', `${ data.mode } ${ data.window }`);
+            assertEqual(facts.thirdBuild, data.previousBuildId);
+            assertEqual(REMAINING_CLASSES, classNamesOf(data.upload?.durableObjects));
+            assertEqual(RETIRED_CLASSES, classNamesOf(data.upload?.deletedDurableObjects));
+            assertEqual('deleted,deleted', data.upload.deletedDurableObjects.map(({ status }) => status).join(','));
+
+            facts.fourthBuild = data.buildId;
+        },
+    });
+
+    async function waitForTheClassesToGo() {
+        facts.classesRetired ||= await waitFor(async () => {
+            facts.lastClasses = (await api.listDurableObjectClasses(WORKER)).join(',');
+
+            return facts.lastClasses === REMAINING_CLASSES;
+        }, SITE_WAIT_MS, 1000);
+    }
+
+    for (let wait = 1; wait <= RETIRED_WAIT_STEPS; wait += 1) {
+        step(`Cloudflare no longer holds the two classes (wait ${ wait } of ${ RETIRED_WAIT_STEPS })`, waitForTheClassesToGo);
+    }
+
+    step('Cloudflare no longer holds the two classes, and still holds the content store\'s', async () => {
+        assert(facts.classesRetired, `the Worker still has the classes ${ facts.lastClasses }`);
+    });
+
+    waitForSteadyBuild('the build without the two plugins', () => facts.fourthBuild);
+
+    step('the site still serves its pages, with the edit', async () => {
+        assertEqual(200, (await getPage('/')).status, 'GET /');
+
+        const about = await getPage('/about');
+
+        assertEqual(200, about.status, 'GET /about');
+        assertMatches(EDIT_MARKER, about.text);
+    });
+
     // A run that may take longer than a block: one step starts it, `waits`
     // steps wait for it, and one requires that it has ended and checks it.
     function longRun(what, { waits, prepare, args, check }) {
@@ -960,6 +1040,20 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         manifest.secrets = [ ...(manifest.secrets ?? []), secret ];
 
         await fsp.writeFile(filepath, `${ JSON.stringify(manifest, null, 4) }\n`);
+    }
+
+    // Marks classes deleted in this run's environment, and in no other. The
+    // copy's config loses its comments, which nothing reads.
+    async function retireClasses(classNames) {
+        const filepath = path.join(projectDirectory, 'cloudflare-config.jsonc');
+        const config = parseJsonc(await fsp.readFile(filepath, 'utf8'));
+        const { WORKER: worker } = config.environments[ENVIRONMENT];
+
+        assertEqual(WORKER, worker.name);
+
+        worker.deletedDurableObjects = classNames;
+
+        await fsp.writeFile(filepath, `${ JSON.stringify(config, null, 4) }\n`);
     }
 
     function appendToFile(pathname, text) {

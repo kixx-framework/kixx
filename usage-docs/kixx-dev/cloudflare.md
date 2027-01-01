@@ -338,6 +338,9 @@ Durable Object classes are created by Cloudflare when your code is first
 deployed. Provisioning checks each binding name and reports each class as
 verified (the Worker has it) or "created when the code is first deployed".
 
+A deploy deletes the classes that `WORKER.deletedDurableObjects` names. See
+[Retiring a Durable Object class](deploy.md#retiring-a-durable-object-class).
+
 ## What it never does
 
 It never deletes or renames anything, never replaces a Worker's code, never
@@ -372,6 +375,8 @@ Every refusal happens before anything changes, and says what to fix:
   32 lowercase hexadecimal characters;
 - a `WORKER.name` that is a placeholder, longer than 63 characters, or not
   lowercase letters, digits, and hyphens;
+- a `WORKER.deletedDurableObjects` that isn't a list of class names, names one
+  twice, or names a class that Kixx or an installed plugin still declares;
 - a binding name that is reserved (`BUILD_ID`, `ENVIRONMENT`, `BRANCH`), malformed, or
   used twice;
 - the KV, D1, R2, workers.dev, custom domain, and secret cases above;

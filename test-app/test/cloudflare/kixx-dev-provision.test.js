@@ -89,7 +89,7 @@ const REQUIRED_SECRET = 'INTEGRATION_TEST_REQUIRED_SECRET';
 const LATER_SECRET = 'INTEGRATION_TEST_LATER_SECRET';
 const OPTIONAL_SECRET = 'INTEGRATION_TEST_SECRET';
 
-const DURABLE_OBJECT_CLASSES = 'ContentAddressableIndexStore,IntegrationProbeSqlStore';
+const DURABLE_OBJECT_CLASSES = 'ContentAddressableIndexStore,IntegrationProbeSqlStore,JobQueueStore';
 
 const DEPLOY_KEY_PATTERN = /^kxdk_[0-9a-f]{64}$/;
 

@@ -275,6 +275,57 @@ describe('bootApplication', ({ it, describe }) => {
         });
     });
 
+    describe('with declared jobs', ({ it }) => {
+        const jobModule = { description: 'Sends the digest.', handler() {} };
+
+        it('exposes them on the application context, frozen, before any hook runs', () => {
+            const jobs = [ { owner: 'visits', name: 'send-digest', module: jobModule } ];
+            let seen = null;
+
+            const { appContext } = boot({
+                jobs,
+                plugins: new Map([ [ 'visits', {
+                    register(context) {
+                        seen = context.jobs;
+                    },
+                } ] ]),
+            });
+
+            assertEqual(appContext.jobs, seen);
+            assertEqual(1, appContext.jobs.length);
+            assertEqual('visits', appContext.jobs[0].owner);
+            assertEqual('send-digest', appContext.jobs[0].name);
+            assertEqual(jobModule, appContext.jobs[0].module);
+            assert(Object.isFrozen(appContext.jobs));
+            assert(Object.isFrozen(appContext.jobs[0]));
+            assertEqual(false, Object.isFrozen(jobs), 'leaves the caller\'s list alone');
+        });
+
+        it('exposes an empty list when the option is absent', () => {
+            const { appContext } = boot();
+
+            assertEqual(0, appContext.jobs.length);
+            assert(Object.isFrozen(appContext.jobs));
+        });
+
+        it('throws an AssertionError before any hook runs when the option is not an array', () => {
+            let registered = false;
+
+            const error = catchError(() => boot({
+                jobs: new Map(),
+                plugins: new Map([ [ 'visits', {
+                    register() {
+                        registered = true;
+                    },
+                } ] ]),
+            }));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches('options.jobs', error.message);
+            assertEqual(false, registered);
+        });
+    });
+
     describe('with declared secrets', ({ it }) => {
         const secrets = {
             required: [ 'ZEBRA_SECRET', 'ALPHA_SECRET' ],
@@ -549,6 +600,32 @@ describe('bootApplication', ({ it, describe }) => {
             const { start } = boot({ plugins });
 
             assertEqual(failure, await catchAsyncError(() => start()));
+        });
+
+        it('runs no further hook once stop() was called, and resolves', async () => {
+            const calls = [];
+            const module = (name, start) => ({
+                async start() {
+                    calls.push(`${ name }.start`);
+                    await start?.();
+                },
+                stop() {
+                    calls.push(`${ name }.stop`);
+                },
+            });
+
+            let booted = null;
+            const plugins = new Map([
+                // A server shuts down like this when a hook reports a fatal error.
+                [ 'a', module('a', () => booted.stop()) ],
+                [ 'b', module('b') ],
+            ]);
+
+            booted = boot({ plugins, app: module('app') });
+
+            await booted.start();
+
+            assertEqual('a.start,app.stop,b.stop,a.stop', calls.join(','));
         });
 
         it('rejects with an AssertionError when called a second time', async () => {

@@ -129,6 +129,24 @@ describe('cloudflare/render-deploy-result', ({ it }) => {
         assertMatches('Cloudflare takes a few seconds to serve the new build everywhere.', text);
     });
 
+    it('prints the classes deleted, those a dry run would delete, and those already gone', () => {
+        const upload = (status) => makeUpload({ deletedDurableObjects: [ { className: 'JobQueueStore', status } ] });
+
+        assertMatches(
+            'Durable Object class permanently deleted, with everything stored:\n  JobQueueStore\n',
+            renderDeployResult(makeResult({ upload: upload('deleted') })),
+        );
+        assertMatches(
+            'Durable Object class the upload would permanently delete, with everything stored:\n  JobQueueStore\n',
+            renderDeployResult(makeResult({ dryRun: true, publish: null, upload: upload('pending') })),
+        );
+
+        const absent = renderDeployResult(makeResult({ upload: upload('absent') }));
+
+        assertMatches('names JobQueueStore, which the Worker doesn\'t have', absent.replace(/\s+/g, ' '));
+        assertNotMatches('permanently', absent);
+    });
+
     it('says what --allow-downtime let through, and nothing when it let nothing through', () => {
         const rolledBack = { runningBuildUnreachable: false, newestVersionNotServed: true, servedVersionId: 'v1', newestVersionId: 'v2' };
         const unanswered = { runningBuildUnreachable: true, newestVersionNotServed: false, servedVersionId: 'v1', newestVersionId: 'v1' };

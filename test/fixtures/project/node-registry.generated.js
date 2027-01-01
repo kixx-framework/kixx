@@ -14,6 +14,8 @@ import * as visitsAdaptersNodePlugin from "./plugins/visits/adapters/node/plugin
 import * as panelPlugin from "./plugins/panel/plugin.js";
 import * as appMigrations20261216SeedPages from "./app/migrations/2026-12-16-seed-pages.js";
 import * as visitsMigrations20261217SeedVisits from "./plugins/visits/migrations/2026-12-17-seed-visits.js";
+import * as visitsJobsCountVisits from "./plugins/visits/jobs/count-visits.js";
+import * as appJobsTidyPages from "./app/jobs/tidy-pages.js";
 
 export { LoggerWriter, ServerRequest };
 
@@ -104,4 +106,10 @@ export const templateHelpers = [
 export const migrations = [
     { owner: "app", id: "2026-12-16-seed-pages", module: appMigrations20261216SeedPages },
     { owner: "visits", id: "2026-12-17-seed-visits", module: visitsMigrations20261217SeedVisits },
+];
+
+// Every declared job, sorted by name. `module` is the job module.
+export const jobs = [
+    { owner: "visits", name: "count-visits", module: visitsJobsCountVisits },
+    { owner: "app", name: "tidy-pages", module: appJobsTidyPages },
 ];

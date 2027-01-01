@@ -190,6 +190,33 @@ describe('test helper: fake Cloudflare account', ({ it }) => {
         assertEqual(1, account.state.durableObjectNamespaces.length);
     });
 
+    it('deletes the namespace of a class whose entry says so, and accepts the entry when there is none', async () => {
+        const account = createFakeCloudflareAccount({
+            scripts: { 'my-site': SERVING_SCRIPT },
+            durableObjectNamespaces: [
+                { id: 'do-1', class: 'Removed', name: 'my-site_Removed', script: 'my-site', use_sqlite: true },
+                { id: 'do-2', class: 'Removed', name: 'other_Removed', script: 'other', use_sqlite: true },
+            ],
+        });
+        const upload = {
+            ...DEPLOY_UPLOAD,
+            metadata: {
+                ...DEPLOY_UPLOAD.metadata,
+                exports: { ...DEPLOY_UPLOAD.metadata.exports, Removed: { type: 'durable-object', state: 'deleted' } },
+            },
+        };
+
+        for (let i = 0; i < 2; i += 1) {
+            // eslint-disable-next-line no-await-in-loop
+            await account.uploadScript('my-site', upload);
+
+            assertEqual(
+                'my-site_Index,other_Removed',
+                account.state.durableObjectNamespaces.map(({ name }) => name).sort().join(','),
+            );
+        }
+    });
+
     it('refuses an upload whose main module is not among its modules', async () => {
         const account = createFakeCloudflareAccount();
 
