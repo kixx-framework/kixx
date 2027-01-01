@@ -121,7 +121,7 @@ file.
 ## Config templates
 
 `node-config.jsonc` and `cloudflare-config.jsonc` can be rendered from
-templates in `lib/`. This is v6 material: `test/config-templates.test.js`
+templates in `reference-app/`. This is v6 material: `test/config-templates.test.js`
 rendered them, and so did a v6 build tool that has been deleted. Nothing
 renders them today, and no devkit command uses them. The project skeleton
 (`devkit/templates/project/`) holds plain config files instead.
@@ -196,8 +196,8 @@ Paths are below `environments.<envName>` unless marked root.
 | `environments` | yes | Root. Keyed by environment name, in output order. |
 | `LOGGER.level` | yes | |
 | `HYPERVIEW.useTemplateCache`, `usePageCache`, `allowJsonResponse`, `pageCacheReadTtlSeconds`, `pageCacheExpirationSeconds` | yes | |
-| `SECRET_ENCRYPTION.PBKDF2_ITERATIONS` | yes | |
-| `RATE_LIMIT.<KEY>.maxFailures`, `windowSeconds`, `cooldownSeconds` | yes | `<KEY>` is each of `ADMIN_LOGIN`, `ADMIN_SIGNUP`, `ADMIN_INVITE`; the key names are framework-owned. |
+| `SECRET_ENCRYPTION.PBKDF2_ITERATIONS` | yes | v6 only. Nothing reads it: the admin plugin's `ADMIN.passwordHashing.iterations` replaced it, with a default in its manifest. |
+| `RATE_LIMIT.<KEY>.maxFailures`, `windowSeconds`, `cooldownSeconds` | yes | `<KEY>` is each of `ADMIN_LOGIN`, `ADMIN_SIGNUP`, `ADMIN_INVITE`; the key names are framework-owned. v6 only, and read by nothing: the admin plugin's `ADMIN.rateLimits` replaced it, with a default in its manifest. |
 | `DOCUMENT_STORE.path`, `KEY_VALUE_STORE.path` | yes | Both now have defaults in their manifests (core's, and the doc-store plugin's `data/document-store.sqlite`), so a project's config needn't name them. |
 | `JOB_QUEUE.enabled`, `path`, `pollIntervalSeconds`, `concurrency`, `drainTimeoutSeconds`, `retention.completedMaxAgeDays`, `retention.failedMaxAgeDays` | yes | The job-queue plugin's manifest has a default for each, so a project's config needn't name them. |
 | `OBJECT_STORE.path` | yes | The object-store plugin's manifest defaults it to `data/object-store`. |

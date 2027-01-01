@@ -32,7 +32,7 @@ Signing In
 | `POST /logout/admin` | Ends the session |
 | `POST /admin-api/v1/users/invite` | Accepts an invite over JSON:API, with the token as the bearer. See `usage-docs/kixx-app/admin-api.md` |
 
-- To make the first administrator, set `ADMIN_BOOTSTRAP_TOKEN` and open `/users/admin/new?invite=<its value>`. It works once.
+- To make the first administrator, set `ADMIN_BOOTSTRAP_TOKEN` to a long random value and open `/users/admin/new?invite=<its value>`. It works once, and the account has the `root-admin` role. Then remove the secret: each new value would work once again.
 - An invite works once, for 72 hours, and can be revoked. A session lasts 3 days, in a cookie that scripts can't read and that is sent only over HTTPS when the site uses it.
 - Every form is protected against cross-site request forgery. A sign-in or sign-up with a missing or expired token is a 403. A sign-out with one changes nothing and goes to the sign-in page, which has a fresh sign-out form.
 - Failed sign-ins are counted by client address, and by address and email together. Failed sign-ups and invites that match nothing are counted by address. The accept-invite endpoint has no limit.

@@ -46,7 +46,7 @@ The unit suite and the integration suite, and which one a test belongs in. Depen
 
 test-app/README.md
 
-Running the integration suite against a real target: the test app (the skeleton, core, the admin, doc-store, job-queue, and object-store plugins, and the test-only `integration-probe` plugin with its test routes, Admin Panel page, two migrations, and five jobs), `run-local.js`, which builds and starts the test app on this machine and runs the suite against it, the runner's target options, its environment variables, the deploy key, and the first administrator, timeouts and path selection, and who runs it. Covers the probe, which runs shared conformance suites inside a running server: its protocol, mounting it, and using `createProbeClient` and `describeProbeSuite` in an integration test.
+Running the integration suite against a real target: the test app (the skeleton, core, the admin, doc-store, job-queue, and object-store plugins, and the test-only `integration-probe` plugin with its test routes, Admin Panel page, two migrations, and five jobs), `run-local.js`, which builds and starts the test app on this machine and runs the suite against it, the runner's target options, its environment variables, the deploy key, the first administrator, signing in to the Admin Panel within its rate limits and without showing a secret, timeouts and path selection, and who runs it. Covers the probe, which runs shared conformance suites inside a running server: its protocol, mounting it, and using `createProbeClient` and `describeProbeSuite` in an integration test.
 
 ### Forms
 
