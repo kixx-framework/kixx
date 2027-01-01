@@ -416,6 +416,11 @@ describe('cloudflare/run-deploy', ({ describe }) => {
             assertEqual('[{"className":"JobQueueStore","status":"absent"}]', JSON.stringify(second.upload.deletedDurableObjects));
             assertEqual('ContentAddressableIndexStore', classesOf(scenario));
             assertEqual(false, scenario.progress.slice(said).some((message) => message.includes('permanently delete')));
+
+            // Only the deploy that had a class to delete asked Cloudflare to.
+            const uploadedExports = scenario.account.state.scripts.get('my-site').uploads.map(({ metadata }) => Object.keys(metadata.exports).join(','));
+
+            assertEqual('ContentAddressableIndexStore,JobQueueStore|ContentAddressableIndexStore', uploadedExports.join('|'));
         });
 
         it('is only announced by a dry run', async () => {

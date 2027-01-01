@@ -333,6 +333,20 @@ async function deployPreparedCommit(args) {
 
     const secretNames = await compareSecrets({ tooling, model, served });
 
+    const namespaces = await cloudflare.listDurableObjectNamespaces();
+    const durableObjects = reportDurableObjects({ durableObjects: model.durableObjects, namespaces, workerName });
+
+    const deletedDurableObjects = reportDeletedDurableObjects({
+        deletedDurableObjects: model.deletedDurableObjects,
+        namespaces,
+        workerName,
+    });
+
+    // An entry may stay in the config for good, so leave out a class that is gone.
+    const classesToDelete = deletedDurableObjects
+        .filter(({ status }) => status === 'pending')
+        .map(({ className }) => className);
+
     // Refuses a `.env` name, or a secret, that another binding has.
     const upload = buildWorkerUpload({
         model,
@@ -341,15 +355,7 @@ async function deployPreparedCommit(args) {
         envars,
         packaged,
         secretNames: served.secretNames,
-    });
-
-    const namespaces = await cloudflare.listDurableObjectNamespaces();
-    const durableObjects = reportDurableObjects({ durableObjects: model.durableObjects, namespaces, workerName });
-
-    const deletedDurableObjects = reportDeletedDurableObjects({
-        deletedDurableObjects: model.deletedDurableObjects,
-        namespaces,
-        workerName,
+        classesToDelete,
     });
 
     // 5. The mode.
@@ -456,10 +462,6 @@ async function deployPreparedCommit(args) {
     if (mode === 'content') {
         return finish(await publishPreparedCommit({ ...publishArgs, client, connection, buildId: null }));
     }
-
-    const classesToDelete = deletedDurableObjects
-        .filter(({ status }) => status === 'pending')
-        .map(({ className }) => className);
 
     // Said before the first write, while the run can still be stopped.
     if (classesToDelete.length > 0) {
