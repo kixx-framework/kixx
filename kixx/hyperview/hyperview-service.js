@@ -1,4 +1,4 @@
-import { NotFoundError, OperationalError } from '../errors/mod.js';
+import { BadRequestError, NotFoundError, OperationalError } from '../errors/mod.js';
 import HyperviewPage from './hyperview-page.js';
 import * as templating from '../vendor/templating/mod.js';
 import formatDate from './helpers/format-date.js';
@@ -578,7 +578,8 @@ export default class HyperviewService {
      * @param {number} [options.pageCacheExpirationSeconds] - Expiration passed to enabled page-cache writes; defaults to the constructor value
      * @param {boolean} [options.allowJsonResponse] - Serve assembled page context for explicit JSON requests and treat `.json` as a representation suffix; defaults to the constructor value
      * @returns {Promise<{type: 'hypertext', hypertext: string}|{type: 'page-context', pageContext: Object}>} Rendered representation, without HTTP response state
-     * @throws {NotFoundError} When no page exists for the resolved pathname
+     * @throws {NotFoundError} When no page exists for the resolved pathname, or the page has no partial named options.partial
+     * @throws {BadRequestError} When options.partial is not a valid partial name
      * @throws {AssertionError} When the page cache is asked for and the service has no key-value store
      * @throws {OperationalError} With code `ContentProblems` and HTTP status 500 when the content supplied
      *   for this request has problems in the page or, for a full-page render, in its base template. The
@@ -653,14 +654,17 @@ export default class HyperviewService {
             }
         }
 
-        // We need to assert these identifiers are correct and safe here, because they
-        // may not have been checked prior to reaching this routine.
-        if (options.partial) {
-            assert(
-                this.#contentAddressableStore.isValidPathname(options.partial),
-                'HyperviewService#renderPage: options.partial',
-            );
+        // An empty string asks for a partial too: a request header can hold one.
+        const isPartialRender = !isUndefined(options.partial) && options.partial !== null;
+
+        if (isPartialRender) {
+            // The name can come straight from a request header, so a bad one is
+            // the client's mistake, and never an internal failure.
+            if (!isNonEmptyString(options.partial) || !this.#contentAddressableStore.isValidPathname(options.partial)) {
+                throw new BadRequestError('The name of the requested page partial is not valid');
+            }
         } else if (!options.skipBaseRender) {
+            // Checked here because it may not have been before reaching this routine.
             assert(
                 this.#contentAddressableStore.isValidPathname(options.baseTemplateId),
                 'HyperviewService#renderPage options.baseTemplateId',
@@ -680,7 +684,7 @@ export default class HyperviewService {
 
             // Asked before the page is looked up: a page whose page.json is
             // malformed has no metadata, and would otherwise read as missing.
-            const isFullPageRender = !isJsonPathRequest && !options.partial && !options.skipBaseRender;
+            const isFullPageRender = !isJsonPathRequest && !isPartialRender && !options.skipBaseRender;
 
             throwForContentProblems(
                 pathname,
@@ -715,6 +719,12 @@ export default class HyperviewService {
             // It exposes the assembled context, including merged runtime props,
             // so deployments serving authenticated pages leave it disabled.
             return { type: 'page-context', pageContext: page.context };
+        }
+
+        // Looked up before the page cache is read or anything is logged, because
+        // any client can ask for a partial the page doesn't have.
+        if (isPartialRender && !page.partials.has(options.partial)) {
+            throw new NotFoundError('The page has no partial with the requested name');
         }
 
         let pageCacheKey;
@@ -758,7 +768,7 @@ export default class HyperviewService {
             // base template bundle, so only that branch folds its hash in.
             let renderModeIdentity;
 
-            if (options.partial) {
+            if (isPartialRender) {
                 renderModeIdentity = `PARTIAL#${ options.partial }`;
             } else if (options.skipBaseRender) {
                 renderModeIdentity = 'PAGE_TEMPLATE_ONLY';
@@ -789,14 +799,13 @@ export default class HyperviewService {
             this.#logger.info('cached page miss', { url: url.href, pathname, key: pageCacheKey });
         }
 
-        if (options.partial) {
+        if (isPartialRender) {
             // Render a partial template only. This is common for making dynamic page
             // updates from the browser with fetch().
             this.#logger.debug('render partial for page', { pathname, url: url.href, partial: options.partial });
 
             const globalPartials = await this.#loadGlobalTemplatePartials(context, content);
             const template = page.partials.get(options.partial);
-            assertFunction(template, `Partial template "${ options.partial }" does not exist in pages/${ pathname }`);
 
             hypertext = template(page.context, layerPartials(page.partials, globalPartials));
 

@@ -135,6 +135,32 @@ describe('respondWithHyperviewPage', ({ describe: group, it }) => {
         assertEqual('kixx-partial, kixx-boosted', response.headers.get('vary'));
     });
 
+    it('varies the response of a render that fails, and passes an empty partial name on', async () => {
+        const failure = new Error('no such partial');
+        const response = new ServerResponse();
+        let partial;
+
+        const context = {
+            getService: () => ({
+                async renderPage(_context, options) {
+                    partial = options.partial;
+                    throw failure;
+                },
+            }),
+        };
+
+        let caught;
+        try {
+            await respondWithHyperviewPage(context, makeRequest({ 'kixx-partial': '' }), response);
+        } catch (error) {
+            caught = error;
+        }
+
+        assertEqual(failure, caught);
+        assertEqual('', partial);
+        assertEqual('kixx-partial, kixx-boosted', response.headers.get('vary'));
+    });
+
     it('adds no cache policy or validator without responseOptions.cacheControl', async () => {
         const { context } = makeSubject();
         const response = new ServerResponse();

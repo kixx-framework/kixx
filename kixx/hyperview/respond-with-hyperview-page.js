@@ -14,7 +14,8 @@ const RENDER_MODE_HEADERS = [ 'kixx-partial', 'kixx-boosted' ];
  *
  * Route defaults are overridden by response rendering options, then by the
  * client-selected partial or boosted render mode. Every response varies on the
- * render mode request headers.
+ * render mode request headers. A partial name that is malformed, or that the
+ * page doesn't have, is a 400 or a 404 error.
  *
  * When the content supplied for the request has problems in this page, the
  * render fails with code `ContentProblems`. In the development environment
@@ -42,6 +43,11 @@ export default async function respondWithHyperviewPage(context, request, respons
         defaultOptions,
         response.renderingOptions,
     );
+
+    // Without Vary, a shared cache or the browser cache would serve whichever
+    // render mode it stored first to every request for this URL. Set before the
+    // render, so the answer to one that fails varies too.
+    response.addVary(...RENDER_MODE_HEADERS);
 
     if (request.headers.has('kixx-partial')) {
         options.partial = request.headers.get('kixx-partial');
@@ -95,10 +101,6 @@ export default async function respondWithHyperviewPage(context, request, respons
     } else {
         throw new TypeError(`Unknown Hyperview render result type: ${ result.type }`);
     }
-
-    // Without Vary, a shared cache or the browser cache would serve whichever
-    // render mode it stored first to every request for this URL.
-    response.addVary(...RENDER_MODE_HEADERS);
 
     if (isNonEmptyString(cacheControl) && isRevalidatable(request, response)) {
         await applyCacheValidator(request, response, cacheControl);

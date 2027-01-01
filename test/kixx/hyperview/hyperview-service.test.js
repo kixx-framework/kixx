@@ -559,21 +559,47 @@ describe('HyperviewService', ({ describe }) => {
             assertEqual(0, snapshot.callsTo('getBaseTemplates').length);
         });
 
-        it('throws when the named partial is not published by the page', async () => {
-            const { service } = makeSubject(makeDefaultSpec());
+        // A request header can name the partial, so a bad name must never be an
+        // unexpected error, which stops a Node.js server.
+        it('answers a partial the page does not have as not found, before the page cache', async () => {
+            const withoutPartials = makeDefaultSpec();
+            delete withoutPartials.pages['/'].partials;
 
-            const caught = await catchAsyncError(() => {
-                return renderPageToResponse(service,
-                    CONTEXT,
-                    makeRequest(),
-                    new ServerResponse(),
-                    { partial: 'nope' },
-                );
-            });
+            // "footer" is a global partial, and not one of the page's own.
+            for (const [ spec, partial ] of [
+                [ makeDefaultSpec(), 'nope' ],
+                [ makeDefaultSpec(), 'footer' ],
+                [ makeDefaultSpec(), 'constructor' ],
+                [ withoutPartials, 'byline' ],
+            ]) {
+                const { service, kvStore } = makeSubject(spec);
 
-            assert(caught, 'expected an error to be thrown');
-            assertEqual('AssertionError', caught.name);
-            assertMatches('nope', caught.message);
+                const caught = await catchAsyncError(() => {
+                    return service.renderPage(CONTEXT, { url: makeRequest().url, props: {}, partial, usePageCache: true });
+                });
+
+                assertEqual('NotFoundError', caught?.name, partial);
+                assertEqual(true, caught.expected);
+                assertEqual(404, caught.httpStatusCode);
+                assertFalsy(caught.message.includes(partial), 'the message does not echo the name');
+                assertEqual(0, kvStore.gets.length);
+            }
+        });
+
+        it('refuses a malformed partial name as a bad request, before any content read', async () => {
+            for (const partial of [ '', ' ', '..', '../secret', 'a//b', '.hidden', 'Byline', 'by line', 'a, b', 'caf\u00e9', 42 ]) {
+                const { service, snapshot } = makeSubject(makeDefaultSpec());
+
+                const caught = await catchAsyncError(() => {
+                    return service.renderPage(CONTEXT, { url: makeRequest().url, props: {}, partial });
+                });
+
+                assertEqual('BadRequestError', caught?.name, `partial "${ partial }"`);
+                assertEqual(true, caught.expected);
+                assertEqual(400, caught.httpStatusCode);
+                assertEqual('The name of the requested page partial is not valid', caught.message);
+                assertEqual(0, snapshot.calls.length);
+            }
         });
     });
 
