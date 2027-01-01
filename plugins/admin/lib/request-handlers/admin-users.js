@@ -120,6 +120,12 @@ function getSafeReturnPath(value) {
         return null;
     }
 
+    // Dot segments resolve away, so "/.//host" becomes "//host", which a browser
+    // reads as another site's address.
+    if (url.pathname.startsWith('//')) {
+        return null;
+    }
+
     return url.pathname + url.search;
 }
 

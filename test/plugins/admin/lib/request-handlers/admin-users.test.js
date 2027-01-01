@@ -311,8 +311,38 @@ describe('Admin users request handlers', ({ it }) => {
         assertEqual('/users/admin/new?invite=abc', response.redirect.location);
     });
 
+    it('keeps a return path whose slashes name this site', async () => {
+        for (const [ returnTo, location ] of [
+            [ '/a//b?next=//evil.example', '/a//b?next=//evil.example' ],
+            [ '/%2F/evil.example', '/%2F/evil.example' ],
+        ]) {
+            const response = makeResponse();
+            const context = makeContext({ adminSession: makeAdminSession() });
+            const request = makeRequest({ return_to: returnTo }, { adminSessionId: SESSION_ID });
+
+            // eslint-disable-next-line no-await-in-loop
+            await postAdminLogout(context, request, response);
+
+            assertEqual(location, response.redirect.location);
+        }
+    });
+
     it('ignores a logout return path that leaves the site', async () => {
-        for (const returnTo of [ '//evil.example', '/\\evil.example', 'https://evil.example', 'relative' ]) {
+        for (const returnTo of [
+            '//evil.example',
+            '/\\evil.example',
+            'https://evil.example',
+            'relative',
+            // Each of these resolves to "//evil.example" on this site.
+            '/.//evil.example',
+            '/..//evil.example',
+            '/a/..//evil.example',
+            '/./\\evil.example',
+            '/%2e//evil.example',
+            '/%2E%2e//evil.example',
+            '/.\t//evil.example',
+            '/.//evil.example/../evil.example',
+        ]) {
             const response = makeResponse();
             const context = makeContext({ adminSession: makeAdminSession() });
             const request = makeRequest({ return_to: returnTo }, { adminSessionId: SESSION_ID });
