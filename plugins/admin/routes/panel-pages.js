@@ -59,7 +59,9 @@ export default [
         ],
     },
     {
-        pattern: '/invites',
+        // Without the suffix, the shell's last route would answer
+        // "/invites.json", to every signed-in user, when JSON responses are on.
+        pattern: '/invites{.:suffix}',
         name: 'invites',
         targets: [
             {

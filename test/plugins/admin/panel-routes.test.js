@@ -186,8 +186,8 @@ describe('Admin panel routes', ({ describe: group }) => {
                 'GET,HEAD /admin{.:suffix}{/} admin-panel/admin-directory/render-admin-directory',
                 'GET,HEAD /admin/style-guide{.:suffix} admin-panel/style-guide/render-style-guide-page',
                 'POST /admin/invites/revoke admin-panel/invites-revoke/revoke',
-                'GET,HEAD /admin/invites admin-panel/invites/render-invite-list',
-                'POST /admin/invites admin-panel/invites/create-invite',
+                'GET,HEAD /admin/invites{.:suffix} admin-panel/invites/render-invite-list',
+                'POST /admin/invites{.:suffix} admin-panel/invites/create-invite',
                 'GET,HEAD /admin{/*path} admin-panel/static-pages/render-static-page',
             ].join('\n'), names.join('\n'));
         });
@@ -279,6 +279,18 @@ describe('Admin panel routes', ({ describe: group }) => {
                     assertEqual(LOGIN_PATH, response.headers.get('location'), path);
                 }
             }, { ...WITH_BOOTSTRAP, siteRoutes: SITE_ROUTES });
+        });
+
+        it('checks the permission for invites at every path that shows them, with JSON responses on', async () => {
+            await useAdminSite(async (site) => {
+                const editor = await signInAs(site, 'editor');
+                const admin = await signInAs(site, 'admin');
+
+                for (const path of [ INVITES_PATH, '/admin/invites/', '/Admin/Invites', '/admin/invites.json', '/admin/Invites.JSON' ]) {
+                    assertEqual(403, (await editor.get(path)).status, path);
+                    assertEqual(200, (await admin.get(path)).status, path);
+                }
+            }, { allowJsonResponse: true });
         });
 
         it('serves every page of the style guide to any signed-in user, and to nobody else', async () => {

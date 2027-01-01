@@ -115,6 +115,7 @@ async function compileSiteContent(added) {
  * Serves the plugin's content beside the theme's.
  * @param {Object} [options]
  * @param {Logger} [options.logger] - Logger of the service and its store; logs nothing by default
+ * @param {boolean} [options.allowJsonResponse] - Serve a page's context as JSON, as HYPERVIEW.allowJsonResponse does
  * @param {{ files: Object<string, string>, contentRoots: Object[] }} [options.addedContent] - Content of
  *   another installed plugin, or of the project: files by path from the project's root
  * @returns {Promise<{ service: HyperviewService, supplyContent: function(Object): void, render: function(string, string, Object): Promise<string>, readContext: function(string, string): Promise<Object> }>}
@@ -134,7 +135,7 @@ export async function createContentRenderer(options) {
     store.initialize({ logger, contentStore: {} });
     store.supplyContent(context, content);
 
-    const service = new HyperviewService({ logger });
+    const service = new HyperviewService({ logger, allowJsonResponse: options?.allowJsonResponse });
     service.initialize({ contentAddressableStore: store });
 
     return {

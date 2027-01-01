@@ -122,6 +122,7 @@ export default [
 
 - **The sign-in check is done for you.** The route is nested in the panel's, so it runs only for a signed-in user, who is `context.user`. An expected error it throws, such as `NotFoundError`, is shown as an error page in the panel.
 - **`authorize` decides who gets in, and you must add it.** Put it first in `requestHandlers`, and give every target one: a form's `POST` needs its own. It answers 403 unless the user is granted every decision in its list. The link's `permission` hides a link and protects nothing, so use the same `action` and `resource` in both.
+- **Keep `{.:suffix}{/}` in the pattern of a page,** as in `/year{.:suffix}{/}`. When a project turns JSON responses on, a page is also served at its path with `.json`. Without the suffix, that path misses your route and its `authorize`, and the panel's last route serves it.
 - **`usePageCache: false` is required on every panel page.** The header holds the signed-in user's email address and a sign-out form with a token of its own.
 - **Import only from the admin plugin's `mod.js`.** Any other file in it may move.
 
