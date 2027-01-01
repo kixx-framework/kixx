@@ -1,184 +1,74 @@
-import process from 'node:process';
-import { parseHTML } from 'parse-html-dom';
+/**
+ * The sign-in and sign-up forms refuse a post without a valid CSRF token, and
+ * change nothing: the same form, and the same invite, still work after it.
+ * A refused token isn't a failure the rate limits count.
+ */
 import { describe } from 'kixx-test';
+import { assert } from 'kixx-assert';
 import {
-    assert,
-    assertEqual,
-    assertMatches,
-    assertNonEmptyString,
-} from 'kixx-assert';
-import CookieJar from '../test-helpers/cookies.js';
+    LOGIN_PATHNAME,
+    SIGNUP_PATHNAME,
+    assertRedirect,
+    assertStatus,
+    createAdminBrowser,
+} from '../test-helpers/admin-browser.js';
+import { ADMIN_SESSION_COOKIE } from '../test-helpers/admin-cookies.js';
 import {
-    createAdminInvite,
-    loginRootAdmin,
+    PANEL_PATHNAME,
+    createInvite,
+    getFirstAdministrator,
+    makeCredentials,
 } from '../test-helpers/admin-workflows.js';
-import {
-    assertAdminSessionCookie,
-    assertCsrfCookieCleared,
-} from './helpers.js';
-import { assertHtmlCsrfToken } from '../test-helpers/html.js';
-import { getBaseUrl } from '../test-helpers/target-url.js';
+import { readCsrfToken, readInputValues } from '../test-helpers/html.js';
+import { ensurePublished } from '../test-helpers/publish.js';
+import { getAdministrator } from '../test-helpers/target.js';
 
 
-let loginCookies;
-let loginMissingTokenResponse;
-let loginSuccessResponse;
-let signupCookies;
-let signupMissingTokenResponse;
-let signupSuccessResponse;
-
-
-describe('CSRF authentication boundary', ({ before, it }) => {
-
+describe('admin sign-in and sign-up without a CSRF token', ({ before, it }) => {
     before(async () => {
-        const login = await submitLoginBoundaryFlow();
-        loginCookies = login.cookieJar;
-        loginMissingTokenResponse = login.missingTokenResponse;
-        loginSuccessResponse = login.successResponse;
-
-        const signup = await submitSignupBoundaryFlow();
-        signupCookies = signup.cookieJar;
-        signupMissingTokenResponse = signup.missingTokenResponse;
-        signupSuccessResponse = signup.successResponse;
+        await ensurePublished();
     });
 
-    it('rejects a login without a CSRF token before creating a session', () => {
-        assertEqual(403, loginMissingTokenResponse.status);
-        assertMatches('Access denied', loginMissingTokenResponse.body);
+    it('refuses a sign-in, then accepts the same form with its token', async () => {
+        const browser = createAdminBrowser();
+        const form = await browser.open(LOGIN_PATHNAME);
+        const { emailAddress, password } = getAdministrator();
+
+        await submitWithAndWithoutToken(browser, form, LOGIN_PATHNAME, { email_address: emailAddress, password });
     });
 
-    it('allows the original valid login submission after rejection', () => {
-        assertEqual(303, loginSuccessResponse.status);
-        assertEqual('/admin/', loginSuccessResponse.location);
-        assertAuthenticatedJar(loginCookies, loginSuccessResponse.response);
-    });
+    it('refuses a sign-up, then accepts the same form and invite with its token', async () => {
+        const { signupPath } = await createInvite(await getFirstAdministrator());
+        const browser = createAdminBrowser();
+        const form = await browser.open(signupPath);
+        const [ inviteToken ] = readInputValues(form.html, 'invite_token');
+        const { emailAddress, password } = makeCredentials();
 
-    it('rejects signup without consuming its invite or creating a session', () => {
-        assertEqual(403, signupMissingTokenResponse.status);
-        assertMatches('Access denied', signupMissingTokenResponse.body);
-    });
+        assert(inviteToken, 'the sign-up form has no invite field');
 
-    it('allows the original valid signup submission after rejection', () => {
-        assertEqual(303, signupSuccessResponse.status);
-        assertEqual('/admin/', signupSuccessResponse.location);
-        assertAuthenticatedJar(signupCookies, signupSuccessResponse.response);
+        await submitWithAndWithoutToken(browser, form, SIGNUP_PATHNAME, {
+            invite_token: inviteToken,
+            email_address: emailAddress,
+            password,
+        });
     });
 });
 
-async function submitLoginBoundaryFlow() {
-    assertNonEmptyString(process.env.E2E_TESTS_ROOT_USERNAME, 'E2E_TESTS_ROOT_USERNAME');
-    assertNonEmptyString(process.env.E2E_TESTS_ROOT_PASSWORD, 'E2E_TESTS_ROOT_PASSWORD');
 
-    const cookieJar = new CookieJar();
-    const loginUrl = new URL(`${ getBaseUrl() }/login/admin/new`);
-    const formResponse = await fetch(loginUrl, { redirect: 'manual' });
-    cookieJar.applyResponse(formResponse);
+async function submitWithAndWithoutToken(browser, form, pathname, fields) {
+    assertStatus(200, form, pathname);
 
-    const csrfToken = assertHtmlCsrfToken(await formResponse.text());
-    const missingTokenResponse = await submitLogin(loginUrl, cookieJar);
-    cookieJar.applyResponse(missingTokenResponse.response);
-    assert(!cookieJar.get('kixx_admin_session'), 'missing-token login session');
+    const token = readCsrfToken(form.html);
 
-    const successResponse = await submitLogin(loginUrl, cookieJar, csrfToken);
-    assertSuccessCookies(successResponse.response);
-    cookieJar.applyResponse(successResponse.response);
+    for (const refused of [ fields, { ...fields, csrf_token: 'not-a-token' } ]) {
+        // eslint-disable-next-line no-await-in-loop
+        const page = await browser.post(pathname, refused);
 
-    return { cookieJar, missingTokenResponse, successResponse };
-}
-
-async function submitSignupBoundaryFlow() {
-    const rootAdminCookies = await loginRootAdmin();
-    const inviteUrl = await createAdminInvite(rootAdminCookies);
-    const cookieJar = new CookieJar();
-    const signupUrl = new URL(`${ getBaseUrl() }/users/admin/new`);
-    const formResponse = await fetch(inviteUrl, { redirect: 'manual' });
-    cookieJar.applyResponse(formResponse);
-
-    const formHtml = await formResponse.text();
-    const csrfToken = assertHtmlCsrfToken(formHtml);
-    const inviteToken = getHtmlFieldValue(formHtml, 'invite_token');
-    const credentials = {
-        emailAddress: `${ crypto.randomUUID() }@kixx-test.name`,
-        password: crypto.randomUUID().replaceAll('-', '').slice(0, 16),
-    };
-
-    const missingTokenResponse = await submitSignup(signupUrl, cookieJar, inviteToken, credentials);
-    cookieJar.applyResponse(missingTokenResponse.response);
-    assert(!cookieJar.get('kixx_admin_session'), 'missing-token signup session');
-
-    const successResponse = await submitSignup(signupUrl, cookieJar, inviteToken, credentials, csrfToken);
-    assertSuccessCookies(successResponse.response);
-    cookieJar.applyResponse(successResponse.response);
-
-    return { cookieJar, missingTokenResponse, successResponse };
-}
-
-async function submitLogin(url, cookieJar, csrfToken = null) {
-    const form = new FormData();
-    if (csrfToken) {
-        form.append('csrf_token', csrfToken);
+        assertStatus(403, page, `${ pathname } with no valid token`);
+        assert(page.html.includes('Access denied'), `${ pathname }: the page doesn't say the post was refused`);
+        assert(!browser.cookies.get(ADMIN_SESSION_COOKIE), `${ pathname }: a refused post set a session cookie`);
     }
-    form.append('email_address', process.env.E2E_TESTS_ROOT_USERNAME);
-    form.append('password', process.env.E2E_TESTS_ROOT_PASSWORD);
 
-    const response = await fetch(url, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { cookie: cookieJar.cookieHeader() },
-        body: form,
-    });
-
-    return {
-        response,
-        status: response.status,
-        location: response.headers.get('location'),
-        body: await response.text(),
-    };
-}
-
-async function submitSignup(url, cookieJar, inviteToken, credentials, csrfToken = null) {
-    const form = new FormData();
-    if (csrfToken) {
-        form.append('csrf_token', csrfToken);
-    }
-    form.append('invite_token', inviteToken);
-    form.append('email_address', credentials.emailAddress);
-    form.append('password', credentials.password);
-
-    const response = await fetch(url, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { cookie: cookieJar.cookieHeader() },
-        body: form,
-    });
-
-    return {
-        response,
-        status: response.status,
-        location: response.headers.get('location'),
-        body: await response.text(),
-    };
-}
-
-function assertSuccessCookies(response) {
-    assertCsrfCookieCleared(response);
-
-    const responseCookies = new CookieJar();
-    responseCookies.applyResponse(response);
-    assertAdminSessionCookie(responseCookies);
-}
-
-function assertAuthenticatedJar(cookieJar, response) {
-    assertSuccessCookies(response);
-    assertAdminSessionCookie(cookieJar);
-    assert(!cookieJar.get('kixx_csrf_session'), 'cleared CSRF cookie');
-}
-
-function getHtmlFieldValue(html, name) {
-    const document = parseHTML(html);
-    const [ field ] = document.querySelectorAll(`[name="${ name }"]`);
-    const value = field?.getAttribute('value');
-    assertNonEmptyString(value, `${ name } form field`);
-
-    return value;
+    assertRedirect(PANEL_PATHNAME, await browser.post(pathname, { ...fields, csrf_token: token }), pathname);
+    assert(browser.cookies.get(ADMIN_SESSION_COOKIE), `${ pathname } set no session cookie`);
 }

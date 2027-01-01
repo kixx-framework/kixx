@@ -1,131 +1,81 @@
-import process from 'node:process';
-import { parseHTML } from 'parse-html-dom';
+/**
+ * An administrator signs in through the form, and opens the Admin Panel.
+ *
+ * Two sign-ins fail on purpose, against the limit of five from one address.
+ * The last test signs in from the same address, which clears them.
+ */
 import { describe } from 'kixx-test';
+import { assert } from 'kixx-assert';
+import { LOGIN_PATHNAME, assertRedirect, assertStatus, createAdminBrowser } from '../test-helpers/admin-browser.js';
 import {
-    assert,
-    assertEqual,
-    assertMatches,
-    assertNonEmptyString,
-} from 'kixx-assert';
-import CookieJar from '../test-helpers/cookies.js';
-import { assertHtmlCsrfToken } from '../test-helpers/html.js';
-import { getBaseUrl } from '../test-helpers/target-url.js';
-import validateHtml from '../test-helpers/validate-html.js';
+    ADMIN_SESSION_COOKIE,
+    CSRF_COOKIE,
+    assertClearsCookie,
+    assertCsrfCookie,
+    assertCsrfToken,
+    assertSessionCookie,
+} from '../test-helpers/admin-cookies.js';
+import { PANEL_PATHNAME, makeCredentials, signIn } from '../test-helpers/admin-workflows.js';
+import { readCsrfToken } from '../test-helpers/html.js';
+import { ensurePublished } from '../test-helpers/publish.js';
+import { getAdministrator } from '../test-helpers/target.js';
 
 
-// The synchronizer CSRF token embedded in the login form is only valid when
-// paired with the kixx_csrf_session cookie set on the same GET response. This
-// jar carries that cookie from the GET describe block to the POST block so the
-// server can match the submitted token to its stored pre-session record.
-const adminLoginCookies = new CookieJar();
-
-let adminLoginHtmlCsrfToken;
-
-
-describe('GET /admin without a cookie', ({ before, it }) => {
-
-    let url;
-    let response;
+describe('admin sign-in', ({ before, it }) => {
+    let browser;
 
     before(async () => {
-        // Construct the URL here so the test fails if it is invalid
-        // instead of crashing the whole test run.
-        url = new URL(`${ getBaseUrl() }/admin`);
-        response = await fetch(url, { redirect: 'manual' });
+        await ensurePublished();
+        browser = createAdminBrowser();
     });
 
-    it('redirects to the login page', () => {
-        assert(response);
-        assertEqual(303, response.status);
-        assertEqual(url.href, response.url);
-        assertEqual('/login/admin/new', response.headers.get('location'));
-    });
-});
+    it('refuses an address no administrator has', async () => {
+        const credentials = makeCredentials();
 
-describe('GET /login/admin/new', ({ before, it }) => {
-
-    let url;
-    let response;
-    let body;
-
-    before(async () => {
-        // Construct the URL here so the test fails if it is invalid
-        // instead of crashing the whole test run.
-        url = new URL(`${ getBaseUrl() }/login/admin/new`);
-        response = await fetch(url, { redirect: 'manual' });
-        // Store the kixx_csrf_session cookie so the POST can carry the token
-        // extracted below through the normal login workflow.
-        adminLoginCookies.applyResponse(response);
-        body = await response.text();
-        adminLoginHtmlCsrfToken = assertHtmlCsrfToken(body);
+        assertRefused(await signIn(browser, credentials), credentials);
     });
 
-    it('returns a 200 HTML page', () => {
-        assert(response);
-        assertEqual(200, response.status);
-        assertEqual(url.href, response.url);
-        assertEqual('text/html; charset=utf-8', response.headers.get('content-type'));
-        // Match a sample of the HTML document, just to be sure there is something there.
-        assertMatches('<!doctype html>', body.slice(0, 50));
+    it('refuses a wrong password in the same words', async () => {
+        const { emailAddress } = getAdministrator();
+        const credentials = { ...makeCredentials(), emailAddress };
+
+        assertRefused(await signIn(browser, credentials), credentials);
     });
 
-    it('renders valid HTML', async () => {
-        // The response body is a full HTML document, so it can be validated directly.
-        await validateHtml(body);
-        const document = parseHTML(body);
-        const [ bodyNode ] = document.getElementsByTagName('body');
-        assertEqual('BODY', bodyNode.nodeName);
+    it('opens the panel to an administrator', async () => {
+        const administrator = getAdministrator();
+        const signedIn = await signIn(browser, administrator);
+
+        assertRedirect(PANEL_PATHNAME, signedIn, 'signing in');
+        assertSessionCookie(browser.cookies);
+        assertClearsCookie(signedIn.response, CSRF_COOKIE);
+
+        const dashboard = await browser.open('/admin');
+
+        assertStatus(200, dashboard, 'the dashboard');
+        assert(dashboard.html.includes('<h1>Admin Panel</h1>'), 'the dashboard has no heading');
+        assert(dashboard.html.includes(administrator.emailAddress), 'the panel\'s header doesn\'t name the account');
     });
 
-});
+    it('shows a signed-in user the style guide', async () => {
+        const page = await browser.open('/admin/style-guide');
 
-describe('test environment', ({ it }) => {
-    it('has process.env.E2E_TESTS_ROOT_USERNAME', () => {
-        assertNonEmptyString(process.env.E2E_TESTS_ROOT_USERNAME, 'E2E_TESTS_ROOT_USERNAME');
-    });
-    it('has process.env.E2E_TESTS_ROOT_PASSWORD', () => {
-        assertNonEmptyString(process.env.E2E_TESTS_ROOT_PASSWORD, 'E2E_TESTS_ROOT_PASSWORD');
-    });
-});
-
-describe('POST /login/admin/new create user session', ({ before, it }) => {
-
-    let url;
-    let form;
-    let response;
-
-    before(async () => {
-        form = new FormData();
-        assertNonEmptyString(adminLoginHtmlCsrfToken);
-        form.append('csrf_token', adminLoginHtmlCsrfToken);
-        form.append('email_address', process.env.E2E_TESTS_ROOT_USERNAME);
-        form.append('password', process.env.E2E_TESTS_ROOT_PASSWORD);
-
-        // Construct the URL here so the test fails if it is invalid
-        // instead of crashing the whole test run.
-        url = new URL(`${ getBaseUrl() }/login/admin/new`);
-
-        response = await fetch(url, {
-            method: 'POST',
-            redirect: 'manual',
-            // Send the kixx_csrf_session cookie from the GET response so the
-            // submitted CSRF token can be matched to its stored pre-session.
-            headers: { cookie: adminLoginCookies.cookieHeader() },
-            body: form,
-        });
-        adminLoginCookies.applyResponse(response);
-    });
-
-    it('redirects to the admin panel and sets the session', () => {
-        assert(response);
-        assertEqual(303, response.status);
-        assertEqual(url.href, response.url);
-        assertEqual('/admin/', response.headers.get('location'));
-        // The successful login response sets the kixx_admin_session cookie,
-        // captured into the jar above, which authenticates later requests.
-        assertNonEmptyString(
-            adminLoginCookies.get('kixx_admin_session')?.value,
-            'kixx_admin_session cookie',
+        assertStatus(200, page, 'the style guide');
+        assert(page.html.includes('<title>Introduction | Style Guide</title>'), 'the style guide has no title');
+        assert(
+            page.html.includes('aria-current="page" href="/admin/style-guide"'),
+            'the style guide\'s menu doesn\'t mark the page',
         );
     });
+
+    function assertRefused(page, { password }) {
+        assertStatus(200, page, 'a refused sign-in');
+        assert(page.html.includes('Invalid email or password.'), 'the page doesn\'t say the sign-in was refused');
+        assert(!page.html.includes(password), 'the page repeats the password');
+        assert(page.html.includes(`action="${ LOGIN_PATHNAME }"`), 'the page has no sign-in form to try again');
+        assert(!browser.cookies.get(ADMIN_SESSION_COOKIE), 'a refused sign-in set a session cookie');
+
+        assertCsrfCookie(browser.cookies);
+        assertCsrfToken(readCsrfToken(page.html), browser.cookies);
+    }
 });

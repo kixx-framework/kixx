@@ -1,310 +1,159 @@
+/**
+ * The life of an invite (ADM-6): created in the panel, its link shown once,
+ * redeemed once for an account, or revoked before anyone uses it.
+ *
+ * The one failure counted here is a sign-up with a spent invite: one of the
+ * ten an address may have, and the next sign-up clears it. No test opens an
+ * invite that never existed: three of those lock an address out of every
+ * sign-up for an hour.
+ */
 import { describe } from 'kixx-test';
+import { assert, assertEqual } from 'kixx-assert';
 import {
-    assert,
-    assertEqual,
-    assertMatches,
-    assertNonEmptyString,
-} from 'kixx-assert';
-import { parseHTML } from 'parse-html-dom';
-import CookieJar from '../test-helpers/cookies.js';
-import { assertHtmlCsrfToken } from '../test-helpers/html.js';
-import { loginRootAdmin } from '../test-helpers/admin-workflows.js';
-import { getBaseUrl } from '../test-helpers/target-url.js';
-import validateHtml from '../test-helpers/validate-html.js';
+    LOGIN_PATHNAME,
+    SIGNUP_PATHNAME,
+    assertRedirect,
+    assertStatus,
+    createAdminBrowser,
+} from '../test-helpers/admin-browser.js';
+import { ADMIN_SESSION_COOKIE, CSRF_COOKIE, assertClearsCookie, assertSessionCookie } from '../test-helpers/admin-cookies.js';
+import {
+    INVITES_PATHNAME,
+    PANEL_PATHNAME,
+    REVOKE_PATHNAME,
+    createInvite,
+    getFirstAdministrator,
+    listInviteIds,
+    makeCredentials,
+    signIn,
+    signUp,
+} from '../test-helpers/admin-workflows.js';
+import { readCsrfToken, readInputById, readInputValues } from '../test-helpers/html.js';
+import { ensurePublished } from '../test-helpers/publish.js';
 
 
-let rootAdminCookies;
-let formCsrfToken;
-let inviteLink;
-let inviteToken;
-
-const newSuperAdminCookies = new CookieJar();
-
-const SUPER_ADMIN_USERNAME = `${ crypto.randomUUID() }@kixx-test.name`;
-const SUPER_ADMIN_PASSWORD = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
-
-
-describe('GET /admin/invites without a cookie', ({ before, it }) => {
-
-    let url;
-    let response;
+describe('admin invites', ({ before, describe }) => {
+    let administrator;
 
     before(async () => {
-        // Construct the URL here so the test fails if it is invalid
-        // instead of crashing the whole test run.
-        url = new URL(`${ getBaseUrl() }/admin/invites`);
-        response = await fetch(url, { redirect: 'manual' });
+        await ensurePublished();
+        administrator = await getFirstAdministrator();
     });
 
-    it('redirects to the login page', () => {
-        assert(response);
-        assertEqual(303, response.status);
-        assertEqual(url.href, response.url);
-        assertEqual('/login/admin/new', response.headers.get('location'));
-    });
-});
+    describe('a redeemed invite', ({ before, it }) => {
+        const credentials = makeCredentials();
+        let invite;
+        let visitor;
 
-
-describe('GET /admin/invites as root', ({ before, it }) => {
-
-    let url;
-    let response;
-    let body;
-
-    before(async () => {
-        // Construct the URL here so the test fails if it is invalid
-        // instead of crashing the whole test run.
-        url = new URL(`${ getBaseUrl() }/admin/invites`);
-
-        rootAdminCookies = await loginRootAdmin();
-
-        response = await fetch(url, {
-            redirect: 'manual',
-            headers: { cookie: rootAdminCookies.cookieHeader() },
+        before(async () => {
+            invite = await createInvite(administrator);
+            visitor = createAdminBrowser();
         });
 
-        rootAdminCookies.applyResponse(response);
+        it('has its link shown once', async () => {
+            // The page that created it shows the link, or createInvite() fails.
+            const list = await administrator.open(INVITES_PATHNAME);
 
-        body = await response.text();
-
-        formCsrfToken = assertHtmlCsrfToken(body);
-    });
-
-    it('returns a 200 HTML page', () => {
-        assert(response);
-        assertEqual(200, response.status);
-        assertEqual(url.href, response.url);
-        assertEqual('text/html; charset=utf-8', response.headers.get('content-type'));
-        // Match a sample of the HTML document, just to be sure there is something there.
-        assertMatches('<!doctype html>', body.slice(0, 50));
-    });
-
-    it('renders valid HTML', async () => {
-        // The response body is a full HTML document, so it can be validated directly.
-        await validateHtml(body);
-        const document = parseHTML(body);
-        const [ bodyNode ] = document.getElementsByTagName('body');
-        assertEqual('BODY', bodyNode.nodeName);
-    });
-
-});
-
-
-describe('POST /admin/invites create developer admin as root', ({ before, it }) => {
-
-    let url;
-    let form;
-    let response;
-    let body;
-
-    before(async () => {
-        // Assert dependencies here so the test fails with an informative
-        // message about the assumptions we're making.
-        assert(rootAdminCookies);
-        assertNonEmptyString(formCsrfToken);
-
-        form = new FormData();
-        form.append('csrf_token', formCsrfToken);
-        form.append('role_id', 'developer');
-
-        // Construct the URL here so the test fails if it is invalid
-        // instead of crashing the whole test run.
-        url = new URL(`${ getBaseUrl() }/admin/invites`);
-
-        response = await fetch(url, {
-            method: 'POST',
-            redirect: 'manual',
-            headers: { cookie: rootAdminCookies.cookieHeader() },
-            body: form,
+            assertStatus(200, list, 'the invites page');
+            assert(listInviteIds(list.html).includes(invite.id), 'the invites page doesn\'t list the new invite');
+            assert(readInputById(list.html, 'new-invite-url') === null, 'the invites page shows the link again');
+            assert(!list.html.includes(readToken(invite)), 'the invites page holds the invite itself');
         });
 
-        rootAdminCookies.applyResponse(response);
+        it('makes an account, signed in', async () => {
+            const signedUp = await signUp(visitor, invite.signupPath, credentials);
 
-        body = await response.text();
+            assertRedirect(PANEL_PATHNAME, signedUp, 'signing up');
+            assertSessionCookie(visitor.cookies);
+            assertClearsCookie(signedUp.response, CSRF_COOKIE);
 
-        const document = parseHTML(body);
-        const field = document.querySelector('#new-invite-url');
-        const href = field?.getAttribute('value');
-        assertNonEmptyString(href, 'new invite URL');
-        inviteLink = new URL(href);
-    });
+            const dashboard = await visitor.open('/admin');
 
-    it('returns a 200 HTML page', () => {
-        assert(response);
-        assertEqual(200, response.status);
-        assertEqual(url.href, response.url);
-        assertEqual('text/html; charset=utf-8', response.headers.get('content-type'));
-        // Match a sample of the HTML document, just to be sure there is something there.
-        assertMatches('<!doctype html>', body.slice(0, 50));
-    });
-
-    it('renders valid HTML', async () => {
-        // The response body is a full HTML document, so it can be validated directly.
-        await validateHtml(body);
-        const document = parseHTML(body);
-        const [ bodyNode ] = document.getElementsByTagName('body');
-        assertEqual('BODY', bodyNode.nodeName);
-    });
-
-    it('includes the magic invite link', () => {
-        assertEqual('/users/admin/new', inviteLink.pathname);
-        assertNonEmptyString(inviteLink.searchParams.get('invite'));
-    });
-});
-
-
-describe('GET /users/admin/new redeem invite link', ({ before, it }) => {
-
-    let response;
-    let body;
-
-    before(async () => {
-
-        response = await fetch(inviteLink, {
-            redirect: 'manual',
+            assertStatus(200, dashboard, 'the dashboard');
+            assert(dashboard.html.includes(credentials.emailAddress), 'the panel\'s header doesn\'t name the new account');
         });
 
-        newSuperAdminCookies.applyResponse(response);
+        it('makes an account that can sign in again', async () => {
+            const browser = createAdminBrowser();
 
-        body = await response.text();
-
-        const document = parseHTML(body);
-        const [ inviteField ] = document.querySelectorAll('[name="invite_token"]');
-        formCsrfToken = assertHtmlCsrfToken(body);
-        inviteToken = inviteField?.getAttribute('value');
-    });
-
-    it('returns a 200 HTML page', () => {
-        assert(response);
-        assertEqual(200, response.status);
-        assertEqual(inviteLink.href, response.url);
-        assertEqual('text/html; charset=utf-8', response.headers.get('content-type'));
-        // Match a sample of the HTML document, just to be sure there is something there.
-        assertMatches('<!doctype html>', body.slice(0, 50));
-    });
-
-    it('renders valid HTML', async () => {
-        // The response body is a full HTML document, so it can be validated directly.
-        await validateHtml(body);
-        const document = parseHTML(body);
-        const [ bodyNode ] = document.getElementsByTagName('body');
-        assertEqual('BODY', bodyNode.nodeName);
-    });
-
-    it('includes the invite token', () => {
-        assertNonEmptyString(inviteToken, 'form invite_token');
-    });
-});
-
-
-describe('POST /users/admin/new redeem invite', ({ before, it }) => {
-
-    let url;
-    let form;
-    let response;
-
-    before(async () => {
-        // Assert dependencies here so the test fails with an informative
-        // message about the assumptions we're making.
-        assertNonEmptyString(formCsrfToken);
-        assertNonEmptyString(inviteToken);
-
-        form = new FormData();
-        form.append('csrf_token', formCsrfToken);
-        form.append('invite_token', inviteToken);
-        form.append('email_address', SUPER_ADMIN_USERNAME);
-        form.append('password', SUPER_ADMIN_PASSWORD);
-
-        // Construct the URL here so the test fails if it is invalid
-        // instead of crashing the whole test run.
-        url = new URL(`${ getBaseUrl() }/users/admin/new`);
-
-        response = await fetch(url, {
-            method: 'POST',
-            redirect: 'manual',
-            headers: { cookie: newSuperAdminCookies.cookieHeader() },
-            body: form,
+            assertRedirect(PANEL_PATHNAME, await signIn(browser, credentials), 'signing in');
+            assertStatus(200, await browser.open('/admin'), 'the dashboard');
         });
 
-        newSuperAdminCookies.applyResponse(response);
-    });
+        it('opens no second sign-up form, and can\'t be revoked', async () => {
+            assertInvalid(await createAdminBrowser().open(invite.signupPath), 'a spent invite\'s link');
 
-    it('redirects to the admin page', () => {
-        assert(response);
-        assertEqual(303, response.status);
-        assertEqual(url.href, response.url);
-        assertEqual('/admin/', response.headers.get('location'));
-        assertNonEmptyString(
-            newSuperAdminCookies.get('kixx_admin_session')?.value,
-            'kixx_admin_session cookie',
-        );
-    });
-});
+            const list = await administrator.open(INVITES_PATHNAME);
 
-
-describe('GET /admin/style-guide as invited admin', ({ before, it }) => {
-
-    let url;
-    let response;
-    let body;
-
-    before(async () => {
-        assertNonEmptyString(
-            newSuperAdminCookies.get('kixx_admin_session')?.value,
-            'kixx_admin_session cookie',
-        );
-
-        url = new URL(`${ getBaseUrl() }/admin/style-guide`);
-        response = await fetch(url, {
-            redirect: 'manual',
-            headers: { cookie: newSuperAdminCookies.cookieHeader() },
+            assert(!listInviteIds(list.html).includes(invite.id), 'the invites page offers to revoke a spent invite');
         });
-        newSuperAdminCookies.applyResponse(response);
-        body = await response.text();
+
+        it('makes no second account', async () => {
+            const browser = createAdminBrowser();
+
+            // The sign-in form's token is good for any form.
+            const form = await browser.open(LOGIN_PATHNAME);
+            const { emailAddress, password } = makeCredentials();
+
+            const page = await browser.post(SIGNUP_PATHNAME, {
+                csrf_token: readCsrfToken(form.html),
+                invite_token: readToken(invite),
+                email_address: emailAddress,
+                password,
+            });
+
+            assertInvalid(page, 'signing up with a spent invite');
+            assert(!browser.cookies.get(ADMIN_SESSION_COOKIE), 'a spent invite set a session cookie');
+        });
     });
 
-    it('returns the authenticated admin page', () => {
-        assert(response);
-        assertEqual(200, response.status);
-        assertEqual(url.href, response.url);
-        assertEqual('text/html; charset=utf-8', response.headers.get('content-type'));
-        assertMatches('<!doctype html>', body.slice(0, 50));
-    });
+    describe('a revoked invite', ({ before, it }) => {
+        let invite;
 
-    it('renders valid HTML', async () => {
-        await validateHtml(body);
-        const document = parseHTML(body);
-        const [ bodyNode ] = document.getElementsByTagName('body');
-        assertEqual('BODY', bodyNode.nodeName);
+        before(async () => {
+            invite = await createInvite(administrator);
+        });
+
+        it('is one row of the list, with one form to revoke it', async () => {
+            const list = await administrator.open(INVITES_PATHNAME);
+            const rows = list.html.split('<tr>').filter((row) => row.includes(`action="${ REVOKE_PATHNAME }"`));
+
+            assert(rows.length > 0, 'no row has a form to revoke its invite');
+
+            for (const row of rows) {
+                assertEqual(1, listInviteIds(row).length, 'invite_id fields in a row');
+            }
+
+            const ids = rows.flatMap(listInviteIds);
+
+            assertEqual(ids.length, new Set(ids).size, 'invites that are in one row');
+            assertEqual(1, ids.filter((id) => id === invite.id).length, 'rows of the new invite');
+        });
+
+        it('leaves the list, and its link stops working', async () => {
+            const list = await administrator.open(INVITES_PATHNAME);
+            const revoked = await administrator.post(REVOKE_PATHNAME, {
+                csrf_token: readCsrfToken(list.html),
+                invite_id: invite.id,
+            });
+
+            assertRedirect(INVITES_PATHNAME, revoked, 'revoking an invite');
+
+            const after = await administrator.open(INVITES_PATHNAME);
+
+            assert(!listInviteIds(after.html).includes(invite.id), 'the invites page still offers to revoke the invite');
+            assertInvalid(await createAdminBrowser().open(invite.signupPath), 'a revoked invite\'s link');
+        });
     });
 });
 
 
-describe('GET /users/admin/new after redeeming invite', ({ before, it }) => {
+function readToken({ signupPath }) {
+    return new URLSearchParams(signupPath.split('?')[1]).get('invite');
+}
 
-    let response;
-    let body;
-
-    before(async () => {
-        response = await fetch(inviteLink, { redirect: 'manual' });
-        body = await response.text();
-    });
-
-    it('does not render the account form again', () => {
-        assert(response);
-        assertEqual(200, response.status);
-        assertEqual(inviteLink.href, response.url);
-        assertMatches('Invalid invite', body);
-
-        const document = parseHTML(body);
-        const [ inviteField ] = document.querySelectorAll('[name="invite_token"]');
-        assertEqual(undefined, inviteField);
-    });
-
-    it('renders valid HTML', async () => {
-        await validateHtml(body);
-        const document = parseHTML(body);
-        const [ bodyNode ] = document.getElementsByTagName('body');
-        assertEqual('BODY', bodyNode.nodeName);
-    });
-});
+function assertInvalid(page, name) {
+    assertStatus(200, page, name);
+    assert(page.html.includes('Invalid invite'), `${ name }: the page doesn't say the invite is invalid`);
+    assertEqual(0, readInputValues(page.html, 'invite_token').length, `${ name }: sign-up forms`);
+}

@@ -12,7 +12,7 @@
  */
 
 /**
- * Minimal cookie jar for end-to-end tests.
+ * Minimal cookie jar for integration tests. Its values are secrets: never put one in an assertion message.
  */
 export default class CookieJar {
 

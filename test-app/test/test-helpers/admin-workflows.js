@@ -1,248 +1,159 @@
-import process from 'node:process';
-import { parseHTML } from 'parse-html-dom';
-import { assert, assertNonEmptyString } from 'kixx-assert';
-import { assertHtmlCsrfToken } from './html.js';
-import { getBaseUrl } from './target-url.js';
-import CookieJar from './cookies.js';
+/**
+ * What the tests of the Admin Panel do again and again: sign in, create an
+ * invite, and sign up from it.
+ *
+ * Each account a test makes is its own, with a random address, and stays on
+ * the target. Passwords, invites, and sessions are secrets: no error here
+ * holds one.
+ */
+import { assert, isNonEmptyString } from 'kixx-assert';
+import {
+    LOGIN_PATHNAME,
+    SIGNUP_PATHNAME,
+    assertRedirect,
+    assertStatus,
+    createAdminBrowser,
+} from './admin-browser.js';
+import { ADMIN_SESSION_COOKIE } from './admin-cookies.js';
+import { readCsrfToken, readInputById, readInputValues } from './html.js';
+import { getAdministrator } from './target.js';
 
 
-// Assign random credentials for creating a fresh super admin account for testing.
-const SUPER_ADMIN_USERNAME = `${ crypto.randomUUID() }@kixx-test.name`;
-const SUPER_ADMIN_PASSWORD = crypto.randomUUID().replaceAll('-', '').slice(0, 16);
+export const PANEL_PATHNAME = '/admin/';
+export const INVITES_PATHNAME = '/admin/invites';
+export const REVOKE_PATHNAME = '/admin/invites/revoke';
 
-// Create a super admin carrying the Developer role.
-const USER_ROLE_ID = 'developer';
-
-let cachedRootAdmin = null;
-let cachedSuperAdmin = null;
+let firstAdministrator = null;
 
 
-export async function loginRootAdmin() {
-    if (cachedRootAdmin) {
-        return cachedRootAdmin;
+/**
+ * Returns a browser signed in as the target's first administrator. The run
+ * signs in once, and every test file shares the session, so never sign it out.
+ * When the sign-in fails it isn't tried again: a wrong password then counts
+ * once against the address the suite runs from.
+ * @returns {Promise<import('./admin-browser.js').AdminBrowser>}
+ */
+export function getFirstAdministrator() {
+    firstAdministrator ??= openSession();
+
+    return firstAdministrator;
+
+    async function openSession() {
+        const browser = createAdminBrowser();
+
+        assertRedirect(PANEL_PATHNAME, await signIn(browser, getAdministrator()), 'the first administrator\'s sign-in');
+
+        return browser;
     }
-
-    assertNonEmptyString(process.env.E2E_TESTS_ROOT_USERNAME, 'E2E_TESTS_ROOT_USERNAME');
-    assertNonEmptyString(process.env.E2E_TESTS_ROOT_PASSWORD, 'E2E_TESTS_ROOT_PASSWORD');
-
-    cachedRootAdmin = await performRootAdminLogin({
-        username: process.env.E2E_TESTS_ROOT_USERNAME,
-        password: process.env.E2E_TESTS_ROOT_PASSWORD,
-    });
-
-    return cachedRootAdmin;
-}
-
-export async function getSuperAdmin() {
-    if (cachedSuperAdmin) {
-        return cachedSuperAdmin;
-    }
-
-    const rootAdmin = await loginRootAdmin();
-
-    cachedSuperAdmin = await createInvitedAdmin(rootAdmin, {
-        roleId: USER_ROLE_ID,
-        username: SUPER_ADMIN_USERNAME,
-        password: SUPER_ADMIN_PASSWORD,
-    });
-
-    return cachedSuperAdmin;
 }
 
 /**
- * Invites and signs up a fresh admin holding one role.
- *
- * Every call creates a new account; the target keeps it after the run, the
- * same as the cached super admin.
- *
- * @param {CookieJar} rootUserCookies - Authenticated cookie jar for an admin allowed to invite the role.
- * @param {Object} [options]
- * @param {string} [options.roleId='developer'] - Attachable admin role granted by the invite.
- * @param {string} [options.username] - Email address; defaults to a random test address.
- * @param {string} [options.password] - Password; defaults to a random value.
- * @returns {Promise<CookieJar>} Cookie jar holding the new admin's session.
- * @throws {Error} When the invite or signup workflow does not complete.
+ * Makes up an account: a random address and a random password.
+ * @returns {{ emailAddress: string, password: string }}
  */
-export async function createInvitedAdmin(rootUserCookies, options) {
-    const {
-        roleId = USER_ROLE_ID,
-        username = `${ crypto.randomUUID() }@kixx-test.name`,
-        password = crypto.randomUUID().replaceAll('-', '').slice(0, 16),
-    } = options ?? {};
-
-    return await createSuperAdmin(rootUserCookies, username, password, roleId);
+export function makeCredentials() {
+    return {
+        emailAddress: `${ crypto.randomUUID() }@kixx-test.example`,
+        password: crypto.randomUUID(),
+    };
 }
 
 /**
- * Creates an admin invite and returns its one-time signup URL.
- *
- * Mutates adminCookies with the CSRF cookie refreshed by the invite form and
- * successful invite response.
- *
- * @param {CookieJar} adminCookies - Authenticated cookie jar for an admin allowed to create invites.
- * @param {string} [roleId='developer'] - Attachable admin role granted by the invite.
- * @returns {Promise<URL>} One-time signup URL containing the plaintext invite token.
- * @throws {Error} When the invite form cannot be loaded, its CSRF token is missing, or invite creation fails.
+ * Opens the sign-in form and submits it.
+ * @param {import('./admin-browser.js').AdminBrowser} browser
+ * @param {{ emailAddress: string, password: string }} credentials
+ * @returns {Promise<import('./admin-browser.js').AdminPage>} Whatever the target answered.
  */
-export async function createAdminInvite(adminCookies, roleId = 'developer') {
-    assert(adminCookies instanceof CookieJar, 'createAdminInvite adminCookies must be a CookieJar');
-    assert(adminCookies.get('kixx_admin_session'), 'createAdminInvite adminCookies must hold an admin session');
-    assertNonEmptyString(roleId, 'createAdminInvite roleId');
+export async function signIn(browser, { emailAddress, password }) {
+    const form = await browser.open(LOGIN_PATHNAME);
 
-    const inviteUrl = new URL(`${ getBaseUrl() }/admin/invites`);
-    const inviteFormResponse = await fetch(inviteUrl, {
-        redirect: 'manual',
-        headers: { cookie: adminCookies.cookieHeader() },
+    assertStatus(200, form, 'the sign-in form');
+
+    return await browser.post(LOGIN_PATHNAME, {
+        csrf_token: readCsrfToken(form.html),
+        email_address: emailAddress,
+        password,
     });
-    adminCookies.applyResponse(inviteFormResponse);
-
-    if (inviteFormResponse.status !== 200) {
-        throw new Error(
-            `createAdminInvite: GET /admin/invites returned ${ inviteFormResponse.status }, expected 200`,
-        );
-    }
-
-    const inviteFormBody = await inviteFormResponse.text();
-    const csrfToken = assertHtmlCsrfToken(inviteFormBody);
-    const form = new FormData();
-    form.append('csrf_token', csrfToken);
-    form.append('role_id', roleId);
-
-    const createInviteResponse = await fetch(inviteUrl, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { cookie: adminCookies.cookieHeader() },
-        body: form,
-    });
-    adminCookies.applyResponse(createInviteResponse);
-
-    if (createInviteResponse.status !== 200) {
-        throw new Error(
-            `createAdminInvite: POST /admin/invites returned ${ createInviteResponse.status }, expected 200`,
-        );
-    }
-
-    const createInviteBody = await createInviteResponse.text();
-    const document = parseHTML(createInviteBody);
-    const inviteUrlField = document.querySelector('#new-invite-url');
-    const signupUrl = inviteUrlField?.getAttribute('value');
-    if (!signupUrl) {
-        throw new Error('createAdminInvite: no invite URL found in /admin/invites response');
-    }
-
-    return new URL(signupUrl);
 }
 
-async function createSuperAdmin(rootUserCookies, username, password, roleId) {
-    assert(rootUserCookies instanceof CookieJar, 'createSuperAdmin rootUserCookies must be a CookieJar');
-    assert(rootUserCookies.get('kixx_admin_session'), 'createSuperAdmin rootUserCookies must hold an admin session');
-    assertNonEmptyString(username, 'createSuperAdmin username');
-    assertNonEmptyString(password, 'createSuperAdmin password');
-    assertNonEmptyString(roleId, 'createSuperAdmin roleId');
+/**
+ * Creates an invite through the panel's form.
+ * @param {import('./admin-browser.js').AdminBrowser} browser - Signed in, with a role that may invite.
+ * @param {string} [roleId]
+ * @returns {Promise<{ id: string, signupPath: string, page: import('./admin-browser.js').AdminPage }>}
+ *   The invite's id, the path and query of its link, and the page that showed it. The path holds the invite.
+ */
+export async function createInvite(browser, roleId = 'developer') {
+    const list = await browser.open(INVITES_PATHNAME);
 
-    const signupUrl = await createAdminInvite(rootUserCookies, roleId);
-    const newAdminUserUrl = new URL(`${ getBaseUrl() }/users/admin/new`);
-    const superAdminCookies = new CookieJar();
-    const signupFormResponse = await fetch(signupUrl, { redirect: 'manual' });
-    superAdminCookies.applyResponse(signupFormResponse);
+    assertStatus(200, list, 'the invites page');
 
-    if (signupFormResponse.status !== 200) {
-        throw new Error(
-            `createSuperAdmin: GET /users/admin/new returned ${ signupFormResponse.status }, expected 200`,
-        );
-    }
+    const page = await browser.post(INVITES_PATHNAME, { csrf_token: readCsrfToken(list.html), role_id: roleId });
 
-    const signupFormBody = await signupFormResponse.text();
-    const signupCsrfToken = assertHtmlCsrfToken(signupFormBody);
+    assertStatus(200, page, 'creating an invite');
 
-    const signupDocument = parseHTML(signupFormBody);
-    const [ inviteTokenField ] = signupDocument.querySelectorAll('[name="invite_token"]');
-    const inviteToken = inviteTokenField?.getAttribute('value');
-    if (!inviteToken) {
-        throw new Error('createSuperAdmin: no invite_token field found in /users/admin/new');
-    }
+    const link = readInputById(page.html, 'new-invite-url');
 
-    const signupForm = new FormData();
-    signupForm.append('csrf_token', signupCsrfToken);
-    signupForm.append('invite_token', inviteToken);
-    signupForm.append('email_address', username);
-    signupForm.append('password', password);
+    assert(URL.canParse(link), 'the page that created an invite shows no link to it');
 
-    const createSuperAdminResponse = await fetch(newAdminUserUrl, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { cookie: superAdminCookies.cookieHeader() },
-        body: signupForm,
-    });
-    superAdminCookies.applyResponse(createSuperAdminResponse);
+    const { pathname, search } = new URL(link);
 
-    if (createSuperAdminResponse.status !== 303) {
-        throw new Error(
-            `createSuperAdmin: POST /users/admin/new returned ${ createSuperAdminResponse.status }, expected 303`,
-        );
-    }
+    assert(pathname === SIGNUP_PATHNAME, 'the invite\'s link doesn\'t lead to the sign-up page');
 
-    if (!superAdminCookies.get('kixx_admin_session')) {
-        throw new Error('createSuperAdmin: signup response did not set the kixx_admin_session cookie');
-    }
+    const earlierIds = listInviteIds(list.html);
+    const id = listInviteIds(page.html).find((candidate) => !earlierIds.includes(candidate));
 
-    return superAdminCookies;
+    assert(isNonEmptyString(id), 'the page that created an invite doesn\'t list it');
+
+    return { id, signupPath: `${ pathname }${ search }`, page };
 }
 
-async function performRootAdminLogin(options) {
-    const {
-        username = process.env.E2E_TESTS_ROOT_USERNAME,
-        password = process.env.E2E_TESTS_ROOT_PASSWORD,
-        cookieJar = new CookieJar(),
-    } = options ?? {};
+/**
+ * Lists the invites a page of the invites list can revoke, newest first.
+ * @param {string} html
+ * @returns {string[]} Their ids.
+ */
+export function listInviteIds(html) {
+    return readInputValues(html, 'invite_id');
+}
 
-    assertNonEmptyString(username, 'performAdminLogin username');
-    assertNonEmptyString(password, 'performAdminLogin password');
+/**
+ * Opens an invite's link and submits the sign-up form.
+ * @param {import('./admin-browser.js').AdminBrowser} browser
+ * @param {string} signupPath - From createInvite().
+ * @param {{ emailAddress: string, password: string }} credentials
+ * @returns {Promise<import('./admin-browser.js').AdminPage>} Whatever the target answered.
+ */
+export async function signUp(browser, signupPath, { emailAddress, password }) {
+    const form = await browser.open(signupPath);
 
-    const loginUrl = new URL(`${ getBaseUrl() }/login/admin/new`);
+    assertStatus(200, form, 'the sign-up form');
 
-    // 1. GET the login form to obtain the CSRF pre-session cookie and token.
-    const formResponse = await fetch(loginUrl, { redirect: 'manual' });
-    cookieJar.applyResponse(formResponse);
-    const formBody = await formResponse.text();
+    const [ inviteToken ] = readInputValues(form.html, 'invite_token');
 
-    if (formResponse.status !== 200) {
-        throw new Error(
-            `adminLogin: GET /login/admin/new returned ${ formResponse.status }, expected 200`,
-        );
-    }
+    assert(isNonEmptyString(inviteToken), 'the sign-up form has no invite field');
 
-    const csrfToken = assertHtmlCsrfToken(formBody);
-    if (!csrfToken) {
-        throw new Error('adminLogin: no csrf_token field found in GET /login/admin/new');
-    }
-
-    // 2. POST the credentials, sending the CSRF cookie back with the token so the
-    // server can match the submitted token to its stored pre-session record.
-    const form = new FormData();
-    form.append('csrf_token', csrfToken);
-    form.append('email_address', username);
-    form.append('password', password);
-
-    const loginResponse = await fetch(loginUrl, {
-        method: 'POST',
-        redirect: 'manual',
-        headers: { cookie: cookieJar.cookieHeader() },
-        body: form,
+    return await browser.post(SIGNUP_PATHNAME, {
+        csrf_token: readCsrfToken(form.html),
+        invite_token: inviteToken,
+        email_address: emailAddress,
+        password,
     });
-    cookieJar.applyResponse(loginResponse);
+}
 
-    // A successful login redirects to the admin panel and sets the session cookie.
-    // Any other outcome (a re-rendered 200 form, a 403, etc.) means auth failed.
-    if (loginResponse.status !== 303) {
-        throw new Error(
-            `adminLogin: POST /login/admin/new returned ${ loginResponse.status }, expected 303`,
-        );
-    }
+/**
+ * Invites and signs up a new administrator.
+ * @param {string} roleId - `developer`, `admin`, or `editor`.
+ * @param {import('./admin-browser.js').AdminBrowser} [inviter] - The first administrator by default.
+ * @param {import('./admin-browser.js').AdminBrowser} [browser] - The new account's. A new one by default.
+ * @returns {Promise<{ browser: import('./admin-browser.js').AdminBrowser, emailAddress: string }>} Signed in.
+ */
+export async function createAccount(roleId, inviter, browser = createAdminBrowser()) {
+    const { signupPath } = await createInvite(inviter ?? await getFirstAdministrator(), roleId);
+    const credentials = makeCredentials();
 
-    if (!cookieJar.get('kixx_admin_session')) {
-        throw new Error('adminLogin: login response did not set the kixx_admin_session cookie');
-    }
+    assertRedirect(PANEL_PATHNAME, await signUp(browser, signupPath, credentials), 'signing up');
+    assert(browser.cookies.get(ADMIN_SESSION_COOKIE), 'signing up set no session cookie');
 
-    return cookieJar;
+    return { browser, emailAddress: credentials.emailAddress };
 }

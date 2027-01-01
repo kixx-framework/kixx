@@ -387,6 +387,7 @@ export default [
                 Request: 'readonly',
                 Response: 'readonly',
                 URL: 'readonly',
+                URLSearchParams: 'readonly',
                 atob: 'readonly',
                 btoa: 'readonly',
                 setTimeout: 'readonly',

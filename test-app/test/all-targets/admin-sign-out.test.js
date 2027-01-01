@@ -1,143 +1,93 @@
-import { parseHTML } from 'parse-html-dom';
+/**
+ * An administrator signs out: what the pages offer a signed-in user, and a
+ * session that no longer opens the panel.
+ *
+ * On Cloudflare sessions are in Workers KV, where a deleted one may still be
+ * read for up to a minute. When the last test fails there, report it: the
+ * suite doesn't wait for it.
+ */
 import { describe } from 'kixx-test';
+import { assert } from 'kixx-assert';
 import {
-    assert,
-    assertEqual,
-    assertFalsy,
-    assertMatches,
-} from 'kixx-assert';
-import {
-    createInvitedAdmin,
-    loginRootAdmin,
-} from '../test-helpers/admin-workflows.js';
-import { assertHtmlCsrfToken } from '../test-helpers/html.js';
-import { getBaseUrl } from '../test-helpers/target-url.js';
+    LOGIN_PATHNAME,
+    SIGNUP_PATHNAME,
+    assertRedirect,
+    assertStatus,
+} from '../test-helpers/admin-browser.js';
+import { ADMIN_SESSION_COOKIE } from '../test-helpers/admin-cookies.js';
+import { createAccount } from '../test-helpers/admin-workflows.js';
+import { readCsrfToken, readInputValues } from '../test-helpers/html.js';
+import { ensurePublished } from '../test-helpers/publish.js';
 
 
-// Logs out a freshly invited admin, never the cached root admin session that
-// other tests share.
-const emailAddress = `${ crypto.randomUUID() }@kixx-test.name`;
+const LOGOUT_PATHNAME = '/logout/admin';
+const LOGOUT_FORM = `<form method="post" action="${ LOGOUT_PATHNAME }">`;
 
-let adminCookies;
-let sessionCookieHeader;
+// It was never created. A signed-in user's visit isn't counted as a guess.
+const SIGNUP_LINK = `${ SIGNUP_PATHNAME }?invite=made-up`;
 
 
-describe('GET /login/admin/new with a valid admin session', ({ before, it }) => {
-
-    let response;
-    let body;
-    let document;
+describe('admin sign-out', ({ before, it }) => {
+    let browser;
+    let emailAddress;
 
     before(async () => {
-        const rootAdminCookies = await loginRootAdmin();
-        adminCookies = await createInvitedAdmin(rootAdminCookies, { username: emailAddress });
-        sessionCookieHeader = adminCookies.cookieHeader([ 'kixx_admin_session' ]);
-
-        response = await fetch(new URL(`${ getBaseUrl() }/login/admin/new`), {
-            redirect: 'manual',
-            headers: { cookie: adminCookies.cookieHeader() },
-        });
-        adminCookies.applyResponse(response);
-        body = await response.text();
-        document = parseHTML(body);
+        await ensurePublished();
     });
-
-    it('renders the already-logged-in prompt instead of redirecting', () => {
-        assertEqual(200, response.status);
-        assert(body.includes(emailAddress), 'names the logged-in account');
-        assertEqual(0, document.querySelectorAll('[name="password"]').length);
-    });
-
-    it('links to the admin panel and offers a logout form', () => {
-        assertMatches(/href="\/admin\/?"/, body);
-        assertMatches('action="/logout/admin"', body);
-    });
-});
-
-describe('Admin panel header with a valid admin session', ({ before, it }) => {
-
-    let body;
 
     before(async () => {
-        const response = await fetch(new URL(`${ getBaseUrl() }/admin`), {
-            redirect: 'manual',
-            headers: { cookie: adminCookies.cookieHeader() },
-        });
-        adminCookies.applyResponse(response);
-        body = await response.text();
+        // An account of its own: the first administrator's session is shared.
+        ({ browser, emailAddress } = await createAccount('developer'));
     });
 
-    it('names the account and offers a logout form', () => {
-        assert(body.includes(emailAddress), 'names the logged-in account');
-        assertMatches('action="/logout/admin"', body);
-        assertHtmlCsrfToken(body);
-    });
-});
+    it('is offered in the panel\'s header', async () => {
+        const page = await browser.open('/admin');
 
-describe('GET /users/admin/new with a valid admin session', ({ before, it }) => {
-
-    let response;
-    let body;
-
-    before(async () => {
-        response = await fetch(new URL(`${ getBaseUrl() }/users/admin/new?invite=some-invite`), {
-            redirect: 'manual',
-            headers: { cookie: adminCookies.cookieHeader() },
-        });
-        adminCookies.applyResponse(response);
-        body = await response.text();
+        assertStatus(200, page, 'the dashboard');
+        assert(page.html.includes(LOGOUT_FORM), 'the panel\'s header has no sign-out form');
     });
 
-    it('offers a logout that returns to the invite link', () => {
-        assertEqual(200, response.status);
-        assert(body.includes(emailAddress), 'names the logged-in account');
-        assertMatches('action="/logout/admin"', body);
-        assertMatches(/name="return_to" value="\/users\/admin\/new\?invite=some-invite"/, body);
-    });
-});
+    it('is offered to a signed-in user in place of the sign-in form', async () => {
+        const page = await browser.open(LOGIN_PATHNAME);
 
-describe('POST /logout/admin', ({ before, it }) => {
-
-    let loginPage;
-    let response;
-    let staleSessionResponse;
-
-    before(async () => {
-        loginPage = await fetch(new URL(`${ getBaseUrl() }/login/admin/new`), {
-            redirect: 'manual',
-            headers: { cookie: adminCookies.cookieHeader() },
-        });
-        adminCookies.applyResponse(loginPage);
-
-        const form = new FormData();
-        form.append('csrf_token', assertHtmlCsrfToken(await loginPage.text()));
-
-        response = await fetch(new URL(`${ getBaseUrl() }/logout/admin`), {
-            method: 'POST',
-            redirect: 'manual',
-            headers: { cookie: adminCookies.cookieHeader() },
-            body: form,
-        });
-        adminCookies.applyResponse(response);
-
-        // Replay the pre-logout session cookie to prove the stored session is gone.
-        staleSessionResponse = await fetch(new URL(`${ getBaseUrl() }/admin`), {
-            redirect: 'manual',
-            headers: { cookie: sessionCookieHeader },
-        });
+        assertStatus(200, page, 'the sign-in page');
+        assertOffersSignOut(page.html);
     });
 
-    it('redirects to the login form', () => {
-        assertEqual(303, response.status);
-        assertEqual('/login/admin/new', response.headers.get('location'));
+    it('is offered on the sign-up page, and leads back to the invite', async () => {
+        const page = await browser.open(SIGNUP_LINK);
+
+        assertStatus(200, page, 'the sign-up page');
+        assertOffersSignOut(page.html);
+
+        const [ returnTo ] = readInputValues(page.html, 'return_to');
+
+        assert(returnTo === SIGNUP_LINK, 'the sign-out form doesn\'t lead back to the invite');
     });
 
-    it('clears the admin session cookie', () => {
-        assertFalsy(adminCookies.get('kixx_admin_session'));
+    it('signs nobody out without a CSRF token', async () => {
+        assertRedirect(LOGIN_PATHNAME, await browser.post(LOGOUT_PATHNAME, {}), 'signing out with no token');
+        assert(browser.cookies.get(ADMIN_SESSION_COOKIE), 'the session cookie is gone');
+        assertStatus(200, await browser.open('/admin'), 'the dashboard');
     });
 
-    it('deletes the stored session', () => {
-        assertEqual(303, staleSessionResponse.status);
-        assertEqual('/login/admin/new', staleSessionResponse.headers.get('location'));
+    it('ends the session, not only the cookie', async () => {
+        const page = await browser.open('/admin');
+        const session = browser.cookies.cookieHeader([ ADMIN_SESSION_COOKIE ]);
+        const signedOut = await browser.post(LOGOUT_PATHNAME, { csrf_token: readCsrfToken(page.html) });
+
+        assertRedirect(LOGIN_PATHNAME, signedOut, 'signing out');
+        assert(!browser.cookies.get(ADMIN_SESSION_COOKIE), 'signing out left the session cookie');
+
+        // The cookie the browser had, as someone who copied it would send it.
+        const replayed = await browser.open('/admin', { cookieHeader: session });
+
+        assertRedirect(LOGIN_PATHNAME, replayed, 'the panel with an ended session');
     });
+
+    function assertOffersSignOut(html) {
+        assert(html.includes(emailAddress), 'the page doesn\'t name the account');
+        assert(html.includes(`action="${ LOGOUT_PATHNAME }"`), 'the page has no sign-out form');
+        assert(readInputValues(html, 'password').length === 0, 'the page asks a signed-in user for a password');
+    }
 });
