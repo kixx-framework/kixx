@@ -602,6 +602,32 @@ describe('bootApplication', ({ it, describe }) => {
             assertEqual(failure, await catchAsyncError(() => start()));
         });
 
+        it('runs no further hook once stop() was called, and resolves', async () => {
+            const calls = [];
+            const module = (name, start) => ({
+                async start() {
+                    calls.push(`${ name }.start`);
+                    await start?.();
+                },
+                stop() {
+                    calls.push(`${ name }.stop`);
+                },
+            });
+
+            let booted = null;
+            const plugins = new Map([
+                // A server shuts down like this when a hook reports a fatal error.
+                [ 'a', module('a', () => booted.stop()) ],
+                [ 'b', module('b') ],
+            ]);
+
+            booted = boot({ plugins, app: module('app') });
+
+            await booted.start();
+
+            assertEqual('a.start,app.stop,b.stop,a.stop', calls.join(','));
+        });
+
         it('rejects with an AssertionError when called a second time', async () => {
             const calls = [];
             const plugins = new Map([ [ 'pluginA', { start: () => calls.push('pluginA.start') } ] ]);

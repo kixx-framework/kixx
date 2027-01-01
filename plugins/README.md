@@ -154,7 +154,7 @@ export function initialize(context) { }
 // options.onUnexpectedError(error) for an error the work can't recover from.
 export async function start(context, options) { }
 
-// End that work. Must be safe when start() never ran, or failed.
+// End that work. Must be safe when start() never ran, failed, or is still pending.
 export async function stop(context) { }
 
 // Cloudflare only. Do what must happen once in each isolate.
@@ -169,7 +169,7 @@ export async function wake(context) { }
 
 **`start()` and `stop()` run on Node.js and Deno only.**
 
-- `start()` runs once the server is listening, in lifecycle order. A `start()` that throws shuts the server down with exit code 1. So does an error passed to `onUnexpectedError`.
+- `start()` runs once the server is listening, in lifecycle order. A `start()` that throws shuts the server down with exit code 1. So does an error passed to `onUnexpectedError`. Once a shutdown begins, no further `start()` runs.
 - `stop()` runs as soon as a shutdown begins, in reverse order, while the server lets the requests in flight finish. A `stop()` that throws is logged and the rest still run. It runs whether or not `start()` did, and must finish within the server's 10-second shutdown timeout, which covers the requests too.
 - **A service must keep working after `stop()`, until its `close()`.** A request in flight may still use it.
 - A Cloudflare Worker calls neither. It has no process lifetime: an isolate starts and ends without notice.

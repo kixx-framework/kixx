@@ -26,7 +26,7 @@ import {
  * @property {Function} [register] - Constructs the adapter and registers it. Must not call context.getService().
  * @property {Function} [initialize] - Wires up dependencies between already-registered services.
  * @property {Function} [start] - Begins long-running work, such as a job loop. Also receives `{ onUnexpectedError }`, a function to call with an error the work can't recover from. May be async.
- * @property {Function} [stop] - Ends long-running work. Must be safe when start() never ran or failed. Requests may still be in flight. May be async.
+ * @property {Function} [stop] - Ends long-running work. Must be safe when start() never ran, failed, or is still pending. Requests may still be in flight. May be async.
  * @property {Function} [wake] - Runs once per Cloudflare isolate, after a request's response is built. Receives a background RequestContext, not the ApplicationContext. Only a Cloudflare Worker calls it. Must be safe to run many times. May be async.
  */
 
@@ -63,6 +63,7 @@ import {
  *   it, in the order of `options.plugins`, then on the app, awaiting each
  *   before the next. When a hook throws or rejects, it stops there and rejects
  *   with that error, without calling stop(); the caller decides what follows.
+ *   Once stop() has been called it runs no further hook, and resolves.
  *   A second call rejects with an AssertionError.
  * - `stop()` calls stop() on each module that exports it, in reverse: the app
  *   first, then the plugins from last to first. It runs whether or not start()
@@ -165,6 +166,12 @@ export function bootApplication(options) {
         hasStarted = true;
 
         for (const [ , lifecycleModule ] of lifecycleModules) {
+            // A shutdown can begin while a hook is awaited. Its stop() sweep
+            // covers every module, so nothing started after it would be stopped.
+            if (hasStopped) {
+                return;
+            }
+
             if (isFunction(lifecycleModule?.start)) {
                 await lifecycleModule.start(appContext, { onUnexpectedError });
             }
