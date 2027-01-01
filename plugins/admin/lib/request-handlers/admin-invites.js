@@ -1,18 +1,18 @@
-import AdminInviteCreateForm, { AdminInviteRevokeForm } from '../../forms/admin-invites/admin-invite-form.js';
-import { createAdminInvite } from '../../../transaction-scripts/admin-invites/create-admin-invite.js';
-import { listAdminInvites } from '../../../transaction-scripts/admin-invites/list-admin-invites.js';
-import { revokeAdminInvite } from '../../../transaction-scripts/admin-invites/revoke-admin-invite.js';
+import AdminInviteCreateForm, { AdminInviteRevokeForm } from '../forms/admin-invite-form.js';
+import { createAdminInvite } from '../transaction-scripts/admin-invites/create-admin-invite.js';
+import { listAdminInvites } from '../transaction-scripts/admin-invites/list-admin-invites.js';
+import { revokeAdminInvite } from '../transaction-scripts/admin-invites/revoke-admin-invite.js';
 import {
     INVALID_CSRF_TOKEN_CODE,
     getCsrfFormContext,
     renderWithFreshCsrf,
     validateCsrfFormData,
-} from '../../lib/csrf.js';
+} from '../../../../kixx/forms/csrf.js';
 import {
     createCursorPaginationLinks,
     getCursorPaginationQueryParams,
     rethrowInvalidCursorAsBadRequest,
-} from '../../lib/pagination.js';
+} from '../../../../kixx/http-router/cursor-pagination.js';
 
 
 // Notice code shown when a submission is rejected because its CSRF token was no
@@ -70,7 +70,7 @@ async function getFirstPageListProps(context) {
  * @param {import('../../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Incoming request.
  * @param {import('../../../../kixx/http-router/server-response.js').default} response - Current response state.
  * @returns {Promise<import('../../../../kixx/http-router/server-response.js').default>} Response carrying the list, form, and pagination props.
- * @throws {BadRequestError} When the `cursor` query parameter is not a valid signed cursor.
+ * @throws {BadRequestError} When the `cursor` query parameter is not a valid cursor.
  */
 export async function getAdminInvites(context, request, response) {
     const pagination = getCursorPaginationQueryParams(request.queryParams);
@@ -200,7 +200,8 @@ async function renderFormExpired(context, request, response, error) {
  * @param {Function} skip - Ends the request phase, so the Hyperview page handler does not render over the redirect.
  * @returns {Promise<import('../../../../kixx/http-router/server-response.js').default>} 303 redirect to the invite list.
  * @throws {ForbiddenError} When CSRF validation fails for a reason other than an expired token.
- * @throws {ValidationError} When the submitted invite id is missing or malformed.
+ * @throws {NotFoundError} When the submitted invite id is missing, malformed, or names no invite.
+ * @throws {ConflictError} When the invite can no longer be revoked, or changed in the meantime.
  */
 export async function postRevokeAdminInvite(context, request, response, skip) {
     let formData;
@@ -218,7 +219,6 @@ export async function postRevokeAdminInvite(context, request, response, skip) {
 
     const form = AdminInviteRevokeForm.fromFormData(formData);
 
-    form.validate();
     await revokeAdminInvite(context, form.invite_id);
 
     // Revocation carries no one-time secret, so use post-redirect-get back to the

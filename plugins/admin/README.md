@@ -1,12 +1,13 @@
 Admin
 =====
 
-The admin plugin: the administrators of a Kixx site, what each may do, and the Admin Panel. It is being built. An administrator can sign up from an invite, sign in, and sign out, and a command line client can accept an invite. Nothing serves the panel itself, `/admin`, yet, and a sign-in needs it: it ends with a redirect there.
+The admin plugin: the administrators of a Kixx site, what each may do, and the Admin Panel at `/admin`. An administrator signs up from an invite, signs in, and opens the pages their roles allow. The panel itself has a dashboard and a page to manage invites; other plugins and your app add more.
 
-It depends on the doc-store plugin, and registers two services:
+It depends on the doc-store plugin, and registers three services:
 
 - `CsrfTokenSigner` - signs and verifies the anti-forgery token in every protected form. Core's CSRF helpers ask for it by name. See `kixx/forms/README.md`.
 - `AdminRoles` - the roles, and what each one grants: `derivePermissions(roleIds)`, `isRoleId(id, category)`, and `listAttachableRoles(category)`.
+- `AdminNavigation` - the panel's navigation, with only the pages a user may open: `forUser(user, pathname)`.
 
 It registers four collections. `AdminUser` and `AdminInvite` are in the document store; users have a unique index on the email address, and no migration is needed. `UserSession` and `RateLimit` are in the key/value store, and expire there.
 
@@ -19,7 +20,7 @@ kixx-dev add admin
 
 It copies the plugin, and doc-store when your project doesn't have it, into your project's `plugins/`, rewrites the generated files, and records both in `kixx.lock.json`. See `usage-docs/kixx-dev/add.md`.
 
-A project made by 7.0.0-alpha.2 can't add this plugin yet: its core doesn't know the `permissions` manifest key, and refuses the manifest.
+A project made by 7.0.0-alpha.2 can't add this plugin yet: its core doesn't know the `permissions` and `adminPanel` manifest keys, and refuses the manifest.
 
 Signing In
 ----------
@@ -36,6 +37,25 @@ Signing In
 - Every form is protected against cross-site request forgery. A sign-in or sign-up with a missing or expired token is a 403. A sign-out with one changes nothing and goes to the sign-in page, which has a fresh sign-out form.
 - Failed sign-ins are counted by client address, and by address and email together. Failed sign-ups and invites that match nothing are counted by address. The accept-invite endpoint has no limit.
 - The client address comes from Cloudflare, or from the connection on Node.js and Deno. Behind a proxy on Node.js or Deno, set `TRUST_PROXY`, or every client shares the proxy's address and its limits. The proxy must replace the `X-Forwarded-For` header, not add to it: the first address in it is the one that counts.
+
+The Admin Panel
+---------------
+
+| Request | What it does |
+| --- | --- |
+| `GET /admin` | The dashboard: a card for each page the user may open |
+| `GET /admin/invites` | Lists invites, newest first. Needs `urn:kixx:list` on `urn:kixx:admin:user-invites` |
+| `POST /admin/invites` | Creates an invite. Needs `urn:kixx:create` |
+| `POST /admin/invites/revoke` | Revokes one. Needs `urn:kixx:revoke` |
+| `GET /admin/<anything else>` | The published page at that path, or a 404 in the panel |
+
+- Every path under `/admin` needs a signed-in user. Without one, a page request goes to the sign-in page, and a request for a path that ends in `.json` is a 401.
+- A new invite's link is shown once, in the response that creates it. It is never stored, so it can't be shown again: revoke the invite and make another.
+- The navigation and the dashboard come from the `adminPanel` key of every installed manifest, and leave out an item whose `permission` the user isn't granted. The item's page must check the same permission with `authorize()`: hiding a link protects nothing.
+- An item's `group` is one of `content`, `reference`, `access`, and `developers`. The app doesn't boot when one names another group. The message names the manifest's owner.
+- A published page under `/admin` needs no route, but any signed-in user may open it. Give a page that is not for everyone a route of its own.
+
+To add a page, see "Admin Panel" in the plugin guide, `plugins/README.md`.
 
 Content
 -------

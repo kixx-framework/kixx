@@ -21,6 +21,7 @@ const decoder = new TextDecoder();
 const PAGES = [
     { pathname: '/admin', baseTemplateId: 'admin.html', title: 'Admin Panel | Admin' },
     { pathname: '/admin/errors', baseTemplateId: 'admin.html', title: 'Error | Admin' },
+    { pathname: '/admin/invites', baseTemplateId: 'admin.html', title: 'Admin User Invites | Admin' },
     { pathname: '/login/admin/new', baseTemplateId: 'admin-login.html', title: 'Login | Admin' },
     { pathname: '/login/admin/errors', baseTemplateId: 'admin-login.html', title: 'Error : Admin' },
     { pathname: '/users/admin/new', baseTemplateId: 'admin-login.html', title: 'New Account | Admin' },

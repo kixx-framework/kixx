@@ -1,6 +1,6 @@
-import { clearAdminSessionCookie } from '../lib/admin-session-cookie.js';
-import isJsonPathRequest from '../lib/is-json-path-request.js';
-import { renderHtmlErrorPage } from '../lib/html-error-page.js';
+import { clearAdminSessionCookie } from '../admin-session-cookie.js';
+import isJsonPathRequest from '../is-json-path-request.js';
+import { renderHtmlErrorPage } from '../html-error-page.js';
 
 
 /**
@@ -10,11 +10,11 @@ import { renderHtmlErrorPage } from '../lib/html-error-page.js';
  * shown an error page, and its session cookie is cleared on the way out so a
  * stale or revoked cookie cannot keep re-triggering the same failure.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Current request context.
- * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
- * @param {import('../../../kixx/http-router/server-response.js').default} response - Mutable server response.
+ * @param {import('../../../../kixx/context/request-context.js').default} context - Current request context.
+ * @param {import('../../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Current request.
+ * @param {import('../../../../kixx/http-router/server-response.js').default} response - Mutable server response.
  * @param {Error} error - Error being handled by the router cascade.
- * @returns {Promise<import('../../../kixx/http-router/server-response.js').default|false>} Rendered response or login redirect, or false to continue the cascade for a JSON request.
+ * @returns {Promise<import('../../../../kixx/http-router/server-response.js').default|false>} Rendered response or login redirect, or false to continue the cascade for a JSON request.
  */
 export default async function adminErrorHandler(context, request, response, error) {
     if (error.name === 'UnauthenticatedError' && !isJsonPathRequest(request)) {

@@ -1,8 +1,7 @@
 import { ValidationError } from '../../../../kixx/errors/mod.js';
 import { isNonEmptyString } from '../../../../kixx/assertions/mod.js';
-import BaseForm from '../base-form.js';
-import { listAttachableRoles } from '../../../permissions/roles.js';
-import { normalizeStringAttribute } from '../utils.js';
+import BaseForm from '../../../../kixx/forms/base-form.js';
+import { normalizeStringAttribute } from '../../../../kixx/forms/form-fields.js';
 
 
 const ADMIN_ROLE_CATEGORY = 'admin';
@@ -88,10 +87,12 @@ export default class AdminInviteCreateForm extends BaseForm {
      * rendered choices and what `createAdminInvite()` will accept cannot drift
      * apart. Root Admin carries no category, so it is absent here for the same
      * reason it is refused there.
+     * @param {import('../../../../kixx/context/request-context.js').default} context - Current request context.
      * @returns {Object<string, Object>} Partial field metadata keyed by field name.
      */
-    getDynamicFieldMetadata() {
-        const options = listAttachableRoles(ADMIN_ROLE_CATEGORY)
+    getDynamicFieldMetadata(context) {
+        const options = context.getService('AdminRoles')
+            .listAttachableRoles(ADMIN_ROLE_CATEGORY)
             .map((role) => ({ value: role.id, label: role.name }));
 
         return {
@@ -108,7 +109,9 @@ export default class AdminInviteCreateForm extends BaseForm {
  * Backs the per-row "revoke" control in the admin invite management UI.
  *
  * The action URL is shared across rows; each rendered form supplies the target
- * invite id as a hidden field so a single submission revokes one invite.
+ * invite id as a hidden field so a single submission revokes one invite. An id
+ * that is missing or malformed is not this form's to report: `revokeAdminInvite()`
+ * answers it like the id of an invite that doesn't exist.
  * @extends BaseForm
  */
 export class AdminInviteRevokeForm extends BaseForm {
@@ -152,22 +155,5 @@ export class AdminInviteRevokeForm extends BaseForm {
 
         const { invite_id } = attributes ?? {};
         this.invite_id = normalizeStringAttribute(invite_id);
-    }
-
-    /**
-     * Validates that an invite id was submitted.
-     * @returns {void}
-     * @throws {ValidationError} When the invite id is missing.
-     */
-    validate() {
-        const error = new ValidationError('The revoke invite request is invalid');
-
-        if (!isNonEmptyString(this.invite_id)) {
-            error.push('Invite id is required', 'invite_id');
-        }
-
-        if (error.length) {
-            throw error;
-        }
     }
 }

@@ -47,6 +47,8 @@ export const MALFORMED_IDS = [
  * @param {Object} [options]
  * @param {Object} [options.env] - Environment variables beside the signing secret
  * @param {Object} [options.rateLimits] - ADMIN.rateLimits policies to use instead of the manifest's
+ * @param {Object[]} [options.permissions] - Grants of other manifests, as `context.permissions` holds them
+ * @param {Object[]} [options.navigation] - Navigation items of other manifests, as `context.adminPanel.navigation` holds them
  * @param {Logger} [options.logger] - Logs nothing by default
  * @param {boolean} [options.useNodeStores] - Use the Node.js stores, whose time the clock doesn't move
  * @returns {Promise<void>}
@@ -76,7 +78,16 @@ export async function useAdmin(fn, options) {
             environment: 'production',
             env: { ADMIN: adminConfig, DOCUMENT_STORE: { bindingName: 'DOCUMENT_STORE' } },
         },
-        permissions: manifest.permissions.map((entry) => ({ owner: 'admin', ...entry })),
+        permissions: [
+            ...manifest.permissions.map((entry) => ({ owner: 'admin', ...entry })),
+            ...options?.permissions ?? [],
+        ],
+        adminPanel: {
+            navigation: [
+                ...manifest.adminPanel.navigation.map((item) => ({ owner: 'admin', ...item })),
+                ...options?.navigation ?? [],
+            ],
+        },
     });
 
     const engine = options?.useNodeStores

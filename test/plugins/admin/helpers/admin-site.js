@@ -1,8 +1,8 @@
 // Shared setup for the tests of the admin plugin's routes. Not a test file.
 //
-// Builds a router from the routes the plugin's manifest lists, over the stores
-// of admin-context.js and the real pages, and sends it requests the way a
-// browser does.
+// Builds a router from the routes the plugin's manifest lists, the Admin Panel
+// among them, over the stores of admin-context.js and the real pages, and sends
+// it requests the way a browser does.
 
 import Logger from '../../../../kixx/logger/logger.js';
 import HttpRouter from '../../../../kixx/http-router/http-router.js';
@@ -19,18 +19,8 @@ export const LOGIN_PATH = '/login/admin/new';
 export const SIGNUP_PATH = '/users/admin/new';
 export const LOGOUT_PATH = '/logout/admin';
 
-// Stands in for the panel, which a sign-in redirects to.
-const PANEL_ROUTE = {
-    pattern: '/admin{/}',
-    name: 'admin-panel/admin-directory',
-    targets: [
-        {
-            name: 'render-admin-directory',
-            methods: [ 'GET' ],
-            requestHandlers: [ (_context, _request, response) => response.respondWithUtf8(200, 'the panel') ],
-        },
-    ],
-};
+// What compilePathname() makes of the dashboard's pattern.
+export const PANEL_PATH = '/admin/';
 
 
 /**
@@ -47,6 +37,29 @@ export async function loadAdminRoutes() {
     }
 
     return routes;
+}
+
+/**
+ * Loads the Admin Panel as the generator nests it: the plugin's own panel
+ * routes in the shell's mount, then those of other manifests.
+ * @param {Object[]} [contributedRoutes] - What a panel routes module of another plugin exports
+ * @returns {Promise<Object[]>} The shell's route, holding every panel route
+ */
+export async function loadPanelRoutes(contributedRoutes = []) {
+    const { shell, routes } = readAdminManifest().adminPanel;
+    const children = [];
+
+    for (const entry of routes) {
+        const { default: routeModule } = await import(`../../../../plugins/admin/${ entry.module }`);
+
+        children.push(...mountRoutes({ plugin: 'admin', ...entry, routes: routeModule }));
+    }
+
+    children.push(...mountRoutes({ plugin: 'reports', module: './panel-routes.js', routes: contributedRoutes }));
+
+    const { default: shellModule } = await import(`../../../../plugins/admin/${ shell.module }`);
+
+    return mountRoutes({ plugin: 'admin', ...shell, routes: shellModule, children });
 }
 
 /**
@@ -84,6 +97,8 @@ export function describeLogged(value) {
  *   `send()`, `entries` (every logged entry, at any level), `errors` (each error the router reported),
  *   and `bodies` (each response's body)
  * @param {Object} [options] - Options of useAdmin()
+ * @param {Object[]} [options.panelRoutes] - Panel routes another manifest adds
+ * @param {Object[]} [options.siteRoutes] - Routes the project puts after the plugins', such as a catch-all
  * @returns {Promise<void>}
  */
 export async function useAdminSite(fn, options) {
@@ -101,7 +116,11 @@ export async function useAdminSite(fn, options) {
     const router = new HttpRouter([ {
         name: 'site',
         hostname: '*',
-        routes: [ ...await loadAdminRoutes(), PANEL_ROUTE ],
+        routes: [
+            ...await loadAdminRoutes(),
+            ...await loadPanelRoutes(options?.panelRoutes),
+            ...options?.siteRoutes ?? [],
+        ],
     } ]);
 
     router.on('error', ({ error }) => errors.push(error));

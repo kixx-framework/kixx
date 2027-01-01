@@ -1,4 +1,4 @@
-import { getCsrfToken } from '../lib/csrf.js';
+import { getCsrfToken } from '../../../../kixx/forms/csrf.js';
 
 
 const RENDERING_METHODS = new Set([ 'GET', 'HEAD' ]);
@@ -11,10 +11,10 @@ const RENDERING_METHODS = new Set([ 'GET', 'HEAD' ]);
  * requests render pages; other methods skip minting a token they would never
  * show.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context
- * @param {import('../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Incoming request
- * @param {import('../../../kixx/http-router/server-response.js').default} response - Current response state
- * @returns {Promise<import('../../../kixx/http-router/server-response.js').default>} Response carrying `adminAccount` props
+ * @param {import('../../../../kixx/context/request-context.js').default} context - Active request context
+ * @param {import('../../../../kixx/http-router/server-request-interface.js').ServerRequestInterface} request - Incoming request
+ * @param {import('../../../../kixx/http-router/server-response.js').default} response - Current response state
+ * @returns {Promise<import('../../../../kixx/http-router/server-response.js').default>} Response carrying `adminAccount` props
  */
 export default async function provideAdminLogoutForm(context, request, response) {
     if (!RENDERING_METHODS.has(request.method)) {

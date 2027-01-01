@@ -17,6 +17,7 @@ function createContext(options) {
         env = { CSRF_TOKEN_SIGNING_SECRET: CSRF_SECRET },
         adminConfig = {},
         contributedPermissions = [],
+        contributedNavigation = [],
     } = options ?? {};
 
     const manifest = readAdminManifest();
@@ -34,6 +35,12 @@ function createContext(options) {
             ...manifest.permissions.map((entry) => ({ owner: 'admin', ...entry })),
             ...contributedPermissions,
         ],
+        adminPanel: {
+            navigation: [
+                ...manifest.adminPanel.navigation.map((item) => ({ owner: 'admin', ...item })),
+                ...contributedNavigation,
+            ],
+        },
     });
 
     const indexes = [];
@@ -169,5 +176,21 @@ describe('admin plugin.js', ({ it }) => {
 
         assertMatches('visits', error?.message);
         assertMatches('visitor', error.message);
+    });
+
+    it('lists navigation the other manifests declare, and refuses an unknown group', () => {
+        const item = { owner: 'visits', group: 'content', label: 'Visits', description: 'See the visits.', path: '/visits' };
+        const { context } = createContext({ contributedNavigation: [ item ] });
+
+        plugin.initialize(context);
+
+        const { groups } = context.getService('AdminNavigation').forUser({ permissions: [] }, '/admin');
+        assertEqual('Visits,Style Guide', groups.flatMap(({ items }) => items.map(({ label }) => label)).join());
+
+        const unknown = createContext({ contributedNavigation: [ { ...item, group: 'contents' } ] });
+        const error = catchError(() => plugin.initialize(unknown.context));
+
+        assertEqual('AssertionError', error?.name);
+        assertMatches('declared by visits names the group "contents"', error.message);
     });
 });

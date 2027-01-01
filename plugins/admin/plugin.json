@@ -2,9 +2,9 @@
     "name": "admin",
     "version": "7.0.0-alpha.2",
     "core": "7.0.0",
-    "description": "Administrators for a Kixx site: invites, sign-in, and sessions, their roles and permissions, and the protection of admin forms against cross-site request forgery.",
+    "description": "Administrators for a Kixx site: invites, sign-in, and sessions, their roles and permissions, and the Admin Panel, which other plugins and the app add pages to.",
     "dependencies": [ "doc-store" ],
-    "services": [ "CsrfTokenSigner", "AdminRoles" ],
+    "services": [ "CsrfTokenSigner", "AdminRoles", "AdminNavigation" ],
     "lifecycle": [ "./plugin.js" ],
     "routes": [
         { "module": "./routes/auth.js" },
@@ -89,5 +89,24 @@
                 }
             ]
         }
-    ]
+    ],
+    "adminPanel": {
+        "shell": { "module": "./routes/panel-shell.js", "mount": "/admin", "name": "admin-panel" },
+        "routes": [ { "module": "./routes/panel-pages.js" } ],
+        "navigation": [
+            {
+                "group": "reference",
+                "label": "Style Guide",
+                "description": "Review the panel's visual language and component examples.",
+                "path": "/style-guide"
+            },
+            {
+                "group": "access",
+                "label": "User Invites",
+                "description": "Create and revoke single-use links for administrator accounts.",
+                "path": "/invites",
+                "permission": { "action": "urn:kixx:list", "resource": "urn:kixx:admin:user-invites" }
+            }
+        ]
+    }
 }

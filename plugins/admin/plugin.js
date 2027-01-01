@@ -6,6 +6,7 @@ import AdminInviteCollection from './lib/collections/admin-invite-collection.js'
 import AdminUserCollection from './lib/collections/admin-user-collection.js';
 import RateLimitCollection from './lib/collections/rate-limit-collection.js';
 import UserSessionCollection from './lib/collections/user-session-collection.js';
+import { buildAdminNavigation } from './lib/navigation.js';
 import { buildAdminRoles } from './lib/permissions/roles.js';
 
 
@@ -29,14 +30,17 @@ export function register(context) {
 }
 
 /**
- * Builds the role registry from the grants every installed manifest declares,
- * and registers the plugin's collections: users and invites in the document
+ * Builds the role registry and the panel's navigation from the grants and the
+ * navigation items every installed manifest declares, and registers the
+ * plugin's collections: users and invites in the document
  * store, sessions and rate limits in the key/value store.
  * @param {import('../../kixx/context/application-context.js').default} context
  * @throws {AssertionError} When a manifest's grant names an unknown role; the message names the manifest's owner
+ * @throws {AssertionError} When a manifest's navigation item names an unknown group; the message names the manifest's owner
  */
 export function initialize(context) {
     context.registerService('AdminRoles', buildAdminRoles(context.permissions));
+    context.registerService('AdminNavigation', buildAdminNavigation(context.adminPanel.navigation));
 
     const documentStore = context.getService('DocumentStore');
     const keyValueStore = context.getService('KeyValueStore');

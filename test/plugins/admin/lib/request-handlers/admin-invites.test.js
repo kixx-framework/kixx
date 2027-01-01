@@ -4,7 +4,7 @@ import { assertEqual } from 'kixx-assert';
 import {
     postCreateAdminInvite,
     postRevokeAdminInvite,
-} from '../../../../../app/presentation/request-handlers/admin-panel/admin-invites.js';
+} from '../../../../../plugins/admin/lib/request-handlers/admin-invites.js';
 
 
 describe('Admin invite request handlers CSRF enforcement', ({ it }) => {
@@ -85,6 +85,11 @@ function makeContext(state) {
         },
         getService() {
             return {
+                // The AdminRoles service.
+                listAttachableRoles() {
+                    return [ { id: 'admin', name: 'Admin' } ];
+                },
+                // The CsrfTokenSigner service.
                 async sign() {
                     return 'fresh-csrf-token';
                 },

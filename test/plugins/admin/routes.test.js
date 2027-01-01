@@ -15,6 +15,7 @@ import { readAdminManifest } from './helpers/admin-manifest.js';
 import {
     LOGIN_PATH,
     LOGOUT_PATH,
+    PANEL_PATH,
     SIGNUP_PATH,
     SITE_ORIGIN,
     describeLogged,
@@ -30,9 +31,6 @@ const WITH_BOOTSTRAP = { env: { ADMIN_BOOTSTRAP_TOKEN: BOOTSTRAP_TOKEN } };
 const EMAIL = 'first@example.com';
 const PASSWORD = 'a-password-of-this-test';
 const WRONG_PASSWORD = 'a-wrong-password-of-this-test';
-
-// What compilePathname() makes of the dashboard's pattern.
-const PANEL_PATH = '/admin/';
 
 const INVITE_PATH = '/admin-api/v1/users/invite';
 const JSON_API_CONTENT_TYPE = 'application/vnd.api+json';
@@ -151,6 +149,10 @@ describe('admin routes', ({ describe: group }) => {
                 assertEqual(PANEL_PATH, signedIn.location);
                 assertMatches(/^[0-9a-f]{64}$/, browser.cookies.get(SESSION_COOKIE));
                 assert(browser.cookies.get(SESSION_COOKIE) !== firstSession);
+
+                const panel = await browser.get(signedIn.location);
+                assertEqual(200, panel.status);
+                assertMatches('<title>Admin Panel | Admin</title>', panel.html);
                 assertEqual(0, site.errors.length);
             }, WITH_BOOTSTRAP);
         });

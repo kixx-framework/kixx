@@ -1,7 +1,7 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
 
-import provideAdminLogoutForm from '../../../../app/presentation/middleware/provide-admin-logout-form.js';
+import provideAdminLogoutForm from '../../../../../plugins/admin/lib/middleware/provide-admin-logout-form.js';
 
 
 function makeContext() {

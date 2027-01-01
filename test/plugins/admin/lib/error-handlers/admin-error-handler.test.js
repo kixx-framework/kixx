@@ -1,8 +1,8 @@
 import { describe } from 'kixx-test';
 import { assertEqual } from 'kixx-assert';
 
-import adminErrorHandler from '../../../../app/presentation/error-handlers/admin-error-handler.js';
-import ServerResponse from '../../../../kixx/http-router/server-response.js';
+import adminErrorHandler from '../../../../../plugins/admin/lib/error-handlers/admin-error-handler.js';
+import ServerResponse from '../../../../../kixx/http-router/server-response.js';
 
 
 function makeContext() {
