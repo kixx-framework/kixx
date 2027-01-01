@@ -436,6 +436,26 @@ describe('node server', ({ describe }) => {
             assertEqual(0, testServer.fakeProcess.exitCodes.length);
         });
 
+        it('logs no query string and no credentials of a refused request', async () => {
+            await sendRawRequest(
+                testServer.port,
+                'TRACE /refused?invite=a-secret HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n',
+            );
+            // The bad port makes both runtimes refuse the URL.
+            await sendRawRequest(
+                testServer.port,
+                'GET http://name:a-secret@localhost:99999/ HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n',
+            );
+
+            const entries = findLogEntries(testServer.logEntries, 'bad request target').slice(-2);
+
+            assertEqual('TRACE', entries[0].info.method);
+            assertEqual('/refused', entries[0].info.pathname);
+            assertEqual('GET', entries[1].info.method);
+            assertEqual(null, entries[1].info.pathname);
+            assertEqual(false, JSON.stringify(testServer.logEntries).includes('a-secret'));
+        });
+
         it('keeps running after a request the Web Request constructor refuses', async () => {
             const trace = await sendRawRequest(
                 testServer.port,

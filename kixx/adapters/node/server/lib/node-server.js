@@ -153,8 +153,9 @@ export async function startNodeServer(options) {
             // A malformed request target is the client's fault, so answer 400 and
             // keep running.
             if (!request && cause.name === 'BadRequestError') {
-                logger.warn('bad request target', { url: nodeRequest.url });
-                trace.error({ pathname: nodeRequest.url });
+                pathname = readLoggablePathname(nodeRequest.url);
+                logger.warn('bad request target', { method: nodeRequest.method, pathname });
+                trace.error({ pathname });
                 closeConnectionWhileShuttingDown(nodeResponse);
                 sendBadRequest(nodeResponse, nodeRequest.method === 'HEAD');
                 return;
@@ -434,6 +435,12 @@ function listen(nodeServer, port, hostname) {
             nodeServer.listen(port);
         }
     });
+}
+
+// The path of a request target that couldn't be used, without its query. Null
+// for a whole URL, which can hold a username and a password.
+function readLoggablePathname(target) {
+    return target.startsWith('/') ? target.split(/[?#]/)[0] : null;
 }
 
 // Sent outside the router, which otherwise enforces the cache policy.
