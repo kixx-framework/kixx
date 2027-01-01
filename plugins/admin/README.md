@@ -1,12 +1,14 @@
 Admin
 =====
 
-The admin plugin: the administrators of a Kixx site, what each may do, and the Admin Panel. It is being built. Today it holds the roles and permissions, and the signer that protects admin forms against cross-site request forgery. It has no pages and no endpoints yet.
+The admin plugin: the administrators of a Kixx site, what each may do, and the Admin Panel. It is being built. Today it holds the roles and permissions, the stored users, sessions, invites, and rate limits with the workflows over them, and the signer that protects admin forms against cross-site request forgery. It has no pages and no endpoints yet.
 
 It depends on the doc-store plugin, and registers two services:
 
 - `CsrfTokenSigner` - signs and verifies the anti-forgery token in every protected form. Core's CSRF helpers ask for it by name. See `kixx/forms/README.md`.
 - `AdminRoles` - the roles, and what each one grants: `derivePermissions(roleIds)`, `isRoleId(id, category)`, and `listAttachableRoles(category)`.
+
+It registers four collections. `AdminUser` and `AdminInvite` are in the document store; users have a unique index on the email address, and no migration is needed. `UserSession` and `RateLimit` are in the key/value store, and expire there.
 
 Installing
 ----------
@@ -25,14 +27,14 @@ Secrets
 | Secret | Required | Meaning |
 | --- | --- | --- |
 | `CSRF_TOKEN_SIGNING_SECRET` | Outside development | Signs the anti-forgery token in every admin form. Use a long random value. Rotating it invalidates every open form. |
-| `ADMIN_BOOTSTRAP_TOKEN` | No | Works once as an invite for the first administrator. Nothing reads it yet. |
+| `ADMIN_BOOTSTRAP_TOKEN` | No | Works once as an invite for the first administrator. |
 
 In development an unset `CSRF_TOKEN_SIGNING_SECRET` falls back to a fixed value that is public, and the app logs a warning. Anywhere else the app doesn't boot without the secret.
 
 Configuration
 -------------
 
-One config key, `ADMIN`. To change a setting, put it in an environment's section of `node-config.jsonc` or `cloudflare-config.jsonc`. The app checks every setting at startup, and a failure names its path. Each one is a positive whole number.
+One config key, `ADMIN`. To change a setting, put it in an environment's section of `node-config.jsonc` or `cloudflare-config.jsonc`. The app checks every setting at startup, and a failure names its path. Each one is a positive whole number, and each number of seconds is at least 60.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
@@ -41,9 +43,9 @@ One config key, `ADMIN`. To change a setting, put it in an environment's section
 | `rateLimits.signup` | `10`, `900`, `900` | Failed sign-ups. |
 | `rateLimits.invite` | `3`, `900`, `3600` | Invites that don't work. |
 
-Each rate limit has three settings, in the order the table lists their defaults: `maxFailures`, the failures allowed within `windowSeconds`, and `cooldownSeconds`, how long further attempts are refused.
+Each rate limit has three settings, in the order the table lists their defaults: `maxFailures`, how many failures lock a client out; `windowSeconds`, how long after the last failure the count is forgotten; and `cooldownSeconds`, how long a lockout lasts.
 
-Nothing uses these settings yet: sign-in and sign-up come later.
+Sign-in and sign-up come later, and so does the use of the rate limits.
 
 Roles and Permissions
 ---------------------

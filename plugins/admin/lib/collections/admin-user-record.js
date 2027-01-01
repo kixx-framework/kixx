@@ -1,6 +1,6 @@
-import Record from './base-document-store-record.js';
-import { ValidationError } from '../../kixx/errors/mod.js';
-import { isNonEmptyString } from '../../kixx/assertions/mod.js';
+import { BaseDocumentStoreRecord } from '../../../doc-store/mod.js';
+import { ValidationError } from '../../../../kixx/errors/mod.js';
+import { isNonEmptyString } from '../../../../kixx/assertions/mod.js';
 
 
 /**
@@ -9,9 +9,9 @@ import { isNonEmptyString } from '../../kixx/assertions/mod.js';
  * Generic object projections omit the password hash, while
  * `toAuthenticatedUser()` exposes the identity and role fields used by request
  * authentication.
- * @extends Record
+ * @extends BaseDocumentStoreRecord
  */
-export default class AdminUserRecord extends Record {
+export default class AdminUserRecord extends BaseDocumentStoreRecord {
 
     /**
      * Reference schema for persisted administrator attributes.

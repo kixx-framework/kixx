@@ -1,7 +1,7 @@
-import { generateSecretToken } from '../../kixx/utils/crypto.js';
-import Collection from './base-key-value-store-collection.js';
+import { generateSecretToken } from '../../../../kixx/utils/crypto.js';
+import Collection from '../../../../kixx/key-value-store/base-key-value-store-collection.js';
 import UserSessionRecord from './user-session-record.js';
-import { assert, assertNonEmptyString } from '../../kixx/assertions/mod.js';
+import { assert, assertNonEmptyString } from '../../../../kixx/assertions/mod.js';
 
 
 /**

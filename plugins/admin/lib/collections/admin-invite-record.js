@@ -1,7 +1,6 @@
-import Record from './base-document-store-record.js';
-import { ValidationError } from '../../kixx/errors/mod.js';
-import { assert, isNonEmptyString, isValidDate } from '../../kixx/assertions/mod.js';
-import { isIsoDateTime, parseIsoDateTime } from '../lib/iso-date-time.js';
+import { BaseDocumentStoreRecord, isIsoDateTime, parseIsoDateTime } from '../../../doc-store/mod.js';
+import { ValidationError } from '../../../../kixx/errors/mod.js';
+import { assert, isNonEmptyString, isValidDate } from '../../../../kixx/assertions/mod.js';
 
 
 /**
@@ -28,9 +27,9 @@ const INVITE_KINDS = new Set([ ADMIN_INVITE_KIND, ADMIN_INVITE_BOOTSTRAP_KIND ])
  * Document-store DTO for an admin invite. The record id is the SHA-256 hex digest
  * of the raw bearer token (set by the collection), so the plaintext token is never
  * stored. Single-use state lives in `consumedAt`; revocation lives in `revokedAt`.
- * @extends Record
+ * @extends BaseDocumentStoreRecord
  */
-export default class AdminInviteRecord extends Record {
+export default class AdminInviteRecord extends BaseDocumentStoreRecord {
 
     /**
      * Reference schema for persisted admin invite attributes.

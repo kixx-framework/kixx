@@ -1,6 +1,6 @@
-import { sha256Hex } from '../../../kixx/utils/crypto.js';
-import { AssertionError } from '../../../kixx/errors/mod.js';
-import { isNonEmptyString } from '../../../kixx/assertions/mod.js';
+import { sha256Hex } from '../../../../../kixx/utils/crypto.js';
+import { AssertionError } from '../../../../../kixx/errors/mod.js';
+import { isNonEmptyString } from '../../../../../kixx/assertions/mod.js';
 
 
 const BOOTSTRAP_TOKEN_ENV_KEY = 'ADMIN_BOOTSTRAP_TOKEN';
@@ -23,7 +23,7 @@ const BOOTSTRAP_TOKEN_ENV_KEY = 'ADMIN_BOOTSTRAP_TOKEN';
  * admin. This is purely a read: callers that intend to spend the token must call
  * `consumeAdminInvite`.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context.
+ * @param {import('../../../../../kixx/context/request-context.js').default} context - Active request context.
  * @param {string} token - Raw bearer token presented by the signup request.
  * @returns {Promise<AdminInviteResolution>} Resolution describing whether and how the token may be redeemed.
  * @throws {AssertionError} When an unexpected storage failure occurs while loading the invite.

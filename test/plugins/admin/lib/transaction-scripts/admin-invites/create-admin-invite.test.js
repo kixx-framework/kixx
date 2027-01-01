@@ -1,7 +1,9 @@
 import { describe } from 'kixx-test';
 import { assert, assertEqual } from 'kixx-assert';
 
-import { createAdminInvite } from '../../../../app/transaction-scripts/admin-invites/create-admin-invite.js';
+import { createAdminInvite } from '../../../../../../plugins/admin/lib/transaction-scripts/admin-invites/create-admin-invite.js';
+import { buildAdminRoles } from '../../../../../../plugins/admin/lib/permissions/roles.js';
+import { breakCollection, catchRejection, useAdmin } from '../../../helpers/admin-context.js';
 
 
 function createContext() {
@@ -22,6 +24,10 @@ function createContext() {
         calls,
         getCollection() {
             return invites;
+        },
+        getService(name) {
+            assertEqual('AdminRoles', name);
+            return buildAdminRoles([]);
         },
     };
 }
@@ -64,4 +70,26 @@ describe('createAdminInvite', ({ it }) => {
         }
     });
 
+    it('stores a pending invite, and returns its token beside it, not in it (ADM-6)', async () => {
+        await useAdmin(async (context) => {
+            const { token, invite } = await createAdminInvite(context, { createdBy: 'admin-user-id', roleId: 'editor' });
+            const stored = await context.getCollection('AdminInvite').get(context, invite.id);
+
+            assertEqual('pending', stored.getStatus());
+            assertEqual('editor', invite.roles.join());
+            assertEqual(false, JSON.stringify(invite).includes(token));
+        });
+    });
+
+    it('requires an author, and reports a storage failure as unexpected', async () => {
+        await useAdmin(async (context) => {
+            assertEqual('AssertionError', (await catchRejection(createAdminInvite(context, { roleId: 'editor' })))?.name);
+
+            const cause = breakCollection(context, 'AdminInvite', 'createInvite');
+            const error = await catchRejection(createAdminInvite(context, { createdBy: 'admin-user-id', roleId: 'editor' }));
+
+            assertEqual('AssertionError', error?.name);
+            assertEqual(cause, error.cause);
+        });
+    });
 });

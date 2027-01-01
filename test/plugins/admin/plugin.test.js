@@ -36,7 +36,12 @@ function createContext(options) {
         ],
     });
 
-    return { context, warnings };
+    const indexes = [];
+
+    context.registerService('DocumentStore', { defineIndexes: (definitions) => indexes.push(...definitions) });
+    context.registerService('KeyValueStore', {});
+
+    return { context, warnings, indexes };
 }
 
 function catchError(fn) {
@@ -73,6 +78,21 @@ describe('admin plugin.js', ({ it }) => {
         }
 
         assertEqual(0, warnings.length);
+    });
+
+    it('registers its four collections, and declares the email address index, in initialize()', () => {
+        const { context, indexes } = createContext();
+
+        plugin.initialize(context);
+
+        for (const name of [ 'AdminUser', 'AdminInvite', 'UserSession', 'RateLimit' ]) {
+            assertEqual(name, context.getCollection(name).type);
+        }
+
+        assertEqual(
+            JSON.stringify([ { name: 'admin_user_email_address', jsonPath: '$.emailAddress', unique: true } ]),
+            JSON.stringify(indexes),
+        );
     });
 
     it('signs with the secret it is given, in development too', async () => {

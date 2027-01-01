@@ -1,10 +1,10 @@
-import { generateSecretToken, sha256Hex } from '../../kixx/utils/crypto.js';
-import Collection from './base-document-store-collection.js';
+import { generateSecretToken, sha256Hex } from '../../../../kixx/utils/crypto.js';
+import { BaseDocumentStoreCollection } from '../../../doc-store/mod.js';
 import AdminInviteRecord, {
     ADMIN_INVITE_KIND,
     ADMIN_INVITE_BOOTSTRAP_KIND,
 } from './admin-invite-record.js';
-import { assertNonEmptyString } from '../../kixx/assertions/mod.js';
+import { assertNonEmptyString } from '../../../../kixx/assertions/mod.js';
 
 
 /**
@@ -31,9 +31,9 @@ export const ADMIN_INVITE_BOOTSTRAP_CREATED_BY = 'bootstrap';
  * The record id is the SHA-256 hex digest of the raw bearer token, so lookups
  * are a direct `get()` by hash and the plaintext token is never persisted. The
  * raw token is returned to the caller exactly once, at creation time.
- * @extends Collection
+ * @extends BaseDocumentStoreCollection
  */
-export default class AdminInviteCollection extends Collection {
+export default class AdminInviteCollection extends BaseDocumentStoreCollection {
 
     static TYPE = 'AdminInvite';
 

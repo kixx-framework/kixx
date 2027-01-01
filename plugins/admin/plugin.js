@@ -2,6 +2,10 @@ import { isDevelopmentEnvironment } from '../../kixx/config/environment.js';
 import { OperationalError } from '../../kixx/errors/mod.js';
 import CsrfTokenSigner from '../../kixx/forms/csrf-token-signer.js';
 import { assertValidAdminConfig } from './lib/admin-config.js';
+import AdminInviteCollection from './lib/collections/admin-invite-collection.js';
+import AdminUserCollection from './lib/collections/admin-user-collection.js';
+import RateLimitCollection from './lib/collections/rate-limit-collection.js';
+import UserSessionCollection from './lib/collections/user-session-collection.js';
 import { buildAdminRoles } from './lib/permissions/roles.js';
 
 
@@ -25,12 +29,24 @@ export function register(context) {
 }
 
 /**
- * Builds the role registry from the grants every installed manifest declares.
+ * Builds the role registry from the grants every installed manifest declares,
+ * and registers the plugin's collections: users and invites in the document
+ * store, sessions and rate limits in the key/value store.
  * @param {import('../../kixx/context/application-context.js').default} context
  * @throws {AssertionError} When a manifest's grant names an unknown role; the message names the manifest's owner
  */
 export function initialize(context) {
     context.registerService('AdminRoles', buildAdminRoles(context.permissions));
+
+    const documentStore = context.getService('DocumentStore');
+    const keyValueStore = context.getService('KeyValueStore');
+
+    documentStore.defineIndexes(AdminUserCollection.INDEXES);
+
+    context.registerCollection('AdminUser', new AdminUserCollection({ db: documentStore }));
+    context.registerCollection('AdminInvite', new AdminInviteCollection({ db: documentStore }));
+    context.registerCollection('UserSession', new UserSessionCollection({ db: keyValueStore }));
+    context.registerCollection('RateLimit', new RateLimitCollection({ db: keyValueStore }));
 }
 
 function readCsrfSecret(context) {

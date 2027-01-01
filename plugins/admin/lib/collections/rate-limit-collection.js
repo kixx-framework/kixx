@@ -1,6 +1,6 @@
-import Collection from './base-key-value-store-collection.js';
+import Collection from '../../../../kixx/key-value-store/base-key-value-store-collection.js';
 import RateLimitRecord from './rate-limit-record.js';
-import { assert, assertNonEmptyString } from '../../kixx/assertions/mod.js';
+import { assert, assertNonEmptyString } from '../../../../kixx/assertions/mod.js';
 
 
 /**

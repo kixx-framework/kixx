@@ -1,5 +1,6 @@
-import { isNonEmptyString } from '../../../kixx/assertions/mod.js';
-import { AssertionError, UnauthenticatedError } from '../../../kixx/errors/mod.js';
+import { isNonEmptyString } from '../../../../../kixx/assertions/mod.js';
+import { AssertionError, UnauthenticatedError } from '../../../../../kixx/errors/mod.js';
+import { isAdminSessionId } from '../../admin-session.js';
 
 
 const UNAUTHENTICATED_MESSAGE = 'Admin authentication is required.';
@@ -11,14 +12,16 @@ function createUnauthenticatedError(options) {
 
 /**
  * Authenticates an admin user from a stored session id.
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context
+ * @param {import('../../../../../kixx/context/request-context.js').default} context - Active request context
  * @param {string} sessionId - UserSession record id read from the admin session cookie
  * @returns {Promise<{ id: string, type: string, emailAddress: string, userCreationDate: string, roles: string[] }>} Safe authenticated-user object
  * @throws {UnauthenticatedError} When the session is missing, expired, invalid, or orphaned
  * @throws {AssertionError} When an unexpected storage failure occurs while loading authentication records
  */
 export async function authenticateAdminSession(context, sessionId) {
-    if (!isNonEmptyString(sessionId)) {
+    // The id comes from a cookie. The store refuses some keys with an unexpected
+    // error, so an id this plugin never generated doesn't reach it.
+    if (!isAdminSessionId(sessionId)) {
         throw createUnauthenticatedError();
     }
 

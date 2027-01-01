@@ -1,7 +1,7 @@
-import { isNonEmptyString } from '../../../kixx/assertions/mod.js';
-import { AssertionError, UnauthorizedError } from '../../../kixx/errors/mod.js';
-import { pbkdf2HashPassword, verifyPassword } from '../../lib/password-hashing.js';
-import { getPbkdf2Iterations } from '../../lib/secret-encryption-config.js';
+import { isNonEmptyString } from '../../../../../kixx/assertions/mod.js';
+import { AssertionError, UnauthorizedError } from '../../../../../kixx/errors/mod.js';
+import { pbkdf2HashPassword, verifyPassword } from '../../password-hashing.js';
+import { getPasswordHashingIterations } from '../../admin-config.js';
 
 
 // A single generic outcome is surfaced for both an unknown email address and a
@@ -14,7 +14,7 @@ const INVALID_CREDENTIALS_CODE = 'InvalidCredentials';
 
 /**
  * Verifies admin credentials without establishing a session.
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context.
+ * @param {import('../../../../../kixx/context/request-context.js').default} context - Active request context.
  * @param {Object} credentials - Credentials to verify.
  * @param {string} credentials.emailAddress - Normalized admin email address.
  * @param {string} credentials.password - Plaintext password to verify.
@@ -40,9 +40,8 @@ export async function verifyAdminCredentials(context, credentials) {
     // normalizeLowerCaseStringAttribute() canonicalization.
     const normalizedEmailAddress = emailAddress.trim().toLowerCase();
 
-    // Required so a misconfigured deployment fails loudly rather than silently
-    // weakening the no-user timing-equalization hash below.
-    const iterations = getPbkdf2Iterations(context);
+    // For the no-user timing-equalization hash below.
+    const iterations = getPasswordHashingIterations(context);
 
     const adminUsers = context.getCollection('AdminUser');
 

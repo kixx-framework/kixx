@@ -1,13 +1,13 @@
-import { OperationalError } from '../../../kixx/errors/mod.js';
-import { ADMIN_SESSION_TTL_SECONDS } from '../../lib/admin-session.js';
+import { OperationalError } from '../../../../../kixx/errors/mod.js';
+import { ADMIN_SESSION_TTL_SECONDS } from '../../admin-session.js';
 import { createAdminUserAccount } from './create-admin-user-account.js';
 
 
 /**
  * Creates an admin account from a validated signup form and establishes a session.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context.
- * @param {import('../../presentation/forms/admin-users/new-admin-user-form.js').default} form - Validated signup form carrying `email_address`, `password`, and `invite_token`.
+ * @param {import('../../../../../kixx/context/request-context.js').default} context - Active request context.
+ * @param {import('../../forms/new-admin-user-form.js').default} form - Validated signup form carrying `email_address`, `password`, and `invite_token`.
  * @returns {Promise<{ user: Object, sessionId: string }>} The authenticated-user view and new session id.
  * @throws {ConflictError} With code `NewUserConflictError` when an admin already exists for the email; the invite is untouched and the submission is retryable.
  * @throws {ConflictError} With code `InviteSpentInEmailRace` when a concurrent signup claimed the email after the invite was consumed; the invite is gone and the submission is not retryable.

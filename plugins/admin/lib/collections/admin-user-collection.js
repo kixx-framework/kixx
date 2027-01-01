@@ -1,11 +1,11 @@
-import { generateShortId } from '../../kixx/utils/crypto.js';
-import Collection from './base-document-store-collection.js';
+import { generateShortId } from '../../../../kixx/utils/crypto.js';
+import { BaseDocumentStoreCollection } from '../../../doc-store/mod.js';
 import AdminUserRecord from './admin-user-record.js';
 
 
 /**
  * Secondary index name used to look up admin users by email address.
- * Registered in DOCUMENT_STORE_INDEXES (app/app.js) against `$.emailAddress`.
+ * Declared in `AdminUserCollection.INDEXES` against `$.emailAddress`.
  * @type {string}
  * @readonly
  */
@@ -17,9 +17,9 @@ export const ADMIN_USER_EMAIL_ADDRESS_INDEX = 'admin_user_email_address';
  *
  * Records use generated short ids, sort by creation timestamp, and enforce a
  * unique email-address index for sign-in lookups.
- * @extends Collection
+ * @extends BaseDocumentStoreCollection
  */
-export default class AdminUserCollection extends Collection {
+export default class AdminUserCollection extends BaseDocumentStoreCollection {
 
     static TYPE = 'AdminUser';
 

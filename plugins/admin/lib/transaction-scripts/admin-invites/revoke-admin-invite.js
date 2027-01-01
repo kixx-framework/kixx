@@ -1,5 +1,9 @@
-import { AssertionError, ConflictError, NotFoundError } from '../../../kixx/errors/mod.js';
-import { assertNonEmptyString } from '../../../kixx/assertions/mod.js';
+import { AssertionError, ConflictError, NotFoundError } from '../../../../../kixx/errors/mod.js';
+import { isString } from '../../../../../kixx/assertions/mod.js';
+
+
+// An invite's id is the SHA-256 of its token, in lowercase hex.
+const INVITE_ID_PATTERN = /^[0-9a-f]{64}$/;
 
 
 /**
@@ -11,16 +15,20 @@ import { assertNonEmptyString } from '../../../kixx/assertions/mod.js';
  * already-revoked, or bootstrap record is either tampering or a stale page — and
  * is refused rather than allowed to rewrite terminal state.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context.
+ * @param {import('../../../../../kixx/context/request-context.js').default} context - Active request context.
  * @param {string} inviteId - Invite record id (the token hash) from the management list.
  * @returns {Promise<void>} Resolves once the invite is revoked.
- * @throws {NotFoundError} With code `AdminInviteNotFound` when no invite exists for the id.
+ * @throws {NotFoundError} With code `AdminInviteNotFound` when no invite exists for the id, or it isn't an invite id at all.
  * @throws {ConflictError} With code `AdminInviteNotRevocable` when the invite is not in a revocable state.
  * @throws {ConflictError} With code `AdminInviteConflict` when the invite was modified concurrently.
- * @throws {AssertionError} When inviteId is missing or an unexpected storage failure occurs.
+ * @throws {AssertionError} When an unexpected storage failure occurs.
  */
 export async function revokeAdminInvite(context, inviteId) {
-    assertNonEmptyString(inviteId, 'revokeAdminInvite: inviteId');
+    // The id comes from a submitted form. The store refuses some ids with an
+    // unexpected error, so one that can't name an invite doesn't reach it.
+    if (!isString(inviteId) || !INVITE_ID_PATTERN.test(inviteId)) {
+        throw new NotFoundError('Admin invite not found.', { code: 'AdminInviteNotFound' });
+    }
 
     const invites = context.getCollection('AdminInvite');
 

@@ -1,18 +1,12 @@
-import { AssertionError } from '../../../kixx/errors/mod.js';
-import { listAttachableRoles } from '../../permissions/roles.js';
+import { AssertionError } from '../../../../../kixx/errors/mod.js';
+
 
 const ADMIN_ROLE_CATEGORY = 'admin';
-
-// Display names for the ids stored on an invite. An id the registry no longer
-// offers falls back to itself, so a retired role still renders as something an
-// operator can read rather than vanishing from the row.
-const ROLE_NAMES_BY_ID = new Map(
-    listAttachableRoles(ADMIN_ROLE_CATEGORY).map((role) => [ role.id, role.name ]),
-);
 
 // Keeps the admin invites management page to a short, scannable list per page
 // rather than the collection's general-purpose default page size.
 const INVITES_PER_PAGE = 10;
+
 
 /**
  * Returns a page of admin invites for the management UI, newest first.
@@ -23,11 +17,11 @@ const INVITES_PER_PAGE = 10;
  * resolved from the authoring admin user's id to their email address for display;
  * it falls back to the raw id if that admin user no longer exists.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context.
+ * @param {import('../../../../../kixx/context/request-context.js').default} context - Active request context.
  * @param {Object} [params] - Listing parameters.
  * @param {string} [params.cursor] - Opaque cursor from a previous page.
  * @returns {Promise<{ items: Object[], cursor: string|null }>} Status-annotated invites and the next-page cursor.
- * @throws {InvalidCursorError} When cursor is not a valid signed document-store cursor.
+ * @throws {InvalidCursorError} When cursor is malformed or belongs to a different listing.
  * @throws {AssertionError} When an unexpected storage failure occurs while listing invites.
  */
 export async function listAdminInvites(context, params) {
@@ -47,10 +41,20 @@ export async function listAdminInvites(context, params) {
         throw new AssertionError('Unexpected error while listing admin invites', { cause });
     }
 
+    const roleNamesById = getRoleNamesById(context);
+
     return {
-        items: page.items.map((record) => presentInvite(record, createdByEmailsById)),
+        items: page.items.map((record) => presentInvite(record, createdByEmailsById, roleNamesById)),
         cursor: page.cursor,
     };
+}
+
+// Display names for the ids stored on an invite. An id the registry no longer
+// offers falls back to itself, so a retired role still renders as something an
+// operator can read rather than vanishing from the row.
+function getRoleNamesById(context) {
+    const roles = context.getService('AdminRoles').listAttachableRoles(ADMIN_ROLE_CATEGORY);
+    return new Map(roles.map((role) => [ role.id, role.name ]));
 }
 
 // Resolves each distinct createdBy user id to an email address in one lookup
@@ -76,24 +80,24 @@ async function getCreatedByEmailsById(context, adminUsers, records) {
 // Joins the invite's role ids into one display string, or null when it carries
 // none. A bootstrap marker has no roles, so its row omits the line entirely
 // instead of rendering an empty one.
-function presentRoleNames(roles) {
+function presentRoleNames(roles, roleNamesById) {
     if (!Array.isArray(roles) || roles.length === 0) {
         return null;
     }
 
-    return roles.map((id) => ROLE_NAMES_BY_ID.get(id) ?? id).join(', ');
+    return roles.map((id) => roleNamesById.get(id) ?? id).join(', ');
 }
 
 // Falls back to the raw createdBy id when the authoring admin user has since
 // been deleted, so the invite list still renders instead of showing blank.
-function presentInvite(record, createdByEmailsById) {
+function presentInvite(record, createdByEmailsById, roleNamesById) {
     const createdBy = record.get('createdBy');
     return {
         id: record.id,
         kind: record.get('kind'),
         status: record.getStatus(),
         createdBy: createdByEmailsById.get(createdBy) ?? createdBy,
-        roles: presentRoleNames(record.get('roles')),
+        roles: presentRoleNames(record.get('roles'), roleNamesById),
         createdAt: record.get('inviteCreationDate'),
         expiresAt: record.get('inviteExpirationDate'),
         consumedAt: record.get('consumedAt'),

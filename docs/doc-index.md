@@ -136,7 +136,7 @@ Writing background jobs: declaring one in a manifest, a job module's exports, ha
 
 plugins/admin/README.md
 
-The admin plugin: installing it with `kixx-dev add admin` (which installs doc-store too), its two secrets and the development fallback for `CSRF_TOKEN_SIGNING_SECRET`, the `ADMIN` config, the four roles and how any manifest adds grants to one, its services (`CsrfTokenSigner`, `AdminRoles`), and its public entry `mod.js` (`authorize`, `requirePermission`, `evaluatePermissions`).
+The admin plugin: installing it with `kixx-dev add admin` (which installs doc-store too), its two secrets and the development fallback for `CSRF_TOKEN_SIGNING_SECRET`, the `ADMIN` config, the four roles and how any manifest adds grants to one, its services (`CsrfTokenSigner`, `AdminRoles`), its four collections and the store each is in, and its public entry `mod.js` (`authorize`, `requirePermission`, `evaluatePermissions`).
 
 ### Data Migrations
 

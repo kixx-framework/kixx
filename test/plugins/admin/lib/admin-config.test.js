@@ -1,7 +1,7 @@
 import { describe } from 'kixx-test';
 import { assertEqual, assertMatches } from 'kixx-assert';
 
-import { assertValidAdminConfig } from '../../../../plugins/admin/lib/admin-config.js';
+import { assertValidAdminConfig, getPasswordHashingIterations } from '../../../../plugins/admin/lib/admin-config.js';
 import { readAdminManifest } from '../helpers/admin-manifest.js';
 
 
@@ -73,6 +73,23 @@ describe('admin config', ({ it }) => {
                 assertEqual('AssertionError', error?.name, `${ path }: ${ value }`);
                 assertMatches(`ADMIN.${ path } `, error.message);
             }
+        }
+    });
+
+    // The key/value store refuses an expiry under 60 seconds, which would fail
+    // the first request to record a failure.
+    it('refuses a duration the key/value store can\'t keep', () => {
+        for (const path of NUMBER_PATHS.filter((name) => name.endsWith('Seconds'))) {
+            assertMatches(`ADMIN.${ path } must be at least 60`, catchError(() => assertValidAdminConfig(withValue(path, 59)))?.message);
+            assertEqual(null, catchError(() => assertValidAdminConfig(withValue(path, 60))));
+        }
+    });
+
+    it('reads the password hashing iterations, and never falls back', () => {
+        assertEqual(50000, getPasswordHashingIterations({ config: { env: readDefaults() } }));
+
+        for (const config of [ undefined, {}, { env: {} }, { env: { ADMIN: {} } }, { env: withValue('passwordHashing.iterations', '5') } ]) {
+            assertMatches('ADMIN.passwordHashing.iterations', catchError(() => getPasswordHashingIterations({ config }))?.message);
         }
     });
 

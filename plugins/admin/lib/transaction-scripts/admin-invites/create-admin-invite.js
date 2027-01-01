@@ -1,6 +1,5 @@
-import { AssertionError, ForbiddenError } from '../../../kixx/errors/mod.js';
-import { assertNonEmptyString } from '../../../kixx/assertions/mod.js';
-import { isRoleId } from '../../permissions/roles.js';
+import { AssertionError, ForbiddenError } from '../../../../../kixx/errors/mod.js';
+import { assertNonEmptyString } from '../../../../../kixx/assertions/mod.js';
 
 
 const ROLE_FORBIDDEN_MESSAGE = 'The selected role cannot be granted.';
@@ -20,7 +19,7 @@ const ADMIN_ROLE_CATEGORY = 'admin';
  * runtime check: it carries no category, so it satisfies no category check on
  * any attachment path.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context.
+ * @param {import('../../../../../kixx/context/request-context.js').default} context - Active request context.
  * @param {Object} args - Creation arguments.
  * @param {string} args.createdBy - Admin user id authoring the invite.
  * @param {string} args.roleId - Id of the role the invite will confer.
@@ -36,7 +35,7 @@ export async function createAdminInvite(context, args) {
     // invite and is copied verbatim onto the new admin user at redemption. The
     // form only ever renders attachable admin roles, so anything else here is
     // tampering and must fail closed as a 403 rather than a 422 field error.
-    if (!isRoleId(roleId, ADMIN_ROLE_CATEGORY)) {
+    if (!context.getService('AdminRoles').isRoleId(roleId, ADMIN_ROLE_CATEGORY)) {
         throw new ForbiddenError(ROLE_FORBIDDEN_MESSAGE, { code: ROLE_FORBIDDEN_CODE });
     }
 

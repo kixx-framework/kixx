@@ -1,6 +1,6 @@
-import { AssertionError, ConflictError } from '../../../kixx/errors/mod.js';
-import { pbkdf2HashPassword } from '../../lib/password-hashing.js';
-import { getPbkdf2Iterations } from '../../lib/secret-encryption-config.js';
+import { AssertionError, ConflictError } from '../../../../../kixx/errors/mod.js';
+import { pbkdf2HashPassword } from '../../password-hashing.js';
+import { getPasswordHashingIterations } from '../../admin-config.js';
 import { consumeAdminInvite } from '../admin-invites/consume-admin-invite.js';
 
 
@@ -12,8 +12,8 @@ import { consumeAdminInvite } from '../admin-invites/consume-admin-invite.js';
  * consumption happens before the user is written, so a single token never yields
  * two admins.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context.
- * @param {import('../../presentation/forms/admin-users/new-admin-user-form.js').default} form - Validated signup form carrying `email_address`, `password`, and `invite_token`.
+ * @param {import('../../../../../kixx/context/request-context.js').default} context - Active request context.
+ * @param {import('../../forms/new-admin-user-form.js').default} form - Validated signup form carrying `email_address`, `password`, and `invite_token`.
  * @returns {Promise<{ user: Object }>} The authenticated-user view of the created account.
  * @throws {ConflictError} With code `NewUserConflictError` when an admin already exists for the email; the invite is untouched and the submission is retryable.
  * @throws {ConflictError} With code `InviteSpentInEmailRace` when a concurrent signup claimed the email after the invite was consumed; the invite is gone and the submission is not retryable.
@@ -23,10 +23,9 @@ export async function createAdminUserAccount(context, form) {
     const { requestId } = context;
     const { email_address, password } = form;
 
-    // PBKDF2 iteration count is configured per environment so it can be tuned
-    // without a code change. Required here so a misconfigured deployment fails
-    // loudly before writing an AdminUser.
-    const iterations = getPbkdf2Iterations(context);
+    // The iteration count is configured per environment so it can be tuned
+    // without a code change.
+    const iterations = getPasswordHashingIterations(context);
     const passwordHash = await pbkdf2HashPassword(password, iterations);
 
     const adminUsers = context.getCollection('AdminUser');

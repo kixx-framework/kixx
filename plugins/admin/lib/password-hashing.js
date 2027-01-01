@@ -1,4 +1,4 @@
-import { assert, assertNonEmptyString } from '../../kixx/assertions/mod.js';
+import { assert, assertNonEmptyString } from '../../../kixx/assertions/mod.js';
 
 
 // PBKDF2-HMAC-SHA-512 parameters. SALT_BYTES and HASH_BYTES are fixed for all
@@ -12,11 +12,11 @@ const PBKDF2_ALGORITHM = 'pbkdf2-sha512';
 
 /**
  * Derives a PBKDF2-HMAC-SHA-512 hash of `password` and returns a PHC-encoded
- * credential string suitable for storage in `UserRecord.password_hash`.
+ * credential string suitable for storage in the AdminUser record's `passwordHash`.
  *
  * The returned string embeds the iteration count and salt so that
- * `verifyPassword` can reconstruct the hash without reading any env var.
- * Changing `PBKDF2_ITERATIONS` in config therefore does not invalidate
+ * `verifyPassword` can reconstruct the hash without reading the config.
+ * Changing `ADMIN.passwordHashing.iterations` therefore does not invalidate
  * credentials stored under a previous iteration count.
  *
  * @param {string} password - Plaintext password to hash.
@@ -47,7 +47,7 @@ export async function pbkdf2HashPassword(password, iterations) {
  * stored hash value.
  *
  * @param {string} password - Plaintext password to verify.
- * @param {string} phcString - Stored PHC credential string from `UserRecord.password_hash`.
+ * @param {string} phcString - Stored PHC credential string from the AdminUser record's `passwordHash`.
  * @returns {Promise<boolean>} `true` when the password matches the stored hash.
  * @throws {AssertionError} When password or phcString is not a non-empty string,
  *   or when the PHC string is malformed or names an unsupported algorithm.

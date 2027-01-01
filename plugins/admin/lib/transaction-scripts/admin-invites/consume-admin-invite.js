@@ -1,6 +1,6 @@
-import { sha256Hex } from '../../../kixx/utils/crypto.js';
+import { sha256Hex } from '../../../../../kixx/utils/crypto.js';
 import { resolveAdminInvite } from './resolve-admin-invite.js';
-import { AssertionError, ForbiddenError } from '../../../kixx/errors/mod.js';
+import { AssertionError, ForbiddenError } from '../../../../../kixx/errors/mod.js';
 import { ROLE_ROOT_ADMIN } from '../../permissions/roles.js';
 
 
@@ -19,7 +19,7 @@ const INVALID_INVITE_CODE = 'InvalidInvite';
  * token is recorded as a consumed marker. Concurrency races on either path are
  * translated to the expected `InvalidInvite` error rather than a server fault.
  *
- * @param {import('../../../kixx/context/request-context.js').default} context - Active request context.
+ * @param {import('../../../../../kixx/context/request-context.js').default} context - Active request context.
  * @param {string} token - Raw bearer token presented by the signup request.
  * @returns {Promise<{ roles: string[] }>} The role ids the redeemed token confers.
  * @throws {ForbiddenError} With code `InvalidInvite` when the token is not redeemable or was spent concurrently.

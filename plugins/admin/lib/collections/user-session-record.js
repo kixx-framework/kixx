@@ -1,7 +1,7 @@
-import Record from './base-key-value-store-record.js';
-import { ValidationError } from '../../kixx/errors/mod.js';
-import { assert, isNonEmptyString, isValidDate } from '../../kixx/assertions/mod.js';
-import { isIsoDateTime, parseIsoDateTime } from '../lib/iso-date-time.js';
+import Record from '../../../../kixx/key-value-store/base-key-value-store-record.js';
+import { ValidationError } from '../../../../kixx/errors/mod.js';
+import { assert, isNonEmptyString, isValidDate } from '../../../../kixx/assertions/mod.js';
+import { isIsoDateTime, parseIsoDateTime } from '../../../doc-store/mod.js';
 
 
 /**
