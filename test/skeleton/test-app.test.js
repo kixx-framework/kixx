@@ -9,9 +9,15 @@ import { comparePlatformObservation } from '../../test-app/integration-probe/lib
 import { createFakeD1Database } from '../fakes/d1-database.js';
 import { createFakeDurableObjectNamespace, fireFakeAlarm } from '../fakes/durable-object.js';
 import { FakeFixedLengthStream, createFakeR2Bucket } from '../fakes/r2-bucket.js';
+import { createFirstAdministrator } from '../../test-app/lib/first-administrator.js';
 import { createProbeClient } from '../../test-app/probe/probe-client.js';
 import { MEDIA_IMAGES, getMediaPath } from '../../test-app/test/test-helpers/media-fixtures.js';
-import { publishTestAppContent } from '../../test-app/test/test-helpers/publish.js';
+import {
+    PLUGIN_CONTENT_ROOTS,
+    publishContent,
+    publishTestAppContent,
+    readTestAppContent,
+} from '../../test-app/test/test-helpers/publish.js';
 import { assembleTestApp } from '../../tools/lib/assemble-project.js';
 import {
     BUILD_ID,
@@ -37,6 +43,16 @@ const PLATFORM_CHECKS = [ 'kv-get-empty-array', 'sql-transaction-rollback', 'env
 
 // The page the plugin's content root supplies.
 const PLUGIN_PAGE_PATHNAME = '/integration-probe-page';
+
+const LOGIN_PATHNAME = '/login/admin/new';
+
+// The page the plugin adds to the Admin Panel.
+const PANEL_PAGE_PATHNAME = '/admin/integration-probe';
+
+// Made up. No log may hold one.
+const CSRF_TOKEN_SIGNING_SECRET = 'made-up-csrf-signing-secret';
+const ADMIN_BOOTSTRAP_TOKEN = 'made-up-bootstrap-token';
+const ADMINISTRATOR = { emailAddress: 'first@example.com', password: 'made-up-password' };
 
 // Hyperview's rendered-page cache keys, in the key/value store.
 const PAGE_CACHE_PREFIX = 'hyperview_page_cache#';
@@ -225,12 +241,86 @@ function assertJobQueue({ enqueued, job, schedules, withoutKey }) {
     assertEqual('401,401', withoutKey.join(','));
 }
 
+// Opens the panel's pages signed out, creates the first administrator as
+// run-local.js does, signs in through the form, and opens the plugin's page.
+async function useAdminPanel(fetch, origin) {
+    const read = async (pathname, init) => {
+        const response = await fetch(`${ origin }${ pathname }`, { redirect: 'manual', ...init });
+
+        return { status: response.status, headers: response.headers, text: await response.text() };
+    };
+
+    const signedOut = [ await read('/admin'), await read(PANEL_PAGE_PATHNAME) ];
+
+    const account = { fetch, baseUrl: origin, bootstrapToken: ADMIN_BOOTSTRAP_TOKEN, ...ADMINISTRATOR };
+
+    await createFirstAdministrator(account);
+
+    let secondError = null;
+
+    try {
+        await createFirstAdministrator({ ...account, emailAddress: 'second@example.com' });
+    } catch (error) {
+        secondError = error;
+    }
+
+    const login = await read(LOGIN_PATHNAME);
+    const [ , csrfToken ] = login.text.match(/<input type="hidden" name="csrf_token" value="([^"]+)">/) ?? [];
+    const loginCookies = readCookies(login.headers);
+
+    const body = new FormData();
+
+    body.set('csrf_token', csrfToken ?? '');
+    body.set('email_address', ADMINISTRATOR.emailAddress);
+    body.set('password', ADMINISTRATOR.password);
+
+    const signedIn = await read(LOGIN_PATHNAME, { method: 'POST', body, headers: { cookie: loginCookies } });
+
+    const page = await read(PANEL_PAGE_PATHNAME, {
+        headers: { cookie: [ loginCookies, readCookies(signedIn.headers) ].filter(Boolean).join('; ') },
+    });
+
+    return { signedOut, secondError, login, hasCsrfField: Boolean(csrfToken), signedIn, page };
+}
+
+function readCookies(headers) {
+    return headers.getSetCookie().map((header) => header.split(';')[0]).join('; ');
+}
+
+function assertAdminPanel({ signedOut, secondError, login, hasCsrfField, signedIn, page }, { target, logLines }) {
+    for (const { status, headers } of signedOut) {
+        assertEqual(`303 ${ LOGIN_PATHNAME }`, `${ status } ${ headers.get('location') }`);
+    }
+
+    assertEqual('POST /admin-api/v1/users/invite answered 403 (InvalidInvite)', secondError?.message);
+
+    assertEqual(200, login.status);
+    assert(hasCsrfField, 'the sign-in form has no CSRF field');
+    assertEqual(303, signedIn.status);
+
+    assertEqual(200, page.status);
+    assertMatches('<title>Integration probe | Admin</title>', page.text);
+    assertMatches(`<code id="integration-probe-target">${ target }</code>`, page.text);
+    assertMatches(
+        `<a class="admin-nav__link" aria-current="page" href="${ PANEL_PAGE_PATHNAME }">Integration probe</a>`,
+        page.text,
+    );
+
+    const logged = logLines.join('\n');
+
+    assert(logged.length > 0);
+
+    for (const secret of [ CSRF_TOKEN_SIGNING_SECRET, ADMIN_BOOTSTRAP_TOKEN, ...Object.values(ADMINISTRATOR) ]) {
+        assertFalsy(logged.includes(secret), 'the log holds a secret or the email address');
+    }
+}
+
 // Assembling copies about 250 files, which a busy CI runner doesn't always
 // do inside the default second. Every block here gets this much.
 const TIMEOUT = { timeout: 5000 };
 
 
-// The integration suite's test app: the skeleton, core, the theme, the
+// The integration suite's test app: the skeleton, core, the theme, the admin,
 // doc-store, job-queue, and object-store plugins, an /about page, and the
 // integration-probe plugin, assembled once for this file and booted the way
 // the core-only project is. The integration suite runs it on real hosts.
@@ -268,11 +358,11 @@ describe('test app', ({ before, after, describe, it }) => {
         assertMatches(/^# kixx-test-app\n/, project.readFile('README.md'));
     });
 
-    it('locks core and its four plugins with their versions (A-LOCK)', () => {
+    it('locks core and its five plugins with their versions (A-LOCK)', () => {
         const lockfile = JSON.parse(project.readFile('kixx.lock.json'));
         const names = Object.keys(lockfile.files);
 
-        assertEqual('doc-store,integration-probe,job-queue,object-store', Object.keys(lockfile.plugins).sort().join(','));
+        assertEqual('admin,doc-store,integration-probe,job-queue,object-store', Object.keys(lockfile.plugins).sort().join(','));
 
         for (const [ name, { version } ] of Object.entries(lockfile.plugins)) {
             assertEqual(JSON.parse(project.readFile(`plugins/${ name }/plugin.json`)).version, version, name);
@@ -350,11 +440,14 @@ describe('test app', ({ before, after, describe, it }) => {
         }
     });
 
-    it('lists the plugin\'s pages as a content root', () => {
+    // The suite's publish helper compiles with a list of its own.
+    it('lists the content roots the integration suite publishes with: admin\'s, the plugin\'s, and its panel page\'s', () => {
         assertEqual(
-            JSON.stringify([ { plugin: 'integration-probe', pagesDirectory: 'plugins/integration-probe/pages' } ]),
-            JSON.stringify(project.nodeRegistry.contentRoots),
+            'admin plugins/admin/pages,integration-probe plugins/integration-probe/pages,'
+            + 'integration-probe plugins/integration-probe/panel/pages',
+            PLUGIN_CONTENT_ROOTS.map(({ plugin, pagesDirectory }) => `${ plugin } ${ pagesDirectory }`).join(','),
         );
+        assertEqual(JSON.stringify(PLUGIN_CONTENT_ROOTS), JSON.stringify(project.nodeRegistry.contentRoots));
     });
 
     // Read as text: only Cloudflare can load it.
@@ -384,8 +477,8 @@ describe('test app', ({ before, after, describe, it }) => {
     // PLUG-3: the project writer installs them from the payload, as
     // `kixx-dev add` does. The probe's imports of their files copy nothing
     // over them.
-    it('installs doc-store, job-queue, and object-store as plugins, with no extra or missing file, byte for byte (PLUG-3)', () => {
-        for (const plugin of [ 'doc-store', 'job-queue', 'object-store' ]) {
+    it('installs admin, doc-store, job-queue, and object-store as plugins, with no extra or missing file, byte for byte (PLUG-3)', () => {
+        for (const plugin of [ 'admin', 'doc-store', 'job-queue', 'object-store' ]) {
             const source = path.join(PLUGINS_DIRECTORY, plugin);
             const installed = path.join(project.directory, 'plugins', plugin);
             const names = listFiles(source);
@@ -400,8 +493,40 @@ describe('test app', ({ before, after, describe, it }) => {
                 );
             }
 
-            assert(project.nodeRegistry.plugins.has(`${ plugin }:./adapters/node/plugin.js`));
-            assert(project.cloudflareRegistry.plugins.has(`${ plugin }:./adapters/cloudflare/plugin.js`));
+            // Admin has no adapter of its own.
+            const [ onNode, onCloudflare ] = plugin === 'admin'
+                ? [ './plugin.js', './plugin.js' ]
+                : [ './adapters/node/plugin.js', './adapters/cloudflare/plugin.js' ];
+
+            assert(project.nodeRegistry.plugins.has(`${ plugin }:${ onNode }`));
+            assert(project.cloudflareRegistry.plugins.has(`${ plugin }:${ onCloudflare }`));
+        }
+    });
+
+    it('nests the plugin\'s panel page in the Admin Panel\'s shell, behind the sign-in and ahead of its last route (ADM-1)', () => {
+        const [ { routes } ] = project.tooling.describeVirtualHosts(project.virtualHosts);
+        const panel = routes.filter(({ name }) => name.startsWith('admin-panel/'));
+
+        assertEqual(
+            'admin-panel/integration-probe/page /admin/integration-probe{.:suffix}{/},admin-panel/static-pages /admin{/*path}',
+            panel.slice(-2).map(({ name, pattern }) => `${ name } ${ pattern }`).join(','),
+        );
+
+
+        for (const { name, inboundMiddleware } of panel) {
+            assertEqual('authenticateAdminUser', inboundMiddleware[0], `${ name } is not behind the sign-in`);
+        }
+    });
+
+    it('carries the plugin\'s panel link and grant in both registries (ADM-14)', () => {
+        for (const { adminPanel, permissions } of [ project.nodeRegistry, project.cloudflareRegistry ]) {
+            const [ link, ...otherLinks ] = adminPanel.navigation.filter(({ owner }) => owner === 'integration-probe');
+            const [ grant, ...otherGrants ] = permissions.filter(({ owner }) => owner === 'integration-probe');
+
+            assertEqual(0, otherLinks.length + otherGrants.length);
+            assertEqual('developers /integration-probe', `${ link.group } ${ link.path }`);
+            assertEqual('developer', grant.role);
+            assertEqual(JSON.stringify([ link.permission ]), JSON.stringify(grant.grants));
         }
     });
 
@@ -487,6 +612,7 @@ describe('test app', ({ before, after, describe, it }) => {
         let platformCheck;
         let objectStoreUse;
         let jobQueueUse;
+        let adminPanelUse;
 
         before(async () => {
             booted = await bootOnNode(project, {
@@ -495,6 +621,8 @@ describe('test app', ({ before, after, describe, it }) => {
                     DATA_DIRECTORY: path.join(project.temporaryDirectory, 'data'),
                     BUILD_ID,
                     DEPLOY_KEY_HASH,
+                    CSRF_TOKEN_SIGNING_SECRET,
+                    ADMIN_BOOTSTRAP_TOKEN,
                 },
             });
 
@@ -532,6 +660,8 @@ describe('test app', ({ before, after, describe, it }) => {
             jobQueueUse = await useJobQueue(fetch, booted.origin, () => {
                 return booted.appContext.getService('JobQueue').processDueJobs();
             });
+
+            adminPanelUse = await useAdminPanel(fetch, booted.origin);
         });
 
         after(async () => {
@@ -562,6 +692,10 @@ describe('test app', ({ before, after, describe, it }) => {
             assertJobQueue(jobQueueUse);
         });
 
+        it('creates the first administrator once, and shows a signed-in user the page the plugin adds to the panel (ADM-1)', () => {
+            assertAdminPanel(adminPanelUse, { target: 'node', logLines: booted.logLines });
+        });
+
         it('holds a request for the time asked', () => {
             assertEqual(200, held.status);
             assertEqual(20, held.body.held);
@@ -588,6 +722,7 @@ describe('test app', ({ before, after, describe, it }) => {
         let booted;
         let pluginPage;
         let environment;
+        let login;
 
         before(async () => {
             booted = await bootOnNode(project, {
@@ -599,6 +734,8 @@ describe('test app', ({ before, after, describe, it }) => {
 
             pluginPage = { status: response.status, text: await response.text() };
             environment = await fetchJSON(fetch, `${ booted.origin }${ ENVIRONMENT_PATHNAME }`, null);
+            login = await fetch(`${ booted.origin }${ LOGIN_PATHNAME }`);
+            await login.arrayBuffer();
         });
 
         after(async () => {
@@ -609,6 +746,11 @@ describe('test app', ({ before, after, describe, it }) => {
             assertEqual(200, pluginPage.status);
             assertMatches('<h1>Integration probe page</h1>', pluginPage.text);
             assertMatches('<title>Integration probe page</title>', pluginPage.text);
+        });
+
+        it('serves the admin sign-in form with no CSRF signing secret, and warns (SCAF-7)', () => {
+            assertEqual(200, login.status);
+            assertMatches('CSRF_TOKEN_SIGNING_SECRET is not set', booted.logLines.join('\n'));
         });
 
         it('opens the plugin\'s routes with no deploy key', () => {
@@ -628,6 +770,8 @@ describe('test app', ({ before, after, describe, it }) => {
         let used;
         let objectStoreUse;
         let jobQueueUse;
+        let adminPanelUse;
+        let logLines;
         const platformChecks = [];
 
         // A Worker has this global, and object-store's adapter reads it when
@@ -646,6 +790,8 @@ describe('test app', ({ before, after, describe, it }) => {
                     ENVIRONMENT: 'production',
                     BUILD_ID,
                     DEPLOY_KEY_HASH,
+                    CSRF_TOKEN_SIGNING_SECRET,
+                    ADMIN_BOOTSTRAP_TOKEN,
                     DOCUMENT_STORE: createFakeD1Database(),
                     FILES_BUCKET: createFakeR2Bucket(),
                     MEDIA_BUCKET: createFakeR2Bucket(),
@@ -679,6 +825,19 @@ describe('test app', ({ before, after, describe, it }) => {
 
                 platformChecks.push({ name, status: response.status, body: await response.json() });
             }
+
+            // Last: a publish ends the 503 the probe's tests look for.
+            await publishContent({
+                baseUrl: booted.origin,
+                deployKey: DEPLOY_KEY,
+                files: await readTestAppContent(),
+                pluginContentRoots: PLUGIN_CONTENT_ROOTS,
+                templateHelpers: project.cloudflareRegistry.templateHelpers,
+                fetch: booted.fetch,
+            });
+
+            adminPanelUse = await useAdminPanel(booted.fetch, booted.origin);
+            logLines = booted.logLines;
         });
 
         after(() => {
@@ -695,6 +854,10 @@ describe('test app', ({ before, after, describe, it }) => {
 
         it('takes a job, runs it in an alarm, and shows it to the deploy key only (DATA-4, ADM-12)', () => {
             assertJobQueue(jobQueueUse);
+        });
+
+        it('creates the first administrator once, and shows a signed-in user the page the plugin adds to the panel (ADM-1)', () => {
+            assertAdminPanel(adminPanelUse, { target: 'cloudflare', logLines });
         });
 
         it('runs a probe test with the deploy key, refuses without it, and says what it is', () => {

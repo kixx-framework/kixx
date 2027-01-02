@@ -105,6 +105,7 @@ const CORE_1_MODULES = [
     'content-compiler',
     'context',
     'errors',
+    'forms',
     'http-router',
     'hyperview',
     'key-value-store',
@@ -126,9 +127,7 @@ const APPROVED_CORE_ADDITIONS = {
 };
 
 // Modules still in core that a later section removes.
-const LEAVING_CORE = {
-    'permissions': 'S29',
-};
+const LEAVING_CORE = {};
 
 // Imports from the rest of core into a module in LEAVING_CORE, as
 // `{ from, to, removedBy }` with core-relative paths.
@@ -558,7 +557,7 @@ describe('import hygiene', ({ it }) => {
         assertEqual('', formatViolations(violations));
     });
 
-    it('reaches no plugin a plugin doesn\'t depend on, but for its whenInstalled modules (PLUG-1)', () => {
+    it('reaches no plugin a plugin doesn\'t depend on, but for its whenInstalled and panel route modules (PLUG-1)', () => {
         const names = fs.readdirSync(PLUGINS_DIRECTORY).filter((name) => {
             return fs.existsSync(path.join(PLUGINS_DIRECTORY, name, 'plugin.json'));
         });
@@ -616,6 +615,43 @@ describe('import hygiene', ({ it }) => {
                 'notes/mod.js -> notes/lib/uses-store.js -> store/mod.js',
                 findUndeclaredPluginImports(directory, 'notes').join('\n'),
             );
+        } finally {
+            fs.rmSync(directory, { recursive: true, force: true });
+        }
+    });
+
+    it('lets the panel routes of a plugin that hosts no panel import the host', () => {
+        const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'kixx-import-hygiene-'));
+
+        const write = (name, content) => {
+            fs.mkdirSync(path.dirname(path.join(directory, name)), { recursive: true });
+            fs.writeFileSync(path.join(directory, name), content);
+        };
+
+        const findUndeclared = (manifest) => {
+            write('notes/plugin.json', JSON.stringify(manifest));
+            return findUndeclaredPluginImports(directory, 'notes').join('\n');
+        };
+
+        const panelRoutes = [ { module: './panel-routes.js', mount: '/notes', name: 'notes' } ];
+
+        try {
+            write('host/mod.js', '');
+            write('notes/panel-routes.js', "import '../host/mod.js';");
+            write('notes/shell.js', '');
+
+            assertEqual('', findUndeclared({ adminPanel: { routes: panelRoutes } }));
+
+            // The same module, always loaded.
+            const undeclared = 'notes/panel-routes.js -> host/mod.js';
+
+            assertEqual(undeclared, findUndeclared({ routes: panelRoutes }));
+            assertEqual(undeclared, findUndeclared({ routes: panelRoutes, adminPanel: { routes: panelRoutes } }));
+
+            // A host's panel routes load wherever it is installed.
+            assertEqual(undeclared, findUndeclared({
+                adminPanel: { shell: { module: './shell.js', mount: '/panel', name: 'panel' }, routes: panelRoutes },
+            }));
         } finally {
             fs.rmSync(directory, { recursive: true, force: true });
         }
@@ -801,13 +837,18 @@ function listPluginPlatformNeutralFiles() {
         .flatMap(listPlatformNeutralFiles);
 }
 
-// Follows a plugin's imports from every module its manifest names outside
-// `whenInstalled`, and from its mod.js. Returns the way to each file of a plugin
-// that is not in its `dependencies`.
+// Follows a plugin's imports from its mod.js and every module its manifest
+// names, but for those that load only when another plugin is installed: the
+// `whenInstalled` modules, and the panel routes of a plugin with no shell.
+// Returns the way to each file of a plugin that is not in its `dependencies`.
 function findUndeclaredPluginImports(pluginsDirectory, name) {
     const { whenInstalled: _whenInstalled, ...manifest } = JSON.parse(
         fs.readFileSync(path.join(pluginsDirectory, name, 'plugin.json'), 'utf8'),
     );
+
+    if (!manifest.adminPanel?.shell) {
+        delete manifest.adminPanel;
+    }
 
     const allowed = [ name, ...(manifest.dependencies ?? []) ];
     const toPluginsPath = (filepath) => path.relative(pluginsDirectory, filepath).split(path.sep).join('/');

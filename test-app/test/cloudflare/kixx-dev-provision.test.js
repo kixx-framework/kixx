@@ -89,6 +89,10 @@ const REQUIRED_SECRET = 'INTEGRATION_TEST_REQUIRED_SECRET';
 const LATER_SECRET = 'INTEGRATION_TEST_LATER_SECRET';
 const OPTIONAL_SECRET = 'INTEGRATION_TEST_SECRET';
 
+// What the admin plugin declares.
+const CSRF_SECRET = 'CSRF_TOKEN_SIGNING_SECRET';
+const BOOTSTRAP_SECRET = 'ADMIN_BOOTSTRAP_TOKEN';
+
 const DURABLE_OBJECT_CLASSES = 'ContentAddressableIndexStore,IntegrationProbeSqlStore,JobQueueStore';
 
 const DEPLOY_KEY_PATTERN = /^kxdk_[0-9a-f]{64}$/;
@@ -123,6 +127,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
     // The secret values, one per write. None may show up in any output.
     const sentinels = {
+        csrf: createSentinel(),
         required: createSentinel(),
         later: createSentinel(),
         added: createSentinel(),
@@ -223,7 +228,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
             JSON.stringify(block?.OBJECT_STORE),
         );
 
-        await writeSecretsFile(`${ REQUIRED_SECRET }=${ sentinels.required }\n`);
+        await writeSecretsFile(`${ CSRF_SECRET }=${ sentinels.csrf }\n${ REQUIRED_SECRET }=${ sentinels.required }\n`);
     });
 
     step('provision creates the Worker, its namespaces, database, buckets, and secrets, and workers.dev, and records what it made', async () => {
@@ -275,8 +280,11 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
         assertEqual('set', data.secrets?.deployKeyHash);
         assertEqual('generated', data.secrets?.deployKeySource);
-        assertEqual(`${ REQUIRED_SECRET } from secrets-file`, data.secrets.set.map(({ name, source }) => `${ name } from ${ source }`).join(', '));
-        assertEqual(OPTIONAL_SECRET, data.secrets.optionalNotSet.join(','));
+        assertEqual(
+            `${ CSRF_SECRET } from secrets-file, ${ REQUIRED_SECRET } from secrets-file`,
+            data.secrets.set.map(({ name, source }) => `${ name } from ${ source }`).join(', '),
+        );
+        assertEqual(`${ BOOTSTRAP_SECRET },${ OPTIONAL_SECRET }`, data.secrets.optionalNotSet.join(','));
 
         assertMatches(new RegExp(`^https://${ WORKER }\\.[a-z0-9-]+\\.workers\\.dev$`), data.workersDev?.url);
         assertEqual('enabled', data.workersDev?.action);
@@ -332,6 +340,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
         const secretNames = await api.listSecretNames(WORKER);
 
         assert(secretNames.includes('DEPLOY_KEY_HASH'), `the Worker lacks DEPLOY_KEY_HASH; it has ${ secretNames.join(', ') || 'no secret' }`);
+        assert(secretNames.includes(CSRF_SECRET), `the Worker lacks ${ CSRF_SECRET }; it has ${ secretNames.join(', ') }`);
         assert(secretNames.includes(REQUIRED_SECRET), `the Worker lacks ${ REQUIRED_SECRET }; it has ${ secretNames.join(', ') }`);
 
         for (const { namespaceName, namespaceId } of facts.namespaces) {
@@ -403,10 +412,15 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
         assertMatches(LATER_SECRET, await readText('example.env.secrets'));
 
-        await writeSecretsFile(`${ REQUIRED_SECRET }=${ sentinels.required }\n${ LATER_SECRET }=${ sentinels.later }\n`);
+        await writeSecretsFile([
+            `${ CSRF_SECRET }=${ sentinels.csrf }`,
+            `${ REQUIRED_SECRET }=${ sentinels.required }`,
+            `${ LATER_SECRET }=${ sentinels.later }`,
+            '',
+        ].join('\n'));
     });
 
-    step('provision sets the new secret on the existing Worker in one write, and leaves the set one unchanged', async () => {
+    step('provision sets the new secret on the existing Worker in one write, and leaves the set ones unchanged', async () => {
         const run = await kixxDev([ 'cloudflare', 'provision', '-e', ENVIRONMENT ], { timeout: PROVISION_TIMEOUT_MS });
         const data = dataOf(run);
 
@@ -414,7 +428,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
         assertEqual('verified', data.worker.action);
         assertEqual(`${ LATER_SECRET } from secrets-file`, data.secrets.set.map(({ name, source }) => `${ name } from ${ source }`).join(', '));
-        assertEqual(REQUIRED_SECRET, data.secrets.unchangedFromFile.join(','));
+        assertEqual(`${ CSRF_SECRET },${ REQUIRED_SECRET }`, [ ...data.secrets.unchangedFromFile ].sort().join(','));
         assert(typeof data.secrets.versionId === 'string' && data.secrets.versionId !== facts.versionId, 'the secret write made no new version');
 
         facts.deployed = data.secrets.deployed;

@@ -1,0 +1,341 @@
+/* -----------------------------------------------------------------------------
+    Form Field Stack
+
+    Compose .field-stack with .flow on a <form> or form-like container to use
+    the shared field rhythm between direct children. Individual .field blocks
+    still own their internal label / control / message gap.
+----------------------------------------------------------------------------- */
+
+.field-stack {
+    --flow-space: var(--form-field-gap);
+}
+
+/* -----------------------------------------------------------------------------
+    Form Field Row
+
+    Compose .field-row with .cluster on a form whose fields sit side by side,
+    such as a filter bar. Children align on their bottom edge, so controls line
+    up below their labels. Non-field children (buttons, links) take the field
+    control height and center their content, so their tops line up too.
+----------------------------------------------------------------------------- */
+
+.field-row {
+    --cluster-align: flex-end;
+}
+
+.field-row > :not(.field) {
+    display: inline-flex;
+    align-items: center;
+    min-height: 2.75rem;
+}
+
+/* -----------------------------------------------------------------------------
+    Text Fields (single-line inputs) and Selects
+
+    .field wraps a label, the control, optional persistent hint text, and
+    optional validation error text in a column stack. Gap-based spacing — no
+    .flow nesting needed.
+
+    .field__input styles text-like inputs (text, email, password, url,
+    search, number, tel, and the date family) and <textarea>. .field__select
+    shares the same box but is never given `appearance: none`, so a <select>
+    keeps its native dropdown affordance while still lining up with the
+    fields around it.
+
+    Expected structure:
+        .field
+          .field__label
+          .field__input or .field__select
+          .field__hint
+          .field__error
+
+    Modifier:
+      .field--error    — error-colored control border
+----------------------------------------------------------------------------- */
+
+.field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2xs);
+}
+
+.field__label {
+    font-size: var(--text-body);
+    font-weight: var(--weight-medium);
+    color: var(--color-ink);
+    cursor: default;
+}
+
+.field__input,
+.field__select {
+    display: block;
+    width: 100%;
+    min-height: 2.75rem;
+    padding-block: var(--space-2xs);
+    padding-inline: var(--space-sm);
+    border: var(--field-border-width) solid var(--color-field-border);
+    border-radius: var(--control-radius);
+    font: inherit;
+    font-size: var(--text-body);
+    color: var(--color-ink);
+    background: var(--color-field-bg);
+    transition: border-color 150ms ease;
+}
+
+/* Text-like inputs and textarea only — never on .field__select, which needs
+   its native appearance to keep the platform's dropdown affordance. */
+.field__input {
+    -webkit-appearance: none;
+    appearance: none;
+}
+
+.field__input::placeholder {
+    color: var(--color-ink-muted);
+    /* Firefox reduces placeholder opacity by default. */
+    opacity: 1;
+}
+
+.field__input:hover:not(:disabled):not([readonly]),
+.field__select:hover:not(:disabled) {
+    border-color: var(--color-field-border-active);
+}
+
+.field__input:focus,
+.field__select:focus {
+    outline: 2px solid var(--color-focus-outline);
+    outline-offset: 2px;
+    border-color: var(--color-field-border-active);
+}
+
+.field__input:disabled,
+.field__select:disabled {
+    border-color: var(--color-ink-muted);
+    color: var(--color-ink-muted);
+    cursor: not-allowed;
+    opacity: 0.5;
+}
+
+/* Recessed fill rather than a dashed border — a readonly field still reads
+   as a filled-in field, not an unstyled placeholder box. */
+.field__input[readonly] {
+    background: var(--color-surface-sunken);
+}
+
+.field__hint {
+    font-size: var(--text-caption);
+    line-height: var(--leading-normal);
+    color: var(--color-ink-muted);
+}
+
+.field__error {
+    font-size: var(--text-caption);
+    line-height: var(--leading-normal);
+    color: var(--color-status-danger);
+}
+
+/* Error state — applied to the .field wrapper to mark the invalid control. */
+.field--error .field__input,
+.field--error .field__select {
+    border-color: var(--color-field-border-error);
+}
+
+/* -----------------------------------------------------------------------------
+    Text Area Fields (multi-line inputs)
+
+    A <textarea> reuses the .field wrapper and the .field__input class outright,
+    so label, hint, error text, .field--error, and every hover / focus /
+    disabled / readonly state carry over untouched. These rules add only the
+    multi-line specifics: a taller default, a reading-comfortable line-height,
+    and a vertical-only resize grip (horizontal resize would break the column
+    layout).
+----------------------------------------------------------------------------- */
+
+textarea.field__input {
+    /* Roughly three rows before the user grows it. */
+    min-height: 6.5rem;
+    line-height: var(--leading-body);
+    resize: vertical;
+}
+
+/* -----------------------------------------------------------------------------
+    Native Controls
+
+    <select> (via .field__select above), checkboxes, radios, file inputs, and
+    range inputs are left native — the browser and OS keep full control over
+    their affordances (dropdown behavior, checkbox/radio hit targets, the OS
+    file picker). They receive only `font: inherit` (reset.css) and
+    `accent-color` (design-tokens.css); nothing here draws a custom box
+    around them.
+
+    .field--choice lays out a single checkbox or radio beside its label
+    without styling the control itself — for a row of these, repeat the
+    structure and let .flow or .cluster space the rows.
+
+    Expected structure:
+        .field--choice
+          input[type="checkbox"] or input[type="radio"]
+          label
+----------------------------------------------------------------------------- */
+
+.field--choice {
+    display: flex;
+    align-items: center;
+    gap: var(--space-2xs);
+}
+
+/* -----------------------------------------------------------------------------
+    Field Group
+
+    A <fieldset> that names a set of related choices with its <legend>, so
+    assistive technology announces the group name with each control ("Access,
+    Files, list, checkbox"). Use it whenever several checkboxes or radios answer
+    one question; a lone .field--choice needs no group. Groups may nest: an
+    outer group for the question, inner groups for each subject it covers.
+
+    This removes the browser's fieldset border, padding, inline margin, and
+    minimum width (the min-inline-size reset lets the group shrink on narrow
+    screens instead of overflowing). Compose with .flow to space the legend,
+    hint, choices, and error; the group sets that rhythm for its own children.
+    Lay the choices themselves out with .cluster or .flow.
+
+    Expected structure:
+        fieldset.field-group.flow
+          legend.field-group__legend
+          .field-group__hint     (optional)
+          .cluster or .flow of .field--choice rows, or nested .field-group
+          .field-group__error    (optional)
+----------------------------------------------------------------------------- */
+
+.field-group {
+    min-inline-size: 0;
+    /* Only the inline margin is reset: the block margin above the group
+       belongs to the parent .flow, and zeroing it here would erase it. */
+    margin-inline: 0;
+    padding: 0;
+    border: 0;
+}
+
+/* The group owns its internal rhythm. Its children would otherwise inherit
+   the surrounding form's wide field gap; hint and error sit as tightly to
+   their legend and choices as .field's do to its label and control. */
+.field-group > * {
+    --flow-space: var(--space-xs);
+}
+.field-group > .field-group__hint,
+.field-group > .field-group__error {
+    --flow-space: var(--space-2xs);
+}
+
+.field-group__legend {
+    padding: 0;
+    font-size: var(--text-body);
+    font-weight: var(--weight-medium);
+    color: var(--color-ink);
+}
+
+.field-group__hint {
+    font-size: var(--text-caption);
+    line-height: var(--leading-normal);
+    color: var(--color-ink-muted);
+}
+
+.field-group__error {
+    font-size: var(--text-caption);
+    line-height: var(--leading-normal);
+    color: var(--color-status-danger);
+}
+
+/* -----------------------------------------------------------------------------
+    Copy Field
+
+    A labeled, read-only value paired with a copy-to-clipboard button — the
+    display primitive for any value someone might want to copy verbatim (a
+    one-time secret, a URL, an id). The value reuses .field__input outright so
+    its border, padding, font, and readonly sunken-fill state stay in sync
+    with ordinary form fields; only the row layout, button, and status text
+    are specific to this component. Progressive: without JavaScript the value
+    is a plain read-only input, selectable and copyable by hand. With
+    JavaScript, the copy-field behavior in
+    /admin-panel/javascript/admin.js (data-js-behavior="copy-field") adds click-to-select and one-click
+    clipboard writes plus status feedback.
+
+    Expected structure:
+        .copy-field
+          .copy-field__label
+          .copy-field__row
+            .copy-field__value.field__input
+            .copy-field__button
+          .copy-field__status
+----------------------------------------------------------------------------- */
+
+.copy-field {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3xs);
+}
+
+.copy-field__label {
+    font-size: var(--text-body);
+    font-weight: var(--weight-medium);
+    color: var(--color-ink);
+    cursor: default;
+}
+
+.copy-field__row {
+    display: flex;
+    align-items: stretch;
+    gap: var(--space-2xs);
+}
+
+.copy-field__value {
+    /* min-width: 0 lets the input shrink below its content length inside the
+       flex row; the input itself scrolls long values natively on overflow, so
+       no extra overflow handling is needed here. A copied value is usually
+       code-like (a token, an id, a URL), so it keeps the monospace family —
+       the one place mono appears in a control. */
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: var(--font-mono);
+}
+
+/* Mirrors .button's box model (radius, transition, hover inversion), sized to
+   its text label rather than a fixed square — the "icon" is currently a
+   plain-text word, not a glyph. */
+.copy-field__button {
+    flex: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding-inline: var(--space-sm);
+    border: var(--field-border-width) solid var(--color-field-border);
+    border-radius: var(--control-radius);
+    color: var(--color-ink);
+    background: var(--color-bg);
+    transition: background-color 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.copy-field__button:hover {
+    background: var(--color-ink);
+    color: var(--color-ink-on-accent);
+    border-color: var(--color-ink);
+}
+
+.copy-field__button:focus-visible {
+    outline: 2px solid var(--color-focus-outline);
+    outline-offset: 2px;
+}
+
+.copy-field__icon {
+    font-size: 1.15em;
+}
+
+.copy-field__status {
+    /* Reserve one line box (font-size × line-height, not 1em) so status text
+       appearing or clearing does not shift layout. */
+    min-height: 1lh;
+    font-size: var(--text-caption);
+    line-height: var(--leading-normal);
+    color: var(--color-ink-muted);
+}

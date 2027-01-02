@@ -463,7 +463,8 @@ export default class DocumentStore {
             ? undefined
             : decodeCursor(publicCursor, scope);
 
-        this.#logger.info('scan', { type, options });
+        // Never the compared values or the cursor: each can hold private data.
+        this.#logger.info('scan', { type, orderBy, descending, limit });
         const result = await this.#engine.scan(context, type, {
             orderBy,
             descending,
@@ -526,7 +527,8 @@ export default class DocumentStore {
             ? undefined
             : decodeCursor(publicCursor, scope);
 
-        this.#logger.info('query', { type, options });
+        // Never the compared values or the cursor: each can hold private data.
+        this.#logger.info('query', { type, index: options.index, descending, limit });
         const result = await this.#engine.query(context, type, {
             index: options.index,
             descending,

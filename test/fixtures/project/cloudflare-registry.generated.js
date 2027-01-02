@@ -123,3 +123,64 @@ export const jobs = [
     { owner: "visits", name: "count-visits", module: visitsJobsCountVisits },
     { owner: "app", name: "tidy-pages", module: appJobsTidyPages },
 ];
+
+// Every grant a manifest adds to a role: core's, the plugins', the app's.
+export const permissions = [
+    {
+        "owner": "visits",
+        "role": "counter",
+        "grants": [
+            {
+                "action": [
+                    "read",
+                    "reset"
+                ],
+                "resource": "visits"
+            }
+        ]
+    },
+    {
+        "owner": "app",
+        "role": "counter",
+        "grants": [
+            {
+                "action": "*",
+                "resource": "pages"
+            }
+        ]
+    },
+    {
+        "owner": "app",
+        "role": "reader",
+        "grants": [
+            {
+                "action": "read",
+                "resource": "visits"
+            }
+        ]
+    }
+];
+
+// What the manifests add to the admin panel, but for its routes.
+export const adminPanel = {
+    "navigation": [
+        {
+            "owner": "panel",
+            "group": "reference",
+            "label": "Overview",
+            "description": "The panel's first page.",
+            "path": "/"
+        },
+        {
+            "owner": "visits",
+            "group": "content",
+            "label": "Visits",
+            "description": "How many visits there were.",
+            "path": "/visits",
+            "permission": {
+                "action": "read",
+                "resource": "visits"
+            }
+        }
+    ]
+};

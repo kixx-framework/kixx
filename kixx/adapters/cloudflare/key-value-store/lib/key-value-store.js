@@ -42,6 +42,8 @@ const DEFAULT_BINDING_NAME = 'KEY_VALUE_STORE';
  * from this platform and made portable, so other adapters reject the same
  * values with the same messages.
  *
+ * Keys are never logged: one can hold a credential, such as a session id.
+ *
  * @implements {import('../../../../key-value-store/key-value-store-interface.js').KeyValueStoreInterface}
  */
 export default class KeyValueStore {
@@ -62,7 +64,7 @@ export default class KeyValueStore {
 
         const kvStore = this.#getKVStore(context);
         let value;
-        const trace = new TraceLogger(context.logger, 'kv-store-get', { key, options });
+        const trace = new TraceLogger(context.logger, 'kv-store-get', { options });
         try {
             value = await kvStore.get(key, { type, ...cacheTtl });
             trace.ok();
@@ -92,7 +94,7 @@ export default class KeyValueStore {
         const putOptions = this.#resolveExpiration(options);
 
         const kvStore = this.#getKVStore(context);
-        const trace = new TraceLogger(context.logger, 'kv-store-put', { key, options });
+        const trace = new TraceLogger(context.logger, 'kv-store-put', { options });
         try {
             const res = await kvStore.put(key, storedValue, putOptions);
             trace.ok();
@@ -116,7 +118,7 @@ export default class KeyValueStore {
         this.#assertValidKey(key);
 
         const kvStore = this.#getKVStore(context);
-        const trace = new TraceLogger(context.logger, 'kv-store-delete', { key });
+        const trace = new TraceLogger(context.logger, 'kv-store-delete');
         try {
             const res = await kvStore.delete(key);
             trace.ok();

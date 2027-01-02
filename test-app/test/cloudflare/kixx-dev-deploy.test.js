@@ -163,6 +163,9 @@ const {
 
 const REQUIRED_SECRET = 'INTEGRATION_TEST_DEPLOY_SECRET';
 
+// The admin plugin requires it, so the Worker has it from the start.
+const CSRF_SECRET = 'CSRF_TOKEN_SIGNING_SECRET';
+
 const DURABLE_OBJECT_CLASSES = 'ContentAddressableIndexStore,IntegrationProbeSqlStore,JobQueueStore';
 
 // The plugins the last deploy goes without, in the order their dependencies
@@ -205,6 +208,10 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
     const secretValue = createSentinel();
 
     session.hideSecret('the required secret\'s value', secretValue);
+
+    const csrfValue = createSentinel();
+
+    session.hideSecret('the CSRF signing secret\'s value', csrfValue);
 
     let credentials = null;
     let api = null;
@@ -299,6 +306,8 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
     // 2. Provisioning: the Worker holds the placeholder.
 
     step('provision creates the Worker with the placeholder, makes a deploy key, and records the site origin', async () => {
+        await fsp.writeFile(path.join(projectDirectory, `.env.${ ENVIRONMENT }.secrets`), `${ CSRF_SECRET }=${ csrfValue }\n`, { mode: 0o600 });
+
         provisionStarted = true;
 
         const run = await kixxDev([ 'cloudflare', 'provision', '-e', ENVIRONMENT ], { timeout: CLOUDFLARE_TIMEOUT_MS });
@@ -326,6 +335,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
         assertEqual('set', data.secrets?.deployKeyHash);
         assertEqual('generated', data.secrets?.deployKeySource);
+        assertEqual(CSRF_SECRET, data.secrets.set.map(({ name }) => name).join(','));
         assertMatches(new RegExp(`^https://${ WORKER }\\.[a-z0-9-]+\\.workers\\.dev$`), data.workersDev?.url);
 
         facts.origin = data.workersDev.url;
@@ -697,7 +707,7 @@ describeOnTarget([ 'cloudflare' ], TITLE, ({ after, it }) => {
 
             const names = await api.listSecretNames(WORKER);
 
-            assert(names.includes(REQUIRED_SECRET) && names.includes('DEPLOY_KEY_HASH'), `the Worker has ${ names.join(', ') }`);
+            assert([ REQUIRED_SECRET, CSRF_SECRET, 'DEPLOY_KEY_HASH' ].every((name) => names.includes(name)), `the Worker has ${ names.join(', ') }`);
         },
     });
 

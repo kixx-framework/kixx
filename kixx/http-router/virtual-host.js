@@ -1,6 +1,7 @@
 import * as PathToRegexp from '../vendor/path-to-regexp/dist/index.js';
 import { ValidationError } from '../errors/mod.js';
 import HttpRoute from './http-route.js';
+import matchRequestPattern from './match-request-pattern.js';
 import {
     AssertionError,
     assertArray,
@@ -90,6 +91,7 @@ export default class VirtualHost {
      *
      * @param {string} hostname - Hostname to match (e.g., 'www.example.com')
      * @returns {Object|null} Captured parameters if matched (empty object for exact match), null otherwise
+     * @throws {BadRequestError} When a parameter of a matching hostname can't be percent-decoded
      */
     matchHostname(hostname) {
         // Reverse hostname segments for left-to-right matching
@@ -105,7 +107,7 @@ export default class VirtualHost {
 
         // Fall back to pattern matching for dynamic hostname routing
         if (this.#matchPattern) {
-            const res = this.#matchPattern(hostname);
+            const res = matchRequestPattern(this.#matchPattern, hostname);
 
             if (res) {
                 // Return captured parameters (e.g., subdomain variables)

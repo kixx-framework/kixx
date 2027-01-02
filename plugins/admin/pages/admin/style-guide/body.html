@@ -1,0 +1,87 @@
+<header class="admin-content-section__header">
+    <h2>Style Guide</h2>
+    <p>A working reference for the Admin Panel&rsquo;s look, and for the pages you add to it.</p>
+</header>
+
+<div class="callout">
+    <span class="callout__icon" aria-hidden="true">*</span>
+    <div class="callout__body flow">
+        <p class="callout__title">The panel has its own styles</p>
+        <p class="type-body-sm">Everything here comes from the admin plugin&rsquo;s own stylesheet. A change to your site&rsquo;s styles never reaches the panel, and the panel never styles your site.</p>
+    </div>
+</div>
+
+<div class="doc-prose">
+    <p class="type-body-lg">Read this style guide before you write a page for the panel, or change one. It is the live source of truth for the panel&rsquo;s aesthetic, design tokens, layout primitives, type roles, components, and form controls.</p>
+
+    <p>A page that a plugin or your app adds to the panel is styled by the same stylesheet as the panel&rsquo;s own pages, so markup copied from this guide <strong>works there as it is</strong>. Start with <a href="/admin/style-guide/aesthetic">Aesthetic</a> for the rules every panel page keeps.</p>
+
+    <p>The styles are in <code>plugins/admin/static-assets/admin-panel/stylesheets/</code>. The bundle is <code>admin.css</code>, and each file it imports documents the tokens, primitives, or components it defines. To add a page, and its link in the navigation, read <code>admin-panel.md</code> in the plugin&rsquo;s own documentation.</p>
+</div>
+
+<h3 class="type-h3 doc-section-heading">Development workflow</h3>
+<p class="doc-lede">Follow this order when you write a panel page.</p>
+<div class="card-gallery grid-auto">
+    <div class="card flow">
+        <h4 class="type-h4">1. Read the intent</h4>
+        <p class="type-body-sm">Start with <a href="/admin/style-guide/aesthetic">Aesthetic</a>. It sets out the structural rules, the panel&rsquo;s visual choices, and the accessibility floor.</p>
+    </div>
+    <div class="card flow">
+        <h4 class="type-h4">2. Reuse foundations</h4>
+        <p class="type-body-sm">Use <a href="/admin/style-guide/typography">Typography</a>, <a href="/admin/style-guide/colors">Colors</a>, and <a href="/admin/style-guide/layout">Layout</a> before introducing new type, color, spacing, or arrangement rules.</p>
+    </div>
+    <div class="card flow">
+        <h4 class="type-h4">3. Copy the pattern</h4>
+        <p class="type-body-sm">For <a href="/admin/style-guide/buttons">Buttons</a>, <a href="/admin/style-guide/cards">Cards</a>, <a href="/admin/style-guide/forms">Forms</a>, <a href="/admin/style-guide/text-fields">Text Fields</a>, <a href="/admin/style-guide/copy-fields">Copy Fields</a>, <a href="/admin/style-guide/multi-line-text-areas">Multi-Line Text Areas</a>, <a href="/admin/style-guide/callouts">Callouts</a>, and <a href="/admin/style-guide/table-lists">Table Lists</a>, copy the documented anatomy and states instead of inventing parallel markup.</p>
+    </div>
+</div>
+
+<h3 class="type-h3 doc-section-heading">How to use it</h3>
+<div class="doc-prose">
+    <p>Start with the <a href="/admin/style-guide/aesthetic">Aesthetic</a> when you need the design direction behind the system. Then move to the specific foundation or component page for the thing you are building, and copy the documented markup patterns instead of inventing a parallel class vocabulary.</p>
+
+    <p>When the panel has no style for what you need, where the new one goes depends on what it is:</p>
+    <ul>
+        <li>A value changes on one instance &mdash; a scoped custom property set through a stylesheet class.</li>
+        <li>A variant of an existing block &mdash; a modifier class in the block&rsquo;s file.</li>
+        <li>A new reusable component with parts &mdash; a block in <code>components.css</code> or <code>forms.css</code>.</li>
+        <li>Styling that belongs to exactly one page &mdash; that page&rsquo;s <code>page_stylesheet</code> include.</li>
+        <li>A new look for the whole panel &mdash; the shared tokens and the stylesheets that own the rules, then the examples here.</li>
+    </ul>
+
+    <p>A page that comes from another plugin, or from your app, uses a <code>page_stylesheet</code>. The others change files the admin plugin owns, and every panel page with them.</p>
+
+    <p>Inside the admin plugin, prefer a reusable token, primitive, or component to a one-off style, and add an example of it here.</p>
+</div>
+
+<h3 class="type-h3 doc-section-heading">Decision rules</h3>
+<div class="guidelines grid-auto">
+    <div class="card card--accent-secondary guideline guideline--do flow">
+        <p class="guideline__label">Do</p>
+        <ul>
+            <li>Use semantic HTML first; add classes only when the design system needs them.</li>
+            <li>Resolve colors, spacing, type, borders, and radii through existing tokens.</li>
+            <li>Compose layout with primitives before writing bespoke flex or grid CSS.</li>
+            <li>Prefer existing component anatomy, variants, and states over one-off selectors.</li>
+            <li>Use page-local <code>page_stylesheet</code> includes only for styling that truly belongs to one page.</li>
+        </ul>
+    </div>
+    <div class="card card--accent-primary guideline guideline--dont flow">
+        <p class="guideline__label">Avoid</p>
+        <ul>
+            <li>Inline <code>style</code> attributes in templates.</li>
+            <li>Raw color literals or direct <code>--palette-*</code> references inside component rules.</li>
+            <li>New wrappers, modifiers, or utilities when a primitive or component already fits.</li>
+            <li>Reaching past a token or modifier straight to a one-off override for radius, shadow, or color.</li>
+            <li>Your site&rsquo;s own classes, stylesheets, scripts, and partials. None of them is loaded in the panel.</li>
+        </ul>
+    </div>
+</div>
+
+<div class="callout">
+    <span class="callout__icon" aria-hidden="true">*</span>
+    <div class="callout__body flow">
+        <p class="callout__title">Rule of thumb</p>
+        <p>If you need new CSS, first decide whether it is a token, a primitive, a shared component, a form control, or a page-local exception. Then edit the matching file, and update the example here when the pattern is one that other pages can use.</p>
+    </div>
+</div>

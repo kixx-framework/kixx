@@ -1,5 +1,6 @@
 import {
     AssertionError,
+    assert,
     assertNonEmptyString,
     isPlainObject,
     isUndefined,
@@ -25,6 +26,10 @@ const MOUNT_LIST_KEYS = [ 'inboundMiddleware', 'outboundMiddleware', 'errorHandl
  * `inboundMiddleware`, `outboundMiddleware`, and `errorHandlers`, which then
  * apply to every route under the mount.
  *
+ * `children` are routes of other modules, nested under the same mount. They go
+ * before the module's own routes, so a catch-all there never hides one of them,
+ * and the mount's middleware and error handlers apply to them too.
+ *
  * This function only shapes. Patterns, middleware, and targets are validated
  * when the router is built. It never mutates the module's export.
  *
@@ -34,8 +39,9 @@ const MOUNT_LIST_KEYS = [ 'inboundMiddleware', 'outboundMiddleware', 'errorHandl
  * @param {string} [options.mount] - Pathname pattern to nest the routes under
  * @param {string} [options.name] - Name of the mounted route; used only with a mount
  * @param {Array<Object>|Object} options.routes - The routes module's default export
+ * @param {Array<Object>} [options.children] - Route specifications, each with a pattern relative to the mount, to put before the module's own; used only with a mount
  * @returns {Array<Object>} Route specifications to spread into a virtual host's routes
- * @throws {AssertionError} When the default export doesn't have one of the shapes above
+ * @throws {AssertionError} When the default export doesn't have one of the shapes above, or `children` is not an Array or comes without a mount
  */
 export function mountRoutes(options) {
     const {
@@ -44,6 +50,7 @@ export function mountRoutes(options) {
         mount,
         name,
         routes,
+        children,
     } = options ?? {};
 
     assertNonEmptyString(plugin, 'options.plugin must be a non-empty string');
@@ -51,7 +58,11 @@ export function mountRoutes(options) {
 
     const subject = `plugin "${ plugin }" routes module ${ module }`;
 
+    assert(isUndefined(children) || Array.isArray(children), `${ subject } children must be an Array`);
+
     if (isUndefined(mount)) {
+        assert(isUndefined(children), `${ subject } can't take children without a mount`);
+
         if (!Array.isArray(routes)) {
             throw new AssertionError(`${ subject } must export default an Array of route specifications`);
         }
@@ -60,7 +71,7 @@ export function mountRoutes(options) {
     }
 
     if (Array.isArray(routes)) {
-        return [ { pattern: mount, name, routes } ];
+        return [ { pattern: mount, name, routes: prependChildren(children, routes) } ];
     }
 
     if (!isPlainObject(routes)) {
@@ -81,7 +92,7 @@ export function mountRoutes(options) {
         throw new AssertionError(`${ subject } default export must have a routes Array`);
     }
 
-    const mounted = { pattern: mount, name, routes: routes.routes };
+    const mounted = { pattern: mount, name, routes: prependChildren(children, routes.routes) };
 
     for (const key of MOUNT_LIST_KEYS) {
         if (!isUndefined(routes[key])) {
@@ -90,4 +101,8 @@ export function mountRoutes(options) {
     }
 
     return [ mounted ];
+}
+
+function prependChildren(children, routes) {
+    return isUndefined(children) ? routes : children.concat(routes);
 }

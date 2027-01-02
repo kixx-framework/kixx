@@ -27,6 +27,10 @@ const APP_OWNER = 'app';
  */
 
 /**
+ * @typedef {import('./plugin-manifest.js').ManifestGrant} ManifestGrant
+ */
+
+/**
  * A manifest as it applies to this installation: the validated manifest with
  * every `whenInstalled` block whose plugin is installed merged in.
  * @typedef {PluginManifest} EffectiveManifest
@@ -51,6 +55,16 @@ const APP_OWNER = 'app';
  */
 
 /**
+ * What the installed manifests add to the admin panel. Both lists hold what
+ * the shell's owner declares, then what every other plugin declares in entry
+ * order, then what the app declares. With no shell the owners keep entry order.
+ * @typedef {Object} InstallationAdminPanel
+ * @property {?{ owner: string, module: string, mount: string, name: string }} shell - The mount the routes are nested in, or null when no installed plugin hosts a panel
+ * @property {Array<{ owner: string, module: string, mount: (string|undefined), name: (string|undefined) }>} routes - Mounts are relative to the shell's
+ * @property {Array<{ owner: string, group: string, label: string, description: string, path: string, permission: (Object|undefined) }>} navigation
+ */
+
+/**
  * The installed manifests resolved into one ordered model. `owner` is `kixx`,
  * a plugin's name, or `app`. Every list is in entry order: core, then the
  * plugins with each dependency before its dependents and ties broken by name,
@@ -68,6 +82,8 @@ const APP_OWNER = 'app';
  * @property {Array<{ owner: string, configMap: string, shared: string[] }>} r2Buckets - Maps of R2 buckets; `configMap` is the config path of the map, and `shared` names the members that are one bucket for every environment
  * @property {Array<{ owner: string, id: string, module: string }>} migrations - Every migration core, the plugins, and the app declare, sorted by id; `module` is relative to the owner's directory (`app/` for the app)
  * @property {Array<{ owner: string, name: string, module: string }>} jobs - Every background job core, the plugins, and the app declare, sorted by name; `module` is relative to the owner's directory (`app/` for the app)
+ * @property {Array<{ owner: string, role: string, grants: ManifestGrant[] }>} permissions - Every grant core, the plugins, and the app add to a role, in entry order, then the app's
+ * @property {InstallationAdminPanel} adminPanel
  * @property {string[]} templateHelpers - Every template helper name core, the plugins, and the app declare, without repeats, sorted by code unit
  */
 
@@ -81,7 +97,9 @@ const APP_OWNER = 'app';
  * thrown: a dependency that is not installed, a dependency cycle, a plugin
  * that needs another core version, and a service, config key, secret, Durable
  * Object class, route mount, route name, migration id, or job name that is
- * declared twice.
+ * declared twice. The admin panel's routes are checked among themselves, and
+ * its shell, which one plugin may declare, with the other routes. No other
+ * owner's top-level route may be mounted under the shell.
  *
  * @param {Object} options
  * @param {PluginManifest} options.core - Core's manifest, as validatePluginManifest() returned it
@@ -112,6 +130,8 @@ export function resolveInstallation(options) {
         return { name: manifest.name, manifest: createEffectiveManifest(manifest, installedNames) };
     });
 
+    const shells = collect(entries, (manifest) => listShells(manifest));
+
     const installation = {
         entries,
         targets: {},
@@ -124,6 +144,8 @@ export function resolveInstallation(options) {
         r2Buckets: collect(entries, (manifest) => manifest.cloudflare.r2Buckets),
         migrations: collectMigrations(entries, app),
         jobs: collectJobs(entries, app),
+        permissions: collectPermissions(entries, app),
+        adminPanel: createAdminPanel(entries, app, shells[0] ?? null),
         templateHelpers: collectTemplateHelpers(entries, app),
     };
 
@@ -135,7 +157,11 @@ export function resolveInstallation(options) {
         installation.secrets.push({ owner: APP_OWNER, ...secret });
     }
 
-    const mountedRoutes = installation.routes.filter((route) => Object.hasOwn(route, 'mount'));
+    const hasMount = (route) => Object.hasOwn(route, 'mount');
+
+    // The shell is mounted beside the top-level routes, so it shares their check.
+    const mountedRoutes = installation.routes.filter(hasMount).concat(shells);
+    const mountedPanelRoutes = installation.adminPanel.routes.filter(hasMount);
 
     reportShared(problems, 'service', 'is provided by', collectValues(entries, (manifest) => manifest.services));
     reportShared(problems, 'config key', 'is owned by', collectValues(entries, (manifest) => manifest.config.keys));
@@ -143,8 +169,16 @@ export function resolveInstallation(options) {
     reportShared(problems, 'Durable Object class', 'is declared by', installation.durableObjects.map(toClaim('className')));
     reportShared(problems, 'route mount', 'is used by', mountedRoutes.map(toClaim('mount')));
     reportShared(problems, 'route name', 'is used by', mountedRoutes.map(toClaim('name')));
+    reportShared(problems, 'admin panel route mount', 'is used by', mountedPanelRoutes.map(toClaim('mount')));
+    reportShared(problems, 'admin panel route name', 'is used by', mountedPanelRoutes.map(toClaim('name')));
     reportShared(problems, 'migration id', 'is declared by', installation.migrations.map(toClaim('id')));
     reportShared(problems, 'job name', 'is declared by', installation.jobs.map(toClaim('name')));
+
+    reportMountsInPanel(problems, installation.routes.filter(hasMount), shells);
+
+    if (shells.length > 1) {
+        problems.push(`the admin panel shell is declared by ${ joinNames(shells.map(({ owner }) => owner)) }`);
+    }
 
     if (problems.length > 0) {
         const error = new ValidationError(
@@ -357,6 +391,38 @@ function collectJobs(entries, app) {
     return jobs.sort(compareByName);
 }
 
+// In entry order, then the app's. Any number of owners may add to one role.
+function collectPermissions(entries, app) {
+    const permissions = collect(entries, (manifest) => manifest.permissions);
+
+    for (const permission of app?.permissions ?? []) {
+        permissions.push({ owner: APP_OWNER, ...permission });
+    }
+
+    return permissions;
+}
+
+function listShells(manifest) {
+    const { shell } = manifest.adminPanel;
+
+    return shell ? [ shell ] : [];
+}
+
+// The shell's owner comes first, so its own pages and navigation lead the panel.
+function createAdminPanel(entries, app, shell) {
+    const isOwner = (entry) => entry.name === shell?.owner;
+    const ordered = entries.filter(isOwner).concat(entries.filter((entry) => !isOwner(entry)));
+    const toAppRecord = (record) => ({ owner: APP_OWNER, ...record });
+
+    return {
+        shell,
+        routes: collect(ordered, (manifest) => manifest.adminPanel.routes)
+            .concat((app?.adminPanel.routes ?? []).map(toAppRecord)),
+        navigation: collect(ordered, (manifest) => manifest.adminPanel.navigation)
+            .concat((app?.adminPanel.navigation ?? []).map(toAppRecord)),
+    };
+}
+
 // Several owners may declare one helper name, because registering a helper
 // replaces an earlier one of the same name. So the names are a set, and no
 // owner is kept.
@@ -405,6 +471,26 @@ function reportShared(problems, label, verb, claims) {
             : joinNames(distinctOwners);
 
         problems.push(`${ label } "${ value }" ${ verb } ${ who }`);
+    }
+}
+
+// A top-level route under the panel's mount is outside its sign-in check. The
+// host may have one, such as its own sign-in page. An equal mount is reported
+// as shared.
+function reportMountsInPanel(problems, routes, shells) {
+    for (const shell of shells) {
+        // Routes match without regard to case, and a mount can be a pattern,
+        // so "/Admin/visits" and "/admin{/visits}" are under "/admin" too.
+        const prefix = shell.mount.toLowerCase().replace(/\/$/, '');
+
+        for (const { owner, mount } of routes) {
+            const path = mount.toLowerCase();
+            const isUnder = path === prefix || path.startsWith(`${ prefix }/`) || path.startsWith(`${ prefix }{`);
+
+            if (owner !== shell.owner && mount !== shell.mount && isUnder) {
+                problems.push(`route mount "${ mount }" of ${ owner } is under the admin panel's "${ shell.mount }", outside its sign-in check: declare the route in adminPanel.routes`);
+            }
+        }
     }
 }
 

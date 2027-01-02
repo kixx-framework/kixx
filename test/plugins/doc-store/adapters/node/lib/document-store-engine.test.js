@@ -90,6 +90,46 @@ describe('Node DocumentStoreEngine', ({ after, describe }) => {
 
     documentStoreEngineConformance(describe, makeConformanceEngine);
 
+    // Each can hold an email address, or any other value a plugin indexes.
+    describe('log entries', ({ it }) => {
+        it('hold no compared value and no cursor of a query or a scan', async () => {
+            const entries = [];
+            const logger = new Logger({
+                name: 'Test',
+                level: 'DEBUG',
+                writer: { write: (...args) => entries.push(args) },
+            });
+            const engine = new DocumentStoreEngine({ logger, path: ':memory:' });
+            engine.setIndexDefinitions([ { name: 'by_email', jsonPath: '$.email' } ]);
+            const context = { logger };
+
+            try {
+                for (const range of [
+                    { equalTo: 'private-value' },
+                    { greaterThan: 'private-value', lessThan: 'private-value-2' },
+                    { greaterThanOrEqualTo: 'private-value', lessThanOrEqualTo: 'private-value-2' },
+                ]) {
+                    const options = { descending: true, limit: 7, cursor: { key: 'private-value', id: 'n1' }, ...range };
+
+                    // eslint-disable-next-line no-await-in-loop
+                    await engine.query(context, 'Note', { index: 'by_email', ...options });
+                    // eslint-disable-next-line no-await-in-loop
+                    await engine.scan(context, 'Note', { orderBy: 'sortKey', ...options });
+                }
+            } finally {
+                engine.close();
+            }
+
+            const logged = JSON.stringify(entries);
+
+            assertMatches('trace document-store-engine-query', logged);
+            assertMatches('trace document-store-engine-scan', logged);
+            assertMatches('"index":"by_email","descending":true,"limit":7', logged);
+            assertMatches('"orderBy":"sortKey","descending":true,"limit":7', logged);
+            assertEqual(-1, logged.indexOf('private-value'));
+        });
+    });
+
     describe('constructor', ({ it }) => {
         it('throws when logger is not provided', () => {
             const caught = catchError(() => new DocumentStoreEngine({ path: ':memory:' }));

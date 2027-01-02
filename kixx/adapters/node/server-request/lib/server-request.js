@@ -42,6 +42,7 @@ export default class ServerRequest extends BaseServerRequest {
      *   header when resolving `ip`. Enable only when a trusted reverse proxy
      *   sets it; otherwise a direct client could spoof its own IP address.
      * @throws {BadRequestError} When the request target cannot be parsed into a URL
+     * @throws {BadRequestError} When the Web Request constructor refuses the method or the URL
      */
     constructor(nativeRequest, options) {
         const { trustProxy = false } = options ?? {};
@@ -66,7 +67,7 @@ export default class ServerRequest extends BaseServerRequest {
         // method, and id are derived independently above so the contract is not
         // subject to the Request constructor stripping forbidden request headers
         // (such as Host) from its own header set.
-        const bodyDelegate = new Request(url.href, requestInit);
+        const bodyDelegate = createBodyDelegate(url, requestInit, bodyBridge);
 
         super({
             id: getRequestId(nativeRequest),
@@ -95,6 +96,19 @@ export default class ServerRequest extends BaseServerRequest {
      */
     discardUnreadBody() {
         this.#bodyBridge?.discard();
+    }
+}
+
+// The Web Request constructor refuses some requests Node accepts: the TRACE
+// method, and a URL with a username or password in it. Everything given to it
+// here comes from the client, so a refusal is a bad request.
+function createBodyDelegate(url, requestInit, bodyBridge) {
+    try {
+        return new Request(url.href, requestInit);
+    } catch (cause) {
+        // No request object is made, so nobody else can discard the body.
+        bodyBridge?.discard();
+        throw new BadRequestError('Unsupported request method or target', { cause });
     }
 }
 

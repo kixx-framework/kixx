@@ -16,7 +16,7 @@ JSDoc conventions for server-side JavaScript: supported tags, documenting the pu
 
 plugins/README.md
 
-What a plugin is and how it is wired in: the `plugin.json` manifest reference (also the schema of core's `kixx/plugin.json` and the app's `app/app.json`), lifecycle modules and their order (`register`, `initialize`, `start`, `stop`, and on Cloudflare `wake`), the five generated files and how to regenerate them, routes and mounts, config defaults per target, declared secrets and the boot check, plugin content and its collisions with project content, declared template helpers, declared migrations and how they reach the app context, declared background jobs, their module's exports, and the plugin that must be installed for them to run, the deploy key check for operations endpoints, Cloudflare resources (KV namespaces, D1 databases, maps of R2 buckets) and Durable Object classes, installing and removing a plugin with `kixx-dev add` and `kixx-dev remove` (what each writes, and the rules that follow for a plugin author: dependencies, resource names from config paths, defaults, and Durable Object classes), contributing only when another plugin is installed, and thin entry points. Also the ports-and-adapters rules: the three roles, where Node.js and Cloudflare differences live, writing a contract, and checklists for adding a port or a platform.
+What a plugin is and how it is wired in: the `plugin.json` manifest reference (also the schema of core's `kixx/plugin.json` and the app's `app/app.json`), lifecycle modules and their order (`register`, `initialize`, `start`, `stop`, and on Cloudflare `wake`), the five generated files and how to regenerate them, routes and mounts, config defaults per target, declared secrets and the boot check, plugin content and its collisions with project content, declared template helpers, declared migrations and how they reach the app context, declared background jobs, their module's exports, and the plugin that must be installed for them to run, the grants a manifest adds to roles, pages and navigation added to the admin panel and the shell that hosts them, the deploy key check for operations endpoints, Cloudflare resources (KV namespaces, D1 databases, maps of R2 buckets) and Durable Object classes, installing and removing a plugin with `kixx-dev add` and `kixx-dev remove` (what each writes, and the rules that follow for a plugin author: dependencies, resource names from config paths, defaults, and Durable Object classes), contributing only when another plugin is installed, and thin entry points. Also the ports-and-adapters rules: the three roles, where Node.js and Cloudflare differences live, writing a contract, and checklists for adding a port or a platform.
 
 ### Server Error Handling
 
@@ -46,13 +46,19 @@ The unit suite and the integration suite, and which one a test belongs in. Depen
 
 test-app/README.md
 
-Running the integration suite against a real target: the test app (the skeleton, core, the doc-store, job-queue, and object-store plugins, and the test-only `integration-probe` plugin with its test routes, two migrations, and five jobs), `run-local.js`, which builds and starts the test app on this machine and runs the suite against it, the runner's target options, its environment variables and the deploy key, timeouts and path selection, and who runs it. Covers the probe, which runs shared conformance suites inside a running server: its protocol, mounting it, and using `createProbeClient` and `describeProbeSuite` in an integration test.
+Running the integration suite against a real target: the test app (the skeleton, core, the admin, doc-store, job-queue, and object-store plugins, and the test-only `integration-probe` plugin with its test routes, Admin Panel page, two migrations, and five jobs), `run-local.js`, which builds and starts the test app on this machine and runs the suite against it, the runner's target options, its environment variables, the deploy key, the first administrator, signing in to the Admin Panel within its rate limits and without showing a secret, timeouts and path selection, and who runs it. Covers the probe, which runs shared conformance suites inside a running server: its protocol, mounting it, and using `createProbeClient` and `describeProbeSuite` in an integration test.
+
+### Forms
+
+kixx/forms/README.md
+
+Turning untrusted input into a validated value with a form: the schema, constructor, `validate()`, and `toJSON()` every form has, HTML forms on `BaseForm` and their render metadata, API-only forms, and the normalization helpers in `form-fields.js`. Also using the CSRF helpers in `csrf.js`, who registers the `CsrfTokenSigner` service, and registering one in an app without the admin plugin.
 
 ### Cross-Site Request Forgery Protection
 
 docs/cross-site-request-forgery.md
 
-The CSRF threat model and the protection for browser HTML forms that sign in or mutate admin state: form rendering and submission, per-handler enforcement (every new mutating HTML route must adopt it), token lifecycle, and tradeoffs.
+The CSRF threat model and the protection for browser HTML forms that sign in or mutate admin state: form rendering and submission, the signing secret and the plugin that owns it, per-handler enforcement (every new mutating HTML route must adopt it), token lifecycle, and tradeoffs.
 
 ### Configuration Internals
 
@@ -126,6 +132,18 @@ plugins/job-queue/docs/jobs.md
 
 Writing background jobs: declaring one in a manifest, a job module's exports, handlers and at-least-once delivery, enqueueing now or later with a dedupe key, UTC cron schedules, errors and retries, operating the queue, and testing a handler. The contract is `plugins/job-queue/lib/job-queue-interface.js`.
 
+### Admin Plugin
+
+plugins/admin/README.md
+
+The admin plugin: installing it with `kixx-dev add admin` (which installs doc-store too), signing up, in, and out, making the first administrator, what is rate limited and by which address, its two secrets and the development fallback for `CSRF_TOKEN_SIGNING_SECRET`, the `ADMIN` config, the four roles and how any manifest adds grants to one, the Admin Panel at `/admin` (the dashboard, the invites page and its permissions, and the navigation built from every manifest's `adminPanel` key), its services (`CsrfTokenSigner`, `AdminRoles`, `AdminNavigation`), its four collections and the store each is in, the pages, templates, and assets it ships, and its public entry `mod.js` (`authorize`, `requirePermission`, `evaluatePermissions`).
+
+### Adding a Page to the Admin Panel
+
+plugins/admin/docs/admin-panel.md
+
+For a plugin author, or an app, that adds a page to the Admin Panel: the `adminPanel` and `permissions` manifest keys with a worked example, the route module and why `authorize` belongs on it, where the page's content goes, the base template and the partial a page may use, its styles and its own script, what the page's template sees, the four navigation groups, and a checklist.
+
 ### Data Migrations
 
 plugins/doc-store/docs/migrations.md
@@ -136,7 +154,7 @@ Migrations the app and plugins declare in their manifests and an operator runs o
 
 usage-docs/kixx-app/admin-api.md
 
-For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; so do the jobs endpoints, which list jobs and schedules, read one job, and retry a failed one. The invite endpoint is one no plugin mounts yet.
+For operators: the `/admin-api/v1` endpoints. The migrations endpoints (list, run one batch, dry runs, `force`, the ledger lifecycle and its 409s) and the media upload take the deploy key; so do the jobs endpoints, which list jobs and schedules, read one job, and retry a failed one. The admin plugin's invite endpoint takes the invite's token.
 
 ### Key/Value Store
 
@@ -178,7 +196,7 @@ Version-checked JSON:API access to registered Collections at `/admin-data-api/v1
 
 docs/frontend-development-guide.md
 
-HTML, CSS, and browser JavaScript conventions: where frontend source lives (`pages/`, `templates/`, `static-assets/`, `public/`) and how `page.json` directives treat files, public pages as the default with `admin.css` layered on `stylesheet.css`, no inline styles, stylesheet organization and formatting, BEM, design tokens, the `light-dark()` scheme and theme toggle, typography, layout primitives, composition, page-local CSS, `data-js-behavior` hooks in `site.js`, and verifying frontend work.
+HTML, CSS, and browser JavaScript conventions: where frontend source lives (`pages/`, `templates/`, `static-assets/`, `public/`) and how `page.json` directives treat files, public pages as the default, the Admin Panel's own templates, stylesheet bundle, and script in the admin plugin, no inline styles, stylesheet organization and formatting, BEM, design tokens, the `light-dark()` scheme and theme toggle, typography, layout primitives, composition, page-local CSS, `data-js-behavior` hooks in `site.js`, and verifying frontend work.
 
 ## v6 Reference App
 
@@ -194,7 +212,7 @@ Domain logic as one async function per user action: when not to write one, files
 
 reference-app/app/presentation/README.md
 
-HTTP and Hyperview integration: route patterns, handler and middleware execution order, response cache policy, reverse routing and target names, request handlers and error handling, `HyperviewPageHandler`, and the `RequestContext`, `ServerRequest`, and `ServerResponse` APIs. Covers HTML and API-only Forms, normalization helpers, CSRF helpers, recipes (page, form workflow, JSON:API endpoint, static assets), page context, and the `/admin` sidebar.
+HTTP and Hyperview integration: route patterns, handler and middleware execution order, response cache policy, reverse routing and target names, request handlers and error handling, `HyperviewPageHandler`, and the `RequestContext`, `ServerRequest`, and `ServerResponse` APIs. Its Forms and CSRF sections are superseded by `kixx/forms/README.md`. Covers recipes (page, form workflow, JSON:API endpoint, static assets), page context, and the `/admin` sidebar.
 
 ### Administrative Data API Resources
 
@@ -208,8 +226,8 @@ reference-app/templates/README.md
 
 Kixx Mustache-style templates as rendered by Hyperview: the Hyperview context, expressions and name resolution, sections, falsiness, delimiters, whitespace, built-in helpers, Hyperview helpers (`assetUrl`, `formatDate`, `markup`, `truncate`), HTML escaping, partials, custom helpers, and errors.
 
-### Style Guide (Live Design System)
+### Admin Panel Style Guide
 
-reference-app/pages/admin/style-guide/
+plugins/admin/pages/admin/style-guide/
 
-The live design system, served at `/admin/style-guide` (admin sign-in required); each subdirectory is one page whose content is in `body.html`. Start with `aesthetic/`. Foundation pages (`typography/`, `colors/`, `layout/`) and component pages (`buttons/`, `callouts/`, `cards/`, `forms/`, `text-fields/`, `multi-line-text-areas/`, `copy-fields/`, `table-lists/`) document markup, variants, and usage rules. Read the relevant pages before writing or reviewing markup or CSS, and add a page (plus a link in `reference-app/templates/partials/admin-nav.html`) when creating a shared component.
+The Admin Panel's UI reference, served at `/admin/style-guide` (admin sign-in required); it describes the panel's own stylesheet, not the site's theme. Each subdirectory is one page whose content is in `body.html`. Start with `aesthetic/`. Foundation pages (`typography/`, `colors/`, `layout/`) and component pages (`buttons/`, `callouts/`, `cards/`, `forms/`, `text-fields/`, `multi-line-text-areas/`, `copy-fields/`, `table-lists/`) document markup, variants, and usage rules. Read the relevant pages before writing or reviewing a panel page, and add a page (plus a link in `plugins/admin/templates/partials/admin/nav.html`) when creating a shared component.

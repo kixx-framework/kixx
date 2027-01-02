@@ -1,14 +1,14 @@
 /**
  * The real `kixx-dev add` and `kixx-dev remove`, run as child processes the
  * way a developer runs them, against a copy of the built test app: take
- * its four plugins out, in the order their dependencies allow, put
- * job-queue, object-store, and doc-store back from the payload `kixx-dev`
- * carries, and meet the refusals (PLUG-3, PLUG-4, QA-4).
+ * its five plugins out, in the order their dependencies allow, put
+ * job-queue, object-store, doc-store, and admin back from the payload
+ * `kixx-dev` carries, and meet the refusals (PLUG-3, PLUG-4, QA-4).
  *
- * The built test app holds the doc-store, job-queue, and object-store
+ * The built test app holds the admin, doc-store, job-queue, and object-store
  * plugins, installed as `add` installs them, and the integration-probe
- * plugin, which depends on all three and which no payload carries. Nothing here starts a server or needs a
- * deploy key.
+ * plugin, which depends on all of them but admin and which no payload
+ * carries. Nothing here starts a server or needs a deploy key.
  *
  * The steps run in order and each needs what the one before left. A step is
  * a block of its own, with at most two `kixx-dev` runs, because every block
@@ -33,6 +33,7 @@ const KIXX_DEV_TIMEOUT_MS = 4500;
 const LOCKFILE = 'kixx.lock.json';
 const ROUTES = 'routes.generated.js';
 const CLOUDFLARE_CONFIG = 'cloudflare-config.jsonc';
+const ADMIN_DIRECTORY = 'plugins/admin';
 const DOC_STORE_DIRECTORY = 'plugins/doc-store';
 const JOB_QUEUE_DIRECTORY = 'plugins/job-queue';
 const OBJECT_STORE_DIRECTORY = 'plugins/object-store';
@@ -76,11 +77,13 @@ describeOnTarget([ 'local' ], 'local: kixx-dev add and remove', ({ before, after
     step('remove refuses a plugin another plugin depends on (exit 30), and changes nothing', async () => {
         const filesBefore = await listProjectFiles();
 
-        for (const plugin of [ 'doc-store', 'object-store' ]) {
+        const dependents = { 'doc-store': 'admin,integration-probe', 'object-store': 'integration-probe' };
+
+        for (const [ plugin, names ] of Object.entries(dependents)) {
             const refused = refusalOf(await kixxDev([ 'remove', plugin ]), 30, 'PluginInUse');
 
             assertEqual(plugin, refused.data?.plugin);
-            assertEqual('integration-probe', refused.data?.dependents?.join(','));
+            assertEqual(names, [ ...refused.data?.dependents ?? [] ].sort().join(','));
         }
 
         assertEqual(filesBefore.join('\n'), (await listProjectFiles()).join('\n'));
@@ -109,7 +112,7 @@ describeOnTarget([ 'local' ], 'local: kixx-dev add and remove', ({ before, after
         );
 
         assertFalsy(await exists('plugins/integration-probe'), 'plugins/integration-probe is still there');
-        assertEqual('doc-store,job-queue,object-store', Object.keys((await readLockfile()).plugins).sort().join(','));
+        assertEqual('admin,doc-store,job-queue,object-store', Object.keys((await readLockfile()).plugins).sort().join(','));
     });
 
     // CF-2: the entry destroys the class's data, so `remove` prints it and
@@ -129,6 +132,16 @@ describeOnTarget([ 'local' ], 'local: kixx-dev add and remove', ({ before, after
         assertFalsy(await exists(JOB_QUEUE_DIRECTORY), 'plugins/job-queue is still there');
         assertEqual(originalCloudflareConfig, await readProjectFile(CLOUDFLARE_CONFIG));
         assertFalsy((await readProjectFile(ROUTES)).includes(JOB_QUEUE_DIRECTORY), 'the jobs routes are still there');
+        assertEqual('admin,doc-store,object-store', Object.keys((await readLockfile()).plugins).sort().join(','));
+    });
+
+    step('remove takes out admin with its routes, and lists the two secrets it leaves (PLUG-4)', async () => {
+        const removed = dataOf(await kixxDev([ 'remove', 'admin' ]));
+
+        assertEqual('ADMIN_BOOTSTRAP_TOKEN,CSRF_TOKEN_SIGNING_SECRET', [ ...removed.remains.secrets ].sort().join(','));
+
+        assertFalsy(await exists(ADMIN_DIRECTORY), 'plugins/admin is still there');
+        assertFalsy((await readProjectFile(ROUTES)).includes(ADMIN_DIRECTORY), 'the admin routes are still there');
         assertEqual('doc-store,object-store', Object.keys((await readLockfile()).plugins).sort().join(','));
     });
 
@@ -262,6 +275,42 @@ describeOnTarget([ 'local' ], 'local: kixx-dev add and remove', ({ before, after
 
         assertEqual(true, removed.forced);
         assertFalsy(await exists(DOC_STORE_DIRECTORY), 'plugins/doc-store is still there');
+    });
+
+    // The project has no doc-store: the step before took it out.
+    step('add installs admin with doc-store, which it depends on, and lists its two secrets (PLUG-3, SEC-2)', async () => {
+        const added = dataOf(await kixxDev([ 'add', 'admin' ]));
+
+        assertEqual(
+            'admin installed,doc-store installed',
+            added.plugins.map(({ name, action }) => `${ name } ${ action }`).sort().join(','),
+        );
+        assertEqual(
+            'ADMIN_BOOTSTRAP_TOKEN false,CSRF_TOKEN_SIGNING_SECRET outsideDevelopment',
+            added.secrets
+                .filter(({ owner }) => owner === 'admin')
+                .map(({ name, required }) => `${ name } ${ required }`)
+                .sort()
+                .join(','),
+        );
+
+        const lockfile = await readLockfile();
+
+        for (const plugin of [ 'admin', 'doc-store' ]) {
+            assertEqual(
+                JSON.stringify(listPluginDigests(originalLockfile, plugin)),
+                JSON.stringify(listPluginDigests(lockfile, plugin)),
+            );
+        }
+
+        assert((await readProjectFile(ROUTES)).includes(`${ ADMIN_DIRECTORY }/routes/panel-shell.js`), 'the panel did not come back');
+    });
+
+    step('remove refuses doc-store while admin is installed (exit 30)', async () => {
+        const refused = refusalOf(await kixxDev([ 'remove', 'doc-store' ]), 30, 'PluginInUse');
+
+        assertEqual('admin', refused.data?.dependents?.join(','));
+        assert(await exists(DOC_STORE_DIRECTORY), 'plugins/doc-store is gone');
     });
 
     step('add refuses a plugin kixx-dev does not carry (exit 2)', async () => {

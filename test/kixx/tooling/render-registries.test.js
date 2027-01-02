@@ -151,6 +151,10 @@ function makeVisits(overrides) {
         templateHelpers: [ 'visitCount', 'Ordinal' ],
         migrations: [ { id: '2026-12-17-create-visits-table', module: './migrations/create-visits-table.js' } ],
         jobs: [ { name: 'count-visits', module: './jobs/count-visits.js' } ],
+        permissions: [ { role: 'developer', grants: [ { action: [ 'list', 'view' ], resource: 'visits' } ] } ],
+        adminPanel: {
+            navigation: [ { group: 'content', label: 'Visits', description: 'Counts visits.', path: '/visits' } ],
+        },
         whenInstalled: {
             admin: {
                 routes: [ { module: './admin-routes.js', mount: '/admin/visits', name: 'admin-visits' } ],
@@ -165,6 +169,7 @@ function makeApp() {
         templateHelpers: [ 'initials', 'formatDate' ],
         migrations: [ { id: '2026-12-16-seed', module: './migrations/seed.js' } ],
         jobs: [ { name: 'tidy', module: './jobs/tidy.js' } ],
+        permissions: [ { role: 'developer', grants: [ { action: '*', resource: 'pages' } ] } ],
     }, { file: 'app/app.json' });
 }
 
@@ -320,6 +325,46 @@ describe('renderRegistryFiles', ({ describe }) => {
                 '    { owner: "visits", name: "count-visits", module: visitsJobsCountVisits },',
                 '    { owner: "app", name: "tidy", module: appJobsTidy },',
                 '];',
+                '',
+                '// Every grant a manifest adds to a role: core\'s, the plugins\', the app\'s.',
+                'export const permissions = [',
+                '    {',
+                '        "owner": "visits",',
+                '        "role": "developer",',
+                '        "grants": [',
+                '            {',
+                '                "action": [',
+                '                    "list",',
+                '                    "view"',
+                '                ],',
+                '                "resource": "visits"',
+                '            }',
+                '        ]',
+                '    },',
+                '    {',
+                '        "owner": "app",',
+                '        "role": "developer",',
+                '        "grants": [',
+                '            {',
+                '                "action": "*",',
+                '                "resource": "pages"',
+                '            }',
+                '        ]',
+                '    }',
+                '];',
+                '',
+                '// What the manifests add to the admin panel, but for its routes.',
+                'export const adminPanel = {',
+                '    "navigation": [',
+                '        {',
+                '            "owner": "visits",',
+                '            "group": "content",',
+                '            "label": "Visits",',
+                '            "description": "Counts visits.",',
+                '            "path": "/visits"',
+                '        }',
+                '    ]',
+                '};',
             ]), files.get(NODE_REGISTRY_FILE_NAME));
         });
 
@@ -415,6 +460,46 @@ describe('renderRegistryFiles', ({ describe }) => {
                 '    { owner: "visits", name: "count-visits", module: visitsJobsCountVisits },',
                 '    { owner: "app", name: "tidy", module: appJobsTidy },',
                 '];',
+                '',
+                '// Every grant a manifest adds to a role: core\'s, the plugins\', the app\'s.',
+                'export const permissions = [',
+                '    {',
+                '        "owner": "visits",',
+                '        "role": "developer",',
+                '        "grants": [',
+                '            {',
+                '                "action": [',
+                '                    "list",',
+                '                    "view"',
+                '                ],',
+                '                "resource": "visits"',
+                '            }',
+                '        ]',
+                '    },',
+                '    {',
+                '        "owner": "app",',
+                '        "role": "developer",',
+                '        "grants": [',
+                '            {',
+                '                "action": "*",',
+                '                "resource": "pages"',
+                '            }',
+                '        ]',
+                '    }',
+                '];',
+                '',
+                '// What the manifests add to the admin panel, but for its routes.',
+                'export const adminPanel = {',
+                '    "navigation": [',
+                '        {',
+                '            "owner": "visits",',
+                '            "group": "content",',
+                '            "label": "Visits",',
+                '            "description": "Counts visits.",',
+                '            "path": "/visits"',
+                '        }',
+                '    ]',
+                '};',
             ]), files.get(CLOUDFLARE_REGISTRY_FILE_NAME));
         });
 
@@ -541,7 +626,7 @@ describe('renderRegistryFiles', ({ describe }) => {
         const cloudflare = files.get(CLOUDFLARE_REGISTRY_FILE_NAME);
 
         it('gives both targets the same export names', () => {
-            assertEqual('LoggerWriter,ServerRequest,configDefaults,contentRoots,jobs,migrations,plugins,secrets,templateHelpers', exportNames(node));
+            assertEqual('LoggerWriter,ServerRequest,adminPanel,configDefaults,contentRoots,jobs,migrations,permissions,plugins,secrets,templateHelpers', exportNames(node));
             assertEqual(exportNames(node), exportNames(cloudflare));
         });
 
@@ -627,7 +712,9 @@ describe('renderRegistryFiles', ({ describe }) => {
             assert(text.includes('\nexport const contentRoots = [];\n'));
             assert(text.includes('\nexport const templateHelpers = [];\n'));
             assert(text.includes('\nexport const migrations = [];\n'));
-            assert(text.endsWith('\nexport const jobs = [];\n'));
+            assert(text.includes('\nexport const jobs = [];\n'));
+            assert(text.includes('\nexport const permissions = [];\n'));
+            assert(text.endsWith('\nexport const adminPanel = {\n    "navigation": []\n};\n'));
             assertEqual(0, linesMatching(text, /^import \* as /).length);
         });
 
@@ -661,6 +748,13 @@ describe('renderRegistryFiles', ({ describe }) => {
 
             assertEqual(expected, linesMatching(node, /^ {4}\{ owner: .* name: /).join('\n'));
             assertEqual(expected, linesMatching(cloudflare, /^ {4}\{ owner: .* name: /).join('\n'));
+        });
+
+        it('carries the same grants for both targets, in the model\'s order', () => {
+            const expected = JSON.stringify(makeInstallation().permissions);
+
+            assertEqual(expected, JSON.stringify(readDataExport(node, 'permissions')));
+            assertEqual(expected, JSON.stringify(readDataExport(cloudflare, 'permissions')));
         });
 
         it('imports a module once when it is both a lifecycle module and a job', () => {
@@ -772,6 +866,78 @@ describe('renderRegistryFiles', ({ describe }) => {
 
             assertEqual(1, linesMatching(text, /mountRoutes\(\{/).length);
             assertFalsy(text.includes('admin-routes.js'));
+        });
+
+        // One plugin adds panel pages, and so does the app.
+        function renderPanel(plugins) {
+            const app = validateAppManifest({
+                adminPanel: { routes: [ { module: './panel/notes.js', mount: '/notes', name: 'notes' } ] },
+            }, { file: 'app/app.json' });
+
+            const jobs = makePlugin('jobs', {
+                routes: [ { module: './routes.js', mount: '/jobs-api', name: 'jobs-api' } ],
+                adminPanel: { routes: [ { module: './panel-routes.js', mount: '/jobs', name: 'jobs' } ] },
+            });
+
+            return render(resolveInstallation({ core: makeBareCore(), plugins: [ jobs, ...plugins ], app }))
+                .get(ROUTES_REGISTRY_FILE_NAME);
+        }
+
+        it('nests the panel routes in the shell, its owner\'s first, after the owner\'s other routes', () => {
+            const text = renderPanel([
+                makePlugin('panel', {
+                    routes: [ { module: './auth.js' } ],
+                    adminPanel: {
+                        shell: { module: './shell.js', mount: '/admin', name: 'admin-panel' },
+                        routes: [ { module: './pages.js' } ],
+                    },
+                }),
+                makePlugin('zebra', { routes: [ { module: './routes.js' } ] }),
+            ]);
+
+            assertEqual(toText([
+                ...HEADER,
+                '',
+                'import { mountRoutes } from "./kixx/http-router/mount-routes.js";',
+                'import jobsRoutes from "./plugins/jobs/routes.js";',
+                'import panelAuth from "./plugins/panel/auth.js";',
+                'import panelShell from "./plugins/panel/shell.js";',
+                'import zebraRoutes from "./plugins/zebra/routes.js";',
+                'import panelPages from "./plugins/panel/pages.js";',
+                'import jobsPanelRoutes from "./plugins/jobs/panel-routes.js";',
+                'import appPanelNotes from "./app/panel/notes.js";',
+                '',
+                '// Every route the installed plugins contribute, in order. Spread it into a',
+                '// virtual host\'s routes, before the catch-all.',
+                'export const pluginRoutes = [',
+                '    ...mountRoutes({ plugin: "jobs", module: "./routes.js", mount: "/jobs-api", name: "jobs-api", routes: jobsRoutes }),',
+                '    ...mountRoutes({ plugin: "panel", module: "./auth.js", routes: panelAuth }),',
+                '    ...mountRoutes({ plugin: "panel", module: "./shell.js", mount: "/admin", name: "admin-panel", routes: panelShell, children: [',
+                '        ...mountRoutes({ plugin: "panel", module: "./pages.js", routes: panelPages }),',
+                '        ...mountRoutes({ plugin: "jobs", module: "./panel-routes.js", mount: "/jobs", name: "jobs", routes: jobsPanelRoutes }),',
+                '        ...mountRoutes({ plugin: "app", module: "./panel/notes.js", mount: "/notes", name: "notes", routes: appPanelNotes }),',
+                '    ] }),',
+                '    ...mountRoutes({ plugin: "zebra", module: "./routes.js", routes: zebraRoutes }),',
+                '];',
+            ]), text);
+        });
+
+        it('imports no panel route module when no installed plugin hosts a panel', () => {
+            const text = renderPanel([]);
+
+            assertEqual(1, linesMatching(text, /mountRoutes\(\{/).length);
+            assertFalsy(text.includes('panel-routes.js'));
+            assertFalsy(text.includes('notes.js'));
+        });
+
+        it('mounts a shell with no panel routes as any other module', () => {
+            const plugin = makePlugin('panel', {
+                adminPanel: { shell: { module: './shell.js', mount: '/admin', name: 'admin-panel' } },
+            });
+            const text = render(resolveInstallation({ core: makeBareCore(), plugins: [ plugin ] }))
+                .get(ROUTES_REGISTRY_FILE_NAME);
+
+            assert(text.includes('    ...mountRoutes({ plugin: "panel", module: "./shell.js", mount: "/admin", name: "admin-panel", routes: panelShell }),'));
         });
 
         it('imports a module once when it is mounted twice', () => {

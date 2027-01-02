@@ -326,6 +326,82 @@ describe('bootApplication', ({ it, describe }) => {
         });
     });
 
+    describe('with declared permissions', ({ it }) => {
+        it('exposes them on the application context, frozen, before any hook runs', () => {
+            const permissions = [
+                { owner: 'visits', role: 'developer', grants: [ { action: '*', resource: 'visits' } ] },
+            ];
+            let seen = null;
+
+            const { appContext } = boot({
+                permissions,
+                plugins: new Map([ [ 'visits', {
+                    register(context) {
+                        seen = context.permissions;
+                    },
+                } ] ]),
+            });
+
+            assertEqual(appContext.permissions, seen);
+            assertEqual(JSON.stringify(permissions), JSON.stringify(seen));
+            assert(Object.isFrozen(seen[0].grants[0]));
+        });
+
+        it('exposes an empty list when the option is absent', () => {
+            assertEqual(0, boot().appContext.permissions.length);
+        });
+
+        it('throws an AssertionError before any hook runs when the option is not an array', () => {
+            let registered = false;
+
+            const error = catchError(() => boot({
+                permissions: new Map(),
+                plugins: new Map([ [ 'visits', {
+                    register() {
+                        registered = true;
+                    },
+                } ] ]),
+            }));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches('options.permissions', error.message);
+            assertEqual(false, registered);
+        });
+    });
+
+    describe('with declared admin panel navigation', ({ it }) => {
+        it('exposes it on the application context, frozen, before any hook runs', () => {
+            const adminPanel = {
+                navigation: [ { owner: 'visits', group: 'content', label: 'Visits', description: 'Counts visits.', path: '/visits' } ],
+            };
+            let seen = null;
+
+            const { appContext } = boot({
+                adminPanel,
+                plugins: new Map([ [ 'visits', {
+                    register(context) {
+                        seen = context.adminPanel;
+                    },
+                } ] ]),
+            });
+
+            assertEqual(appContext.adminPanel, seen);
+            assertEqual(JSON.stringify(adminPanel), JSON.stringify(seen));
+            assert(Object.isFrozen(seen.navigation[0]));
+        });
+
+        it('exposes an empty navigation list when the option is absent', () => {
+            assertEqual(0, boot().appContext.adminPanel.navigation.length);
+        });
+
+        it('throws an AssertionError when its navigation is not an array', () => {
+            const error = catchError(() => boot({ adminPanel: { navigation: new Map() } }));
+
+            assertEqual('AssertionError', error?.name);
+            assertMatches('options.adminPanel.navigation', error.message);
+        });
+    });
+
     describe('with declared secrets', ({ it }) => {
         const secrets = {
             required: [ 'ZEBRA_SECRET', 'ALPHA_SECRET' ],

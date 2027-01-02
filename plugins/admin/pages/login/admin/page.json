@@ -1,0 +1,7 @@
+{
+    "template": "",
+    "page": {
+        "title": { "template": "{{ subpage.title }} | Admin" },
+        "description": "Sign in to the Admin Panel of this site."
+    }
+}

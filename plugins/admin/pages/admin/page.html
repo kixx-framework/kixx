@@ -1,0 +1,27 @@
+<main class="admin-main">
+    <article class="admin-content-section flow">
+        <header class="admin-content-section__header">
+            <h1>Admin Panel</h1>
+            <p>Manage the tools and reference material for this site.</p>
+        </header>
+
+        {{!-- The same items as the navigation, in the same order. --}}
+        {{#if adminNav.groups}}
+        <ul class="grid-auto list-unstyled">
+            {{#each adminNav.groups as |group| }}
+            {{#each group.items as |item| }}
+            <li>
+                <article class="card flow">
+                    <h2>{{ item.label }}</h2>
+                    <p>{{ item.description }}</p>
+                    <a href="{{ item.href }}">Open {{ item.label }}</a>
+                </article>
+            </li>
+            {{/each}}
+            {{/each}}
+        </ul>
+        {{else}}
+        <p>There are no pages for you to open yet.</p>
+        {{/if}}
+    </article>
+</main>

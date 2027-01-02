@@ -31,6 +31,8 @@ const SHUTDOWN_TIMEOUT_MS = 10000;
  * @property {Object[]} [contentRoots] - The installed plugins' content directories. Needed, with templateHelpers, when the server renders the working tree.
  * @property {Array<{ owner: string, id: string, module: Object }>} [migrations] - Every declared migration, sorted by id; the app context exposes them
  * @property {Array<{ owner: string, name: string, module: Object }>} [jobs] - Every declared background job, sorted by name; the app context exposes them
+ * @property {Array<{ owner: string, role: string, grants: Object[] }>} [permissions] - Every grant a manifest adds to a role; the app context exposes them
+ * @property {{ navigation: Object[] }} [adminPanel] - What the manifests add to the admin panel, but for its routes; the app context exposes it
  */
 
 /**
@@ -151,8 +153,9 @@ export async function startNodeServer(options) {
             // A malformed request target is the client's fault, so answer 400 and
             // keep running.
             if (!request && cause.name === 'BadRequestError') {
-                logger.warn('bad request target', { url: nodeRequest.url });
-                trace.error({ pathname: nodeRequest.url });
+                pathname = readLoggablePathname(nodeRequest.url);
+                logger.warn('bad request target', { method: nodeRequest.method, pathname });
+                trace.error({ pathname });
                 closeConnectionWhileShuttingDown(nodeResponse);
                 sendBadRequest(nodeResponse, nodeRequest.method === 'HEAD');
                 return;
@@ -432,6 +435,12 @@ function listen(nodeServer, port, hostname) {
             nodeServer.listen(port);
         }
     });
+}
+
+// The path of a request target that couldn't be used, without its query. Null
+// for a whole URL, which can hold a username and a password.
+function readLoggablePathname(target) {
+    return target.startsWith('/') ? target.split(/[?#]/)[0] : null;
 }
 
 // Sent outside the router, which otherwise enforces the cache policy.

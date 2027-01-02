@@ -1,0 +1,173 @@
+<header class="admin-content-section__header">
+    <h2>Text Fields</h2>
+    <p>Single-line inputs for names, emails, numbers, and other short values.</p>
+</header>
+
+<div class="doc-prose">
+    <p class="type-body-lg">Text fields collect short, structured input. A field is a plain bordered control with its label above, optional hint text for standing guidance, and optional error text for validation feedback.</p>
+
+    <p><strong>When to use:</strong> a text field is for a single line of user input — names, email addresses, numbers, URLs, and similar. When the user needs to write more than a line or two, reach for a <a href="/admin/style-guide/multi-line-text-areas">multi-line text area</a> instead. When choosing from a fixed set of options, reach for a <a href="/admin/style-guide/forms">select or radio group</a> — both are left native.</p>
+</div>
+
+<h3 class="type-h3 doc-section-heading">Anatomy</h3>
+<p class="doc-lede">Label above, input in the middle, optional hint and error text below — a gap-based column stack.</p>
+<div class="anatomy flow">
+    <div class="demo-stage">
+        <div class="field">
+            <label class="field__label" for="anatomy-field">Display name</label>
+            <input class="field__input" id="anatomy-field" type="text" placeholder="e.g. Jane Smith">
+            <p class="field__hint">This is how your name appears to other users.</p>
+        </div>
+    </div>
+    <ol class="parts-list flow">
+        <li><strong>Label</strong> &mdash; normal body text at medium weight, primary ink color; sits directly above the input and is always connected with a matching <code>for</code>/<code>id</code> pair.</li>
+        <li><strong>Input</strong> &mdash; the interactive control; a 1px muted box on the page surface, a small radius, and a 2.75rem minimum height for a comfortable target.</li>
+        <li><strong>Hint</strong> &mdash; optional caption below; describes the expected format or explains a persistent constraint.</li>
+        <li><strong>Error</strong> &mdash; optional validation feedback in <code>.field__error</code>; rendered only when the field needs correction.</li>
+    </ol>
+</div>
+
+<h3 class="type-h3 doc-section-heading">Variants</h3>
+<p class="doc-lede">The field wrapper has one class modifier, <code>.field--error</code>. Read-only and disabled are HTML attributes, not class modifiers.</p>
+<div class="example-grid grid-auto">
+    <div class="card card--flush example">
+        <div class="example__preview">
+            <div class="field">
+                <label class="field__label" for="v-default">Username</label>
+                <input class="field__input" id="v-default" type="text" placeholder="e.g. jane_smith">
+            </div>
+        </div>
+        <div class="example__label"><code>.field</code><span class="example__note">Default text input</span></div>
+    </div>
+    <div class="card card--flush example">
+        <div class="example__preview">
+            <div class="field">
+                <label class="field__label" for="v-hint">Email address</label>
+                <input class="field__input" id="v-hint" type="email" value="me@example.com">
+                <p class="field__hint">Used for account notifications.</p>
+            </div>
+        </div>
+        <div class="example__label"><code>.field__hint</code><span class="example__note">Contextual helper text</span></div>
+    </div>
+    <div class="card card--flush example">
+        <div class="example__preview">
+            <div class="field field--error">
+                <label class="field__label" for="v-error">Email address</label>
+                <input class="field__input" id="v-error" type="email" value="not-an-email" aria-describedby="v-error-hint v-error-msg" aria-invalid="true">
+                <p class="field__hint" id="v-error-hint">Used for account notifications.</p>
+                <p class="field__error" id="v-error-msg" role="alert">Enter a valid email address.</p>
+            </div>
+        </div>
+        <div class="example__label"><code>.field--error</code><span class="example__note">Validation failure</span></div>
+    </div>
+    <div class="card card--flush example">
+        <div class="example__preview">
+            <div class="field">
+                <label class="field__label" for="v-readonly">Account ID</label>
+                <input class="field__input" id="v-readonly" type="text" value="usr_01HZ3F9JK7" readonly>
+                <p class="field__hint">Assigned at account creation.</p>
+            </div>
+        </div>
+        <div class="example__label"><code>readonly</code><span class="example__note">Visible, not editable</span></div>
+    </div>
+    <div class="card card--flush example">
+        <div class="example__preview">
+            <div class="field">
+                <label class="field__label" for="v-disabled">API key</label>
+                <input class="field__input" id="v-disabled" type="text" value="sk_live_••••••••" disabled>
+                <p class="field__hint">Upgrade to enable API access.</p>
+            </div>
+        </div>
+        <div class="example__label"><code>disabled</code><span class="example__note">Unavailable in context</span></div>
+    </div>
+</div>
+
+<h3 class="type-h3 doc-section-heading">States</h3>
+<p class="doc-lede">Click into the live field, or press <kbd>Tab</kbd>, to see focus; hover to see the border activate.</p>
+<div class="states flow">
+    <div class="demo-stage">
+        <div class="field">
+            <label class="field__label" for="states-demo">Email address</label>
+            <input class="field__input" id="states-demo" type="email" placeholder="you@example.com">
+            <p class="field__hint">This is a live, interactive field.</p>
+        </div>
+    </div>
+    <dl class="state-list">
+        <div><dt>Default</dt><dd>On the page surface, 1px muted box. Quiet until the user engages.</dd></div>
+        <div><dt>Hover</dt><dd>Border intensifies to full <code>--color-ink</code> — the field sharpens without moving or jumping.</dd></div>
+        <div><dt>Focus</dt><dd>Border stays active and a 2px <code>--color-focus-outline</code> ring appears, offset 2px from the border edge.</dd></div>
+        <div><dt>Disabled</dt><dd>Muted border and muted text at half opacity; cursor becomes <code>not-allowed</code>. Hover and focus are suppressed.</dd></div>
+        <div><dt>Read-only</dt><dd>Fill becomes the recessed <code>--color-surface-sunken</code> ground — a visual signal the value is visible but not editable. The field remains focusable and its text is selectable.</dd></div>
+        <div><dt>Error</dt><dd>Border turns <code>--color-field-border-error</code> (the danger red, from <a href="/admin/style-guide/colors">the status color</a>). Persistent hints stay muted; <code>.field__error</code> carries the validation message.</dd></div>
+    </dl>
+</div>
+
+<h3 class="type-h3 doc-section-heading">Usage</h3>
+<p class="doc-lede">Always pair every input with a visible <code>&lt;label&gt;</code>. Use <code>aria-describedby</code> to link hint and error text to the input.</p>
+<pre class="code-block"><code>&lt;!-- Standard text field --&gt;
+&lt;div class="field"&gt;
+&lt;label class="field__label" for="name"&gt;Display name&lt;/label&gt;
+&lt;input class="field__input" id="name" type="text"
+placeholder="e.g. Jane Smith"&gt;
+&lt;p class="field__hint"&gt;How your name appears to other users.&lt;/p&gt;
+&lt;/div&gt;
+
+&lt;!-- Error state --&gt;
+&lt;div class="field field--error"&gt;
+&lt;label class="field__label" for="email"&gt;Email address&lt;/label&gt;
+&lt;input class="field__input" id="email" type="email"
+aria-describedby="email-hint email-error" aria-invalid="true"&gt;
+&lt;p class="field__hint" id="email-hint"&gt;Used for account notifications.&lt;/p&gt;
+&lt;p class="field__error" id="email-error" role="alert"&gt;Enter a valid email address.&lt;/p&gt;
+&lt;/div&gt;
+
+&lt;!-- Read-only value (selectable, not editable) --&gt;
+&lt;div class="field"&gt;
+&lt;label class="field__label" for="account-id"&gt;Account ID&lt;/label&gt;
+&lt;input class="field__input" id="account-id" type="text"
+value="usr_01HZ3F9JK7" readonly&gt;
+&lt;/div&gt;
+
+&lt;!-- Disabled (unavailable in context) --&gt;
+&lt;div class="field"&gt;
+&lt;label class="field__label" for="api-key"&gt;API key&lt;/label&gt;
+&lt;input class="field__input" id="api-key" type="text"
+value="sk_live_••••••••" disabled&gt;
+&lt;p class="field__hint"&gt;Upgrade to enable API access.&lt;/p&gt;
+&lt;/div&gt;</code></pre>
+
+<h3 class="type-h3 doc-section-heading">Accessibility</h3>
+<div class="doc-prose">
+    <ul>
+        <li>Always connect a <code>&lt;label&gt;</code> to its input with a matching <code>for</code>/<code>id</code> pair &mdash; never use placeholder text as the only label.</li>
+        <li>Link every rendered hint and error message to the input with <code>aria-describedby</code> so screen readers announce the same context sighted users see.</li>
+        <li>Mark invalid fields with <code>aria-invalid="true"</code>; remove the attribute (or set it to <code>false</code>) once the value is corrected.</li>
+        <li>Prefer <code>disabled</code> for fields the user cannot interact with at all; use <code>readonly</code> for values the user can copy but not change.</li>
+        <li>Do not rely on the error border alone to signal a problem &mdash; color never carries meaning by itself. Render a <code>.field__error</code> message for the correction.</li>
+        <li>The 2.75rem minimum height meets touch-target guidelines on mobile; keep it.</li>
+    </ul>
+</div>
+
+<h3 class="type-h3 doc-section-heading">Guidelines</h3>
+<div class="guidelines grid-auto">
+    <div class="card card--accent-secondary guideline guideline--do flow">
+        <p class="guideline__label">Do</p>
+        <ul>
+            <li>Stack fields vertically in a form so the eye moves straight down the page and never hunts across a row for a matching label.</li>
+            <li>Use hint text to explain a constraint &mdash; minimum length, expected format &mdash; before the user makes an error.</li>
+            <li>Use <code>.field__error</code> for validation feedback, and keep any persistent guidance in <code>.field__hint</code>.</li>
+            <li>Use the right <code>type</code> attribute (<code>email</code>, <code>tel</code>, <code>number</code>, <code>url</code>, <code>password</code>): it enables the right mobile keyboard and unlocks browser autofill.</li>
+            <li>Size fields to their expected content, not the full column width.</li>
+        </ul>
+    </div>
+    <div class="card card--accent-primary guideline guideline--dont flow">
+        <p class="guideline__label">Don't</p>
+        <ul>
+            <li>Use placeholder text as a label &mdash; it disappears the moment the user starts typing.</li>
+            <li>Turn a persistent hint into the error slot; render the two messages separately when both are useful.</li>
+            <li>Validate on every keystroke; validate on blur or on submit.</li>
+            <li>Remove the focus ring from inputs &mdash; keyboard users depend on it.</li>
+            <li>Use <code>disabled</code> when <code>readonly</code> is more appropriate &mdash; disabled fields are completely ignored by assistive technology.</li>
+        </ul>
+    </div>
+</div>

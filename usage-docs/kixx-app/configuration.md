@@ -485,39 +485,67 @@ startup.
 
 See [Media](media.md), which also says how environments share media.
 
-## Admin rate limits
+## Admin settings
 
-`RATE_LIMIT` throttles admin authentication by client IP. It has one policy
-block per surface, and each block has three keys:
+`ADMIN` belongs to the admin plugin, so it matters only in a project that has
+`plugins/admin/` (`kixx-dev add admin`). It is a per-environment block in both
+config files. Every key has a default, so name only the ones you change. The
+app checks them at startup: each is a positive whole number.
 
-- `maxFailures`: failures that lock the scope.
-- `windowSeconds`: each failure restarts this window. A scope that stops
-  failing for this long resets.
-- `cooldownSeconds`: how long a lock lasts.
+```jsonc
+"ADMIN": {
+    "passwordHashing": { "iterations": 50000 },
+    "rateLimits": {
+        "login": { "maxFailures": 5, "windowSeconds": 900, "cooldownSeconds": 900 },
+    },
+},
+```
 
-| Block | Scope | Counts as a failure | Shipped |
+See `plugins/admin/README.md` in your project for the plugin itself.
+
+### Admin secrets
+
+| Secret | Required | Meaning |
+| --- | --- | --- |
+| `CSRF_TOKEN_SIGNING_SECRET` | Outside `development` | Signs the anti-forgery token in every admin form. Use a long random value. Rotating it invalidates every open admin form. |
+| `ADMIN_BOOTSTRAP_TOKEN` | No | Works once as an invite for the first administrator. Use a long random value, and remove it once the account exists. See [Bootstrap the first admin](admin-api.md#bootstrap-the-first-admin). |
+
+In `development` an unset `CSRF_TOKEN_SIGNING_SECRET` falls back to a fixed,
+public value, and the app logs a warning. That value is refused everywhere
+else.
+
+### Admin rate limits
+
+`ADMIN.rateLimits` limits failed sign-ins, failed sign-ups, and guessed
+invites by client address. It has one policy for each, with three keys:
+
+- `maxFailures`: failures that lock a client out.
+- `windowSeconds`: each failure restarts this window. A count that gets no new
+  failure for this long is forgotten.
+- `cooldownSeconds`: how long a lockout lasts.
+
+| Policy | Counted by | Counts as a failure | Default |
 | --- | --- | --- | --- |
-| `ADMIN_LOGIN` | Per IP, and per IP plus email address | Wrong credentials. Cleared on a successful login. | 5 in 900 s, 900 s lock |
-| `ADMIN_SIGNUP` | Per IP | A signup submission with an unusable invite or invalid fields. Cleared on a successful signup. | 10 in 900 s, 900 s lock |
-| `ADMIN_INVITE` | Per IP | An invite token that matches no invite. An expired, spent, or revoked invite does not count. Checked on both the signup page and the signup submission. | 3 in 900 s, 3600 s lock |
+| `login` | Address, and address plus email address | Wrong credentials. Cleared by a sign-in. | 5 in 900 s, 900 s lockout |
+| `signup` | Address | A sign-up with an unusable invite or an invalid field. Cleared by a sign-up. | 10 in 900 s, 900 s lockout |
+| `invite` | Address | An invite that matches none. An expired, spent, or revoked one doesn't count. Checked on the sign-up page and when it is submitted. | 3 in 900 s, 3600 s lockout |
 
-- **A missing block or key falls back** to the shipped value, so a partial
-  config cannot turn a limit off.
-- **`windowSeconds` and `cooldownSeconds` must be at least 60.** Counters
-  live in the Key/Value Store, which rejects shorter TTLs.
-- **Login's per-IP-plus-email scope** means an attacker can't lock a real
-  admin out from the admin's own IP.
+- **A setting you leave out keeps its default**, so a partial config can't
+  turn a limit off.
+- **`windowSeconds` and `cooldownSeconds` must be at least 60.** The counts
+  are in the Key/Value Store, which refuses a shorter expiry.
+- **The client address** needs `TRUST_PROXY` behind a proxy on Node.js and
+  Deno; see [Plain keys](#plain-keys). Without it every client shares the
+  proxy's address, and its limits.
+- **Counting by address and email together** means an attacker can't lock an
+  administrator out from the administrator's own address.
 
-## Password hashing
+### Admin password hashing
 
-`SECRET_ENCRYPTION.PBKDF2_ITERATIONS` is the PBKDF2-HMAC-SHA-512 iteration
-count for new admin password hashes. Shipped: 50000.
-
-- **Required, as a positive integer.** It is checked when a password is
-  hashed or verified (signup and login), not at startup, so a bad value
-  surfaces as a server error on signup or login.
-- **Changing it is safe.** Each stored hash records its own iteration count,
-  so existing passwords keep working; only new hashes use the new count.
+`ADMIN.passwordHashing.iterations` is the PBKDF2-HMAC-SHA-512 iteration count
+for new password hashes. Default: 50000. Changing it is safe: each stored hash
+records its own count, so existing passwords keep working, and only new hashes
+use the new one.
 
 ## Cloudflare specifics
 

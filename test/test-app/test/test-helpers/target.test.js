@@ -5,6 +5,7 @@ import { assert, assertEqual, assertFalsy, assertMatches } from 'kixx-assert';
 import {
     describeOnTarget,
     fetchWithDeployKey,
+    getAdministrator,
     getBaseUrl,
     getDeployKey,
     getExpectedEnvironment,
@@ -13,6 +14,8 @@ import {
 
 
 const VARIABLES = [
+    'INTEGRATION_TESTS_ADMIN_EMAIL',
+    'INTEGRATION_TESTS_ADMIN_PASSWORD',
     'INTEGRATION_TESTS_BASE_URL',
     'INTEGRATION_TESTS_DEPLOY_KEY',
     'INTEGRATION_TESTS_ENVIRONMENT',
@@ -71,6 +74,41 @@ describe('test-app/test/test-helpers/target.js', ({ describe }) => {
             withEnvironment({}, () => {
                 assertEqual(null, getDeployKey());
             });
+        });
+    });
+
+    describe('getAdministrator()', ({ it }) => {
+        const account = {
+            INTEGRATION_TESTS_ADMIN_EMAIL: 'first@example.com',
+            INTEGRATION_TESTS_ADMIN_PASSWORD: 'made-up-password',
+        };
+
+        it('returns the account', () => {
+            withEnvironment(account, () => {
+                assertEqual(
+                    JSON.stringify({ emailAddress: 'first@example.com', password: 'made-up-password' }),
+                    JSON.stringify(getAdministrator()),
+                );
+            });
+        });
+
+        it('names both variables when either is missing, and shows no value', () => {
+            const incomplete = [
+                {},
+                { ...account, INTEGRATION_TESTS_ADMIN_EMAIL: '' },
+                { INTEGRATION_TESTS_ADMIN_EMAIL: account.INTEGRATION_TESTS_ADMIN_EMAIL },
+                { INTEGRATION_TESTS_ADMIN_PASSWORD: account.INTEGRATION_TESTS_ADMIN_PASSWORD },
+            ];
+
+            for (const values of incomplete) {
+                const caught = withEnvironment(values, () => catchError(getAdministrator));
+
+                assertEqual('AssertionError', caught?.name);
+                assertMatches('INTEGRATION_TESTS_ADMIN_EMAIL', caught.message);
+                assertMatches('INTEGRATION_TESTS_ADMIN_PASSWORD', caught.message);
+                assertFalsy(caught.message.includes('first@example.com'));
+                assertFalsy(caught.message.includes('made-up-password'));
+            }
         });
     });
 

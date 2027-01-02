@@ -1,20 +1,23 @@
 /**
  * The logic of run-local.js: builds the test app, starts it on this machine
- * with production settings and a deploy key made for the run, runs the
- * integration suite against it, and stops it.
+ * with production settings and secrets made for the run, creates its first
+ * administrator, runs the integration suite against it, and stops it.
  *
  * Everything that touches the machine comes from the caller: `spawn`,
  * `fetch`, the clock, the environment, the file system, and the output. The
  * unit suite runs it with fakes and starts no process.
  *
- * The deploy key and its hash are secrets. Each goes to one child, through
- * its environment only. Neither is ever on a command line, and every line
- * this module prints passes through a filter that would blank them. The
- * runner's own output goes straight to the terminal, unfiltered.
+ * The deploy key, its hash, the CSRF signing secret, the bootstrap token, and
+ * the administrator's password are secrets. Each goes to one child, through
+ * its environment only; the token and the password also go to the server in
+ * one request. None is ever on a command line, and every line this module
+ * prints passes through a filter that would blank them. The runner's own
+ * output goes straight to the terminal, unfiltered.
  */
 import path from 'node:path';
 
 import { assert, isFunction, isNonEmptyString, isPlainObject } from '../../kixx/assertions/mod.js';
+import { createFirstAdministrator } from './first-administrator.js';
 import { isAnswering, startServerProcess, SYSTEM_CLOCK } from './server-process.js';
 
 
@@ -24,6 +27,9 @@ export const LOCAL_TARGET_PORT = 2026;
 const ENVIRONMENT = 'production';
 const LOG_FILE_NAME = 'server.log';
 const READY_TIMEOUT_MS = 15000;
+
+// Each run has a store of its own, so the address needs no random part.
+const ADMINISTRATOR_EMAIL = 'first-administrator@example.com';
 
 // How much of the server's log a failed run prints.
 const LOG_TAIL_LINES = 60;
@@ -44,12 +50,13 @@ const REDACTED = '[redacted]';
  * @param {string} options.runnerFile - Absolute path of run-tests.js.
  * @param {function(string): Promise} options.assemble - Builds the test app in a directory.
  * @param {function(): Promise<{ key: string, hash: string }>} options.generateDeployKey
+ * @param {function(): string} options.generateSecret - A new random value of at least 12 characters, for the two admin secrets and the password.
  * @param {Object} options.fileSystem
  * @param {function(): Promise<string>} options.fileSystem.makeTemporaryDirectory - Resolves a new, empty directory.
  * @param {function(string): Promise} options.fileSystem.removeDirectory
  * @param {function(string, string): void} options.fileSystem.appendFile - Appends text to a file, synchronously.
  * @param {function(string): void} options.print - Writes one line.
- * @returns {Promise<number>} The exit code: the runner's, or 1 when the server didn't start or didn't exit with 0.
+ * @returns {Promise<number>} The exit code: the runner's, or 1 when the server didn't start, its first administrator couldn't be created, or it didn't exit with 0.
  * @throws {AssertionError} When an option is of the wrong type.
  */
 export async function runLocalTarget(options) {
@@ -65,6 +72,7 @@ export async function runLocalTarget(options) {
         runnerFile,
         assemble,
         generateDeployKey,
+        generateSecret,
         fileSystem,
         print,
     } = options ?? {};
@@ -80,6 +88,7 @@ export async function runLocalTarget(options) {
     assert(isNonEmptyString(runnerFile), 'runLocalTarget: runnerFile must be a non-empty string');
     assert(isFunction(assemble), 'runLocalTarget: assemble must be a function');
     assert(isFunction(generateDeployKey), 'runLocalTarget: generateDeployKey must be a function');
+    assert(isFunction(generateSecret), 'runLocalTarget: generateSecret must be a function');
     assert(isFunction(fileSystem?.makeTemporaryDirectory), 'runLocalTarget: fileSystem.makeTemporaryDirectory must be a function');
     assert(isFunction(fileSystem.removeDirectory), 'runLocalTarget: fileSystem.removeDirectory must be a function');
     assert(isFunction(fileSystem.appendFile), 'runLocalTarget: fileSystem.appendFile must be a function');
@@ -101,10 +110,14 @@ export async function runLocalTarget(options) {
     const logFile = path.join(dataDirectory, LOG_FILE_NAME);
 
     const { key, hash } = await generateDeployKey();
+    const csrfSecret = generateSecret();
+    const bootstrapToken = generateSecret();
+    const password = generateSecret();
+    const secrets = [ key, hash, csrfSecret, bootstrapToken, password ];
 
     // No line leaves this function without passing through here.
     function say(text) {
-        print(text.replaceAll(key, REDACTED).replaceAll(hash, REDACTED));
+        print(secrets.reduce((redacted, secret) => redacted.replaceAll(secret, REDACTED), text));
     }
 
     function reportFailure(server) {
@@ -129,6 +142,8 @@ export async function runLocalTarget(options) {
         env: {
             ...withoutIntegrationVariables(env),
             DEPLOY_KEY_HASH: hash,
+            CSRF_TOKEN_SIGNING_SECRET: csrfSecret,
+            ADMIN_BOOTSTRAP_TOKEN: bootstrapToken,
             BUILD_ID: `integration-${ clock.now() }`,
             // The deploy key's rate-limit test names its own client address.
             TRUST_PROXY: 'true',
@@ -140,7 +155,7 @@ export async function runLocalTarget(options) {
     });
 
     let runnerCode = null;
-    let startError = null;
+    let setupFailure = null;
     let stopped;
 
     try {
@@ -152,16 +167,40 @@ export async function runLocalTarget(options) {
                 throw error;
             }
 
-            startError = error;
+            setupFailure = `The test app did not start: ${ error.message }`;
         }
 
-        if (!startError) {
+        if (!setupFailure) {
+            try {
+                await createFirstAdministrator({
+                    fetch: sendRequest,
+                    clock,
+                    baseUrl: url,
+                    bootstrapToken,
+                    emailAddress: ADMINISTRATOR_EMAIL,
+                    password,
+                });
+            } catch (error) {
+                if (error.code !== 'FirstAdministratorNotCreated') {
+                    throw error;
+                }
+
+                setupFailure = `The first administrator was not created: ${ error.message }`;
+            }
+        }
+
+        if (!setupFailure) {
             const runner = await runRunner({
                 spawn,
                 runtime,
                 runnerFile,
                 runnerArguments,
-                env: { ...env, INTEGRATION_TESTS_DEPLOY_KEY: key },
+                env: {
+                    ...env,
+                    INTEGRATION_TESTS_DEPLOY_KEY: key,
+                    INTEGRATION_TESTS_ADMIN_EMAIL: ADMINISTRATOR_EMAIL,
+                    INTEGRATION_TESTS_ADMIN_PASSWORD: password,
+                },
             });
 
             if (runner.error) {
@@ -175,8 +214,8 @@ export async function runLocalTarget(options) {
         stopped = await server.stop();
     }
 
-    if (startError) {
-        say(`The test app did not start: ${ startError.message }`);
+    if (setupFailure) {
+        say(setupFailure);
         reportFailure(server);
         return 1;
     }

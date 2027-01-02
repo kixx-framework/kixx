@@ -1,0 +1,10 @@
+{
+    "template": "page.html",
+    "page": {
+        "title": { "template": "{{ subpage.title }} | Admin" },
+        "description": "The Admin Panel of this site."
+    },
+    "subpage": {
+        "title": "Admin Panel"
+    }
+}

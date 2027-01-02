@@ -104,7 +104,7 @@ instance port accepts connections; stop the instance first.
 `kixx-dev local seed` and `kixx-dev local publish` are listed by
 `kixx-dev local --help`, and running either exits `4`.
 
-- **`seed`** will create an admin login for the instance. It waits for the
+- **`seed`** will create an admin login for the instance, in an app with the
   admin plugin.
 - **`publish`** will publish your content to a running instance. It waits for
   the publish command.

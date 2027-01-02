@@ -1,0 +1,260 @@
+/* -----------------------------------------------------------------------------
+    Design tokens
+
+    The Admin Panel's own values: a system sans-serif stack, a small radius,
+    hairline rules. The site has its own tokens, which never reach the panel.
+    Components read tokens, not literals.
+
+    This file is the whole token vocabulary. Check here for an existing token
+    before adding a new one, and read the section comment for the family you are
+    adding to — each one states its own rules.
+
+    Token families, in the order they appear below:
+
+      --palette-*        Tier 1 reference palette; the only literal colors
+      --color-*          Tier 2 semantic color roles; what components consume
+      --field-*          Field (input) component values
+      --button-*         Button component values
+      --rule-width, --hairline-width, --accent-border-width
+                         Border widths
+      --radius-*, --control-radius
+                         Corner radii; buttons and fields share --control-radius
+      --space-page-gutter, --space-section-gap, --sidebar-width,
+      --form-field-gap   Layout spacing — the only fluid values in the set
+      --measure-*        Reading and form column caps
+      --space-3xs … --space-2xl
+                         Vertical spacing scale; consumed by .flow and every gap
+      --font-*           Font stacks; text and headings read --font-body and
+                         --font-display
+      --text-*           Type scale; fixed rem steps
+      --leading-*        Line heights; role-dependent, not size-dependent
+      --weight-*         Font weights
+
+    There is no letter-spacing family; reset.css sets zero tracking on headings
+    and buttons, which suits the system sans.
+----------------------------------------------------------------------------- */
+
+:root {
+    color-scheme: light dark;
+
+    /* =========================================================================
+       COLOR — a three-tier token system: reference -> semantic -> component.
+
+       References flow ONE direction only:
+           component  ->  semantic  ->  reference (palette)
+       A component RULE never names a raw --palette-* token or a literal color;
+       it reads a semantic --color-* token (or a component token built from one).
+       Only the blocks below resolve the palette into roles. The Colors section
+       of the guide documents the full contract.
+       ========================================================================= */
+
+    /* --- Tier 1 · Reference palette ----------------------------------------
+       Raw, theme-agnostic values. The ONLY place literal colors may live.
+       The base scheme is dark-gray-and-off-white, not pure black/white: a
+       faintly warm paper and a near-black ink read like a printed spec sheet
+       rather than a glaring screen. */
+
+    /* Neutral ramp — paper (lightest) to ink (darkest), plus a dark-mode pair.
+       - paper / void: document backgrounds.
+       - paper-sunken / void-sunken: inset surfaces and code grounds.
+       - ink / chalk: primary foreground text.
+       - ink-muted / chalk-muted: secondary foreground text. */
+    --palette-paper: hsl(40 20% 97%);
+    --palette-paper-sunken: hsl(40 16% 92%);
+    --palette-ink: hsl(30 8% 12%);
+    --palette-ink-muted: hsl(30 5% 38%);
+
+    --palette-void: hsl(220 14% 8%);
+    --palette-void-sunken: hsl(220 12% 13%);
+    --palette-chalk: hsl(40 14% 88%);
+    --palette-chalk-muted: hsl(40 6% 56%);
+
+    /* Hairline ramp — mid-contrast border greys so a 1px rule reads as a
+       precise line without competing with the ink. */
+    --palette-line-light: hsl(30 8% 74%);
+    --palette-line-dark: hsl(220 8% 28%);
+
+    /* Signal colors.
+       Link resolves close to the classic web blue on light, a brighter cyan-
+       blue on dark. Status and selection tokens carry light + dark values so
+       the mark holds contrast on either ground. */
+    --palette-link-light: hsl(222 78% 42%);
+    --palette-link-dark: hsl(202 90% 66%);
+    --palette-red-light: hsl(2 66% 44%);
+    --palette-red-dark: hsl(2 84% 68%);
+    --palette-amber-light: hsl(32 92% 34%);
+    --palette-amber-dark: hsl(40 92% 58%);
+    --palette-green-light: hsl(146 56% 28%);
+    --palette-green-dark: hsl(146 50% 56%);
+    --palette-highlight-light: hsl(52 100% 70%);
+    --palette-highlight-dark: hsl(52 80% 44%);
+
+    /* --- Tier 2 · Semantic (system) ----------------------------------------
+       Role + theme aware, resolved FROM the palette. This is what component
+       rules consume; a rule should never reach past this layer. */
+    --color-bg: light-dark(var(--palette-paper), var(--palette-void));
+    --color-surface-sunken: light-dark(var(--palette-paper-sunken), var(--palette-void-sunken));
+    --color-ink: light-dark(var(--palette-ink), var(--palette-chalk));
+    --color-ink-muted: light-dark(var(--palette-ink-muted), var(--palette-chalk-muted));
+    /* Ink that sits ON an inked fill (inverted controls) — reads as the page
+       background color against the ink block. */
+    --color-ink-on-accent: light-dark(var(--palette-paper), var(--palette-void));
+
+    /* Two rule weights: a quiet hairline for grouping, and a full-ink rule for
+       structural/character-grid lines (page edges, <hr>, field borders). */
+    --color-rule: light-dark(var(--palette-line-light), var(--palette-line-dark));
+    --color-rule-strong: var(--color-ink);
+
+    /* The one accent: links, and information. */
+    --color-ink-link: light-dark(var(--palette-link-light), var(--palette-link-dark));
+    /* Focus is the link blue too — a cool signal that clears 3:1 (WCAG 1.4.11)
+       on either ground and never reads as a status color. */
+    --color-focus-outline: var(--color-ink-link);
+
+    --color-highlight: light-dark(var(--palette-highlight-light), var(--palette-highlight-dark));
+    --color-ink-highlight: var(--color-ink);
+
+    /* Status roles — a functional family kept off the link accent, so "wrong"
+       never wears the same color as "a link". Each reads as a foreground mark
+       (text / border / icon) and is theme-aware. */
+    --color-status-danger: light-dark(var(--palette-red-light), var(--palette-red-dark));
+    --color-status-warning: light-dark(var(--palette-amber-light), var(--palette-amber-dark));
+    --color-status-success: light-dark(var(--palette-green-light), var(--palette-green-dark));
+
+    /* --- Tier 3 · Component -------------------------------------------------
+       Scoped tokens, resolved here so component rules stay declarative. */
+
+    /* Fields — square, hairline, on the page ground (not a filled well). The
+       resting border is quiet (muted); hover and focus intensify it to full
+       ink, with the accent reserved for the focus outline ring. */
+    --field-border-width: 1px;
+    --color-field-border: var(--color-ink-muted);
+    --color-field-border-active: var(--color-ink);
+    --color-field-border-error: var(--color-status-danger);
+    --color-field-bg: var(--color-bg);
+
+    /* Borders — thin, precise, character-width. */
+    --button-border-width: 1px;
+    --rule-width: 1px;
+    --hairline-width: 1px;
+    --accent-border-width: 1px;
+
+    /* Corner radius — a small default rounding. Buttons and fields share one
+       knob (--control-radius) so their corners always match each other. */
+    --radius-sm: 0.25rem;
+    --radius-md: 0.25rem;
+    --control-radius: var(--radius-sm);
+
+    /* Spacing & layout. Whitespace separates units of information. */
+    --space-page-gutter: clamp(1rem, 3vw, 2rem);
+    --space-section-gap: clamp(2rem, 5vw, 3.5rem);
+    --sidebar-width: clamp(12rem, 20vw, 15rem);
+    /* A normal reading measure and a comfortable form-field measure. */
+    --measure-prose: 65ch;
+    --measure-form: 40ch;
+    --form-field-gap: var(--space-md);
+
+    /* Vertical spacing scale — fixed rem steps, consumed by the .flow primitive
+       (and anywhere a gap is needed). */
+    --space-3xs: 0.25rem;
+    --space-2xs: 0.5rem;
+    --space-xs: 0.75rem;
+    --space-sm: 1rem;
+    --space-md: 1.5rem;
+    --space-lg: 2rem;
+    --space-xl: 3rem;
+    --space-2xl: 4.5rem;
+
+    /* -------------------------------------------------------------------------
+        Typography
+
+        A generic system sans-serif stack. The page requests zero text font
+        files; it renders in the operating system's own UI face. Monospace is
+        reserved for code, pre, kbd, and copy-field values — it is not the
+        default voice.
+    ------------------------------------------------------------------------- */
+    --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "DejaVu Sans Mono", monospace;
+    --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+    --font-display: var(--font-sans);
+    --font-body: var(--font-sans);
+
+    /* -------------------------------------------------------------------------
+        Type scale
+
+        This ladder is the fixed rem scale: every step is a plain rem value, so
+        text tracks browser zoom (WCAG 1.4.4). Keep it that way. A viewport-coupled
+        step never belongs on --text-*, whatever page needs it; oversized display
+        type belongs on the --display-* register below.
+
+        Size and weight make the hierarchy.
+
+        Role mapping:
+          --text-h1        32px page title (one per screen)
+          --text-h2        24px section title
+          --text-h3        20px subsection / card heading
+          --text-h4        18px minor heading / form field group
+          --text-body-lg   18px long-form reading copy
+          --text-body      16px default UI text
+          --text-body-sm   14px dense rows, helper text, cells
+          --text-caption   13px captions, metadata, timestamps
+    ------------------------------------------------------------------------- */
+    --text-h1: 2rem;
+    --text-h2: 1.5rem;
+    --text-h3: 1.25rem;
+    --text-h4: 1.125rem;
+    --text-body-lg: 1.125rem;
+    --text-body: 1rem;
+    --text-body-sm: 0.875rem;
+    --text-caption: 0.8125rem;
+
+    /* -------------------------------------------------------------------------
+        Display register
+
+        Oversized public type: a masthead, a band headline, the lede beneath one.
+        Separate from the --text-* ladder because these roles ARE viewport
+        coupled, and mixing the two models corrupts the fixed scale that admin
+        screens and body copy depend on.
+
+        Every step is bounded and zoom-safe: a rem floor, a rem ceiling, and a
+        rem term inside the preferred value, so browser zoom still scales the
+        text and vw only adds viewport response on top. A bare vw preferred
+        value regresses WCAG 1.4.4 — never ship one.
+
+        Role mapping:
+          --display-lg     40-64px page masthead / hero title
+          --display-md     28-40px band or section display heading
+          --display-sm     18-24px lede or standfirst under display type
+
+        Public surfaces only. Admin screens stay on the fixed --text-* roles so
+        dense tools keep a predictable density.
+    ------------------------------------------------------------------------- */
+    --display-lg: clamp(2.5rem, calc(1.875rem + 2.5vw), 4rem);
+    --display-md: clamp(1.75rem, calc(1.375rem + 1.5vw), 2.5rem);
+    --display-sm: clamp(1.125rem, calc(1rem + 0.5vw), 1.5rem);
+
+    /* Line-height is ROLE-DEPENDENT.
+       - tight: large headings (h1, h2)
+       - snug: smaller headings (h3, h4)
+       - normal: dense UI text, captions
+       - body: default body copy
+       - relaxed: long-form reading copy */
+    --leading-tight: 1.15;
+    --leading-snug: 1.25;
+    --leading-normal: 1.4;
+    --leading-body: 1.5;
+    --leading-relaxed: 1.65;
+
+    /* Weight ramp. */
+    --weight-regular: 400;
+    --weight-medium: 500;
+    --weight-semibold: 600;
+    --weight-bold: 700;
+}
+
+:root[data-color-scheme="light"] {
+    color-scheme: light;
+}
+
+:root[data-color-scheme="dark"] {
+    color-scheme: dark;
+}

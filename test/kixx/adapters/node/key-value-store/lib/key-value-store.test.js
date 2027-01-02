@@ -4,7 +4,7 @@ import path from 'node:path';
 import os from 'node:os';
 
 import { describe, MockTracker } from 'kixx-test';
-import { assert, assertEqual, assertMatches } from 'kixx-assert';
+import { assert, assertEqual, assertMatches, assertNumberNotNaN } from 'kixx-assert';
 
 import KeyValueStore from '../../../../../../kixx/adapters/node/key-value-store/lib/key-value-store.js';
 import Logger from '../../../../../../kixx/logger/logger.js';
@@ -48,6 +48,26 @@ function makeConformanceStore() {
             // SQLite has no write rate limit and reads its own writes at once.
         },
     };
+}
+
+// A store whose logger is captured at the DEBUG level. A failing one has lost its table.
+async function makeTracedStore({ fails }) {
+    const entries = [];
+    const logger = new Logger({
+        name: 'Test',
+        level: 'DEBUG',
+        writer: { write: (...args) => entries.push(args) },
+    });
+    const database = new DatabaseSync(':memory:');
+    const store = new KeyValueStore({ logger, database, ownsDatabase: true });
+    conformanceStores.push(store);
+
+    await store.get(makeContext(), 'prepares-the-database');
+    if (fails) {
+        database.exec('DROP TABLE kv');
+    }
+
+    return { store, context: { logger }, entries };
 }
 
 function catchError(fn) {
@@ -483,5 +503,42 @@ describe('Node KeyValueStore', ({ after, describe }) => {
 
             assert(caught, 'expected the owned database to be closed');
         });
+    });
+
+    describe('trace entries', ({ it }) => {
+        const KEY = 'UserSession_a-session-id';
+
+        // Each operation, on a store that works and on one that fails.
+        for (const status of [ 'ok', 'error' ]) {
+            it(`never hold the key when the outcome is ${ status }`, async () => {
+                const { store, context, entries } = await makeTracedStore({ fails: status === 'error' });
+
+                for (const call of [
+                    () => store.put(context, KEY, 'value', { type: 'text', ttlSeconds: 60 }),
+                    () => store.get(context, KEY, { type: 'text' }),
+                    () => store.delete(context, KEY),
+                ]) {
+                    const error = await catchAsyncError(call);
+                    assertEqual(status === 'error', error !== null);
+                }
+
+                const traces = entries.filter(([ , , , message ]) => /^trace kv-store-(put|get|delete)$/.test(message));
+
+                assertEqual(
+                    'trace kv-store-put,trace kv-store-get,trace kv-store-delete',
+                    traces.map(([ , , , message ]) => message).join(),
+                );
+                assertEqual(60, traces[0][4].options.ttlSeconds);
+                assertEqual('text', traces[1][4].options.type);
+
+                for (const [ , , level, , info ] of traces) {
+                    assertEqual('INFO', level);
+                    assertEqual(status, info.status);
+                    assertNumberNotNaN(info.duration);
+                }
+
+                assertEqual(false, JSON.stringify(entries).includes(KEY));
+            });
+        }
     });
 });

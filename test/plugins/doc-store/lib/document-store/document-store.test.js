@@ -1116,6 +1116,39 @@ describe('DocumentStore', ({ describe }) => {
             tracker.reset();
         });
 
+        it('logs the index and the page, and never a compared value or a cursor', async () => {
+            const entries = [];
+            const store = new DocumentStore({
+                logger: new Logger({ name: 'Test', level: 'DEBUG', writer: { write: (...args) => entries.push(args) } }),
+            });
+            const tracker = new MockTracker();
+
+            store.defineIndexes(INDEXES);
+            store.initialize({
+                engine: makeEngine(tracker, {
+                    query: async () => ({ records: [], cursor: { key: 'private-value', id: 'user-1' } }),
+                    scan: async () => ({ records: [], cursor: { key: 'private-value', id: 'user-1' } }),
+                }),
+            });
+
+            const query = { index: 'by_email', limit: 7, greaterThan: 'private-value', lessThan: 'private-value-2' };
+            const scan = { limit: 7, equalTo: 'private-value' };
+            const queried = await store.query({}, 'User', query);
+            const scanned = await store.scan({}, 'User', scan);
+
+            await store.query({}, 'User', { ...query, cursor: queried.cursor });
+            await store.scan({}, 'User', { ...scan, cursor: scanned.cursor });
+
+            const logged = JSON.stringify(entries);
+
+            assertMatches('"type":"User","index":"by_email","descending":false,"limit":7', logged);
+            assertMatches('"type":"User","orderBy":"sortKey","descending":false,"limit":7', logged);
+            for (const text of [ 'private-value', queried.cursor, scanned.cursor ]) {
+                assertEqual(-1, logged.indexOf(text));
+            }
+            tracker.reset();
+        });
+
         it('normalizes boxed descending booleans before calling the engine', async () => {
             const { store, engine, tracker } = makeStore();
 

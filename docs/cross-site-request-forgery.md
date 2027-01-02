@@ -1,7 +1,7 @@
 # Cross-Site Request Forgery Protection
 
 This document describes the CSRF threat model and the protection implemented by
-the current application. The implementation protects browser HTML forms that
+core's CSRF helpers. The implementation protects browser HTML forms that
 establish authentication or mutate admin state. The Admin and Publishing APIs
 use explicit request credentials instead of the browser's admin session cookie
 and therefore use a different security model.
@@ -26,12 +26,12 @@ The HTML presentation layer uses a stateless synchronizer-token pattern, with
 
 ### Form rendering
 
-`app/presentation/lib/csrf.js` prepares each protected form through
-`getCsrfFormContext()`:
+`kixx/forms/csrf.js` prepares each protected form through
+`getCsrfFormContext()` (how to use it is in `kixx/forms/README.md`):
 
 1. It reuses the browser's `kixx_csrf_session` cookie value, or generates a
    cryptographically random `sid` when the cookie is absent.
-2. `CsrfTokenSigner` creates an HMAC-SHA-256 token over a JSON payload containing
+2. `CsrfTokenSigner` (`kixx/forms/csrf-token-signer.js`) creates an HMAC-SHA-256 token over a JSON payload containing
    that `sid` and an expiration timestamp.
 3. The response sets the `sid` cookie and supplies the signed token to the
    template as `form.csrf.token`.
@@ -43,10 +43,16 @@ The token has this wire format:
 base64url({"sid":"...","exp":...}).base64url(HMAC-SHA-256 signature)
 ```
 
-The signing key comes from the required `CSRF_TOKEN_SIGNING_SECRET` environment
-setting. Application initialization fails if the setting is absent. The raw key
-is imported into the Web Crypto API as a non-extractable key, and no server-side
-CSRF session record is stored.
+The helpers ask the application context for the signer by its service name,
+`CsrfTokenSigner`. Core registers none and declares no secret. The admin plugin
+owns both: it declares the `CSRF_TOKEN_SIGNING_SECRET` secret and registers a
+signer made from it. Outside development the application doesn't boot without
+the secret. In development an unset secret falls back to a fixed value, with a
+logged warning. An app without the admin plugin declares a secret of its own and
+registers its own signer.
+
+The raw key is imported into the Web Crypto API as a non-extractable key, and no
+server-side CSRF session record is stored.
 
 The CSRF cookie is set with these attributes:
 
@@ -68,9 +74,9 @@ form token remains the decisive check rather than trusting every client's
 
 ### Form submission
 
-Every current mutating HTML request handler calls `validateCsrfFormData()` before
-constructing its application form or invoking a Transaction Script. Raw-body
-file uploads instead call `validateCsrfHeader()`, which reads the token from the
+Every mutating HTML request handler must call `validateCsrfFormData()` before
+constructing its form or invoking a Transaction Script. Raw-body
+file uploads call `validateCsrfHeader()` instead, which reads the token from the
 `x-kixx-csrf-token` header without consuming the body. Validation requires:
 
 - A non-empty `kixx_csrf_session` cookie.

@@ -1,6 +1,0 @@
-{
-    "template": "",
-    "page": {
-        "title": { "template": "{{ subpage.title }} | Admin" }
-    }
-}

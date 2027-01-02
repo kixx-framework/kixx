@@ -559,21 +559,82 @@ describe('HyperviewService', ({ describe }) => {
             assertEqual(0, snapshot.callsTo('getBaseTemplates').length);
         });
 
-        it('throws when the named partial is not published by the page', async () => {
-            const { service } = makeSubject(makeDefaultSpec());
+        // A request header can name the partial, so a bad name must never be an
+        // unexpected error, which stops a Node.js server.
+        it('answers a partial the page does not have as not found, before the page cache', async () => {
+            const withoutPartials = makeDefaultSpec();
+            delete withoutPartials.pages['/'].partials;
 
-            const caught = await catchAsyncError(() => {
-                return renderPageToResponse(service,
-                    CONTEXT,
-                    makeRequest(),
-                    new ServerResponse(),
-                    { partial: 'nope' },
-                );
-            });
+            // "footer" is a global partial, and not one of the page's own.
+            for (const [ spec, partial ] of [
+                [ makeDefaultSpec(), 'nope' ],
+                [ makeDefaultSpec(), 'footer' ],
+                [ makeDefaultSpec(), 'constructor' ],
+                [ withoutPartials, 'byline' ],
+            ]) {
+                const { service, kvStore } = makeSubject(spec);
 
-            assert(caught, 'expected an error to be thrown');
-            assertEqual('AssertionError', caught.name);
-            assertMatches('nope', caught.message);
+                const caught = await catchAsyncError(() => {
+                    return service.renderPage(CONTEXT, { url: makeRequest().url, props: {}, partial, usePageCache: true });
+                });
+
+                assertEqual('NotFoundError', caught?.name, partial);
+                assertEqual(true, caught.expected);
+                assertEqual(404, caught.httpStatusCode);
+                assertFalsy(caught.message.includes(partial), 'the message does not echo the name');
+                assertEqual(0, kvStore.gets.length);
+            }
+        });
+
+        it('refuses a malformed partial name as a bad request, before any content read', async () => {
+            for (const partial of [ '', ' ', '..', '../secret', 'a//b', '.hidden', 'Byline', 'by line', 'a, b', 'caf\u00e9', 42 ]) {
+                const { service, snapshot } = makeSubject(makeDefaultSpec());
+
+                const caught = await catchAsyncError(() => {
+                    return service.renderPage(CONTEXT, { url: makeRequest().url, props: {}, partial });
+                });
+
+                assertEqual('BadRequestError', caught?.name, `partial "${ partial }"`);
+                assertEqual(true, caught.expected);
+                assertEqual(400, caught.httpStatusCode);
+                assertEqual('The name of the requested page partial is not valid', caught.message);
+                assertEqual(0, snapshot.calls.length);
+            }
+        });
+    });
+
+    describe('renderPage() log entries', ({ it }) => {
+
+        // A query string can hold a credential, such as an invite token.
+        it('hold no query string, in any render mode or page cache outcome', async () => {
+            const url = new URL('https://www.example.com/?token=the-secret');
+
+            for (const mode of [ { partial: 'byline' }, { skipBaseRender: true }, { baseTemplateId: 'main' } ]) {
+                const entries = [];
+                const record = (...args) => entries.push(args);
+                const child = { debug: record, info: record, warn: record, error: record };
+                const { service } = makeSubject(makeDefaultSpec(), {
+                    serviceOptions: { logger: { createChild: () => child } },
+                });
+
+                // A page cache miss, then a hit.
+                for (let i = 0; i < 2; i += 1) {
+                    // eslint-disable-next-line no-await-in-loop
+                    await service.renderPage(CONTEXT, { url, props: {}, usePageCache: true, ...mode });
+                }
+
+                const messages = entries.map(([ message ]) => message);
+
+                assert(messages.includes('cached page miss'));
+                assert(messages.includes('cached page hit'));
+                for (const [ , info ] of entries) {
+                    // The key is a hash of the URL, but for this file's fake store.
+                    const { key, ...fields } = info;
+
+                    assertEqual('/', fields.pathname);
+                    assertFalsy(JSON.stringify(fields).includes('the-secret'), String(key));
+                }
+            }
         });
     });
 
@@ -691,6 +752,53 @@ describe('HyperviewService', ({ describe }) => {
             );
 
             assertMatches('<main>Home</main>', response.body);
+        });
+    });
+
+    describe('renderPage() pathnames', ({ it }) => {
+        const SPEC = makeDefaultSpec();
+        SPEC.pages['/blog/post'] = SPEC.pages['/'];
+
+        async function render(pathname, allowJsonResponse) {
+            const { service } = makeSubject(SPEC, { serviceOptions: { allowJsonResponse } });
+
+            try {
+                const result = await service.renderPage(CONTEXT, {
+                    ...makeFullPageOptions(),
+                    props: {},
+                    url: new URL(`https://www.example.com${ pathname }`),
+                });
+                return result.type;
+            } catch (error) {
+                assertEqual(true, error.expected);
+                return error.name;
+            }
+        }
+
+        it('has no page at a pathname with an empty segment, with JSON responses on or off', async () => {
+            const pathnames = [
+                '//', '///', '//blog/post', '///blog/post', '/blog//post', '/blog/post//',
+                '/blog/post//index.json', '//blog/post.json', '/blog//post.json', '//index.json',
+            ];
+
+            for (const allowJsonResponse of [ true, false ]) {
+                for (const pathname of pathnames) {
+                    // eslint-disable-next-line no-await-in-loop
+                    assertEqual('NotFoundError', await render(pathname, allowJsonResponse), pathname);
+                }
+            }
+        });
+
+        it('has the page at its pathname, with or without one trailing slash', async () => {
+            for (const pathname of [ '/', '/blog/post', '/blog/post/', '/Blog/Post/', '/blog/post?next=//x' ]) {
+                // eslint-disable-next-line no-await-in-loop
+                assertEqual('hypertext', await render(pathname, true), pathname);
+            }
+
+            for (const pathname of [ '/index.json', '/blog/post.json', '/blog/post/index.json' ]) {
+                // eslint-disable-next-line no-await-in-loop
+                assertEqual('page-context', await render(pathname, true), pathname);
+            }
         });
     });
 

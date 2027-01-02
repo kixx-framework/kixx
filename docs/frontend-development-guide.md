@@ -12,13 +12,15 @@ Related documents:
 lib/
 ├── pages/                        # Route-specific page data, templates, partials, and includes
 ├── templates/
-│   ├── base/                     # Full HTML documents: default.html, admin.html, admin-login.html
+│   ├── base/                     # Full HTML documents: default.html
 │   └── partials/                 # Shared markup fragments
 ├── static-assets/                # Fingerprinted browser assets
 │   ├── stylesheets/
 │   └── javascript/
 └── public/                       # Served verbatim from the site root (favicons, webmanifest)
 ```
+
+The Admin Panel's source is not here. It is the admin plugin's own content, in the same layout without `public/`, under `plugins/admin/`. See [The Admin Panel Stands Alone](#the-admin-panel-stands-alone).
 
 Files beside a `pages/**/page.json` are processed according to the directive that names them, not their extension:
 
@@ -56,26 +58,35 @@ This web application provides two entry points:
 
 The public website is the default presentation surface. Public pages use the default base template, `templates/base/default.html`, which links the public stylesheet entrypoint, `/stylesheets/stylesheet.css`.
 
-Admin pages are an extension of the public foundation, not the baseline every page inherits. Admin panel routes opt into their shell with `HyperviewPageHandler({ baseTemplateId: 'admin.html' })` (see `routes/admin-panel.js`), while standalone admin authentication routes use `baseTemplateId: 'admin-login.html'` (see `virtual-hosts.js`). Both admin base templates load `/stylesheets/admin.css`, which imports the public bundle first and then layers admin shell and style-guide rules on top.
+### The Admin Panel Stands Alone
+
+The admin plugin ships every template, stylesheet, and script the panel needs, and uses nothing from the site's own content. So a change to the public design never reaches the panel, and the panel's styles never reach a public page.
+
+- **Base templates:** `admin.html` for a panel page, and `admin-login.html` for sign-in and sign-up. A route names one with `HyperviewPageHandler({ baseTemplateId: 'admin.html' })`. Partials are under `templates/partials/admin/`.
+- **Stylesheet:** `/admin-panel/stylesheets/admin.css`. It imports the panel's own copies of the token, reset, typography, layout, component, and form libraries, then `admin-shell.css`. The copies started as the theme's files, and the two are edited apart.
+- **Script:** `/admin-panel/javascript/admin.js`, with the `theme-toggle`, `copy-field`, and `admin-nav-toggle` behaviors. A page with a behavior of its own loads its own script with a `<script type="module">` tag in the page's template.
+- **Shared with the site:** only the color scheme preference, stored under the same `localStorage` key.
+
+Never name a file of the theme in the plugin's content. `test/plugins/admin/content.test.js` fails when one does.
 
 ### The Home Page Is a Demo, Not a Pattern
 
 `pages/page.{json,html,css}` renders a CSS Zen Garden document. Its markup is fixed by that exercise, so `pages/page.css` styles it with structural element selectors and bespoke grid/flex rules instead of the project's layout primitives. Read it as a demonstration that the token system can carry an arbitrary design — **not** as a model for new pages. It is meant to be replaced when a fork establishes its own home page.
 
-For the conventions a real page follows, read the style guide pages under `pages/admin/style-guide/` and the shared stylesheets in `static-assets/stylesheets/lib/`.
+For the conventions a real page follows, read the shared stylesheets in `static-assets/stylesheets/lib/`.
 
 ## Follow the Style Guide
 
-Before writing or reviewing any frontend markup or CSS, check the live style guide at `/admin/style-guide`. It is the design reference and a set of working examples built from the project's own primitives and components:
+Before writing or reviewing a page of the Admin Panel, check its live style guide at `/admin/style-guide`. It is the panel's design reference, and a set of working examples built from the panel's own primitives and components. Its pages are in `plugins/admin/pages/admin/style-guide/`:
 
-- Start with `pages/admin/style-guide/aesthetic/body.html` — the tone and design philosophy behind every other section, and specifically what is a *structural rule you keep* versus a *default you are expected to change*.
+- Start with `aesthetic/body.html` — the structural rules, the visual choices, and the accessibility floor behind every other section.
 - Foundations: `typography/`, `colors/`.
 - Layout: `layout/`.
 - Components: `buttons/`, `cards/`, `forms/`, `text-fields/`, `copy-fields/`, `multi-line-text-areas/`, `callouts/`, `table-lists/`.
 
-- **It is the source of truth for the current design** — color use, type roles, spacing rhythm, component anatomy, state treatment — and its choices are revisable when establishing a new aesthetic.
-- **Its shell and navigation examples are admin-only.** Public pages borrow the shared tokens, type roles, layout primitives, and components, not admin chrome.
-- **Keep it current.** A component added to `components.css` without a style-guide example is a component the next agent will not find.
+- **It is the source of truth for the panel's design** — color use, type roles, spacing rhythm, component anatomy, state treatment.
+- **It doesn't document the theme.** The theme's stylesheets began as the same files, so a public page has the same primitives and components today, but the two are edited apart. For a public page, the comments in `static-assets/stylesheets/lib/` are the reference.
+- **Keep it current.** A component added to the panel's `components.css` without a style-guide example is a component the next agent will not find.
 
 ## Never Use Inline Styles
 
@@ -89,16 +100,17 @@ When you need styling, resolve it in this order:
 
 ## Stylesheet Organization
 
-CSS source lives under `static-assets/stylesheets/`. There are two bundles, each with its own entrypoint:
+The site's CSS source lives under `static-assets/stylesheets/`, with one entrypoint:
 
 ```text
 static-assets/stylesheets/
-├── stylesheet.css          # Public entrypoint — imports the shared foundation
-├── admin.css               # Admin entrypoint — imports stylesheet.css, then admin-only files
-└── lib/                    # Shared and admin-only library files.
+├── stylesheet.css          # The entrypoint — imports the library files
+└── lib/                    # Library files
 ```
 
-`stylesheet.css` imports shared files in dependency order; `admin.css` imports `stylesheet.css` first, then the admin-only files. Keep both bundles ordered from low-level foundations to higher-level components — later files rely on tokens, reset rules, type roles, and primitives defined earlier.
+The Admin Panel has a bundle of its own, `plugins/admin/static-assets/admin-panel/stylesheets/`, in the same shape: `admin.css` imports `lib/`. Neither bundle imports the other.
+
+An entrypoint imports its library files in dependency order. Keep both bundles ordered from low-level foundations to higher-level components — later files rely on tokens, reset rules, type roles, and primitives defined earlier.
 
 Templates link public logical URLs such as `/stylesheets/stylesheet.css`; source `@import`s use root-relative logical URLs such as `/stylesheets/lib/layout.css`.
 
@@ -106,7 +118,7 @@ The content compiler refuses to build a Release when a local `@import` does not 
 
 Before adding a new file to `lib/`, prefer extending an existing one. A handful of well-documented stylesheets keeps related rules close to the comments that explain them.
 
-Do not add admin-only rules to a shared file. If a rule exists only to serve the admin panel, it belongs in one of the admin-specific library files.
+Do not add a rule that only the Admin Panel needs to the site's stylesheets. It belongs in the panel's bundle.
 
 ## CSS Formatting
 
@@ -213,7 +225,7 @@ Two rules govern every other stylesheet:
 - **A component rule reads a semantic `--color-*` token** — never a raw `--palette-*` token, and never a literal color.
 - **References flow one direction only**: component token → semantic token → reference palette token.
 
-The Colors page of the style guide documents the color contract in full.
+For the Admin Panel, the Colors page of its style guide documents the same contract in full.
 
 ## Color Scheme and Theming
 
@@ -245,13 +257,13 @@ A theme-conditional rule that is *not* a color is the one case that needs more. 
 
 A project may use one fixed scheme, follow system preference without a toggle, or implement its own scheme model. Keep color roles and the one-way token references even when `light-dark()` is no longer needed.
 
-Change the machinery together: semantic tokens and `color-scheme` declarations in `design-tokens.css`, scheme-dependent rules in `reset.css`, the pre-paint script in `templates/partials/common-site-meta.html`, toggle markup in templates, and the `theme-toggle` behavior in `static-assets/javascript/site.js`. Remove unused attribute selectors, storage-key wiring, and toggle specimens when removing switching. Update this guide and the Colors page to describe the result. For a fixed scheme, declare the appropriate `color-scheme` so native controls match; an old stored preference must not override that choice.
+Change the machinery together: semantic tokens and `color-scheme` declarations in `design-tokens.css`, scheme-dependent rules in `reset.css`, the pre-paint script in `templates/partials/common-site-meta.html`, toggle markup in templates, and the `theme-toggle` behavior in `static-assets/javascript/site.js`. Remove unused attribute selectors, storage-key wiring, and toggle specimens when removing switching. Update this guide to describe the result. For a fixed scheme, declare the appropriate `color-scheme` so native controls match; an old stored preference must not override that choice.
 
 ## Typography
 
-The type system is documented in the style guide at `/admin/style-guide/typography`: Read the style guide page before sizing text.
+The type roles are documented in `typography.css` and `design-tokens.css`: read their comments before sizing text. For a panel page, read `/admin/style-guide/typography`.
 
-System fonts, the current scale, and zero tracking are starter choices. A project may load web fonts and change `--font-body`, `--font-display`, `--text-*`, `--display-*`, `--leading-*`, and `--weight-*` in the shared stylesheets. Keep role names meaningful and update the specimens when their values change.
+System fonts, the current scale, and zero tracking are starter choices. A project may load web fonts and change `--font-body`, `--font-display`, `--text-*`, `--display-*`, `--leading-*`, and `--weight-*` in the shared stylesheets. Keep role names meaningful.
 
 Type sizing uses two separate ladders, and the separation is a rule rather than a starter choice. `--text-*` is the fixed `rem` scale every surface depends on; never add a viewport-coupled step to it. `--display-*` is the bounded fluid register for oversized public type, and every one of its steps keeps a `rem` floor, a `rem` ceiling, and a `rem` term in the preferred value so browser zoom still scales the text (WCAG 1.4.4). Admin screens stay on the fixed roles.
 
@@ -281,9 +293,9 @@ Page structure is layout primitives → blocks → elements, in that order of re
 | A value changes on one instance, structure stays the same | A scoped CSS custom property override, set on that instance |
 | A variant of an existing block | A modifier class (`.block--modifier`) in the block's file |
 | A reusable declaration block with no parts | A utility class in `layout.css` or `typography.css` |
-| A new reusable component with parts | A new block in `components.css` or `forms.css`, plus a style-guide page |
-| Admin shell structure (header, nav, content sections) | `admin-shell.css` |
-| Style-guide specimen or documentation chrome | `admin-style-guide.css` |
+| A new reusable component with parts | A new block in `components.css` or `forms.css`; in the admin plugin, plus a style-guide page |
+| Admin shell structure (header, nav, content sections) | The admin plugin's `admin-shell.css` |
+| Style-guide specimen or documentation chrome | The admin plugin's `admin-style-guide.css` |
 | Oversized public display type (masthead, band headline, lede) | A `.type-display-*` role from the `--display-*` register in `typography.css`; a bounded, zoom-safe `clamp()` in the page's `page_stylesheet` if it belongs to one page |
 | Styling that belongs to exactly one page | The page's `page_stylesheet` include |
 | A new color or size is needed | Check existing tokens first (`design-tokens.css`); add a token only if nothing fits |
@@ -298,7 +310,7 @@ Change them through tokens first (`--radius-sm`, `--radius-md`, `--control-radiu
 
 ## Page-Local Styles via `page_stylesheet`
 
-All three base templates conditionally render a `page_stylesheet` include into a `<style>` element in the document `<head>`:
+Every base template conditionally renders a `page_stylesheet` include into a `<style>` element in the document `<head>`:
 
 ```html
 {{#if includes.page_stylesheet }}
@@ -325,7 +337,7 @@ This CSS is inlined into every HTML response for the page, comments and all, and
 
 Browser JavaScript lives in `static-assets/javascript/`:
 
-- `site.js` — the single entrypoint, loaded as `<script type="module">` at the end of `<body>` by every base template.
+- `site.js` — the site's single entrypoint, loaded as `<script type="module">` at the end of `<body>` by the site's base template. The Admin Panel has its own, `admin.js`.
 
 Behavior is written directly against standard DOM APIs (`querySelectorAll`, `dataset`, `closest`, `addEventListener`, etc.) — there is no DOM helper library.
 
@@ -337,6 +349,8 @@ Conventions:
 - **Progressive enhancement is the contract.** Pages render and forms submit without JavaScript. A behavior that fails — a missing target, a denied clipboard write — must degrade to something usable and, where the failure is a markup bug, `console.warn` and skip that one control instead of throwing and taking every other control down with it.
 
 Browser JavaScript is linted with the rest of the project. `eslint.config.js` treats `pages/`, `static-assets/`, and `templates/` as browser code (`public/` is not linted): ES modules, `ecmaVersion: 2017`, and an explicit globals allowlist. A global that is not on that list is a lint error, so using a new browser API means adding it to the allowlist in `eslint.config.js` in the same change.
+
+In this repository, `eslint.config.js` lints a plugin's browser scripts with browser globals. The linter takes no glob, so list a new plugin's `static-assets/` directory in `BROWSER_DIRECTORIES`.
 
 The JavaScript conventions in `docs/code-style-guide.md` and `docs/code-documentation-guide.md` are for server side JavaScript and *do not* apply to JavaScript in the browser.
 

@@ -1,0 +1,79 @@
+<header class="admin-content-section__header">
+    <h2>Design Aesthetic</h2>
+    <p>A plain, quiet tool. The records on the page come first.</p>
+</header>
+
+<div class="doc-prose">
+    <p class="type-body-lg">The Admin Panel is a <strong>neutral, accessible workspace</strong>: system type, hairline rules, flat surfaces, and color kept for links and status. Every page in it looks the same way, whichever plugin it comes from.</p>
+
+    <p>The sections below set out the structural rules, the visual choices, and the accessibility floor. The rest of this guide follows from them.</p>
+</div>
+
+<hr>
+
+<h3 class="type-h3 doc-section-heading">Structural rules</h3>
+<p class="doc-lede">These are about how a page is built, not how it looks. Every panel page keeps them.</p>
+<div class="doc-prose">
+    <ul>
+        <li><strong>Semantic HTML first</strong> &mdash; reach for the right element before reaching for a class. A heading is a heading; a button performs an action, a link navigates.</li>
+        <li><strong>BEM ownership</strong> &mdash; a block owns its elements and its internal layout, never its own outside margin. An element is only ever styled from inside its own block&rsquo;s rules.</li>
+        <li><strong>Flow spacing</strong> &mdash; vertical rhythm between siblings is owned by the parent <code>.flow</code>, not by the component. See <a href="/admin/style-guide/layout">Layout</a> for the full contract.</li>
+        <li><strong>Composition</strong> &mdash; page structure is layout primitives &rarr; blocks &rarr; elements, in that order of responsibility. A layout class never carries block styling; a block never lays out its siblings.</li>
+        <li><strong>One-way color tokens</strong> &mdash; component &rarr; semantic &rarr; reference palette. A component rule reads a semantic <code>--color-*</code> token or a component token built from one, never a raw palette value or a color literal.</li>
+        <li><strong>No inline styles</strong> &mdash; ever. Style through an existing component, the panel&rsquo;s stylesheet, or a page-local <code>page_stylesheet</code> include.</li>
+    </ul>
+</div>
+
+<hr>
+
+<h3 class="type-h3 doc-section-heading">Visual choices</h3>
+<p class="doc-lede">This is the panel&rsquo;s look. Each choice is made once, in a token or in the rule that owns it, so a page never repeats it.</p>
+<div class="doc-prose">
+    <ul>
+        <li><strong>Typography</strong> &mdash; a system sans-serif, a fixed type scale, and zero tracking. Size and weight make the hierarchy. See <a href="/admin/style-guide/typography">Typography</a>.</li>
+        <li><strong>The palette</strong> &mdash; a warm-paper-and-near-black-ink base with one link accent and a status family. Its literal values are in the <code>--palette-*</code> tier and nowhere else; see <a href="/admin/style-guide/colors">Colors</a>.</li>
+        <li><strong>A small corner radius</strong> &mdash; <code>0.25rem</code> on buttons, fields, cards, and callouts, from <code>--control-radius</code> and <code>--radius-md</code>.</li>
+        <li><strong>Visual structure</strong> &mdash; hairline borders, flat surfaces, and left-edge markers. There are no shadows.</li>
+        <li><strong>Hover inversion</strong> &mdash; buttons flip fill and text color on hover, so the change is plain without any movement.</li>
+        <li><strong>A single link accent</strong> &mdash; links, focus, and information share one blue. Danger, warning, and success each have a color, used for nothing else.</li>
+        <li><strong>Light and dark schemes with a toggle</strong> &mdash; the page follows the system&rsquo;s preference until someone uses the toggle in the header. Every semantic color resolves for both, so a page needs no rules of its own for a dark screen.</li>
+    </ul>
+</div>
+
+<hr>
+
+<h3 class="type-h3 doc-section-heading">Accessibility floor</h3>
+<p class="doc-lede">These are not optional, in the panel&rsquo;s own pages or in any page added to it.</p>
+<div class="doc-prose">
+    <ul>
+        <li><strong>Visible focus</strong> &mdash; every interactive control shows a <code>--color-focus-outline</code> ring on keyboard focus (<code>:focus-visible</code>), never removed.</li>
+        <li><strong>Comfortable targets</strong> &mdash; buttons and fields hold at least a <code>2.5rem</code> minimum dimension (WCAG 2.5.8).</li>
+        <li><strong>Token contrast</strong> &mdash; verify text, controls, and status indicators against their actual backgrounds, in the light scheme and the dark one. Don&rsquo;t recolor body text to a status hue tuned only for a foreground mark.</li>
+        <li><strong>Native controls stay native</strong> &mdash; <code>select</code>, checkboxes, radios, file inputs, and range inputs keep their platform affordance. Only text-like inputs and <code>textarea</code> get a custom box.</li>
+        <li><strong>Zoom-safe type</strong> &mdash; the <code>--text-*</code> ladder stays fixed <code>rem</code> (WCAG 1.4.4). No text in the panel scales with the viewport.</li>
+    </ul>
+</div>
+
+<hr>
+
+<h3 class="type-h3 doc-section-heading">Guidelines</h3>
+<div class="guidelines grid-auto">
+    <div class="card card--accent-secondary guideline guideline--do flow">
+        <p class="guideline__label">Do</p>
+        <ul>
+            <li>Let the panel&rsquo;s look do its work. A page that looks like the others needs no learning.</li>
+            <li>Change a shared choice through its token first, a new modifier second.</li>
+            <li>Keep the structural rules &mdash; BEM ownership, flow spacing, composition &mdash; on every page, however small.</li>
+            <li>Preserve focus rings, target sizes, and native control behavior whatever else you change.</li>
+        </ul>
+    </div>
+    <div class="card card--accent-primary guideline guideline--dont flow">
+        <p class="guideline__label">Avoid</p>
+        <ul>
+            <li>Bringing your site&rsquo;s brand into one panel page. It belongs on the site.</li>
+            <li>Reaching for a one-off inline override instead of a token or modifier.</li>
+            <li>Restyling a shared block&rsquo;s elements from a page-local stylesheet.</li>
+            <li>Removing a focus ring, shrinking a target below the floor, or styling a native control&rsquo;s internals.</li>
+        </ul>
+    </div>
+</div>

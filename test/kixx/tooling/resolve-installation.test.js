@@ -61,8 +61,8 @@ function makePlugin(name, overrides) {
     return validatePluginManifest(manifest, { file: `plugins/${ name }/plugin.json`, directoryName: name });
 }
 
-function makeApp(secrets, templateHelpers, migrations, jobs) {
-    return validateAppManifest({ secrets, templateHelpers, migrations, jobs }, { file: 'app/app.json' });
+function makeApp(secrets, templateHelpers, migrations, jobs, permissions) {
+    return validateAppManifest({ secrets, templateHelpers, migrations, jobs, permissions }, { file: 'app/app.json' });
 }
 
 function migration(id) {
@@ -71,6 +71,30 @@ function migration(id) {
 
 function job(name) {
     return { name, module: `./jobs/${ name }.js` };
+}
+
+function permission(role, resource) {
+    return { role, grants: [ { action: '*', resource } ] };
+}
+
+function panelRoute(name) {
+    return { module: `./panel-${ name }.js`, mount: `/${ name }`, name };
+}
+
+function navigationItem(path) {
+    return { group: 'content', label: 'A page', description: 'Shows a page.', path };
+}
+
+// A plugin that hosts a panel, with its own page and link.
+function makeHost(name, overrides) {
+    return makePlugin(name, {
+        adminPanel: {
+            shell: { module: './shell.js', mount: '/admin', name: 'admin-panel' },
+            routes: [ panelRoute(`${ name }-page`) ],
+            navigation: [ navigationItem(`/${ name }-page`) ],
+            ...overrides,
+        },
+    });
 }
 
 // A plugin that uses every part of a manifest the model reads.
@@ -437,6 +461,63 @@ describe('resolveInstallation', ({ describe }) => {
             assert(Object.isFrozen(installation.jobs[0]));
         });
 
+        it('lists the grants of core, the plugins in lifecycle order, and the app, one role shared', () => {
+            const installation = resolveInstallation({
+                core: makeCore({ permissions: [ permission('developer', 'core') ] }),
+                plugins: [
+                    // Named first, and last by its dependency.
+                    makePlugin('admin', {
+                        dependencies: [ 'visits' ],
+                        permissions: [ permission('editor', 'admin'), permission('developer', 'admin') ],
+                    }),
+                    makePlugin('visits', { permissions: [ permission('developer', 'visits') ] }),
+                ],
+                app: makeApp([], [], [], [], [ permission('developer', 'app') ]),
+            });
+
+            assertEqual(
+                'kixx:developer,visits:developer,admin:editor,admin:developer,app:developer',
+                installation.permissions.map((item) => `${ item.owner }:${ item.role }`).join(','),
+            );
+
+            assertEqual('app', installation.permissions[4].grants[0].resource);
+            assertEqual('owner,role,grants', Object.keys(installation.permissions[0]).join(','));
+            assert(Object.isFrozen(installation.permissions[0].grants[0]));
+        });
+
+        it('lists the admin panel\'s routes and navigation: the shell\'s owner, the other plugins, the app', () => {
+            const installation = resolve(
+                [
+                    makePlugin('zebra', { adminPanel: { routes: [ panelRoute('zebra') ], navigation: [ navigationItem('/zebra') ] } }),
+                    makeHost('visits'),
+                    makePlugin('admin', { adminPanel: { routes: [ panelRoute('admin') ], navigation: [ navigationItem('/admin') ] } }),
+                ],
+                {
+                    app: validateAppManifest({
+                        adminPanel: { routes: [ panelRoute('app') ], navigation: [ navigationItem('/app') ] },
+                    }, { file: 'app/app.json' }),
+                },
+            );
+
+            const { shell, routes, navigation } = installation.adminPanel;
+
+            assertEqual('visits:/admin:admin-panel', `${ shell.owner }:${ shell.mount }:${ shell.name }`);
+            assertEqual('visits,admin,zebra,app', routes.map(({ owner }) => owner).join(','));
+            assertEqual('/visits-page,/admin,/zebra,/app', navigation.map(({ path }) => path).join(','));
+            assertEqual('owner,group,label,description,path', Object.keys(navigation[0]).join(','));
+            assert(Object.isFrozen(navigation[0]));
+        });
+
+        it('keeps entry order in the admin panel when no plugin hosts one', () => {
+            const installation = resolve([
+                makePlugin('visits', { adminPanel: { navigation: [ navigationItem('/visits') ] } }),
+                makePlugin('admin', { adminPanel: { navigation: [ navigationItem('/admin') ] } }),
+            ]);
+
+            assertEqual(null, installation.adminPanel.shell);
+            assertEqual('admin,visits', installation.adminPanel.navigation.map(({ owner }) => owner).join(','));
+        });
+
         it('lists the template helper names of core, the plugins, and the app, sorted, each once', () => {
             const installation = resolveInstallation({
                 core: makeCore({ templateHelpers: [ 'if', 'each', 'formatDate' ] }),
@@ -460,6 +541,8 @@ describe('resolveInstallation', ({ describe }) => {
             assertEqual(0, installation.templateHelpers.length);
             assertEqual(0, installation.migrations.length);
             assertEqual(0, installation.jobs.length);
+            assertEqual(0, installation.permissions.length);
+            assertEqual('{"shell":null,"routes":[],"navigation":[]}', JSON.stringify(installation.adminPanel));
             assertEqual(0, installation.d1Databases.length);
             assertEqual(0, installation.r2Buckets.length);
         });
@@ -632,6 +715,81 @@ describe('resolveInstallation', ({ describe }) => {
             ]));
 
             assertProblems(caught, [ 'route mount "/admin" is used by admin and visits' ]);
+        });
+
+        it('reports two admin panel shells', () => {
+            const shell = { module: './shell.js', mount: '/other', name: 'other' };
+            const caught = catchError(() => resolve([ makeHost('admin'), makeHost('visits', { shell }) ]));
+
+            assertProblems(caught, [ 'the admin panel shell is declared by admin and visits' ]);
+        });
+
+        it('reports an admin panel route mount and name used twice, naming both owners', () => {
+            const adminPanel = { routes: [ { module: './panel.js', mount: '/shared', name: 'shared' } ] };
+            const app = validateAppManifest({ adminPanel }, { file: 'app/app.json' });
+
+            // With a shell or without one.
+            for (const plugins of [ [ makeHost('admin') ], [] ]) {
+                const caught = catchError(() => resolve([ ...plugins, makePlugin('visits', { adminPanel }) ], { app }));
+
+                assertProblems(caught, [
+                    'admin panel route mount "/shared" is used by visits and the app',
+                    'admin panel route name "shared" is used by visits and the app',
+                ]);
+            }
+        });
+
+        it('reports a shell whose mount and name clash with a top-level route\'s', () => {
+            const caught = catchError(() => resolve([
+                makeHost('admin'),
+                makePlugin('visits', { routes: [ { module: './routes.js', mount: '/admin', name: 'admin-panel' } ] }),
+            ]));
+
+            assertProblems(caught, [
+                'route mount "/admin" is used by visits and admin',
+                'route name "admin-panel" is used by visits and admin',
+            ]);
+        });
+
+        it('reports another plugin\'s top-level route under the admin panel\'s mount', () => {
+            for (const mount of [ '/admin/visits', '/Admin/visits', '/ADMIN', '/admin{/visits}', '/admin/' ]) {
+                const visits = makePlugin('visits', { routes: [ { module: './routes.js', mount, name: 'visits' } ] });
+                const caught = catchError(() => resolve([ makeHost('admin'), visits ]));
+
+                assertProblems(caught, [
+                    `route mount "${ mount }" of visits is under the admin panel's "/admin", outside its sign-in check: declare the route in adminPanel.routes`,
+                ]);
+
+                // With no panel there is no check to be outside of.
+                assertEqual(1, resolve([ visits ]).routes.length);
+            }
+        });
+
+        it('allows a mount beside the panel\'s, and the host\'s own under it', () => {
+            const host = makePlugin('admin', {
+                routes: [ { module: './sign-in.js', mount: '/admin/sign-in', name: 'sign-in' } ],
+                adminPanel: { shell: { module: './shell.js', mount: '/admin', name: 'admin-panel' } },
+            });
+            const visits = makePlugin('visits', {
+                routes: [
+                    { module: './a.js', mount: '/admin-api/v1/visits', name: 'visits-api' },
+                    { module: './b.js', mount: '/visits/admin', name: 'visits' },
+                ],
+            });
+
+            assertEqual(3, resolve([ host, visits ]).routes.length);
+        });
+
+        it('lets a panel route and a top-level route share a mount and a name', () => {
+            const installation = resolve([
+                makeHost('admin'),
+                makePlugin('visits', {
+                    routes: [ { module: './routes.js', mount: '/visits', name: 'visits' } ],
+                    adminPanel: { routes: [ panelRoute('visits') ] },
+                }),
+            ]);
+
+            assertEqual('/visits', installation.adminPanel.routes[1].mount);
         });
 
         it('allows any number of routes without a mount', () => {

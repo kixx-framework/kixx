@@ -76,6 +76,8 @@ const textDecoder = new TextDecoder();
  * Expired entries are filtered out lazily on every read; dead rows are reclaimed
  * by an opportunistic sweep sampled on a fraction of writes rather than a timer.
  *
+ * Keys are never logged: one can hold a credential, such as a session id.
+ *
  * @implements {import('../../../../key-value-store/key-value-store-interface.js').KeyValueStoreInterface}
  * @see KeyValueStore in ../../cloudflare-key-value-store/lib/key-value-store.js for the Cloudflare KV implementation
  */
@@ -144,7 +146,7 @@ export default class KeyValueStore {
         const nowSeconds = Math.floor(Date.now() / 1000);
 
         let row;
-        const trace = new TraceLogger(context.logger, 'kv-store-get', { key, options });
+        const trace = new TraceLogger(context.logger, 'kv-store-get', { options });
         try {
             // The expiry guard hides entries whose absolute expiry has passed; an
             // entry with a null expires_at never expires.
@@ -183,7 +185,7 @@ export default class KeyValueStore {
 
         const db = this.#getDatabase();
 
-        const trace = new TraceLogger(context.logger, 'kv-store-put', { key, options });
+        const trace = new TraceLogger(context.logger, 'kv-store-put', { options });
         try {
             db
                 .prepare(`
@@ -216,7 +218,7 @@ export default class KeyValueStore {
         this.#assertValidKey(key);
 
         const db = this.#getDatabase();
-        const trace = new TraceLogger(context.logger, 'kv-store-delete', { key });
+        const trace = new TraceLogger(context.logger, 'kv-store-delete');
         try {
             db.prepare('DELETE FROM kv WHERE key = ?').run(key);
             trace.ok();

@@ -14,10 +14,13 @@
  * Call exactly one of `ok()` or `error()` per instance;
  * each call logs another entry, measured from the same start time.
  *
+ * The entry is logged by default, so never put a credential in `info`, or a
+ * value that can hold one, such as a storage key.
+ *
  * @example
- * const trace = new TraceLogger(context.logger, 'kv-store-get', { key });
+ * const trace = new TraceLogger(context.logger, 'kv-store-get', { options });
  * try {
- *     const value = await kv.get(key);
+ *     const value = await kv.get(key, options);
  *     trace.ok();
  *     return value;
  * } catch (error) {

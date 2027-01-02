@@ -33,6 +33,17 @@ const NEWS_PAGE = {
     'pages/news/page.html': '<h1>News from the fixture</h1>\n',
 };
 
+// A page with a partial of its own, which a request can ask for alone.
+const TEAM_PAGE = {
+    'pages/team/page.json': JSON.stringify({
+        template: 'page.html',
+        page: { title: 'Team' },
+        partials: [ { id: 'members', filename: 'members.html' } ],
+    }),
+    'pages/team/page.html': '<h1>Team</h1>{{> members }}\n',
+    'pages/team/members.html': '<ul><li>One member</li></ul>\n',
+};
+
 // The href of the stylesheet link the base template writes with assetUrl.
 const STYLESHEET_HREF = /<link rel="stylesheet" href="(\/assets\/([a-z0-9]+)\/site\.css)">/;
 
@@ -93,6 +104,7 @@ async function fetchText(url, headers) {
     return {
         status: response.status,
         contentType: response.headers.get('content-type'),
+        vary: response.headers.get('vary'),
         cacheControl: response.headers.get('cache-control'),
         text: await response.text(),
     };
@@ -219,6 +231,101 @@ describe('fixture project: pages', ({ describe }) => {
         });
     });
 
+    // Any client can send the kixx-partial header, and an unexpected error stops
+    // a Node.js server.
+    describe('a request for a page partial', ({ before, after, it }) => {
+        let booted;
+        let known;
+        let afterwards;
+        const refused = [];
+
+        before(async () => {
+            booted = await bootOnNode();
+
+            await publishRelease(booted.appContext, { ...await readFixtureContent(), ...TEAM_PAGE });
+
+            const team = `${ booted.origin }/team`;
+            const about = `${ booted.origin }/about`;
+
+            known = await fetchText(team, { 'kixx-partial': 'members' });
+
+            for (const [ url, name, status ] of [
+                [ team, 'no-such-partial', 404 ],
+                [ team, '', 400 ],
+                [ team, '../Members', 400 ],
+                [ about, 'members', 404 ],
+                [ about, '', 400 ],
+                [ about, '../Members', 400 ],
+            ]) {
+                // eslint-disable-next-line no-await-in-loop
+                const response = await fetchText(url, { 'kixx-partial': name });
+
+                refused.push({ name, expected: status, ...response });
+            }
+
+            afterwards = await fetchText(team);
+        }, { timeout: 10000 });
+
+        after(async () => {
+            await booted.close();
+        });
+
+        it('renders a partial the page has, alone', () => {
+            assertEqual(200, known.status);
+            assertEqual('<ul><li>One member</li></ul>', known.text.trim());
+        });
+
+        it('answers a name that is unknown, empty, or malformed with a 4xx that doesn\'t repeat it', () => {
+            assertEqual(6, refused.length);
+
+            for (const { name, expected, status, vary, cacheControl, text } of refused) {
+                assertEqual(expected, status, `"${ name }"`);
+                assertEqual('no-store', cacheControl);
+                assertEqual('kixx-partial, kixx-boosted', vary);
+                assertFalsy(name && text.includes(name), text);
+            }
+        });
+
+        it('keeps the server running', () => {
+            assertEqual(200, afterwards.status);
+            assert(booted.server.listening);
+            assertEqual(0, booted.fakeProcess.exitCodes.length);
+        });
+    });
+
+    describe('a request whose pathname can\'t be decoded', ({ before, after, it }) => {
+        let booted;
+        let afterwards;
+        const responses = [];
+
+        before(async () => {
+            booted = await bootOnNode();
+
+            await publishRelease(booted.appContext, await readFixtureContent());
+
+            for (const pathname of [ '/assets/%ff/x.css', '/panel/%ff' ]) {
+                // eslint-disable-next-line no-await-in-loop
+                responses.push(await fetchText(`${ booted.origin }${ pathname }`));
+            }
+
+            afterwards = await fetchText(`${ booted.origin }/about`);
+        }, { timeout: 10000 });
+
+        after(async () => {
+            await booted.close();
+        });
+
+        it('is answered with a 400', () => {
+            assertEqual('400,400', responses.map(({ status }) => status).join());
+        });
+
+        it('keeps the server running', () => {
+            assertEqual(200, afterwards.status);
+            assert(booted.server.listening);
+            assertEqual(0, booted.fakeProcess.exitCodes.length);
+        });
+    });
+
     // CONT-11: a development server renders the working tree with no publish
     // step. The fixture's development config doesn't set
     // CONTENT_STORE.workingTree, so this is the default (OP-B).
@@ -267,7 +374,7 @@ describe('fixture project: pages', ({ describe }) => {
 
             reportedBuild = { status: response.status, body: await response.json() };
             aboutAfterPublish = await fetchText(`${ booted.origin }/about`);
-        });
+        }, { timeout: 10000 });
 
         after(async () => {
             await booted.close();
@@ -362,7 +469,7 @@ describe('fixture project: pages', ({ describe }) => {
             // A request that does use the key/value store, to show the
             // record works.
             await fetchText(`${ booted.origin }/visits`);
-        });
+        }, { timeout: 10000 });
 
         after(async () => {
             await booted.close();

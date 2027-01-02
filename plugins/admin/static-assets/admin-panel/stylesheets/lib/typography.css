@@ -1,0 +1,133 @@
+/* -----------------------------------------------------------------------------
+    Typography roles
+
+    A generic system sans-serif carries the whole system. Semantic elements
+    (h1-h4, p, code) already render at the right role, so plain HTML is correct
+    with no classes. The matching .type-* utility applies the SAME role to ANY
+    element — reach for one only when the visual size must differ from the
+    semantic level.
+
+    Golden rule: choose a heading level for document STRUCTURE, then, if the size
+    is wrong, restyle it with a .type-* class. Never pick a level for its size.
+
+    Two ladders live here. The fixed rem roles (h1-h4, .type-body-*) size every
+    surface, admin included. The .type-display-* roles are bounded fluid type for
+    public display text only; they are a separate register, never extra rungs on
+    the fixed scale.
+
+    Size and weight make the hierarchy. Keep the Typography page of the style
+    guide aligned with these rules.
+----------------------------------------------------------------------------- */
+
+/* Structural headings. */
+h1,
+.type-h1 {
+    font-size: var(--text-h1);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+}
+
+h2,
+.type-h2 {
+    font-size: var(--text-h2);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+}
+
+h3,
+.type-h3 {
+    font-size: var(--text-h3);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
+}
+
+h4,
+.type-h4 {
+    font-size: var(--text-h4);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-snug);
+}
+
+/* Display roles — oversized public type for a masthead, a band headline, or the
+   lede under one. These are the only reusable roles that are viewport coupled,
+   and they are bounded: see the --display-* register in design-tokens.css for
+   why fixed rem and fluid sizing stay in separate ladders.
+
+   Public surfaces only. They carry no semantics, so pick the heading level for
+   document structure and apply the display class for size. */
+.type-display-lg {
+    font-size: var(--display-lg);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+}
+
+.type-display-md {
+    font-size: var(--display-md);
+    font-weight: var(--weight-semibold);
+    line-height: var(--leading-tight);
+}
+
+/* A lede is subordinate reading copy, not a heading: regular weight, open
+   leading, muted against the display heading it follows. */
+.type-display-sm {
+    font-size: var(--display-sm);
+    font-weight: var(--weight-regular);
+    line-height: var(--leading-body);
+    color: var(--color-ink-muted);
+}
+
+/* Reading & UI text. */
+.type-body-lg {
+    font-size: var(--text-body-lg);
+    font-weight: var(--weight-regular);
+    /* Long-form prose needs extra leading to stay readable in monospace. */
+    line-height: var(--leading-relaxed);
+}
+
+.type-body {
+    font-size: var(--text-body);
+    font-weight: var(--weight-regular);
+    line-height: var(--leading-body);
+}
+
+.type-body-sm {
+    font-size: var(--text-body-sm);
+    font-weight: var(--weight-regular);
+    line-height: var(--leading-normal);
+}
+
+.type-caption {
+    font-size: var(--text-caption);
+    font-weight: var(--weight-regular);
+    line-height: var(--leading-normal);
+    color: var(--color-ink-muted);
+}
+
+/* Inline code — monospace is reserved for code-like content, so it reads as a
+   distinct token against the sans-serif body text around it. */
+code,
+.type-code {
+    font-family: var(--font-mono);
+    font-size: 0.9em;
+    padding: 0.1em 0.35em;
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-sunken);
+}
+
+/* Keyboard key — a bracketed, hairline-boxed mark. */
+kbd {
+    font-family: var(--font-mono);
+    font-size: 0.85em;
+    padding: 0.1em 0.4em;
+    border: var(--hairline-width) solid var(--color-ink-muted);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface-sunken);
+}
+
+/* A block quotation: a left rule and muted text. */
+blockquote {
+    margin: 0;
+    padding-left: var(--space-sm);
+    border-left: 2px solid var(--color-rule-strong);
+    color: var(--color-ink-muted);
+}

@@ -7,7 +7,7 @@
 // never writes into test-app/build/: a test that edits files starts a copy.
 //
 // The deploy key is a secret. It is sent only in the Authorization header,
-// and nothing here prints it or its hash.
+// and nothing here prints it or its hash, or the CSRF signing secret.
 
 import fsp from 'node:fs/promises';
 import net from 'node:net';
@@ -18,6 +18,7 @@ import { spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 import { generateDeployKey } from '../../../kixx/deploy-key/mod.js';
+import { generateSecretToken } from '../../../kixx/utils/crypto.js';
 import { getRuntimeCommand, startServerProcess } from '../../lib/server-process.js';
 
 
@@ -32,7 +33,9 @@ const STOP_TIMEOUT_MS = 4000;
 // What the server reads from its environment. A value in the runner's own
 // environment is for some other server.
 const SERVER_VARIABLES = Object.freeze([
+    'ADMIN_BOOTSTRAP_TOKEN',
     'BUILD_ID',
+    'CSRF_TOKEN_SIGNING_SECRET',
     'DATA_DIRECTORY',
     'DEPLOY_KEY_HASH',
     'NODE_ENV',
@@ -143,8 +146,8 @@ export function report(line) {
 /**
  * Starts a test app and, unless told not to, waits for it to answer.
  *
- * By default it runs the build in `production`, with a new deploy key, a
- * build id of its own, and a new data directory that close() removes.
+ * By default it runs the build in `production`, with a new deploy key and
+ * CSRF signing secret, a build id of its own, and a new data directory that close() removes.
  *
  * Call close() in a `finally`.
  *
@@ -156,6 +159,7 @@ export function report(line) {
  * @param {string|null} [options.buildId] - Null starts the server with no BUILD_ID.
  * @param {{ key: string, hash: string }|null} [options.deployKey] - Null starts the server with no DEPLOY_KEY_HASH.
  * @param {string} [options.deployKeyHash] - A DEPLOY_KEY_HASH to use in place of the key's, such as a malformed one.
+ * @param {null} [options.csrfSecret] - Null starts the server with no CSRF_TOKEN_SIGNING_SECRET, which only `development` may do. Otherwise a new one.
  * @param {boolean} [options.wait=true] - False returns before the server answers, for one that isn't expected to.
  * @returns {Promise<Object>} The server: see the returned object.
  * @throws {OperationalError} `ServerExitedEarly` or `ServerNotReady` when it was waited for and didn't answer. It is dead by then.
@@ -183,6 +187,10 @@ export async function startLocalServer(options = {}) {
         variables.DEPLOY_KEY_HASH = options.deployKeyHash;
     } else if (deployKey !== null) {
         variables.DEPLOY_KEY_HASH = deployKey.hash;
+    }
+
+    if (options.csrfSecret !== null) {
+        variables.CSRF_TOKEN_SIGNING_SECRET = generateSecretToken();
     }
 
     const serverProcess = startServerProcess({

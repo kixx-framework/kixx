@@ -1,0 +1,57 @@
+{{!--
+    The panel's navigation. Reads `adminNav` from the current context:
+    `{ groups: [ { title, items: [ { label, href, current } ] } ] }`, holding
+    only what the signed-in user may open. A page whose `subpage.section` is
+    "style-guide" shows the style guide's own menu instead.
+--}}
+<nav class="admin-nav" aria-label="Admin sections">
+    <div class="admin-nav__inner">
+        <button class="admin-nav__toggle" type="button" data-js-behavior="admin-nav-toggle" aria-controls="admin-nav-sections" aria-expanded="true" hidden>Menu</button>
+        <div class="admin-nav__sections" id="admin-nav-sections">
+            <ul class="admin-nav__list">
+                <li><a class="admin-nav__link" href="/">View site</a></li>
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin"}} aria-current="page"{{/ifEqual}} href="/admin">Admin panel</a></li>
+            </ul>
+
+            {{#ifEqual subpage.section "style-guide"}}
+            <p class="admin-nav__title">Style guide</p>
+            <ul class="admin-nav__list">
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide">Introduction</a></li>
+            </ul>
+
+            <p class="admin-nav__title">Foundations</p>
+            <ul class="admin-nav__list">
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/aesthetic"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/aesthetic">Aesthetic</a></li>
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/typography"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/typography">Typography</a></li>
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/colors"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/colors">Colors</a></li>
+            </ul>
+
+            <p class="admin-nav__title">Layout</p>
+            <ul class="admin-nav__list">
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/layout"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/layout">Layout</a></li>
+            </ul>
+
+            <p class="admin-nav__title">Components</p>
+            <ul class="admin-nav__list">
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/buttons"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/buttons">Buttons</a></li>
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/cards"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/cards">Cards</a></li>
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/forms"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/forms">Forms</a></li>
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/text-fields"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/text-fields">Text Fields</a></li>
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/copy-fields"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/copy-fields">Copy Fields</a></li>
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/multi-line-text-areas"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/multi-line-text-areas">Multi-Line Text Areas</a></li>
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/callouts"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/callouts">Callouts</a></li>
+                <li><a class="admin-nav__link"{{#ifEqual pathname "/admin/style-guide/table-lists"}} aria-current="page"{{/ifEqual}} href="/admin/style-guide/table-lists">Table Lists</a></li>
+            </ul>
+            {{else}}
+            {{#each adminNav.groups as |group| }}
+            <p class="admin-nav__title">{{ group.title }}</p>
+            <ul class="admin-nav__list">
+                {{#each group.items as |item| }}
+                <li><a class="admin-nav__link"{{#if item.current}} aria-current="page"{{/if}} href="{{ item.href }}">{{ item.label }}</a></li>
+                {{/each}}
+            </ul>
+            {{/each}}
+            {{/ifEqual}}
+        </div>
+    </div>
+</nav>

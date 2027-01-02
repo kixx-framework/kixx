@@ -5,14 +5,17 @@
 import { mountRoutes } from "../../../kixx/http-router/mount-routes.js";
 import kixxPublishingApiRoutes from "../../../kixx/publishing-api/routes.js";
 import visitsRoutes from "./plugins/visits/routes.js";
+import visitsSummaryRoutes from "./plugins/visits/summary-routes.js";
+import panelPanelShell from "./plugins/panel/panel-shell.js";
 import visitsPanelRoutes from "./plugins/visits/panel-routes.js";
-import panelRoutes from "./plugins/panel/routes.js";
 
 // Every route the installed plugins contribute, in order. Spread it into a
 // virtual host's routes, before the catch-all.
 export const pluginRoutes = [
     ...mountRoutes({ plugin: "kixx", module: "./publishing-api/routes.js", mount: "/publishing-api/v1", name: "publishing-api", routes: kixxPublishingApiRoutes }),
     ...mountRoutes({ plugin: "visits", module: "./routes.js", mount: "/visits", name: "visits", routes: visitsRoutes }),
-    ...mountRoutes({ plugin: "visits", module: "./panel-routes.js", mount: "/panel/visits", name: "panel-visits", routes: visitsPanelRoutes }),
-    ...mountRoutes({ plugin: "panel", module: "./routes.js", mount: "/panel", name: "panel", routes: panelRoutes }),
+    ...mountRoutes({ plugin: "visits", module: "./summary-routes.js", mount: "/visits-summary", name: "visits-summary", routes: visitsSummaryRoutes }),
+    ...mountRoutes({ plugin: "panel", module: "./panel-shell.js", mount: "/panel", name: "panel", routes: panelPanelShell, children: [
+        ...mountRoutes({ plugin: "visits", module: "./panel-routes.js", mount: "/visits", name: "visits", routes: visitsPanelRoutes }),
+    ] }),
 ];

@@ -1,0 +1,10 @@
+{
+    "template": "page.html",
+    "subpage": {
+        "title": "Multi-Line Text Areas"
+    },
+    "includes": {
+        "body": { "filename": "body.html" },
+        "page_stylesheet": { "filename": "page.css" }
+    }
+}

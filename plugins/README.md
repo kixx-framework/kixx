@@ -90,9 +90,18 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
     "jobs": [
         { "name": "count-visits", "module": "./jobs/count-visits.js" }
     ],
+    "permissions": [
+        { "role": "developer", "grants": [ { "action": "*", "resource": "urn:visits:counts" } ] }
+    ],
+    "adminPanel": {
+        "routes": [ { "module": "./panel-routes.js", "mount": "/visits", "name": "visits" } ],
+        "navigation": [
+            { "group": "content", "label": "Visits", "description": "How many visits there were.", "path": "/visits" }
+        ]
+    },
     "whenInstalled": {
         "admin": {
-            "routes": [ { "module": "./admin-routes.js", "mount": "/admin/visits", "name": "admin-visits" } ]
+            "content": { "pagesDirectory": "./admin-pages" }
         }
     }
 }
@@ -122,6 +131,8 @@ Code outside `adapters/` imports no `node:*` or `cloudflare:*` module and no ada
 | `templateHelpers` | The names of the template helpers the plugin registers with `registerTemplateHelper()`. Letters, digits, and underscores, not starting with a digit. See "Template Helpers". |
 | `migrations` | Objects with only `id` and `module` (a module path). See "Migrations". |
 | `jobs` | Objects with only `name` and `module` (a module path). See "Jobs". |
+| `permissions` | Objects with only `role` and `grants`. A role appears once, and `grants` is a non-empty list of objects with only `action` and `resource`. See "Permissions". |
+| `adminPanel` | `navigation`, `routes`, and, in the plugin that hosts the panel, `shell`. See "Admin Panel". |
 | `whenInstalled` | An object keyed by another plugin's name. Each value holds `lifecycle`, `routes`, or `content`, at least one, under the rules above. See "Contributing Only When Another Plugin Is Installed". |
 
 Three kinds of path appear:
@@ -130,11 +141,11 @@ Three kinds of path appear:
 - **A directory path** is the same without a file name: `./pages`.
 - **A config path** names a block in the environment config: a key from `config.keys`, then property names joined by dots (`VISITS.kvNamespace`). One manifest uses each config path once, across KV namespaces, D1 databases, R2 buckets, and Durable Objects, and no other resource's path may sit inside a `configMap`, or a `configMap` inside another resource's path.
 
-**Core's manifest** (`kixx/plugin.json`) uses the same keys, with three differences. It has no `core`, `dependencies`, or `whenInstalled`. Each of its adapters must also name `loggerWriter` and `serverRequest`: a module path whose default export is the class. A plugin's manifest can't hold either.
+**Core's manifest** (`kixx/plugin.json`) uses the same keys, with three differences. It has no `core`, `dependencies`, `adminPanel`, or `whenInstalled`. Each of its adapters must also name `loggerWriter` and `serverRequest`: a module path whose default export is the class. A plugin's manifest can't hold either.
 
-**The app manifest** (`app/app.json`) holds only `secrets`, `templateHelpers`, `migrations`, and `jobs`. Its module paths are relative to `app/`. A project without the file declares none.
+**The app manifest** (`app/app.json`) holds only `secrets`, `templateHelpers`, `migrations`, `jobs`, `permissions`, and `adminPanel` (without `shell`). Its module paths are relative to `app/`. A project without the file declares none.
 
-**Across manifests**, the generator rejects: a dependency that isn't installed, a dependency cycle, a plugin whose `core` is newer than core or of another major version, and a service, config key, secret, Durable Object class, route mount, route name, migration id, or job name declared twice. It reports every such problem in one error.
+**Across manifests**, the generator rejects: a dependency that isn't installed, a dependency cycle, a plugin whose `core` is newer than core or of another major version, and a service, config key, secret, Durable Object class, route mount, route name, migration id, or job name declared twice. It also rejects a plugin's top-level route mounted under another plugin's admin panel. It reports every such problem in one error.
 
 The validator is `validatePluginManifest()` in `kixx/tooling/plugin-manifest.js`. A new manifest key goes into the validator, the resolver (`kixx/tooling/resolve-installation.js`), and this guide in one change.
 
@@ -194,7 +205,7 @@ The generator reads `kixx/plugin.json`, each `plugins/<name>/plugin.json`, and `
 
 | File | Holds |
 |---|---|
-| `node-registry.generated.js` | For Node.js and Deno: `LoggerWriter`, `ServerRequest`, `plugins`, `configDefaults`, `secrets`, `contentRoots`, `templateHelpers`, `migrations`, `jobs`. |
+| `node-registry.generated.js` | For Node.js and Deno: `LoggerWriter`, `ServerRequest`, `plugins`, `configDefaults`, `secrets`, `contentRoots`, `templateHelpers`, `migrations`, `jobs`, `permissions`, `adminPanel`. |
 | `cloudflare-registry.generated.js` | The same exports for Cloudflare. It imports no Durable Object class. |
 | `cloudflare-durable-objects.generated.js` | One export per Durable Object class. Only Cloudflare can load it. |
 | `routes.generated.js` | `pluginRoutes`: every route the plugins contribute. For both targets. |
@@ -210,6 +221,8 @@ A target registry's exports:
 - `templateHelpers`: every declared template helper name, sorted, each once.
 - `migrations`: every declared migration, sorted by id, as `{ owner, id, module }`, where `owner` is `kixx`, a plugin's name, or `app`, and `module` is the migration module itself. The entry point passes the list to boot, and the `ApplicationContext` exposes it, frozen, as `context.migrations`.
 - `jobs`: every declared background job, sorted by name, as `{ owner, name, module }`. It reaches `context.jobs` the same way.
+- `permissions`: every grant a manifest adds to a role, as `{ owner, role, grants }`: core's, then each plugin's in lifecycle order, then the app's. It reaches `context.permissions` the same way, deeply frozen.
+- `adminPanel`: `{ navigation }`, every navigation item a manifest adds to the admin panel, each with its `owner`. It reaches `context.adminPanel` the same way, deeply frozen. Panel routes are in `routes.generated.js`.
 
 Rules:
 
@@ -270,7 +283,7 @@ export default {
 
 A child pattern of `/` matches `<mount>/` only. Use `{/}` for the mount path itself.
 
-`routes.generated.js` exports every plugin's routes as one list, `pluginRoutes`. Core's routes come first: core mounts the Publishing API at `/publishing-api/v1`, behind the deploy key (see `usage-docs/kixx-app/publishing-api.md`), so no plugin may use that mount or the name `publishing-api`. Then come the plugins, in lifecycle order; within a plugin, the manifest's own routes, then the routes it contributes through `whenInstalled`. The project decides where the list goes, in its own `virtual-hosts.js`:
+`routes.generated.js` exports every plugin's routes as one list, `pluginRoutes`. Core's routes come first: core mounts the Publishing API at `/publishing-api/v1`, behind the deploy key (see `usage-docs/kixx-app/publishing-api.md`), so no plugin may use that mount or the name `publishing-api`. Then come the plugins, in lifecycle order; within a plugin, the manifest's own routes, then the routes it contributes through `whenInstalled`, then, in the plugin that hosts the admin panel, the panel with every panel route nested in it (see "Admin Panel"). The project decides where the list goes, in its own `virtual-hosts.js`:
 
 ```js
 import { pluginRoutes } from './routes.generated.js';
@@ -437,6 +450,66 @@ The module may export nothing else, so a mistyped setting is never silently igno
 
 Core runs no job and reads no job module. It only carries the declared list from the manifests, through the generated registries, to `context.jobs`. The job-queue plugin checks each module's exports at boot. Handlers, enqueueing, schedules, and retries are in `plugins/job-queue/docs/jobs.md`.
 
+## Permissions
+
+A plugin adds grants to roles under `permissions` in `plugin.json`, and the app adds its own in `app/app.json`:
+
+```json
+"permissions": [
+    {
+        "role": "developer",
+        "grants": [
+            { "action": "*", "resource": "urn:visits:counts" },
+            { "action": [ "list", "view" ], "resource": "urn:visits:reports" }
+        ]
+    }
+]
+```
+
+**Only the admin plugin reads grants. In a project without it they are carried and unused, and nothing reports it.**
+
+- **`role`** is a role's id: lowercase letters, digits, and hyphens, starting with a letter. One manifest names a role once. Any number of manifests may add to the same role.
+- **`grants`** is a non-empty list. `action` is a non-empty string, or a non-empty list of them. `resource` is a non-empty string. A grant holds nothing else: it only allows, so there is no `effect`.
+- **Not in a `whenInstalled` block.**
+
+Core checks this shape and carries the list, through the generated registries, to `context.permissions`. It doesn't know what a role is, and evaluates nothing.
+
+## Admin Panel
+
+One installed plugin can host an admin panel: a mount with its own sign-in check, error handling, and navigation. In a project with the admin plugin, that is the admin plugin, at `/admin`. Any other plugin, and the app in `app/app.json`, adds pages and links to it under `adminPanel`:
+
+```json
+"adminPanel": {
+    "routes": [
+        { "module": "./panel-routes.js", "mount": "/visits", "name": "visits" }
+    ],
+    "navigation": [
+        {
+            "group": "content",
+            "label": "Visits",
+            "description": "How many visits there were.",
+            "path": "/visits",
+            "permission": { "action": "list", "resource": "urn:visits:counts" }
+        }
+    ]
+}
+```
+
+- **`routes`** has the shape of the top-level `routes` key, but a `mount` is relative to the panel: `/visits` is served at `/admin/visits`, and its name becomes `<shell name>/visits`. No two installed manifests use the same panel mount or name.
+- **`navigation`** is a list of links. `group` is lowercase letters, digits, and hyphens, and must be one the hosting plugin has. `label` and `description` are one line each. `path` starts with `/`, is relative to the panel, and holds no query or fragment. `permission`, which is optional, is the one `action` and `resource` a user must be granted to see the link. It hides the link only: the route checks the user itself.
+- **`shell`** is one `{ module, mount, name }`, all three required, and makes the plugin the host. Only a plugin declares it, and only one installed plugin may.
+- **Not in a `whenInstalled` block,** and not in core's manifest.
+
+**How panel routes are nested.** The generator nests every panel route in the shell's mount: the host's own, then every other plugin's in lifecycle order, then the app's, and last the routes the shell module exports. So the shell's middleware and error handlers cover every panel page, and a catch-all in the shell module never hides one. The shell comes after the host's other routes in `pluginRoutes`.
+
+**Without a host, nothing is imported.** A project with no plugin that hosts a panel gets no panel route, and its links are carried and unused. So a panel route module may import the hosting plugin's `mod.js` without listing that plugin in `dependencies`. No other module outside a `whenInstalled` block may.
+
+**A page's content goes in a `whenInstalled` block**, and so does a lifecycle module that needs the host. A template made for the panel doesn't compile without it.
+
+Core checks this shape and carries the links, through the generated registries, to `context.adminPanel.navigation`. The hosting plugin defines the groups and decides who sees a link.
+
+For the admin plugin's panel, `plugins/admin/docs/admin-panel.md` shows a whole page: its route, its template, its styles, and its script.
+
 ## Deploy Key
 
 The deploy key authorizes operations: publishing, and any endpoint a plugin adds for migrations, jobs, or recovery. It is `kxdk_` and 64 lowercase hex characters. The server holds only its SHA-256, as `DEPLOY_KEY_HASH`, and a client sends the key as `Authorization: Bearer <key>`. A valid key grants everything behind the check: there are no scopes.
@@ -534,20 +607,27 @@ For a plugin author, that sets these rules:
 A `whenInstalled` block is merged into the plugin when the named plugin is installed, and leaves no trace when it isn't:
 
 ```json
+"adminPanel": {
+    "routes": [ { "module": "./panel-routes.js", "mount": "/visits", "name": "visits" } ],
+    "navigation": [
+        { "group": "content", "label": "Visits", "description": "How many visits there were.", "path": "/visits" }
+    ]
+},
 "whenInstalled": {
     "admin": {
         "lifecycle": [ "./admin-plugin.js" ],
-        "routes": [ { "module": "./admin-routes.js", "mount": "/admin/visits", "name": "admin-visits" } ],
         "content": { "pagesDirectory": "./admin-pages" }
     }
 }
 ```
 
-Its lifecycle modules and routes are added after the plugin's own, and its `content` is one more content root. It is not a dependency: the plugin works without the other one. "Installed" means a directory under `plugins/` with a `plugin.json`.
+Here the block holds the content of a page in the admin panel. The page's route and link are under `adminPanel`, which needs no block: the generator leaves panel routes out of a project with no panel (see "Admin Panel"). A block may also hold `routes`, for a route outside the panel. The generator rejects one mounted under the panel's path: it would be outside its sign-in check.
+
+The block's lifecycle modules and routes are added after the plugin's own, and its `content` is one more content root. It is not a dependency: the plugin works without the other one. "Installed" means a directory under `plugins/` with a `plugin.json`.
 
 To keep that true:
 
-- **Nothing outside the block may import the other plugin.** A module the manifest names elsewhere, or `mod.js`, loads in every project, and an import of a plugin that isn't there fails the boot. `test/kixx/import-hygiene.test.js` checks it for the plugins in this repository.
+- **Nothing outside the block may import the other plugin,** but for a panel route module, which may import the plugin that hosts the panel. A module the manifest names elsewhere, or `mod.js`, loads in every project, and an import of a plugin that isn't there fails the boot. `test/kixx/import-hygiene.test.js` checks it for the plugins in this repository.
 - **Give the feature its own public entry**, beside `mod.js`, for the same reason.
 - **Register in `initialize()` whatever needs the other plugin's services.** A `whenInstalled` name doesn't order lifecycle modules as a dependency does, so the other plugin's `register()` may run after yours.
 - **The block holds no config key and no Cloudflare resource.** Declare those at the top level. They exist whether or not the other plugin is installed.

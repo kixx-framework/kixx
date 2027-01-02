@@ -121,6 +121,23 @@ describe('HttpRoute', ({ describe }) => {
             assert(params, 'expected wildcard to match');
             assertEqual(0, Object.keys(params).length);
         });
+
+        it('throws an expected BadRequestError for a parameter that can\'t be decoded', () => {
+            const route = makeRoute({ pattern: '/users/:id' });
+
+            const error = catchError(() => route.matchPathname('/users/%ff'));
+
+            assertEqual('BadRequestError', error.name);
+            assertEqual(400, error.httpStatusCode);
+            assertEqual(true, error.expected);
+            assertEqual('URIError', error.cause.name);
+        });
+
+        it('doesn\'t decode a pathname the pattern doesn\'t match', () => {
+            const route = makeRoute({ pattern: '/users/:id' });
+
+            assertEqual(null, route.matchPathname('/posts/%ff'));
+        });
     });
 
     describe('findTargetForRequest', ({ it }) => {

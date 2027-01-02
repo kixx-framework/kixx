@@ -1,0 +1,186 @@
+/* -----------------------------------------------------------------------------
+    Layout primitives
+
+    Composable, single-purpose layout utilities in the Every Layout tradition
+    (Heydon Pickering / Andy Bell). Each is one class tuned by its own scoped
+    custom properties, which default to the design tokens — set a property on the
+    element (or an ancestor) to adjust a single axis without writing bespoke CSS.
+
+    The family:
+      .flow           vertical stack with parent-owned gap between siblings
+      .cluster        horizontal group that wraps; gap-driven
+      .grid-auto      auto-fit responsive grid, tracks never below --grid-min
+      .switcher       row that flips to a column below a width threshold
+      .with-sidebar   fixed-ish sidebar beside fluid content; wraps when tight
+      .center         caps a column to a measure and centers it
+                      (.center--form, .center--site are measure presets)
+      .list-unstyled  strips markers from a list used as interface content
+
+    Composition over bespoke layout: reach for these before writing a new
+    display:flex / display:grid rule. Most page structure is a nesting of the six.
+
+    These primitives are breakpoint-free on purpose. When a shell needs
+    different defaults, or needs a primitive to change at a breakpoint, scope
+    that to the shell's own class rather than editing the primitive here.
+    .admin-layout in admin-shell.css is the worked example: it sets
+    --sidebar-content-min for itself and flips it at 52rem, leaving
+    .with-sidebar generally reusable.
+----------------------------------------------------------------------------- */
+
+/* -----------------------------------------------------------------------------
+    Flow — vertical rhythm primitive
+
+    The "lobotomized owl" (Heydon Pickering / Andy Bell / Every Layout). Add
+    .flow to any container; every child after the first gets a top margin.
+    Spacing is a relationship BETWEEN siblings, so it is owned by the parent
+    .flow — components never set their own vertical margins.
+
+    Tune a container's rhythm by setting --flow-space ON THE CONTAINER; every
+    child inherits it. Override for a single child by setting --flow-space on
+    that child instead — this changes the space above that child only, not the
+    rhythm of its siblings. Do not set --flow-space on .flow itself: the default
+    lives in the var() fallback below, so a child's own --flow-space always wins
+    over the container's inherited value.
+
+    Nesting is safe: a nested .flow only ever applies margins to its own direct
+    children, never to a descendant's descendants. This is a margin-based
+    primitive, not a flex column — do not add display: flex here.
+----------------------------------------------------------------------------- */
+.flow > * + * {
+    margin-block-start: var(--flow-space, var(--space-sm));
+}
+
+/* -----------------------------------------------------------------------------
+    Unstyled list
+
+    Use .list-unstyled when list semantics describe repeated interface content
+    but browser markers and indentation do not. It deliberately leaves ordinary
+    prose lists alone.
+----------------------------------------------------------------------------- */
+.list-unstyled {
+    padding: 0;
+    list-style: none;
+}
+
+/* -----------------------------------------------------------------------------
+    Cluster — wrapping inline groups
+
+    Use .cluster for toolbars, button rows, tag/chip lists, header controls, and
+    any horizontal group where wrapping is acceptable. It is gap-driven, so the
+    same spacing applies across rows and columns.
+
+    Custom properties:
+      --cluster-space    row and column gap
+      --cluster-align    cross-axis alignment (default: center)
+      --cluster-justify  main-axis alignment (default: flex-start)
+----------------------------------------------------------------------------- */
+.cluster {
+    --cluster-space: var(--space-sm);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--cluster-space);
+    align-items: var(--cluster-align, center);
+    justify-content: var(--cluster-justify, flex-start);
+}
+
+/* -----------------------------------------------------------------------------
+    Grid — auto-fit responsive tracks
+
+    Use .grid-auto for galleries, option groups, swatches, and repeated cards.
+    Tracks fill the available row and never drop below --grid-min; the min()
+    guard stops a single track from overflowing a viewport narrower than that
+    requested minimum.
+
+    Custom properties:
+      --grid-min    minimum track width before wrapping
+      --grid-space  row and column gap
+----------------------------------------------------------------------------- */
+.grid-auto {
+    --grid-min: 14rem;
+    --grid-space: var(--space-md);
+    display: grid;
+    gap: var(--grid-space);
+    grid-template-columns: repeat(auto-fit, minmax(min(var(--grid-min), 100%), 1fr));
+}
+
+/* -----------------------------------------------------------------------------
+    Switcher — row-to-column without a breakpoint
+
+    Use .switcher when a group should sit in a row while there is room, then
+    become one item per row when the container is narrower than
+    --switcher-threshold. No media query is required: below the threshold the
+    flex-basis calculation goes negative, forcing each child onto its own row.
+
+    Custom properties:
+      --switcher-threshold  minimum container width before switching to rows
+      --switcher-space      row and column gap
+----------------------------------------------------------------------------- */
+.switcher {
+    --switcher-threshold: 30rem;
+    --switcher-space: var(--space-sm);
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--switcher-space);
+}
+
+.switcher > * {
+    flex-grow: 1;
+    flex-basis: calc((var(--switcher-threshold) - 100%) * 999);
+}
+
+/* -----------------------------------------------------------------------------
+    Sidebar — fixed-ish rail beside fluid content
+
+    Use .with-sidebar when the first child should behave as a sidebar and the
+    last child should take the remaining width. The content holds at least
+    --sidebar-content-min of the inline size; when that cannot be satisfied, the
+    pair wraps and both tracks become full-width. Shells can opt into this
+    primitive by setting their own --sidebar-content-min value.
+
+    Custom properties:
+      --sidebar-width        preferred sidebar track width
+      --sidebar-content-min  minimum content track share before wrapping
+      --sidebar-space        gap between tracks (default: 0 for divider rules)
+----------------------------------------------------------------------------- */
+.with-sidebar {
+    --sidebar-space: 0;
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--sidebar-space);
+}
+
+.with-sidebar > :first-child {
+    flex-basis: var(--sidebar-width);
+    flex-grow: 1;
+}
+
+.with-sidebar > :last-child {
+    flex-basis: 0;
+    flex-grow: 999;
+    min-inline-size: var(--sidebar-content-min, 60%);
+}
+
+/* -----------------------------------------------------------------------------
+    Center — measured centered column
+
+    Use .center for readable prose or constrained utility pages. It caps the
+    inline size to --center-max and centers the box horizontally.
+
+    Custom properties:
+      --center-max  maximum inline size (default: prose measure)
+----------------------------------------------------------------------------- */
+.center {
+    --center-max: var(--measure-prose);
+    max-inline-size: var(--center-max);
+    margin-inline: auto;
+}
+
+/* Form modifier: compose with .center for standalone form pages. */
+.center--form {
+    --center-max: var(--measure-form);
+}
+
+/* Site modifier: compose with .center for the default public page shell. */
+.center--site {
+    --center-max: 68rem;
+}

@@ -48,6 +48,8 @@ const REGISTRY_NAMES = [
     'templateHelpers',
     'migrations',
     'jobs',
+    'permissions',
+    'adminPanel',
 ];
 const ROUTES_NAMES = [ 'mountRoutes', 'pluginRoutes' ];
 
@@ -167,6 +169,12 @@ function renderTargetRegistry(model, target) {
         '',
         '// Every declared job, sorted by name. `module` is the job module.',
         ...wrapLines('export const jobs = [', jobEntries, '];'),
+        '',
+        '// Every grant a manifest adds to a role: core\'s, the plugins\', the app\'s.',
+        `export const permissions = ${ JSON.stringify(installation.permissions, null, 4) };`,
+        '',
+        '// What the manifests add to the admin panel, but for its routes.',
+        `export const adminPanel = ${ JSON.stringify({ navigation: installation.adminPanel.navigation }, null, 4) };`,
     ]);
 }
 
@@ -195,9 +203,14 @@ function renderDurableObjectRegistry(model) {
 
 function renderRoutesRegistry(model) {
     const { installation, toProjectPath } = model;
-    const { routes } = installation;
+    const { shell } = installation.adminPanel;
 
-    const modules = nameModules(routes, ROUTES_NAMES);
+    // With no shell there is nothing to nest the panel's routes in, and a
+    // module of theirs may import the plugin that isn't there.
+    const panelRoutes = shell ? installation.adminPanel.routes : [];
+    const routes = placeShell(installation, shell);
+
+    const modules = nameModules(routes.concat(panelRoutes), ROUTES_NAMES);
     const imports = [];
 
     if (routes.length > 0) {
@@ -210,7 +223,7 @@ function renderRoutesRegistry(model) {
         imports.push(`import ${ identifier } from ${ quoteSpecifier(toProjectPath(owner, module)) };`);
     }
 
-    const calls = routes.map((route) => {
+    const renderCall = (route, children) => {
         const { identifier } = modules.get(toModuleKey(route));
 
         const args = [
@@ -224,8 +237,19 @@ function renderRoutesRegistry(model) {
 
         args.push(`routes: ${ identifier }`);
 
-        return `    ...mountRoutes({ ${ args.join(', ') } }),`;
-    });
+        if (children.length === 0) {
+            return [ `    ...mountRoutes({ ${ args.join(', ') } }),` ];
+        }
+
+        return [
+            `    ...mountRoutes({ ${ args.join(', ') }, children: [`,
+            ...children.map((line) => `    ${ line }`),
+            '    ] }),',
+        ];
+    };
+
+    const panelCalls = panelRoutes.flatMap((route) => renderCall(route, []));
+    const calls = routes.flatMap((route) => renderCall(route, route === shell ? panelCalls : []));
 
     return joinLines([
         ...JAVASCRIPT_HEADER,
@@ -235,6 +259,15 @@ function renderRoutesRegistry(model) {
         '// virtual host\'s routes, before the catch-all.',
         ...wrapLines('export const pluginRoutes = [', calls, '];'),
     ]);
+}
+
+// The top-level routes in order, with the panel's shell after its owner's others.
+function placeShell(installation, shell) {
+    return installation.entries.flatMap(({ name }) => {
+        const routes = installation.routes.filter((route) => route.owner === name);
+
+        return shell?.owner === name ? routes.concat(shell) : routes;
+    });
 }
 
 // Keeps the grammar parseSecretsManifest() reads: a comment line that is

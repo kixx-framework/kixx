@@ -42,5 +42,5 @@ S33 in the planning repository's ROADMAP finishes the theme, and owns the theme 
 
 - **Hard-coded "Kixx" text.** The site header title (`Kixx`), `apple-mobile-web-app-title` (`Kixx`), the `site.webmanifest` names (`KixxSite`), and the footer's license line are fixed text, copied byte for byte from v6. They should come from the project's data.
 - **Admin-looking selectors.** `static-assets/stylesheets/lib/components.css` holds `.table-list*` and `.status-badge*`, which only the v6 Admin Panel used. They are left in place. The Admin Panel is self-contained (R7) and never imports theme assets, so S33 decides whether a public site needs them.
-- **Admin mentions in comments.** Comments in `design-tokens.css`, `typography.css`, and `layout.css` refer to admin screens and `admin-shell.css`, which stay in `reference-app/`.
+- **Admin mentions in comments.** Comments in `design-tokens.css`, `typography.css`, and `layout.css` refer to admin screens and `admin-shell.css`, which are the admin plugin's. The plugin has a copy of these files of its own.
 - **The home page is a placeholder.** It is an interpretation of the CSS Zen Garden, as in v6.
